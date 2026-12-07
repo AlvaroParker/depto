@@ -632,9 +632,83 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("compares configured recurring expectations with real expenses and flags overlapping candidates", async () => {
+		const client = await connect();
+		const month = { month: "2026-02" };
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			total: 0,
+			expectations: [],
+		});
+		const config = {
+			id: "agua",
+			label: "Agua",
+			startMonth: "2025-12",
+			endMonth: "2026-06",
+			intervalMonths: 2,
+			dueDay: 31,
+			expenseName: "CUENTA DE AGUA ÑUÑOA",
+			expectedAmountMinor: 8000,
+		};
+		await call(client, "configure_expense_expectation", config);
+		await call(client, "configure_expense_expectation", config);
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			total: 1,
+			expectations: [{ id: "agua", status: "missing", dueDate: "2026-02-28", matchCount: 0 }],
+		});
+		expect(
+			(await call(client, "list_expected_expenses", { month: "2026-03" })).structuredContent,
+		).toMatchObject({ total: 0 });
+		const created = await call(client, "create_expense", {
+			...expenseInput(),
+			name: "Cuenta de agua Ñuñoa",
+			expenseDate: "2026-02-12",
+		});
+		const expense = z.object({ expense: ExpenseSchema }).parse(created.structuredContent).expense;
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			expectations: [
+				{ status: "recorded", matches: [{ expenseId: expense.id, matchingRuleCount: 1 }] },
+			],
+		});
+		await call(client, "configure_expense_expectation", {
+			...config,
+			id: "general",
+			label: "Servicios",
+			expenseName: undefined,
+			kindId: "kind-other",
+		});
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			expectations: [
+				{ status: "ambiguous", matches: [{ matchingRuleCount: 2 }] },
+				{ status: "ambiguous" },
+			],
+		});
+		await call(client, "configure_expense_expectation", {
+			...config,
+			id: "general",
+			label: "Servicios",
+			enabled: false,
+		});
+		await call(client, "create_expense", {
+			...expenseInput(),
+			name: "Cuenta de agua Ñuñoa",
+			expenseDate: "2026-02-18",
+		});
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			total: 1,
+			expectations: [{ status: "ambiguous", matchCount: 2 }],
+		});
+		await call(client, "delete_expense", { expenseId: expense.id });
+		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({
+			expectations: [{ status: "recorded", matchCount: 1 }],
+		});
+		expect(
+			(await call(client, "list_expected_expenses", { month: "2026-08" })).structuredContent,
+		).toMatchObject({ total: 0 });
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(26);
+		expect((await client.listTools()).tools).toHaveLength(28);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

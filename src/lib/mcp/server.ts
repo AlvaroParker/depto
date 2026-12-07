@@ -23,6 +23,11 @@ import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
 import { RecordReimbursementSchema, ReimbursementResultSchema } from "@/lib/types/reimbursement";
 import { ExpenseHistoryEvent, ExpenseHistoryQuery } from "@/lib/db/expense-history";
 import { RestoreImpactSchema } from "@/lib/db/restore-expense";
+import {
+	ExpectationInput,
+	ExpectedExpenseQuery,
+	ExpectedExpenseSchema,
+} from "@/lib/db/expected-expenses";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -43,7 +48,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "1.2.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "1.3.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -169,6 +174,29 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		},
 		{ page: PageSchema },
 		(input) => handlers.listExpenseTool(input, actor),
+	);
+	register(
+		"configure_expense_expectation",
+		"expenses:write",
+		"Crea o reemplaza una regla compartida de cuentas recurrentes. Envía su configuración completa con un ID estable. Indica categoría, nombre exacto del gasto o comercio y, opcionalmente, pagador. enabled=false desactiva la regla.",
+		ExpectationInput.shape,
+		{ expectation: ExpectationInput },
+		(input) => handlers.configureExpenseExpectationTool(input, actor),
+		write,
+	);
+	register(
+		"list_expected_expenses",
+		"expenses:read",
+		"Compara las cuentas recurrentes configuradas para un mes YYYY-MM con los gastos activos. missing indica sin registro, recorded una única coincidencia y ambiguous varias posibilidades. Devuelve hasta diez gastos candidatos por regla y el total de coincidencias.",
+		ExpectedExpenseQuery.shape,
+		{
+			expectations: z.array(ExpectedExpenseSchema),
+			month: z.string(),
+			page: z.number(),
+			pageSize: z.number(),
+			total: z.number(),
+		},
+		(input) => handlers.listExpectedExpensesTool(input, actor),
 	);
 	register(
 		"get_expense_history",

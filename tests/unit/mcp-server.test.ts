@@ -63,8 +63,10 @@ describe("MCP server definition", () => {
 		});
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("application/json");
-		const body = (await response.json()) as { result: { serverInfo: { name: string } } };
-		expect(body.result.serverInfo.name).toBe("gastos-compartidos");
+		const body = (await response.json()) as {
+			result: { serverInfo: { name: string; version: string } };
+		};
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "1.3.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -79,6 +81,8 @@ describe("MCP server definition", () => {
 			"get_expense_reference_data",
 			"get_my_balance",
 			"list_expenses",
+			"configure_expense_expectation",
+			"list_expected_expenses",
 			"get_expense_history",
 			"get_expense",
 			"search_expense_items",
