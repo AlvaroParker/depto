@@ -19,6 +19,7 @@ import {
 	MySpendingSchema,
 } from "@/lib/types/spending-insights";
 import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate-expenses";
+import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -169,6 +170,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ expenseId },
 		{ expense: ExpenseSchema },
 		(input) => handlers.getExpenseTool(input.expenseId, actor),
+	);
+	register(
+		"search_expense_items",
+		"expenses:read",
+		"Busca texto literal en las líneas de recibos activos guardadas, con filtros de fecha, comercio y participante. Usa expenseId con get_expense o read_expense_file para ver la compra o el recibo.",
+		ExpenseItemQuery.shape,
+		{ results: z.array(ExpenseItemHit), page: z.number(), pageSize: z.number(), total: z.number() },
+		(input) => handlers.searchExpenseItemsTool(input, actor),
 	);
 	register(
 		"find_duplicate_expenses",

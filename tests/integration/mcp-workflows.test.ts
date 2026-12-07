@@ -316,9 +316,57 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ matches: [] });
 	});
 
+	it("searches item text literally across receipts with stable drilldown and participant filters", async () => {
+		const client = await connect();
+		const input = {
+			...expenseInput(),
+			amountMinor: 100,
+			merchantName: "Mercado",
+			itemization: {
+				items: [
+					{ id: "one", label: "Leche 1%", netAmountMinor: 80 },
+					{
+						id: "two",
+						label: "LECHE 0%",
+						netAmountMinor: 20,
+						participantIds: ["participant_trinidad"],
+					},
+				],
+			},
+		};
+		const first = await call(client, "create_expense", input);
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(first.structuredContent);
+		const second = await call(client, "create_expense", {
+			...input,
+			idempotencyKey: crypto.randomUUID(),
+			expenseDate: "2026-10-01",
+		});
+		const search = await call(client, "search_expense_items", {
+			q: "leche",
+			merchantName: "mercado",
+			participantId: "participant_trinidad",
+			pageSize: 1,
+			page: 2,
+		});
+		expect(search.structuredContent).toMatchObject({
+			total: 2,
+			results: [{ expenseId: expense.id, itemId: "two", label: "LECHE 0%", finalAmountMinor: 20 }],
+		});
+		await call(client, "delete_expense", {
+			expenseId: z.object({ expense: ExpenseSchema }).parse(second.structuredContent).expense.id,
+		});
+		expect(
+			(await call(client, "search_expense_items", { q: "1%" })).structuredContent,
+		).toMatchObject({ total: 1, results: [{ expenseId: expense.id, itemId: "one" }] });
+		expect(
+			(await call(client, "search_expense_items", { q: "_", dateTo: "2026-10-01" }))
+				.structuredContent,
+		).toMatchObject({ total: 0, results: [] });
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(22);
+		expect((await client.listTools()).tools).toHaveLength(23);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

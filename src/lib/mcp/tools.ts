@@ -52,6 +52,8 @@ import { allocateReceipt, ItemizationInputSchema } from "@/lib/types/itemization
 
 import { DuplicateExpenseQuery, findDuplicateExpenses } from "@/lib/db/duplicate-expenses";
 
+import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-search";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -148,6 +150,22 @@ export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
 	if (result.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: result.val });
+}
+
+export async function searchExpenseItemsTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = ExpenseItemQuery.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	if (parsed.data.dateFrom && parsed.data.dateTo && parsed.data.dateFrom > parsed.data.dateTo)
+		return mcpBusinessError(
+			"La fecha final debe ser posterior o igual a la inicial.",
+			"VALIDATION_ERROR",
+		);
+	const result = await searchExpenseItems(parsed.data);
+	return result.err
+		? mcpBusinessError("No pudimos buscar las líneas.")
+		: mcpSuccess("Líneas de recibos registradas.", result.val);
 }
 
 export async function findDuplicateExpensesTool(input: unknown, actor: OAuthActor) {
