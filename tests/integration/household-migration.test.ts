@@ -5,7 +5,7 @@ import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, createExpenseIdempotently, findExpenseById } from "@/lib/db/expenses";
 import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
 import { findAccessTokenPrincipal } from "@/lib/db/oauth";
-import { listActiveMemberships } from "@/lib/db/households";
+import { bootstrapInstallation, listActiveMemberships } from "@/lib/db/households";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { hashPassword } from "@/lib/util/password";
 import {
@@ -72,7 +72,14 @@ async function seedLegacyInstallation(database: D1Database, passwordHash: string
 	await database.batch([
 		participant("p-ana", "Ana", 1, "ana@example.com"),
 		participant("p-beto", "Beto", 2, "beto@example.com"),
-		participant("p-old", "Histórico", 3, null),
+		participant("p-old", "Histórico", 3, "historico@example.com"),
+		// A real category can be named like a seeded category's ID.
+		database
+			.prepare(
+				`INSERT INTO expense_kinds (id, name, icon_key, sort_order, created_at, updated_at)
+				 VALUES ('custom-kind', 'kind-rent', 'other', 99, ?, ?)`,
+			)
+			.bind(T, T),
 		user("root", "Ana", "root", null),
 		user("boss", "Jefa", "admin", null),
 		user("ana", "Ana", "user", "p-ana"),
@@ -163,7 +170,7 @@ async function snapshot(database: D1Database): Promise<Snapshot> {
 	const [expense, shares, matrix, allocations, proofs, history] = await database.batch([
 		database.prepare(
 			`SELECT id, name, amount_minor, paid_by_participant_id, kind_id, itemization, receipt_object_key,
-			 receipt_filename, created_by_user_id, created_at FROM expenses ORDER BY id`,
+			 receipt_filename, created_by_user_id, created_at, version FROM expenses ORDER BY id`,
 		),
 		database.prepare(
 			`SELECT id, expense_id, participant_id, share_amount_minor, status, paid_to_participant_id,
@@ -235,62 +242,56 @@ describe("migration 0023: one installation becomes its initial household", () =>
 	it("makes every account an admin, keeps disabled accounts disabled, and keeps logins distinct", async () => {
 		const memberships = await database
 			.prepare(
-				`SELECT u.id, u.disabled_at, u.email, p.id AS participant_id, p.role, p.active, p.household_id
-				 FROM app_users u JOIN participants p ON p.user_id = u.id ORDER BY u.id`,
+				`SELECT u.id, u.disabled_at, u.email, p.role, p.active, p.household_id, m.former_role,
+				        p.id = COALESCE(m.former_participant_id, p.id) AS kept_participant,
+				        EXISTS (SELECT 1 FROM expense_shares WHERE participant_id = p.id) AS has_history
+				 FROM app_users u
+				 JOIN participants p ON p.user_id = u.id
+				 JOIN household_migration_accounts m ON m.user_id = u.id AND m.participant_id = p.id
+				 ORDER BY u.id`,
 			)
 			.all<Record<string, unknown>>();
+		const row = (id: string, overrides: Record<string, unknown>) => ({
+			active: 1,
+			disabled_at: null,
+			email: null,
+			has_history: 0,
+			household_id: INITIAL,
+			id,
+			kept_participant: 1,
+			role: "admin",
+			...overrides,
+		});
 		expect(memberships.results).toEqual([
-			{
-				active: 1,
-				disabled_at: null,
-				email: "ana@example.com",
-				household_id: INITIAL,
-				id: "ana",
-				participant_id: "p-ana",
-				role: "admin",
-			},
-			{
+			row("ana", { email: "ana@example.com", former_role: "user", has_history: 1 }),
+			row("beto", {
 				active: 0,
 				disabled_at: T,
 				email: "beto@example.com",
-				household_id: INITIAL,
-				id: "beto",
-				participant_id: "p-beto",
-				role: "admin",
-			},
-			{
-				active: 1,
-				disabled_at: null,
-				email: null,
-				household_id: INITIAL,
-				id: "boss",
-				participant_id: "participant-account-boss",
-				role: "admin",
-			},
-			{
-				active: 1,
-				disabled_at: null,
-				email: null,
-				household_id: INITIAL,
-				id: "root",
-				participant_id: "participant-account-root",
-				role: "admin",
-			},
+				former_role: "user",
+				has_history: 1,
+			}),
+			row("boss", { former_role: "admin" }),
+			row("root", { former_role: "root" }),
 		]);
-		const audit = await database
-			.prepare("SELECT user_id, former_role FROM household_migration_accounts ORDER BY user_id")
-			.all();
-		expect(audit.results).toEqual([
-			{ former_role: "user", user_id: "ana" },
-			{ former_role: "user", user_id: "beto" },
-			{ former_role: "admin", user_id: "boss" },
-			{ former_role: "root", user_id: "root" },
-		]);
-		// The historical participant keeps its row and has no account.
+		// The historical participant keeps its row and email and has no account.
 		const historical = await database
-			.prepare("SELECT household_id, user_id, role FROM participants WHERE id = 'p-old'")
+			.prepare("SELECT household_id, user_id, role, email FROM participants WHERE id = 'p-old'")
 			.first();
-		expect(historical).toEqual({ household_id: INITIAL, role: null, user_id: null });
+		expect(historical).toEqual({
+			email: "historico@example.com",
+			household_id: INITIAL,
+			role: null,
+			user_id: null,
+		});
+		// A linked membership can never lose its role.
+		await expect(
+			database.prepare("UPDATE participants SET role = NULL WHERE id = 'p-ana'").run(),
+		).rejects.toThrow(/CHECK constraint failed/);
+		const custom = await database
+			.prepare("SELECT name, household_id FROM expense_kinds WHERE id = 'custom-kind'")
+			.first();
+		expect(custom).toEqual({ household_id: INITIAL, name: "kind-rent" });
 		// Disabled accounts still cannot sign in.
 		const disabledLogin = await authenticateCredentials({
 			clientAddress: "203.0.113.1",
@@ -311,8 +312,11 @@ describe("migration 0023: one installation becomes its initial household", () =>
 	});
 
 	it("lets former privileged accounts participate without inheriting anyone's history", async () => {
+		const rootParticipant = (await database
+			.prepare("SELECT participant_id FROM household_migration_accounts WHERE user_id = 'root'")
+			.first<string>("participant_id"))!;
 		const rootSummary = await getDashboardSummary({
-			currentParticipantId: "participant-account-root",
+			currentParticipantId: rootParticipant,
 			database,
 			householdId: INITIAL,
 		});
@@ -329,8 +333,8 @@ describe("migration 0023: one installation becomes its initial household", () =>
 				expenseDate: "2026-06-02",
 				kindId: "kind-food",
 				name: "Pizza",
-				paidByParticipantId: "participant-account-root",
-				participantIds: ["participant-account-root", "p-ana"],
+				paidByParticipantId: rootParticipant,
+				participantIds: [rootParticipant, "p-ana"],
 			},
 			"root",
 			database,
@@ -346,7 +350,7 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			{
 				householdId: INITIAL,
 				householdName: "Casa",
-				participantId: "participant-account-root",
+				participantId: rootParticipant,
 				role: "admin",
 			},
 		]);
@@ -420,6 +424,41 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			expect(counts).toEqual({ households: 0, kinds: 0 });
 		} finally {
 			await empty.dispose();
+		}
+	});
+
+	it("lets the first account adopt legacy data that never finished setup", async () => {
+		const legacy = await createUnmigratedTestBindings();
+		try {
+			await applyMigrations(legacy.database, await legacyMigrations());
+			await legacy.database
+				.prepare(
+					`INSERT INTO participants (id, name, slug, sort_order, active, created_at, updated_at)
+					 VALUES ('seeded', 'Sembrado', 'seeded', 1, 1, ?, ?)`,
+				)
+				.bind(T, T)
+				.run();
+			await applyMigrations(legacy.database, ["0023_household_memberships.sql"]);
+			const created = await bootstrapInstallation(
+				{
+					displayName: "Primera",
+					email: "primera@example.com",
+					householdName: "Casa adoptada",
+					password: "una-clave-muy-segura",
+					passwordConfirmation: "una-clave-muy-segura",
+					username: "primera",
+				},
+				legacy.database,
+			);
+			expect(created.unwrap()).toMatchObject({ householdId: INITIAL, kind: "created" });
+			const households = await legacy.database
+				.prepare(
+					"SELECT id, name, (SELECT COUNT(*) FROM expense_kinds WHERE household_id = households.id) AS kinds FROM households",
+				)
+				.all();
+			expect(households.results).toEqual([{ id: INITIAL, kinds: 17, name: "Casa adoptada" }]);
+		} finally {
+			await legacy.dispose();
 		}
 	});
 });

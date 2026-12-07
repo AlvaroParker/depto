@@ -49,9 +49,10 @@ SELECT
   id,
   role,
   participant_id,
+  -- Random IDs cannot collide with any historical participant row.
   CASE
     WHEN role = 'user' AND participant_id IS NOT NULL THEN participant_id
-    ELSE 'participant-account-' || id
+    ELSE lower(hex(randomblob(16)))
   END,
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 FROM app_users;
@@ -81,7 +82,7 @@ ALTER TABLE participants ADD COLUMN user_id TEXT
 ALTER TABLE participants ADD COLUMN role TEXT
   CHECK (
     (user_id IS NULL AND role IS NULL)
-    OR (user_id IS NOT NULL AND role IN ('admin', 'member'))
+    OR (user_id IS NOT NULL AND role IS NOT NULL AND role IN ('admin', 'member'))
   );
 
 ALTER TABLE participants ADD COLUMN joined_at TEXT;
@@ -129,7 +130,7 @@ INSERT INTO participants
 SELECT
   missing.participant_id,
   missing.display_name,
-  lower('account-' || missing.user_id),
+  'member-' || missing.participant_id,
   current_order.maximum + missing.position,
   CASE WHEN missing.disabled_at IS NULL THEN 1 ELSE 0 END,
   missing.created_at,
@@ -157,9 +158,8 @@ CREATE UNIQUE INDEX idx_app_users_email
   ON app_users(email)
   WHERE email IS NOT NULL;
 
-DROP INDEX IF EXISTS idx_participants_email;
-
-ALTER TABLE participants DROP COLUMN email;
+-- Historical participants without an account keep their address on the participant row.
+UPDATE participants SET email = NULL WHERE user_id IS NOT NULL;
 
 -- The account-to-participant link and the global role now live on the membership.
 DROP INDEX IF EXISTS idx_app_users_participant;
@@ -296,7 +296,8 @@ SET
 -- On an empty installation the seeded categories have no household. New households get their own.
 DELETE FROM expense_kinds WHERE household_id IS NULL;
 
-UPDATE expense_kinds SET retired_name_key = id;
+-- The prefix keeps the filler distinct from every real category name in the unique column.
+UPDATE expense_kinds SET retired_name_key = 'retired-kind:' || id;
 
 CREATE UNIQUE INDEX idx_expense_kinds_household_name
   ON expense_kinds(household_id, name);
@@ -323,7 +324,16 @@ END;
 ALTER TABLE expenses ADD COLUMN household_id TEXT
   REFERENCES households(id) ON DELETE RESTRICT;
 
+-- The backfill is not an edit, so it must not bump versions that clients use for edit previews.
+DROP TRIGGER expense_version_updated;
+
 UPDATE expenses SET household_id = 'household-initial';
+
+CREATE TRIGGER expense_version_updated AFTER UPDATE ON expenses
+WHEN NEW.version = OLD.version
+BEGIN
+  UPDATE expenses SET version = version + 1 WHERE id = NEW.id;
+END;
 
 CREATE INDEX idx_expenses_household_active
   ON expenses(household_id, deleted_at, expense_date DESC, created_at DESC);
@@ -435,10 +445,21 @@ FOR EACH ROW
 WHEN NOT EXISTS (
   SELECT 1 FROM reimbursements r
   JOIN expenses e ON e.id = NEW.expense_id AND e.household_id = r.household_id
+  JOIN expense_shares s ON s.id = NEW.share_id AND s.expense_id = e.id
   WHERE r.id = NEW.reimbursement_id
 )
 BEGIN
   SELECT RAISE(ABORT, 'reimbursement allocations must stay within the household');
+END;
+
+CREATE TRIGGER reimbursement_allocations_targets_immutable
+BEFORE UPDATE OF reimbursement_id, expense_id, share_id ON reimbursement_allocations
+FOR EACH ROW
+WHEN NEW.reimbursement_id IS NOT OLD.reimbursement_id
+  OR NEW.expense_id IS NOT OLD.expense_id
+  OR NEW.share_id IS NOT OLD.share_id
+BEGIN
+  SELECT RAISE(ABORT, 'reimbursement allocations cannot change their targets');
 END;
 
 -- Recurring rules keep their caller-chosen IDs, now unique within each household.
