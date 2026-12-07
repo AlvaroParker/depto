@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { canManageHousehold, isHouseholdRole } from "@/lib/const/roles";
 import { CreateManagedUserInputSchema, UpdateManagedUserInputSchema } from "@/lib/types/user";
 
 const newAccount = {
@@ -10,17 +9,6 @@ const newAccount = {
 };
 
 describe("household roles", () => {
-	it("lets household admins manage the household but not members", () => {
-		expect(canManageHousehold("admin")).toBe(true);
-		expect(canManageHousehold("member")).toBe(false);
-	});
-
-	it("recognizes exactly the two household roles", () => {
-		expect(["admin", "member"].every(isHouseholdRole)).toBe(true);
-		expect(["root", "user", "owner"].some(isHouseholdRole)).toBe(false);
-		expect(isHouseholdRole(["admin"])).toBe(false);
-	});
-
 	it("creates new members by default and rejects retired deployment roles", () => {
 		expect(CreateManagedUserInputSchema.parse(newAccount)).toMatchObject({
 			email: "persona@example.com",

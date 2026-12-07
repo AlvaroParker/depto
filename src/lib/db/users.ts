@@ -5,7 +5,7 @@ import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { AccountInput, AppUser } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
-import { hashPassword } from "@/lib/util/password";
+import { hashPassword, verifyPassword } from "@/lib/util/password";
 
 interface AppUserRow {
 	disabled_at: string | null;
@@ -75,9 +75,34 @@ export async function hasAnyAccount(
 	});
 }
 
+/** Only the account owner changes its password, proving it with the current one. */
+export async function changeOwnPassword(
+	userId: string,
+	input: { currentPassword: string; newPassword: string },
+	database: D1Database = getDatabase(),
+	now: Date = new Date(),
+): Promise<Result<"changed" | "wrong_password", DbError>> {
+	return safeDbCall(async () => {
+		const user = await database
+			.prepare("SELECT password_hash FROM app_users WHERE id = ? AND disabled_at IS NULL")
+			.bind(userId)
+			.first<{ password_hash: string }>();
+		if (!user || !(await verifyPassword(input.currentPassword, user.password_hash))) {
+			return "wrong_password";
+		}
+		const changed = await database
+			.prepare(
+				`UPDATE app_users SET password_hash = ?, updated_at = ?
+				 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL`,
+			)
+			.bind(await hashPassword(input.newPassword), now.toISOString(), userId, user.password_hash)
+			.run();
+		return changed.meta.changes === 1 ? "changed" : "wrong_password";
+	});
+}
+
 export type AccountConflict = "email_taken" | "username_taken";
 
-/** Reports which unique account field an input collides with, ignoring the given account. */
 export async function findAccountConflict(
 	input: { email: string; username: string },
 	database: D1Database,
@@ -98,7 +123,7 @@ export async function findAccountConflict(
 	return null;
 }
 
-export interface PreparedAccount {
+interface PreparedAccount {
 	displayName: string;
 	email: string;
 	id: string;

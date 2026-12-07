@@ -4,6 +4,7 @@ import Link from "next/link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
 import { HouseholdSettings } from "@/components/settings/household-settings";
+import { PasswordSettings } from "@/components/settings/password-settings";
 import { TelegramAccountSettings } from "@/components/settings/telegram-account-settings";
 import { requireAccountPage } from "@/lib/auth/page";
 import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
@@ -94,6 +95,7 @@ export default async function SettingsPage() {
 				{membership && canManage ? (
 					<HouseholdSettings initialName={membership.householdName} />
 				) : null}
+				<PasswordSettings />
 				<TelegramAccountSettings initialTelegramUserId={telegramResult.val.telegramUserId} />
 				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">

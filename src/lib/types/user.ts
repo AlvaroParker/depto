@@ -19,7 +19,6 @@ export interface SessionUser {
 	displayName: string;
 }
 
-/** An active member as shown to the admins of one household. */
 export interface ManagedUser {
 	bankAccount: ParticipantBankAccount | null;
 	/** False when the account also belongs to a household the viewer does not administer. */
@@ -79,7 +78,7 @@ export const BootstrapInputSchema = z
 
 export type BootstrapInput = z.infer<typeof BootstrapInputSchema>;
 
-export const AccountInputSchema = z.object(accountFields);
+const AccountInputSchema = z.object(accountFields);
 
 export type AccountInput = z.infer<typeof AccountInputSchema>;
 
@@ -109,6 +108,17 @@ export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
 	message: "Las contraseñas no coinciden.",
 	path: ["passwordConfirmation"],
 });
+
+export const PasswordChangeInputSchema = z
+	.object({
+		currentPassword: z.string().min(1, "Ingresa tu contraseña actual.").max(128),
+		newPassword: passwordSchema,
+		newPasswordConfirmation: z.string(),
+	})
+	.refine((input) => input.newPassword === input.newPasswordConfirmation, {
+		message: "Las contraseñas no coinciden.",
+		path: ["newPasswordConfirmation"],
+	});
 
 export interface ManagedUserResponse {
 	user: ManagedUser;
