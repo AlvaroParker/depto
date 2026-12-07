@@ -197,3 +197,8 @@ previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su 
 `receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad
 fiscal normalizada, por comercio/fecha/total o solo por fecha/total. Devuelve el motivo y el ID
 para revisar cada candidato. Los candidatos débiles requieren comprobación humana.
+
+`search_expense_items` busca texto literal en etiquetas de líneas guardadas. Admite filtros por
+fecha, comercio y participante, y paginación. Devuelve el ID del gasto y de la línea, sus
+importes antes y después del descuento global y las partes individuales. Usa `get_expense`
+para abrir el gasto y `read_expense_file` para ver el archivo si existe.
