@@ -24,7 +24,10 @@ import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import { createId } from "@/lib/util/ids";
 import { splitAmount } from "@/lib/util/split-amount";
 
+import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
+
 interface ExpenseRow {
+	itemization?: string | null;
 	amount_minor: number;
 	created_at: string;
 	created_by_user_id: string;
@@ -132,11 +135,11 @@ async function assertPayerAvailable(
 	if (!payer) throw new Error("The payer is not available.");
 }
 
-const EXPENSE_SELECT = `
+const expenseSelect = (detail = false) => `
 	SELECT e.id, e.name, e.description, e.amount_minor, e.currency, e.expense_date,
 	       e.receipt_object_key, e.receipt_filename, e.receipt_content_type,
 	       e.receipt_size_bytes, e.created_by_user_id, e.created_at, e.updated_at,
-	       e.split_mode,
+	       e.split_mode, ${detail ? "e.itemization," : ""}
 	       k.id AS kind_id, k.name AS kind_name, k.icon_key AS kind_icon_key,
 	       k.sort_order AS kind_sort_order,
 	       p.id AS payer_id, p.name AS payer_name, p.slug AS payer_slug,
@@ -240,6 +243,7 @@ function resolveShareAmounts(
 function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 	return {
 		...mapSummary(row, shares),
+		itemization: row.itemization ? (JSON.parse(row.itemization) as AllocatedReceipt) : null,
 		createdAt: row.created_at,
 		createdByUserId: row.created_by_user_id,
 		receiptContentType: row.receipt_content_type,
@@ -283,7 +287,7 @@ async function findShares(
 
 async function findExpense(database: D1Database, id: string): Promise<ExpenseDetail | null> {
 	const row = await database
-		.prepare(`${EXPENSE_SELECT} WHERE e.id = ? AND e.deleted_at IS NULL`)
+		.prepare(`${expenseSelect(true)} WHERE e.id = ? AND e.deleted_at IS NULL`)
 		.bind(id)
 		.first<ExpenseRow>();
 	if (!row) return null;
@@ -302,6 +306,15 @@ async function prepareExpenseCreation(
 	database: D1Database,
 	now: Date,
 ): Promise<PreparedExpenseCreation> {
+	const receipt =
+		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
+	if (receipt)
+		input = {
+			...input,
+			splitMode: "custom",
+			participantIds: receipt.shareAllocations.map((a) => a.participantId),
+			shareAllocations: receipt.shareAllocations,
+		};
 	const participants = await findSelectedParticipants(database, input.participantIds);
 	await assertPayerAvailable(database, input.paidByParticipantId);
 	const splitMode = input.splitMode ?? "equal";
@@ -336,8 +349,8 @@ async function prepareExpenseCreation(
 			.prepare(
 				`INSERT INTO expenses
 				 (id, name, description, amount_minor, currency, expense_date, kind_id, split_mode,
-				  paid_by_participant_id, created_by_user_id, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				expenseId,
@@ -352,6 +365,7 @@ async function prepareExpenseCreation(
 				createdByUserId,
 				timestamp,
 				timestamp,
+				receipt ? JSON.stringify(receipt.itemization) : null,
 			),
 	];
 	participants.forEach((participant, index) => {
@@ -534,7 +548,7 @@ export async function listExpenses(
 			.first<{ total: number }>();
 		const result = await database
 			.prepare(
-				`${EXPENSE_SELECT}
+				`${expenseSelect()}
 				 WHERE ${whereSql}
 				 ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC
 				 LIMIT ? OFFSET ?`,
@@ -557,6 +571,7 @@ export async function listExpenses(
 export type ExpenseMutation =
 	| { kind: "updated"; expense: ExpenseDetail; removedPaymentProofObjectKeys: string[] }
 	| { kind: "not_found" }
+	| { kind: "itemization_required" }
 	| { kind: "paid_reset_required" }
 	| { kind: "forbidden" };
 
@@ -574,6 +589,17 @@ export async function updateExpense(
 	return safeDbCall(async () => {
 		const existing = await findExpense(database, id);
 		if (!existing) return { kind: "not_found" };
+		const receipt =
+			input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
+		if (receipt)
+			input = {
+				...input,
+				splitMode: "custom",
+				participantIds: receipt.shareAllocations.map((a) => a.participantId),
+				shareAllocations: receipt.shareAllocations,
+			};
+		const itemization = receipt?.itemization ?? existing.itemization;
+		const serializedItemization = itemization ? JSON.stringify(itemization) : null;
 		let removedPaymentProofObjectKeys: string[] = [];
 		const currentParticipantIds = existing.shares.map((share) => share.participant.id).sort();
 		const requestedParticipantIds = [...input.participantIds].sort();
@@ -602,6 +628,17 @@ export async function updateExpense(
 				(share) =>
 					requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 			);
+		if (
+			existing.itemization &&
+			!receipt &&
+			(input.amountMinor !== existing.amountMinor ||
+				requestedSplitMode !== "custom" ||
+				existing.shares.length !== selectedParticipants.length ||
+				existing.shares.some(
+					(s) => requestedAmountByParticipant.get(s.participant.id) !== s.shareAmountMinor,
+				))
+		)
+			return { kind: "itemization_required" };
 		if (financialChange) {
 			if (existing.splitMode === "open" && actor?.role !== "root" && actor?.role !== "admin") {
 				return { kind: "forbidden" };
@@ -624,9 +661,10 @@ export async function updateExpense(
 			const statements: D1PreparedStatement[] = [
 				database
 					.prepare(
-						"UPDATE expenses SET name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?, split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+						"UPDATE expenses SET itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?, split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
 					)
 					.bind(
+						serializedItemization,
 						input.name,
 						input.description || null,
 						input.amountMinor,
@@ -663,9 +701,10 @@ export async function updateExpense(
 		} else {
 			await database
 				.prepare(
-					"UPDATE expenses SET name = ?, description = ?, currency = ?, expense_date = ?, kind_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+					"UPDATE expenses SET itemization = ?, name = ?, description = ?, currency = ?, expense_date = ?, kind_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
 				)
 				.bind(
+					serializedItemization,
 					input.name,
 					input.description || null,
 					input.currency,

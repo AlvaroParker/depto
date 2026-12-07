@@ -122,9 +122,64 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(result.isError, JSON.stringify(result)).not.toBe(true);
 		return result;
 	}
-	it("executes all nineteen tools through bearer authentication and SDK schema validation", async () => {
+	it("previews, persists and corrects discounted itemized receipts", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(19);
+		const input = {
+			...expenseInput(),
+			amountMinor: 198,
+			participantIds: ["participant_alvaro", "participant_camila"],
+			itemization: {
+				discountMinor: 3,
+				items: [
+					{ label: "Pan", netAmountMinor: 101 },
+					{
+						id: "leche",
+						label: "Leche",
+						netAmountMinor: 100,
+						participantIds: ["participant_trinidad"],
+					},
+				],
+			},
+		};
+		const preview = await call(client, "preview_expense_split", input);
+		expect(preview.structuredContent).toMatchObject({
+			shareAllocations: [
+				{ participantId: "participant_alvaro", shareAmountMinor: 50 },
+				{ participantId: "participant_camila", shareAmountMinor: 49 },
+				{ participantId: "participant_trinidad", shareAmountMinor: 99 },
+			],
+		});
+		const create = await call(client, "create_expense", input);
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(create.structuredContent);
+		const items = expense.itemization!.items;
+		expect(items.map((i) => i.discountMinor)).toEqual([2, 1]);
+		expect(expense.shares.map((s) => s.shareAmountMinor)).toEqual([50, 49, 99]);
+		const replay = await call(client, "create_expense", input);
+		expect(replay.structuredContent).toMatchObject({
+			replayed: true,
+			expense: { id: expense.id, itemization: expense.itemization },
+		});
+		await call(client, "update_expense", {
+			...input,
+			expenseId: expense.id,
+			itemization: { discountMinor: 3, items: [{ ...items[0], label: "Pan integral" }, items[1]] },
+		});
+		const detail = await call(client, "get_expense", { expenseId: expense.id });
+		expect(detail.structuredContent).toMatchObject({
+			expense: {
+				itemization: { items: [{ id: items[0].id, label: "Pan integral" }, { id: "leche" }] },
+			},
+		});
+		const invalid = await client.callTool({
+			name: "create_expense",
+			arguments: { ...input, amountMinor: 200 },
+		});
+		expect(invalid.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" });
+	});
+
+	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
+		const client = await connect();
+		expect((await client.listTools()).tools).toHaveLength(20);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

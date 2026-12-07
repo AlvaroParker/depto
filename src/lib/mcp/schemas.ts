@@ -2,6 +2,8 @@ import { z } from "zod";
 import { ExpenseDateSchema, ExpenseFieldsSchema } from "@/lib/types/expense";
 import { ExpenseKindIconKeySchema } from "@/lib/types/expense-kind";
 
+import { AllocatedReceiptSchema } from "@/lib/types/itemization";
+
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ParticipantSchema = z.object({
 	id: z.string(),
@@ -48,6 +50,7 @@ export const ExpenseSummarySchema = z.object({
 	splitMode: z.enum(["equal", "custom", "open"]),
 });
 export const ExpenseSchema = ExpenseSummarySchema.extend({
+	itemization: AllocatedReceiptSchema.nullable(),
 	receiptFilename: z.string().nullable(),
 	receiptContentType: z.string().nullable(),
 	receiptSizeBytes: money.nullable(),
