@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ExpenseCreateInputSchema, ExpensePatchSchema } from "@/lib/types/expense";
+import {
+	ExpenseCreateInputSchema,
+	ExpenseListQueryWithStateSchema,
+	ExpensePatchSchema,
+	ExpenseQuerySchema,
+} from "@/lib/types/expense";
 
 const validExpense = {
 	amountMinor: 10_000,
@@ -174,5 +179,14 @@ describe("expense creation input", () => {
 		});
 
 		expect(result).not.toHaveProperty("initialPaidParticipantIds");
+	});
+});
+
+describe("expense list query", () => {
+	it("lists deleted expenses only through the MCP query schema", () => {
+		expect(ExpenseQuerySchema.parse({ state: "deleted" })).not.toHaveProperty("state");
+		expect(ExpenseListQueryWithStateSchema.parse({ state: "deleted" })).toMatchObject({
+			state: "deleted",
+		});
 	});
 });

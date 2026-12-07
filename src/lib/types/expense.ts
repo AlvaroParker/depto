@@ -190,26 +190,35 @@ export const ExpensePatchSchema = ExpenseFieldsSchema.extend({
 	resetPaidReimbursements: z.boolean().default(false),
 }).superRefine(validateSplitConfiguration);
 
-export const ExpenseQuerySchema = z
-	.object({
-		dateFrom: ExpenseDateSchema.optional(),
-		dateTo: ExpenseDateSchema.optional(),
-		kind: z.string().trim().optional(),
-		page: z.coerce.number().int().positive().default(1),
-		pageSize: z.coerce.number().int().min(1).max(100).default(25),
-		payer: z.string().trim().optional(),
-		pending: z
-			.enum(["all", "true", "false", "mine"])
-			.transform((value) =>
-				value === "all" ? undefined : value === "mine" ? value : value === "true",
-			)
-			.optional(),
-		q: z.string().trim().max(120).optional(),
-	})
-	.refine((input) => !input.dateFrom || !input.dateTo || input.dateFrom <= input.dateTo, {
-		path: ["dateTo"],
-		message: "La fecha final debe ser igual o posterior a la inicial.",
-	});
+const ExpenseQueryFields = z.object({
+	dateFrom: ExpenseDateSchema.optional(),
+	dateTo: ExpenseDateSchema.optional(),
+	kind: z.string().trim().optional(),
+	page: z.coerce.number().int().positive().default(1),
+	pageSize: z.coerce.number().int().min(1).max(100).default(25),
+	payer: z.string().trim().optional(),
+	pending: z
+		.enum(["all", "true", "false", "mine"])
+		.transform((value) =>
+			value === "all" ? undefined : value === "mine" ? value : value === "true",
+		)
+		.optional(),
+	q: z.string().trim().max(120).optional(),
+});
+function withValidDateRange<T extends typeof ExpenseQueryFields>(schema: T) {
+	return schema.refine(
+		(input) => !input.dateFrom || !input.dateTo || input.dateFrom <= input.dateTo,
+		{ path: ["dateTo"], message: "La fecha final debe ser igual o posterior a la inicial." },
+	);
+}
+
+export const ExpenseQuerySchema = withValidDateRange(ExpenseQueryFields);
+
+// Deleted expenses are listed only through MCP, where restore_expense can act on them. The web
+// list and REST API keep ExpenseQuerySchema, so their detail and edit links never 404.
+export const ExpenseListQueryWithStateSchema = withValidDateRange(
+	ExpenseQueryFields.extend({ state: z.enum(["active", "deleted"]).optional() }),
+);
 
 export const ShareStatusInputSchema = z.object({
 	status: z.enum(["pending", "paid"]),
@@ -222,7 +231,7 @@ export const OpenShareAmountInputSchema = z.object({
 export type ExpenseInput = z.infer<typeof ExpenseInputSchema>;
 export type ExpenseCreateInput = z.input<typeof ExpenseCreateInputSchema>;
 export type ExpensePatch = z.infer<typeof ExpensePatchSchema>;
-export type ExpenseQuery = z.infer<typeof ExpenseQuerySchema>;
+export type ExpenseQuery = z.infer<typeof ExpenseListQueryWithStateSchema>;
 
 export type ShareStatus = "settled" | "pending" | "paid";
 
@@ -240,6 +249,7 @@ export interface ExpenseShare {
 }
 
 export interface ExpenseSummary {
+	deletedAt?: string;
 	id: string;
 	name: string;
 	description: string | null;

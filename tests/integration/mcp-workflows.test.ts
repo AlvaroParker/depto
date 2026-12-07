@@ -565,9 +565,76 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toBeLessThan(cursor);
 	});
 
+	it("previews and restores deleted expenses once with the original partial payment and proof", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", expenseInput());
+		const expense = z.object({ expense: ExpenseSchema }).parse(created.structuredContent).expense;
+		const args = { expenseId: expense.id };
+		await call(client, "record_reimbursement", {
+			paidToParticipantId: "participant_camila",
+			amountMinor: 400,
+			idempotencyKey: "restore-proof",
+			proofInline,
+		});
+		await call(client, "delete_expense", args);
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_camila'")
+			.run();
+		const deleted = await call(client, "list_expenses", { state: "deleted", q: expense.name });
+		expect(deleted.structuredContent).toMatchObject({
+			page: { expenses: [{ id: expense.id, deletedAt: expect.any(String) }] },
+		});
+		const impact = {
+			expenseTotalMinor: 3000,
+			obligations: [
+				{
+					fromParticipantId: "participant_alvaro",
+					toParticipantId: "participant_camila",
+					amountMinor: 1100,
+				},
+			],
+			inactiveParticipantIds: ["participant_camila"],
+		};
+		expect(
+			(await call(client, "restore_expense", { ...args, previewOnly: true })).structuredContent,
+		).toMatchObject({ status: "preview", balanceImpact: impact });
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: { amountOwedMinor: 0 },
+		});
+		const raced = await Promise.all([
+			call(client, "restore_expense", args),
+			call(client, "restore_expense", args),
+		]);
+		expect(raced.map((r) => r.structuredContent)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ status: "restored", balanceImpact: impact }),
+				expect.objectContaining({
+					status: "already_active",
+					balanceImpact: { expenseTotalMinor: 0, obligations: [], inactiveParticipantIds: [] },
+				}),
+			]),
+		);
+		const restored = z
+			.object({ expense: ExpenseSchema })
+			.parse((await call(client, "get_expense", args)).structuredContent).expense;
+		await call(client, "read_expense_file", {
+			...args,
+			kind: "reimbursement_proof",
+			reimbursementId: restored.reimbursements[0].id,
+		});
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: { amountOwedMinor: 1100 },
+		});
+		expect((await call(client, "get_expense_history", args)).structuredContent).toMatchObject({
+			events: expect.arrayContaining([
+				expect.objectContaining({ action: "restored", actorUserId: "sdk-user" }),
+			]),
+		});
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(25);
+		expect((await client.listTools()).tools).toHaveLength(26);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

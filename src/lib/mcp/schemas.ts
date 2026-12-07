@@ -41,6 +41,7 @@ export const ShareSchema = z.object({
 	paymentProof: ProofSchema.nullable(),
 });
 export const ExpenseSummarySchema = z.object({
+	deletedAt: z.string().optional(),
 	id: z.string(),
 	name: z.string(),
 	description: z.string().nullable(),

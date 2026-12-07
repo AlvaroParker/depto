@@ -90,6 +90,7 @@ describe("MCP server definition", () => {
 			"update_my_open_share_amount",
 			"preview_expense_update",
 			"update_expense",
+			"restore_expense",
 			"delete_expense",
 			"attach_expense_receipt",
 			"remove_expense_receipt",
