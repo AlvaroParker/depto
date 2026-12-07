@@ -1,4 +1,5 @@
 import { Err, Ok, type Result } from "ts-results";
+import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ApiError } from "@/lib/types/api";
 
 export type ApiResult<T> = Result<T, ApiError>;
@@ -18,6 +19,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<A
 			...init,
 			credentials: "same-origin",
 			headers: {
+				...householdRequestHeaders(),
 				...(init?.body && !(init.body instanceof FormData)
 					? { "content-type": "application/json" }
 					: {}),

@@ -1,4 +1,5 @@
 import { Err, Ok, type Result } from "ts-results";
+import { householdRequestHeaders } from "@/lib/api/household-header";
 import { apiRequest } from "@/lib/api/client";
 import type { ApiError } from "@/lib/types/api";
 import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
@@ -22,6 +23,9 @@ export function payAllDebt(
 		const request = new XMLHttpRequest();
 		request.open("POST", path);
 		request.setRequestHeader("content-type", file.type);
+		for (const [name, value] of Object.entries(householdRequestHeaders())) {
+			request.setRequestHeader(name, value);
+		}
 		request.setRequestHeader("x-receipt-filename", encodeURIComponent(file.name));
 		request.setRequestHeader("x-receipt-size", String(file.size));
 		request.upload.addEventListener("progress", (event) => {

@@ -8,7 +8,6 @@ import type { AuthenticatedActor } from "@/lib/types/actor";
 export type HouseholdAuthorization =
 	{ actor: AuthenticatedActor; allowed: true } | { allowed: false; response: Response };
 
-/** Browser sessions acting in their selected household, with any role. */
 export async function authorizeHouseholdMember(request: Request): Promise<HouseholdAuthorization> {
 	const authenticated = await authenticateRequestActor(request, { allowBearer: false });
 	if (authenticated.kind !== "authenticated") {

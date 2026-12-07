@@ -52,7 +52,7 @@ describe("security gates", () => {
 		expect(authorization).toMatch(/authenticateRequestActor\(request, \{ allowBearer: false \}\)/);
 		const actor = await readFile(path.join(process.cwd(), "src/lib/auth/actor.ts"), "utf8");
 		expect(actor).toMatch(
-			/authenticateRequestAccount[\s\S]*?if \(request\.headers\.get\("authorization"\) !== null\) return \{ kind: "unauthenticated" \}/,
+			/authenticateRequestAccount[\s\S]*?if \(request\.headers\.get\("authorization"\) !== null \|\| isCrossOriginWrite\(request\)\) \{\s*return \{ kind: "unauthenticated" \};/,
 		);
 		const telegramRoute = await readFile(
 			path.join(process.cwd(), "src/app/api/profile/telegram/route.ts"),

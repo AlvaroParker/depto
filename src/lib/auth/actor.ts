@@ -1,7 +1,7 @@
 import "server-only";
 
 import { auth } from "@/auth";
-import { readHouseholdCookie, resolveSessionHousehold } from "@/lib/auth/household";
+import { readRequestedHousehold, resolveSessionHousehold } from "@/lib/auth/household";
 import { findAccessTokenPrincipal } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
@@ -17,6 +17,23 @@ export type ActorAuthenticationResult =
 	| { kind: "no_household" }
 	| { kind: "storage_error" }
 	| { kind: "unauthenticated" };
+
+/**
+ * Session cookies ride along on cross-site requests, so a browser write must come from this
+ * application's own origin. Requests without an Origin header are not from a cross-site page.
+ */
+function isCrossOriginWrite(request: Request): boolean {
+	if (request.method === "GET" || request.method === "HEAD") return false;
+	const origin = request.headers.get("origin");
+	if (origin === null) return false;
+	// Dev servers may rewrite request.url to localhost, so compare with the Host the browser used.
+	const host = request.headers.get("host") ?? new URL(request.url).host;
+	try {
+		return new URL(origin).host !== host;
+	} catch {
+		return true;
+	}
+}
 
 export type AccountAuthenticationResult =
 	{ account: SessionUser; kind: "authenticated" } | { kind: "unauthenticated" };
@@ -63,9 +80,13 @@ export async function authenticateRequestActor(
 			kind: "authenticated",
 		};
 	}
+	if (isCrossOriginWrite(request)) return { kind: "unauthenticated" };
 	const session = await auth();
 	if (!session?.user) return { kind: "unauthenticated" };
-	const household = await resolveSessionHousehold(session.user.id, readHouseholdCookie(request));
+	const requested = readRequestedHousehold(request);
+	const household = await resolveSessionHousehold(session.user.id, requested.id, {
+		explicit: requested.explicit,
+	});
 	if (household.kind === "storage_error") return { kind: "storage_error" };
 	if (household.kind === "none") return { kind: "no_household" };
 	if (household.kind === "required") {
@@ -95,7 +116,9 @@ export async function authenticateRequestActor(
 export async function authenticateRequestAccount(
 	request: Request,
 ): Promise<AccountAuthenticationResult> {
-	if (request.headers.get("authorization") !== null) return { kind: "unauthenticated" };
+	if (request.headers.get("authorization") !== null || isCrossOriginWrite(request)) {
+		return { kind: "unauthenticated" };
+	}
 	const session = await auth();
 	if (!session?.user) return { kind: "unauthenticated" };
 	return {

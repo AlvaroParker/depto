@@ -1,5 +1,6 @@
 import "server-only";
 
+import { HOUSEHOLD_HEADER } from "@/lib/api/household-header";
 import { listActiveMemberships } from "@/lib/db/households";
 import type { HouseholdMembership } from "@/lib/types/household";
 
@@ -8,7 +9,7 @@ export const HOUSEHOLD_COOKIE = "depto-household";
 
 const HOUSEHOLD_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
-export type HouseholdResolution =
+type HouseholdResolution =
 	| { kind: "selected"; membership: HouseholdMembership; memberships: HouseholdMembership[] }
 	| { kind: "required"; memberships: HouseholdMembership[] }
 	| { kind: "none" }
@@ -21,19 +22,31 @@ export type HouseholdResolution =
 export async function resolveSessionHousehold(
 	userId: string,
 	requestedHouseholdId: string | null | undefined,
-	database?: D1Database,
+	options: { explicit?: boolean } = {},
 ): Promise<HouseholdResolution> {
-	const memberships = await listActiveMemberships(userId, database);
+	const memberships = await listActiveMemberships(userId);
 	if (memberships.err) return { kind: "storage_error" };
 	if (memberships.val.length === 0) return { kind: "none" };
 	const requested = requestedHouseholdId
 		? memberships.val.find((membership) => membership.householdId === requestedHouseholdId)
 		: undefined;
 	if (requested) return { kind: "selected", membership: requested, memberships: memberships.val };
+	// A page that names its household must never be redirected to a different one.
+	if (requestedHouseholdId && options.explicit) {
+		return { kind: "required", memberships: memberships.val };
+	}
 	if (memberships.val.length === 1) {
 		return { kind: "selected", membership: memberships.val[0], memberships: memberships.val };
 	}
 	return { kind: "required", memberships: memberships.val };
+}
+
+/** The household a request targets: the page's explicit choice, or the browser's remembered one. */
+export function readRequestedHousehold(request: Request): { explicit: boolean; id: string | null } {
+	const explicit = request.headers.get(HOUSEHOLD_HEADER);
+	return explicit
+		? { explicit: true, id: explicit }
+		: { explicit: false, id: readHouseholdCookie(request) };
 }
 
 export function readHouseholdCookie(request: Request): string | null {

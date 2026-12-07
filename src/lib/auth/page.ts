@@ -9,7 +9,7 @@ import type { SessionActor } from "@/lib/types/actor";
 import type { HouseholdMembership } from "@/lib/types/household";
 import type { SessionUser } from "@/lib/types/user";
 
-export type PageContext =
+type PageContext =
 	| { kind: "anonymous" }
 	| { account: SessionUser; kind: "no_household" }
 	| { account: SessionUser; kind: "household_required"; memberships: HouseholdMembership[] }
