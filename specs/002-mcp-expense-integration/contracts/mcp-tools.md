@@ -209,3 +209,9 @@ Rechaza la operación completa si excede el saldo elegible. Devuelve lo aplicado
 parte, además del saldo total con esa persona al registrar el pago. Repite la misma clave en
 reintentos. `get_expense` devuelve las transferencias aplicadas, con el ID para `read_expense_file`
 de tipo `reimbursement_proof`. Los saldos y los informes reconocen pagos parciales.
+
+`get_expense_history` muestra eventos del gasto, sus participantes, líneas, comprobantes de
+pago y transferencias en orden descendente. Cada evento incluye actor, hora y valores anteriores
+y nuevos. Funciona también después de la eliminación lógica. Usa `nextBeforeEventId` como
+`beforeEventId` para continuar. En gastos anteriores a la migración solo se conoce el creador y
+la fecha de creación hasta que se registren nuevos cambios.

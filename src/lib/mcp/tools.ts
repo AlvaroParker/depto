@@ -64,6 +64,8 @@ import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
+import { ExpenseHistoryQuery, getExpenseHistory } from "@/lib/db/expense-history";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -151,6 +153,17 @@ export async function listExpenseTool(input: unknown, actor: OAuthActor) {
 	const result = await listExpensesForActor(parsed.data, actor);
 	if (result.err) return mcpBusinessError("No pudimos listar los gastos.");
 	return mcpSuccess(`Encontramos ${result.val.total} gastos.`, { page: result.val });
+}
+
+export async function getExpenseHistoryTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = ExpenseHistoryQuery.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const result = await getExpenseHistory(parsed.data);
+	if (result.err) return mcpBusinessError("No pudimos obtener el historial.");
+	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
+	return mcpSuccess("Historial del gasto, del cambio más reciente al más antiguo.", result.val);
 }
 
 export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
@@ -427,7 +440,7 @@ export async function updateExpenseTool(
 export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const result = await softDeleteExpense(expenseId);
+	const result = await softDeleteExpense(expenseId, undefined, undefined, actor.userId);
 	if (result.err) return mcpBusinessError("No pudimos eliminar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
 	return mcpSuccess("Gasto eliminado de los saldos; se conserva su historial.", {

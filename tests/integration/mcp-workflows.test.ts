@@ -170,6 +170,17 @@ describe("Authenticated MCP SDK workflows", () => {
 				itemization: { items: [{ id: items[0].id, label: "Pan integral" }, { id: "leche" }] },
 			},
 		});
+		const history = await call(client, "get_expense_history", { expenseId: expense.id });
+		expect(history.structuredContent).toMatchObject({
+			events: expect.arrayContaining([
+				expect.objectContaining({
+					action: "item_updated",
+					actorUserId: "sdk-user",
+					before: expect.objectContaining({ id: items[0].id, label: "Pan" }),
+					after: expect.objectContaining({ id: items[0].id, label: "Pan integral" }),
+				}),
+			]),
+		});
 		const invalid = await client.callTool({
 			name: "create_expense",
 			arguments: { ...input, amountMinor: 200 },
@@ -486,9 +497,64 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("audits changes with actor, time and old/new values and retains history after deletion", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", expenseInput());
+		const expense = z.object({ expense: ExpenseSchema }).parse(created.structuredContent).expense;
+		await call(client, "record_reimbursement", {
+			paidToParticipantId: "participant_camila",
+			amountMinor: 100,
+			idempotencyKey: "history-transfer",
+		});
+		await call(client, "update_expense", {
+			expenseId: expense.id,
+			paidByParticipantId: "participant_trinidad",
+			resetPaidReimbursements: true,
+		});
+		await call(client, "delete_expense", { expenseId: expense.id });
+		const history = await call(client, "get_expense_history", { expenseId: expense.id });
+		expect(history.structuredContent).toMatchObject({
+			events: expect.arrayContaining([
+				expect.objectContaining({
+					action: "deleted",
+					actorUserId: "sdk-user",
+					actorName: "SDK User",
+					at: expect.any(String),
+				}),
+				expect.objectContaining({
+					action: "expense_updated",
+					before: expect.objectContaining({ paidByParticipantId: "participant_camila" }),
+					after: expect.objectContaining({ paidByParticipantId: "participant_trinidad" }),
+				}),
+				expect.objectContaining({
+					action: "reimbursement_recorded",
+					after: expect.objectContaining({ amountMinor: 100 }),
+				}),
+				expect.objectContaining({
+					action: "share_updated",
+					after: expect.objectContaining({ reimbursedMinor: 100 }),
+				}),
+				expect.objectContaining({ action: "reimbursement_reversed", actorUserId: "sdk-user" }),
+			]),
+		});
+		const first = await call(client, "get_expense_history", { expenseId: expense.id, limit: 1 });
+		const cursor = z
+			.object({ nextBeforeEventId: z.number() })
+			.parse(first.structuredContent).nextBeforeEventId;
+		const next = await call(client, "get_expense_history", {
+			expenseId: expense.id,
+			beforeEventId: cursor,
+			limit: 1,
+		});
+		expect(
+			z.object({ events: z.array(z.object({ eventId: z.number() })) }).parse(next.structuredContent)
+				.events[0].eventId,
+		).toBeLessThan(cursor);
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(24);
+		expect((await client.listTools()).tools).toHaveLength(25);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

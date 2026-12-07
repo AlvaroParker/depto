@@ -1,5 +1,7 @@
 import "server-only";
 
+import { expenseActorBatch } from "./expense-history";
+
 import type { Result } from "ts-results";
 import type { UserRole } from "@/lib/const/roles";
 import { getDatabase } from "@/lib/db/bindings";
@@ -288,7 +290,7 @@ export async function updateShareStatus(
 					existing.status,
 				),
 		);
-		await database.batch(statements);
+		await expenseActorBatch(database, actor.id, timestamp, statements);
 		const updated = await readShare(database, id);
 		if (!updated) return { kind: "not_found" };
 		return {
@@ -336,7 +338,7 @@ export async function updateOpenShareAmount(
 		}
 
 		const timestamp = now.toISOString();
-		await database.batch([
+		await expenseActorBatch(database, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -404,7 +406,7 @@ export async function attachSharePaymentProof(
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const previousObjectKey = mapStoredProof(existing)?.objectKey ?? null;
 		const timestamp = now.toISOString();
-		await database.batch([
+		await expenseActorBatch(database, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
