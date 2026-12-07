@@ -43,7 +43,7 @@ import {
 } from "@/lib/services/files";
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
-import { ExpenseCreateInputSchema, ExpenseQuerySchema } from "@/lib/types/expense";
+import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
 import { acquireMcpFile, McpFileInputSchema, type McpFileInput } from "./files";
@@ -150,7 +150,7 @@ export async function getMyBalance(actor: OAuthActor) {
 export async function listExpenseTool(input: unknown, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
-	const parsed = ExpenseQuerySchema.safeParse(input);
+	const parsed = ExpenseListQueryWithStateSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const result = await listExpensesForActor(parsed.data, actor);
 	if (result.err) return mcpBusinessError("No pudimos listar los gastos.");
@@ -454,7 +454,10 @@ export async function restoreExpenseTool(
 		preview: "Impacto previsto al restaurar.",
 		restored: "Gasto restaurado con sus pagos y comprobantes.",
 	};
-	return mcpSuccess(messages[result.val.status as keyof typeof messages], result.val);
+	const inactive = result.val.balanceImpact.inactiveParticipantIds.length
+		? " Incluye participantes desactivados; sus deudas vuelven a contar en los saldos."
+		: "";
+	return mcpSuccess(messages[result.val.status as keyof typeof messages] + inactive, result.val);
 }
 
 export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {

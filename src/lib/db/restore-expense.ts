@@ -13,6 +13,8 @@ export const RestoreImpactSchema = z.object({
 			amountMinor: z.number(),
 		}),
 	),
+	// Deactivated payer or debtors whose obligations come back with the expense.
+	inactiveParticipantIds: z.array(z.string()),
 });
 export function restoreExpense(
 	id: string,
@@ -30,6 +32,14 @@ export function restoreExpense(
 				FROM expense_shares s JOIN expenses e ON e.id=s.expense_id WHERE e.id=? AND e.deleted_at IS NOT NULL AND s.remaining_minor>0 ORDER BY s.participant_id`,
 				)
 				.bind(id),
+			db
+				.prepare(
+					`SELECT p.id FROM participants p WHERE p.active=0 AND p.id IN (
+					SELECT e.paid_by_participant_id FROM expenses e WHERE e.id=? AND e.deleted_at IS NOT NULL
+					UNION SELECT s.participant_id FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
+					WHERE e.id=? AND e.deleted_at IS NOT NULL AND s.remaining_minor>0) ORDER BY p.id`,
+				)
+				.bind(id, id),
 		];
 		if (!previewOnly)
 			statements.push(
@@ -39,7 +49,7 @@ export function restoreExpense(
 					)
 					.bind(now, id),
 			);
-		const [before, owed] = previewOnly
+		const [before, owed, inactive] = previewOnly
 			? await db.batch<Record<string, unknown>>(statements)
 			: await expenseActorBatch<Record<string, unknown>>(db, actorUserId, now, statements);
 		const expense = before.results[0];
@@ -52,6 +62,7 @@ export function restoreExpense(
 			balanceImpact: RestoreImpactSchema.parse({
 				expenseTotalMinor: expense.deleted_at === null ? 0 : expense.amount_minor,
 				obligations: owed.results,
+				inactiveParticipantIds: inactive.results.map((row) => row.id),
 			}),
 		};
 	});

@@ -218,5 +218,7 @@ la fecha de creación hasta que se registren nuevos cambios.
 
 `list_expenses` con `state: "deleted"` localiza gastos eliminados y su fecha de eliminación.
 `restore_expense` acepta un ID y `previewOnly` opcional. Devuelve el total que vuelve a los
-gastos activos y cada deuda pendiente que se reincorpora al saldo. Un segundo intento sobre un
+gastos activos y cada deuda pendiente que se reincorpora al saldo. `inactiveParticipantIds` lista
+al pagador o deudores desactivados cuyas deudas vuelven a contar. Un segundo intento sobre un
 gasto activo tiene impacto cero. Los pagos, comprobantes, líneas e historial permanecen en el gasto.
+`state` solo existe en MCP. La lista web y la API REST muestran únicamente gastos activos.

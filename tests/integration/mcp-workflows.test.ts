@@ -577,6 +577,9 @@ describe("Authenticated MCP SDK workflows", () => {
 			proofInline,
 		});
 		await call(client, "delete_expense", args);
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_camila'")
+			.run();
 		const deleted = await call(client, "list_expenses", { state: "deleted", q: expense.name });
 		expect(deleted.structuredContent).toMatchObject({
 			page: { expenses: [{ id: expense.id, deletedAt: expect.any(String) }] },
@@ -590,6 +593,7 @@ describe("Authenticated MCP SDK workflows", () => {
 					amountMinor: 1100,
 				},
 			],
+			inactiveParticipantIds: ["participant_camila"],
 		};
 		expect(
 			(await call(client, "restore_expense", { ...args, previewOnly: true })).structuredContent,
@@ -606,7 +610,7 @@ describe("Authenticated MCP SDK workflows", () => {
 				expect.objectContaining({ status: "restored", balanceImpact: impact }),
 				expect.objectContaining({
 					status: "already_active",
-					balanceImpact: { expenseTotalMinor: 0, obligations: [] },
+					balanceImpact: { expenseTotalMinor: 0, obligations: [], inactiveParticipantIds: [] },
 				}),
 			]),
 		);
