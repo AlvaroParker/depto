@@ -50,6 +50,10 @@ export const ExpenseSummarySchema = z.object({
 	splitMode: z.enum(["equal", "custom", "open"]),
 });
 export const ExpenseSchema = ExpenseSummarySchema.extend({
+	merchantName: z.string().nullable(),
+	merchantRut: z.string().nullable(),
+	receiptType: z.string().nullable(),
+	folio: z.string().nullable(),
 	version: z.number().int().positive(),
 	itemization: AllocatedReceiptSchema.nullable(),
 	receiptFilename: z.string().nullable(),

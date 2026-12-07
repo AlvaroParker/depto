@@ -80,6 +80,7 @@ describe("MCP server definition", () => {
 			"get_my_balance",
 			"list_expenses",
 			"get_expense",
+			"find_duplicate_expenses",
 			"preview_expense_split",
 			"create_expense",
 			"set_my_payment_status",

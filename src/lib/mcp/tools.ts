@@ -50,6 +50,8 @@ import { acquireMcpFile, McpFileInputSchema, type McpFileInput } from "./files";
 
 import { allocateReceipt, ItemizationInputSchema } from "@/lib/types/itemization";
 
+import { DuplicateExpenseQuery, findDuplicateExpenses } from "@/lib/db/duplicate-expenses";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -146,6 +148,23 @@ export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
 	if (result.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: result.val });
+}
+
+export async function findDuplicateExpensesTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = DuplicateExpenseQuery.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const query = parsed.data;
+	if (
+		!(query.merchantRut && query.receiptType && query.folio) &&
+		!(query.expenseDate && query.amountMinor)
+	)
+		return mcpBusinessError("Envía RUT, tipo y folio, o fecha y total.", "VALIDATION_ERROR");
+	const result = await findDuplicateExpenses(query);
+	return result.err
+		? mcpBusinessError("No pudimos buscar coincidencias.")
+		: mcpSuccess("Posibles duplicados, ordenados por evidencia.", result.val);
 }
 
 export async function previewExpenseSplitTool(input: unknown, actor: OAuthActor) {

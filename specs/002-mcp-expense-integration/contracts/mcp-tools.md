@@ -192,3 +192,8 @@ línea para restablecer los participantes predeterminados. La previsualización 
 versión, las partes antes y después y los pagos o comprobantes afectados. Envía esa versión en
 `expectedVersion` al aplicar la edición. Si cambió el gasto, un pago o un comprobante, vuelve a
 previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su ID y su pago.
+
+`create_expense`, `get_expense` y `update_expense` admiten `merchantName`, `merchantRut`,
+`receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad
+fiscal normalizada, por comercio/fecha/total o solo por fecha/total. Devuelve el motivo y el ID
+para revisar cada candidato. Los candidatos débiles requieren comprobación humana.

@@ -272,9 +272,53 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("ranks fiscal duplicates and date/total candidates and preserves receipt identity on sparse edits", async () => {
+		const client = await connect();
+		const base = expenseInput();
+		const identity = {
+			merchantName: "MERCADO ÑUÑOA",
+			merchantRut: "12.345.678-5",
+			receiptType: "Boleta",
+			folio: "000124",
+		};
+		const result = await call(client, "create_expense", { ...base, ...identity });
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(result.structuredContent);
+		await call(client, "update_expense", { expenseId: expense.id, name: "Compra de la casa" });
+		const search = await call(client, "find_duplicate_expenses", {
+			merchantRut: "123456785",
+			receiptType: "boleta",
+			folio: "124",
+		});
+		expect(search.structuredContent).toMatchObject({
+			matches: [{ expenseId: expense.id, reason: "fiscal_identity" }],
+		});
+		const alternative = await call(client, "find_duplicate_expenses", {
+			merchantName: "mercado ñuñoa",
+			expenseDate: base.expenseDate,
+			amountMinor: base.amountMinor,
+		});
+		expect(alternative.structuredContent).toMatchObject({
+			matches: [{ expenseId: expense.id, reason: "merchant_date_total" }],
+		});
+		expect(
+			(
+				await call(client, "find_duplicate_expenses", {
+					...identity,
+					folio: "125",
+					expenseDate: base.expenseDate,
+					amountMinor: base.amountMinor,
+				})
+			).structuredContent,
+		).toMatchObject({ matches: [] });
+		await call(client, "delete_expense", { expenseId: expense.id });
+		expect(
+			(await call(client, "find_duplicate_expenses", identity)).structuredContent,
+		).toMatchObject({ matches: [] });
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(21);
+		expect((await client.listTools()).tools).toHaveLength(22);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

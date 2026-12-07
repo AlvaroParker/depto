@@ -6,6 +6,8 @@ import type { PaymentProof } from "@/lib/types/payment-proof";
 
 import { allocateReceipt, ItemizationSchema, type AllocatedReceipt } from "./itemization";
 
+import { receiptIdentityFields, type ReceiptIdentity } from "./receipt-identity";
+
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export const ExpenseSplitModeSchema = z.enum(["equal", "custom", "open"]);
@@ -36,6 +38,7 @@ export const ExpenseDateSchema = z
 	.refine(isCalendarDate, "La fecha no es válida.");
 
 export const ExpenseFieldsSchema = z.object({
+	...receiptIdentityFields,
 	amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 	currency: z.enum(SUPPORTED_CURRENCIES).default(DEFAULT_CURRENCY),
 	description: z.string().trim().max(2000).nullable().optional(),
@@ -250,7 +253,7 @@ export interface OpenShareAmountResponse {
 	shares: ExpenseShare[];
 }
 
-export interface ExpenseDetail extends ExpenseSummary {
+export interface ExpenseDetail extends ExpenseSummary, ReceiptIdentity {
 	version?: number;
 	itemization?: AllocatedReceipt | null;
 	receiptFilename: string | null;
