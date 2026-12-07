@@ -85,6 +85,7 @@ describe("MCP server definition", () => {
 			"set_my_payment_status",
 			"mark_my_payment_paid_with_proof",
 			"update_my_open_share_amount",
+			"preview_expense_update",
 			"update_expense",
 			"delete_expense",
 			"attach_expense_receipt",

@@ -1,6 +1,11 @@
+import {
+	ExpenseUpdatePreviewSchema,
+	mergeExpensePatch,
+	SparseExpensePatchSchema,
+} from "@/lib/types/expense-update";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
-import { softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { previewExpenseUpdate, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import {
 	getExpenseComparison,
@@ -38,11 +43,7 @@ import {
 } from "@/lib/services/files";
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
-import {
-	ExpenseCreateInputSchema,
-	ExpenseQuerySchema,
-	ExpensePatchSchema,
-} from "@/lib/types/expense";
+import { ExpenseCreateInputSchema, ExpenseQuerySchema } from "@/lib/types/expense";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
 import { acquireMcpFile, McpFileInputSchema, type McpFileInput } from "./files";
@@ -297,10 +298,38 @@ export async function updateMyOpenShareAmountTool(
 	return mcpSuccess("Monto abierto actualizado.", { shares: result.val.shares });
 }
 
-export async function updateExpenseTool(expenseId: string, input: unknown, actor: OAuthActor) {
-	const denied = requireScope(actor, "expenses:write");
+export async function updateExpenseTool(
+	expenseId: string,
+	input: unknown,
+	actor: OAuthActor,
+	preview = false,
+) {
+	const denied = requireScope(actor, preview ? "expenses:read" : "expenses:write");
 	if (denied) return denied;
-	const parsed = ExpensePatchSchema.safeParse(input);
+	const patch = SparseExpensePatchSchema.safeParse(input);
+	if (!patch.success) return mcpValidationError(patch.error);
+	const existing = await getExpenseForActor(expenseId);
+	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
+	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
+	const conflict = () =>
+		mcpBusinessError(
+			"El gasto cambió. Vuelve a consultar la previsualización.",
+			"VERSION_CONFLICT",
+		);
+	if (
+		patch.data.expectedVersion !== undefined &&
+		patch.data.expectedVersion !== existing.val.version
+	)
+		return conflict();
+	let parsed: ReturnType<typeof mergeExpensePatch>;
+	try {
+		parsed = mergeExpensePatch(existing.val, patch.data);
+	} catch (cause) {
+		return mcpBusinessError(
+			cause instanceof Error ? cause.message : "Edición inválida.",
+			"VALIDATION_ERROR",
+		);
+	}
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const kind = await findExpenseKindById(parsed.data.kindId);
 	if (kind.err) return mcpBusinessError("No pudimos validar la categoría.");
@@ -308,12 +337,27 @@ export async function updateExpenseTool(expenseId: string, input: unknown, actor
 		return mcpBusinessError("La categoría no existe.", "VALIDATION_ERROR", {
 			issues: [{ path: "kindId", message: "Consulta las categorías disponibles." }],
 		});
-	const result = await updateExpense(expenseId, parsed.data, undefined, undefined, {
-		role: actor.role,
-	});
+	if (preview) {
+		const result = await previewExpenseUpdate(existing.val, parsed.data, actor);
+		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
+		if (result.val.kind !== "preview")
+			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
+		return mcpSuccess("Impacto del cambio propuesto.", {
+			preview: ExpenseUpdatePreviewSchema.parse(result.val),
+		});
+	}
+	const result = await updateExpense(
+		expenseId,
+		parsed.data,
+		undefined,
+		undefined,
+		actor,
+		existing.val.version,
+	);
 	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
 	if (result.val.kind === "not_found")
 		return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
+	if (result.val.kind === "version_conflict") return conflict();
 	if (result.val.kind === "itemization_required")
 		return mcpBusinessError(
 			"Modifica las líneas del recibo para cambiar sus partes.",

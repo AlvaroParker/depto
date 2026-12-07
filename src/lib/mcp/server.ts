@@ -1,3 +1,4 @@
+import { SparseExpensePatchSchema, ExpenseUpdatePreviewSchema } from "@/lib/types/expense-update";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
 	ListToolsRequestSchema,
@@ -232,19 +233,18 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		write,
 	);
 	register(
+		"preview_expense_update",
+		"expenses:read",
+		"Previsualiza una edición parcial. Muestra partes anteriores y nuevas, pagos y comprobantes afectados y la versión necesaria para aplicar el cambio.",
+		{ expenseId, ...SparseExpensePatchSchema.shape },
+		{ preview: ExpenseUpdatePreviewSchema },
+		(input) => handlers.updateExpenseTool(input.expenseId, input, actor, true),
+	);
+	register(
 		"update_expense",
 		"expenses:write",
-		"Actualiza un gasto con sus datos completos; consulta get_expense antes. Los cambios financieros pueden requerir reiniciar pagos y los permisos del usuario siguen aplicando.",
-		{
-			expenseId,
-			...expenseInputShape,
-			resetPaidReimbursements: z
-				.boolean()
-				.default(false)
-				.describe(
-					"Usar true solo tras confirmar explícitamente con el usuario el reinicio de los pagos permitidos.",
-				),
-		},
+		"Modifica solo los campos enviados. Corrige una línea con itemEdits y su ID; participantIds=null vuelve a los predeterminados. Envía expectedVersion de la previsualización y confirma antes de reiniciar pagos.",
+		{ expenseId, ...SparseExpensePatchSchema.shape },
 		{ expense: ExpenseSchema },
 		(input) => handlers.updateExpenseTool(input.expenseId, input, actor),
 		destructive,

@@ -55,6 +55,7 @@ export async function createTestBindings(): Promise<TestBindings> {
 		"0015_oauth_client_scopes.sql",
 		"0016_oauth_maintenance_indexes.sql",
 		"0017_itemized_expenses.sql",
+		"0018_expense_versions.sql",
 	]);
 	await bindings.database.batch(
 		[

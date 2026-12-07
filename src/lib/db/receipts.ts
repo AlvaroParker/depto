@@ -87,7 +87,7 @@ export async function attachExpenseReceiptIfMissing(
 				expenseId,
 			)
 			.run();
-		if (update.meta.changes === 1) return { kind: "attached" };
+		if (update.meta.changes > 0) return { kind: "attached" };
 
 		const racedRow = await database
 			.prepare(
@@ -129,7 +129,7 @@ export async function attachExpenseReceipt(
 				expenseId,
 			)
 			.run();
-		return { attached: update.meta.changes === 1, previousObjectKey: previous.receipt_object_key };
+		return { attached: update.meta.changes > 0, previousObjectKey: previous.receipt_object_key };
 	});
 }
 

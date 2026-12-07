@@ -251,6 +251,7 @@ export interface OpenShareAmountResponse {
 }
 
 export interface ExpenseDetail extends ExpenseSummary {
+	version?: number;
 	itemization?: AllocatedReceipt | null;
 	receiptFilename: string | null;
 	receiptContentType: string | null;
