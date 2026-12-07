@@ -276,7 +276,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		const client = await connect();
 		const base = expenseInput();
 		const identity = {
-			merchantName: "Mercado",
+			merchantName: "MERCADO ÑUÑOA",
 			merchantRut: "12.345.678-5",
 			receiptType: "Boleta",
 			folio: "000124",
@@ -293,7 +293,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			matches: [{ expenseId: expense.id, reason: "fiscal_identity" }],
 		});
 		const alternative = await call(client, "find_duplicate_expenses", {
-			merchantName: "mercado",
+			merchantName: "mercado ñuñoa",
 			expenseDate: base.expenseDate,
 			amountMinor: base.amountMinor,
 		});
