@@ -788,8 +788,10 @@ export async function updateExpense(
 		try {
 			await database.batch(statements);
 		} catch (cause) {
-			if (String(cause).includes("valid_expense_version")) return { kind: "version_conflict" };
-			throw cause;
+			if (!String(cause).includes("valid_expense_version")) throw cause;
+			// The version check also fails when the expense was deleted concurrently.
+			if (!(await findExpense(database, id))) return { kind: "not_found" };
+			return { kind: "version_conflict" };
 		}
 		const updated = await findExpense(database, id);
 		if (!updated) return { kind: "not_found" };
