@@ -1,4 +1,6 @@
 import "server-only";
+
+import { expenseActorBatch } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
@@ -145,7 +147,7 @@ export async function recordReimbursement(
 			.bind(...participants, id),
 	];
 	try {
-		await database.batch(statements);
+		await expenseActorBatch(database, actor.userId, timestamp, statements);
 	} catch (cause) {
 		const existing = await lookupReimbursement(actor.userId, input.idempotencyKey, hash, database);
 		if (existing) return { ...existing, replayed: true };

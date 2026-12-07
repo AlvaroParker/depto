@@ -83,7 +83,12 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 	});
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const result = await softDeleteExpense((await params).id);
+	const result = await softDeleteExpense(
+		(await params).id,
+		undefined,
+		undefined,
+		authenticated.actor.userId,
+	);
 	if (result.err) return databaseErrorResponse();
 	if (!result.val)
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });

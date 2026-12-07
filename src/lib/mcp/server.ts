@@ -21,6 +21,7 @@ import {
 import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate-expenses";
 import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
 import { RecordReimbursementSchema, ReimbursementResultSchema } from "@/lib/types/reimbursement";
+import { ExpenseHistoryEvent, ExpenseHistoryQuery } from "@/lib/db/expense-history";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -163,6 +164,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		},
 		{ page: PageSchema },
 		(input) => handlers.listExpenseTool(input, actor),
+	);
+	register(
+		"get_expense_history",
+		"expenses:read",
+		"Consulta quién cambió el gasto, sus partes o los pagos, cuándo y los valores anteriores y nuevos. Incluye gastos eliminados y admite paginación por cursor.",
+		ExpenseHistoryQuery.shape,
+		{ events: z.array(ExpenseHistoryEvent), nextBeforeEventId: z.number().nullable() },
+		(input) => handlers.getExpenseHistoryTool(input, actor),
 	);
 	register(
 		"get_expense",

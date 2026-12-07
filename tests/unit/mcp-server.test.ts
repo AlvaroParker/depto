@@ -79,6 +79,7 @@ describe("MCP server definition", () => {
 			"get_expense_reference_data",
 			"get_my_balance",
 			"list_expenses",
+			"get_expense_history",
 			"get_expense",
 			"search_expense_items",
 			"find_duplicate_expenses",

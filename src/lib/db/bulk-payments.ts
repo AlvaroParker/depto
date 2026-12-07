@@ -1,5 +1,7 @@
 import "server-only";
 
+import { expenseActorBatch } from "./expense-history";
+
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
@@ -138,7 +140,12 @@ export async function payAllPendingShares(
 				.bind(operationId),
 		);
 
-		const results = await database.batch<BulkPaymentTargetRow>(statements);
+		const results = await expenseActorBatch<BulkPaymentTargetRow>(
+			database,
+			actorUserId,
+			paidAt,
+			statements,
+		);
 		const summary = results.at(-1)?.results[0];
 		if (!summary || summary.paid_expense_count === 0) return { kind: "no_debt" };
 		return {

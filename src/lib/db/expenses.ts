@@ -1,5 +1,7 @@
 import "server-only";
 
+import { expenseActorBatch } from "./expense-history";
+
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import {
@@ -449,7 +451,7 @@ export async function createExpense(
 ): Promise<Result<ExpenseDetail, DbError>> {
 	return safeDbCall(async () => {
 		const prepared = await prepareExpenseCreation(input, createdByUserId, database, now);
-		await database.batch(prepared.statements);
+		await expenseActorBatch(database, createdByUserId, now.toISOString(), prepared.statements);
 		const expense = await findExpense(database, prepared.expenseId);
 		if (!expense) throw new Error("Created expense could not be read.");
 		return expense;
@@ -475,7 +477,7 @@ export async function createExpenseIdempotently(
 			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
 		);
 		try {
-			await database.batch(prepared.statements);
+			await expenseActorBatch(database, createdByUserId, now.toISOString(), prepared.statements);
 		} catch (cause) {
 			const raced = await resolveExistingIdempotentExpense(database, idempotency);
 			if (raced) return raced;
@@ -830,7 +832,7 @@ export async function updateExpense(
 			);
 		});
 		try {
-			await database.batch(statements);
+			await expenseActorBatch(database, actor?.userId, timestamp, statements);
 		} catch (cause) {
 			if (!String(cause).includes("valid_expense_version")) throw cause;
 			// The version check also fails when the expense was deleted concurrently.
@@ -847,14 +849,16 @@ export async function softDeleteExpense(
 	id: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	actorUserId?: string,
 ): Promise<Result<boolean, DbError>> {
 	return safeDbCall(async () => {
-		const result = await database
-			.prepare(
-				"UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-			)
-			.bind(now.toISOString(), now.toISOString(), id)
-			.run();
+		const [result] = await expenseActorBatch(database, actorUserId, now.toISOString(), [
+			database
+				.prepare(
+					"UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+				)
+				.bind(now.toISOString(), now.toISOString(), id),
+		]);
 		return result.meta.changes > 0;
 	});
 }
