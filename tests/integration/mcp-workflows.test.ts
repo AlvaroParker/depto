@@ -646,7 +646,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			endMonth: "2026-06",
 			intervalMonths: 2,
 			dueDay: 31,
-			expenseName: "Cuenta de agua",
+			expenseName: "CUENTA DE AGUA ÑUÑOA",
 			expectedAmountMinor: 8000,
 		};
 		await call(client, "configure_expense_expectation", config);
@@ -660,7 +660,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ total: 0 });
 		const created = await call(client, "create_expense", {
 			...expenseInput(),
-			name: "Cuenta de agua",
+			name: "Cuenta de agua Ñuñoa",
 			expenseDate: "2026-02-12",
 		});
 		const expense = z.object({ expense: ExpenseSchema }).parse(created.structuredContent).expense;
@@ -690,7 +690,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 		await call(client, "create_expense", {
 			...expenseInput(),
-			name: "Cuenta de agua",
+			name: "Cuenta de agua Ñuñoa",
 			expenseDate: "2026-02-18",
 		});
 		expect((await call(client, "list_expected_expenses", month)).structuredContent).toMatchObject({

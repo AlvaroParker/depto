@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
+import { foldSql } from "./text-fold";
 
 const month = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[012])$/, "Usa el formato YYYY-MM.");
 const optionalName = z.string().trim().min(1).max(150).optional();
@@ -130,8 +131,8 @@ export function listExpectedExpenses(
 					ROW_NUMBER() OVER (PARTITION BY r.id ORDER BY e.expense_date,e.id) AS candidate
 				FROM due r LEFT JOIN expenses e ON e.deleted_at IS NULL AND e.expense_date>=?3 AND e.expense_date<date(?3,'+1 month')
 				AND (r.kind_id IS NULL OR r.kind_id=e.kind_id) AND (r.payer_id IS NULL OR r.payer_id=e.paid_by_participant_id)
-				AND (r.merchant_name IS NULL OR r.merchant_name=e.merchant_name COLLATE NOCASE)
-				AND (r.expense_name IS NULL OR r.expense_name=e.name COLLATE NOCASE)
+				AND (r.merchant_name IS NULL OR ${foldSql("r.merchant_name")}=${foldSql("e.merchant_name")})
+				AND (r.expense_name IS NULL OR ${foldSql("r.expense_name")}=${foldSql("e.name")})
 			)
 			SELECT * FROM ranked WHERE candidate<=10 AND id IN (SELECT id FROM due ORDER BY label,id LIMIT ?4 OFFSET ?5) ORDER BY label,id,candidate`,
 				)
