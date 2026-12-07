@@ -8,7 +8,6 @@ export const HOUSEHOLD_ROLE_LABELS: Record<HouseholdRole, string> = {
 	member: "Miembro",
 };
 
-/** Admins manage the roster, invitations, roles, categories, and household settings. */
 export function canManageHousehold(role: HouseholdRole): boolean {
 	return role === "admin";
 }

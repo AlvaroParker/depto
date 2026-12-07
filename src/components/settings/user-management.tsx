@@ -165,7 +165,7 @@ export function UserManagement({
 				displayName: String(formData.get("displayName") ?? ""),
 				email: String(formData.get("email") ?? ""),
 				...(password ? { password } : {}),
-				username: String(formData.get("username") ?? ""),
+				username: String(formData.get("username") ?? editingUser.username),
 			});
 			if (result.err) {
 				setDialogError(result.val.message);
@@ -207,6 +207,7 @@ export function UserManagement({
 		</p>
 	) : null;
 	const removingSelf = removingUser?.id === currentUserId;
+	const editingSelf = editingUser?.id === currentUserId;
 
 	return (
 		<div className="mt-8 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]">
@@ -427,7 +428,9 @@ export function UserManagement({
 				description={
 					removingUser
 						? removingSelf
-							? `Dejarás de tener acceso a ${householdName}. Tus gastos y pagos históricos se conservarán.`
+							? users.length === 1
+								? `Eres la única persona en ${householdName}: al salir, la casa se cerrará y nadie podrá volver a abrirla. Sus gastos se conservan, pero dejarán de estar disponibles.`
+								: `Dejarás de tener acceso a ${householdName}. Tus gastos y pagos históricos se conservarán.`
 							: `@${removingUser.username} dejará de tener acceso a ${householdName} y no aparecerá en nuevos gastos. Su actividad histórica se conservará y sus otras casas no cambian.`
 						: undefined
 				}
@@ -502,7 +505,9 @@ export function UserManagement({
 			<Dialog
 				description={
 					editingUser
-						? `Actualiza los datos con los que @${editingUser.username} entra a la plataforma.`
+						? editingSelf
+							? "Actualiza tus datos y, si quieres, tu usuario y contraseña."
+							: `Actualiza el nombre y el correo de @${editingUser.username}. Solo esa persona puede cambiar su usuario y contraseña.`
 						: undefined
 				}
 				onClose={closeDialogs}
@@ -519,16 +524,18 @@ export function UserManagement({
 							name="displayName"
 							required
 						/>
-						<Field
-							autoCapitalize="none"
-							autoComplete="off"
-							defaultValue={editingUser.username}
-							error={editFieldErrors.username?.[0]}
-							id="edit-username"
-							label="Usuario"
-							name="username"
-							required
-						/>
+						{editingSelf ? (
+							<Field
+								autoCapitalize="none"
+								autoComplete="off"
+								defaultValue={editingUser.username}
+								error={editFieldErrors.username?.[0]}
+								id="edit-username"
+								label="Usuario"
+								name="username"
+								required
+							/>
+						) : null}
 						<Field
 							autoCapitalize="none"
 							autoComplete="email"
@@ -540,16 +547,18 @@ export function UserManagement({
 							required
 							type="email"
 						/>
-						<Field
-							autoComplete="new-password"
-							error={editFieldErrors.password?.[0]}
-							hint="Déjala en blanco para conservar la contraseña actual."
-							id="edit-password"
-							label="Nueva contraseña"
-							minLength={12}
-							name="password"
-							type="password"
-						/>
+						{editingSelf ? (
+							<Field
+								autoComplete="new-password"
+								error={editFieldErrors.password?.[0]}
+								hint="Déjala en blanco para conservar la contraseña actual."
+								id="edit-password"
+								label="Nueva contraseña"
+								minLength={12}
+								name="password"
+								type="password"
+							/>
+						) : null}
 						{dialogErrorMessage}
 						<div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
 							<Button disabled={pending} onClick={closeDialogs} variant="secondary">

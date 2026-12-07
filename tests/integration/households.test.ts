@@ -12,6 +12,7 @@ import { GET as getExpenseRoute } from "@/app/api/expenses/[id]/route";
 import { GET as getReceiptRoute } from "@/app/api/expenses/[id]/receipt/route";
 import { PATCH as setShareStatusRoute } from "@/app/api/expense-shares/[id]/status/route";
 import { PUT as selectHouseholdRoute } from "@/app/api/households/current/route";
+import { PATCH as renameHouseholdRoute } from "@/app/api/admin/household/route";
 import { POST as mcpRoute } from "@/app/mcp/route";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
 import { findSharePaymentProof } from "@/lib/db/expense-shares";
@@ -19,19 +20,24 @@ import { getExpenseReport } from "@/lib/db/expense-reports";
 import { searchExpenseItems } from "@/lib/db/expense-item-search";
 import { configureExpectation, listExpectedExpenses } from "@/lib/db/expected-expenses";
 import {
+	acceptInvitation,
+	createHouseholdInvitation,
 	endHouseholdMembership,
 	listActiveMemberships,
+	previewInvitation,
+	registerWithInvitation,
 	setHouseholdMemberRole,
 } from "@/lib/db/households";
 import {
 	createGrantAndAuthorizationCode,
 	createOAuthClient,
 	findAccessTokenPrincipal,
+	findAuthorizationCode,
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
-import { getTelegramBalance } from "@/lib/telegram/conversation-service";
+import { getTelegramBalance, getTelegramDebtBreakdown } from "@/lib/telegram/conversation-service";
 import { createTelegramExpense } from "@/lib/telegram/expense-service";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
@@ -399,7 +405,7 @@ describe("households, memberships, and roles", () => {
 		const first = await createIdempotentExpenseForActor(
 			expenseInput(),
 			{ ...actor, householdId: HOME },
-			{ ...key, householdId: HOME, userId: "ana" },
+			key,
 			{ database },
 		);
 		expect(first.kind).toBe("created");
@@ -410,14 +416,14 @@ describe("households, memberships, and roles", () => {
 				participantIds: [ACCOUNTS.ana.cabin, ACCOUNTS.carla.cabin],
 			}),
 			{ ...actor, householdId: CABIN },
-			{ ...key, householdId: CABIN, userId: "ana" },
+			key,
 			{ database },
 		);
 		expect(elsewhere.kind).toBe("conflict");
 		const retried = await createIdempotentExpenseForActor(
 			expenseInput(),
 			{ ...actor, householdId: HOME },
-			{ ...key, householdId: HOME, userId: "ana" },
+			key,
 			{ database },
 		);
 		expect(retried.kind === "replayed" && first.kind === "created" && retried.expense.id).toBe(
@@ -437,7 +443,7 @@ describe("households, memberships, and roles", () => {
 			}),
 		]);
 		const [demoted, removed] = await Promise.all([
-			setHouseholdMemberRole(HOME, "ana", "member", database),
+			setHouseholdMemberRole(HOME, "ana", "ana", "member", database),
 			endHouseholdMembership(HOME, "dora", database),
 		]);
 		const outcomes = [demoted.unwrap().kind, removed.unwrap().kind].sort();
@@ -456,7 +462,9 @@ describe("households, memberships, and roles", () => {
 			"last_admin",
 		);
 		expect(
-			(await setHouseholdMemberRole(HOME, remainingAdmin, "member", database)).unwrap().kind,
+			(
+				await setHouseholdMemberRole(HOME, remainingAdmin, remainingAdmin, "member", database)
+			).unwrap().kind,
 		).toBe("last_admin");
 	});
 
@@ -504,6 +512,20 @@ describe("households, memberships, and roles", () => {
 			"Camila",
 		);
 		expect((await createExpense(HOME, expenseInput(), "ana", database)).err).toBe(true);
+		// Ana can still review what the former member owes her.
+		const owed = await getTelegramDebtBreakdown(
+			{
+				counterpartyId: ACCOUNTS.bruno.home,
+				direction: "due_to_caller",
+				householdId: HOME,
+				page: 1,
+				pageSize: 10,
+				telegramUserId: "1001",
+				version: 1,
+			},
+			{ database },
+		);
+		expect(owed).toMatchObject({ data: { totalAmountMinor: 4500 }, kind: "ok" });
 	});
 
 	it("binds MCP grants to the consented household and ends them when membership ends", async () => {
@@ -521,11 +543,12 @@ describe("households, memberships, and roles", () => {
 			database,
 		);
 		const scopes = ["expenses:read" as const];
+		const cabinCodeHash = await sha256Base64Url(crypto.randomUUID());
 		const grant = await createGrantAndAuthorizationCode(
 			{
 				clientId: client.unwrap().id,
 				codeChallenge: "a".repeat(43),
-				codeHash: await sha256Base64Url(crypto.randomUUID()),
+				codeHash: cabinCodeHash,
 				householdId: CABIN,
 				redirectUri: "https://client.example/callback",
 				resource: origin,
@@ -561,6 +584,21 @@ describe("households, memberships, and roles", () => {
 			database,
 		);
 		expect(refused.unwrap()).toBeNull();
+		// Consenting for another household leaves this household's pending code usable.
+		await createGrantAndAuthorizationCode(
+			{
+				clientId: client.unwrap().id,
+				codeChallenge: "a".repeat(43),
+				codeHash: await sha256Base64Url(crypto.randomUUID()),
+				householdId: HOME,
+				redirectUri: "https://client.example/callback",
+				resource: origin,
+				scopes,
+				userId: "ana",
+			},
+			database,
+		);
+		expect((await findAuthorizationCode(cabinCodeHash, database)).unwrap()).not.toBeNull();
 
 		const mcp = new Client({ name: "household-binding", version: "1" });
 		await mcp.connect(
@@ -651,5 +689,71 @@ describe("households, memberships, and roles", () => {
 		expect(
 			(await getTelegramBalance({ telegramUserId: "1002", version: 1 }, { database })).kind,
 		).toBe("unauthorized");
+	});
+
+	it("writes to the household a page was rendered for and rejects cross-site writes", async () => {
+		signIn("ana");
+		// The browser now remembers the cabin, but the open settings page was rendered for home.
+		const rename = (headers: Record<string, string>) =>
+			renameHouseholdRoute(
+				request("/api/admin/household", CABIN, {
+					body: JSON.stringify({ name: "Casa renombrada" }),
+					headers,
+					method: "PATCH",
+				}),
+			);
+		expect((await rename({ "x-depto-household": HOME })).status).toBe(200);
+		const names = await database
+			.prepare("SELECT id, name FROM households WHERE id IN (?, ?) ORDER BY id")
+			.bind(CABIN, HOME)
+			.all();
+		expect(names.results).toEqual([
+			{ id: CABIN, name: "Cabaña" },
+			{ id: HOME, name: "Casa renombrada" },
+		]);
+		// A page for a household the account no longer belongs to never falls back to another one.
+		expect((await rename({ "x-depto-household": "household_gone" })).status).toBe(409);
+		expect(
+			(await rename({ origin: "https://evil.example", "x-depto-household": HOME })).status,
+		).toBe(401);
+	});
+
+	it("keeps invitations within their sender's authority and reveals nothing to strangers", async () => {
+		const invite = async (adminUserId: string) =>
+			(await createHouseholdInvitation(CABIN, adminUserId, "admin", database)).unwrap();
+		// Members cannot invite, and an existing member does not use up a link meant for others.
+		expect(await invite("ana")).toBeNull();
+		const link = (await invite("carla"))!;
+		const asAna = await acceptInvitation(link.token, { displayName: "Ana", id: "ana" }, database);
+		expect(asAna.unwrap()).toMatchObject({
+			kind: "already_member",
+			membership: { role: "member" },
+		});
+		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("pending");
+
+		// An invalid link never reveals whether a username or email is already registered.
+		const stranger = {
+			displayName: "Extraña",
+			email: "ana@example.com",
+			password: "una-clave-muy-segura",
+			username: "ana",
+		};
+		const bogus = await registerWithInvitation("x".repeat(43), stranger, database);
+		expect(bogus.unwrap()).toEqual({ kind: "invalid" });
+
+		// Once the sender stops being an admin, their pending invitations stop working.
+		await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database);
+		await endHouseholdMembership(CABIN, "carla", database, undefined, "ana");
+		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
+		const late = await registerWithInvitation(
+			link.token,
+			{ ...stranger, email: "tarde@example.com", username: "tarde" },
+			database,
+		);
+		expect(late.unwrap()).toEqual({ kind: "invalid" });
+		const orphan = await database
+			.prepare("SELECT id FROM app_users WHERE username IN ('tarde')")
+			.first();
+		expect(orphan).toBeNull();
 	});
 });

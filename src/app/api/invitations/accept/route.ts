@@ -9,7 +9,6 @@ import { authenticateRequestAccount } from "@/lib/auth/actor";
 import { acceptInvitation } from "@/lib/db/households";
 import { InvitationTokenSchema } from "@/lib/types/household";
 
-/** Lets the signed-in account join the invitation's household with the invited role. */
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
@@ -18,7 +17,8 @@ export async function POST(request: Request): Promise<Response> {
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await acceptInvitation(parsed.data.token, authenticated.account);
 	if (result.err) return databaseErrorResponse();
-	if (result.val.kind !== "joined") {
+	// Current members keep their role; the link stays unused for whoever it was meant for.
+	if (result.val.kind !== "joined" && result.val.kind !== "already_member") {
 		return NextResponse.json(
 			{ message: "Esta invitación ya no es válida. Pide una nueva a quien administra la casa." },
 			{ status: 410 },

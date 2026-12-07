@@ -113,12 +113,10 @@ test("lets admins add, edit, and remove member bank details", async ({ page }) =
 	await expect(userCard.getByText("Datos bancarios pendientes", { exact: true })).toBeVisible();
 });
 
-test("lets admins update member logins, roles, and removal", async ({ page }) => {
+test("lets admins update member profiles, roles, and removal", async ({ page }) => {
 	const id = suffix();
 	const memberUsername = `editable-${id}`;
-	const editedUsername = `edited-${id}`;
 	const editedDisplayName = `Miembro renovado ${id}`;
-	const editedPassword = `${password()}-nuevo`;
 	const adminUsername = `segunda-${id}`;
 
 	await signIn(page, "alvaro");
@@ -133,12 +131,13 @@ test("lets admins update member logins, roles, and removal", async ({ page }) =>
 	await page.getByRole("button", { name: `Editar a Miembro ${id}` }).click();
 	const editDialog = page.getByRole("dialog", { name: "Editar acceso" });
 	await editDialog.getByLabel("Nombre visible").fill(editedDisplayName);
-	await editDialog.getByLabel("Usuario", { exact: true }).fill(editedUsername);
-	await editDialog.getByLabel("Correo", { exact: true }).fill(`${editedUsername}@example.com`);
-	await editDialog.getByLabel("Nueva contraseña").fill(editedPassword);
+	// Login credentials belong to the account owner, so admins only see profile fields.
+	await expect(editDialog.getByLabel("Usuario", { exact: true })).toHaveCount(0);
+	await expect(editDialog.getByLabel("Nueva contraseña")).toHaveCount(0);
+	await editDialog.getByLabel("Correo", { exact: true }).fill(`edited-${id}@example.com`);
 	await editDialog.getByRole("button", { name: "Guardar cambios" }).click();
 	await expect(editDialog).not.toBeVisible();
-	await expect(page.getByText(`@${editedUsername}`, { exact: true })).toBeVisible();
+	await expect(page.getByText(editedDisplayName, { exact: true })).toBeVisible();
 
 	await page.getByRole("button", { name: `Cambiar rol de ${editedDisplayName}` }).click();
 	const roleDialog = page.getByRole("dialog", { name: `Rol de ${editedDisplayName}` });
@@ -169,7 +168,7 @@ test("lets admins update member logins, roles, and removal", async ({ page }) =>
 	).toBeVisible();
 
 	await page.context().clearCookies();
-	await signIn(page, editedUsername, editedPassword);
+	await signIn(page, memberUsername);
 	await expectHouseholdAdmin(page, true);
 });
 

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { accountConflictResponse } from "@/lib/api/household-responses";
 import { createHouseholdMember, listHouseholdMembers } from "@/lib/db/households";
 import {
@@ -9,7 +13,6 @@ import {
 	type UserListResponse,
 } from "@/lib/types/user";
 
-/** Lists the current members of the admin's selected household. */
 export async function GET(request: Request): Promise<Response> {
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
@@ -21,7 +24,6 @@ export async function GET(request: Request): Promise<Response> {
 	return NextResponse.json<UserListResponse>({ users: users.val });
 }
 
-/** Creates a new login that joins only this household. New members default to `member`. */
 export async function POST(request: Request): Promise<Response> {
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
@@ -36,6 +38,7 @@ export async function POST(request: Request): Promise<Response> {
 		parsed.data,
 	);
 	if (created.err) return databaseErrorResponse();
+	if (created.val.kind === "forbidden") return forbiddenResponse();
 	if (created.val.kind !== "created") return accountConflictResponse(created.val.kind);
 	return NextResponse.json<ManagedUserResponse>({ user: created.val.user }, { status: 201 });
 }

@@ -9,7 +9,6 @@ interface RoleRouteContext {
 	params: Promise<{ id: string }>;
 }
 
-/** Changes a member's role in this household. The last active admin cannot be demoted. */
 export async function PUT(request: Request, { params }: RoleRouteContext): Promise<Response> {
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
@@ -21,6 +20,7 @@ export async function PUT(request: Request, { params }: RoleRouteContext): Promi
 	const userId = (await params).id;
 	const result = await setHouseholdMemberRole(
 		authorization.actor.householdId,
+		authorization.actor.userId,
 		userId,
 		parsed.data.role,
 	);

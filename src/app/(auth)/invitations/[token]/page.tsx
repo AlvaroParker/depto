@@ -3,7 +3,7 @@ import Link from "next/link";
 import { auth } from "@/auth";
 import { InvitationResponse } from "@/components/households/invitation-response";
 import { HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
-import { previewInvitation } from "@/lib/db/households";
+import { findActiveMembership, previewInvitation } from "@/lib/db/households";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Invitación" };
@@ -19,11 +19,32 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 	if (preview?.err) throw new Error("Could not load the invitation.");
 	const invitation = preview?.val ?? null;
 	const session = await auth();
+	const existing =
+		session?.user && invitation
+			? await findActiveMembership(session.user.id, invitation.householdId)
+			: null;
+	if (existing?.err) throw new Error("Could not load the invitation.");
+	const alreadyMember = Boolean(existing?.val);
 	return (
 		<div className="flex min-h-screen items-center justify-center px-5 py-12">
 			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-lg rounded-[2rem] border p-7 sm:p-10">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.2em]">INVITACIÓN</p>
-				{invitation?.status === "pending" ? (
+				{invitation && alreadyMember ? (
+					<>
+						<h1 className="font-display mt-3 text-4xl font-semibold tracking-[-0.03em] [overflow-wrap:anywhere]">
+							Ya participas en {invitation.householdName}.
+						</h1>
+						<p className="text-ink-muted mt-3 text-sm leading-6">
+							Tu rol no cambia y el enlace queda disponible para la persona invitada.
+						</p>
+						<Link
+							className="text-accent-strong mt-6 inline-flex min-h-11 items-center text-sm font-semibold"
+							href="/households"
+						>
+							Ir a tus casas
+						</Link>
+					</>
+				) : invitation?.status === "pending" ? (
 					<>
 						<h1 className="font-display mt-3 text-4xl font-semibold tracking-[-0.03em] [overflow-wrap:anywhere]">
 							Únete a {invitation.householdName}

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
 import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
+import { findExpenseById } from "@/lib/db/expenses";
 import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import { attachMcpReceipt, readExactReceiptBytes } from "@/lib/services/files";
 import {
@@ -45,12 +46,6 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 		);
 	}
 	const { householdId } = authenticated.actor;
-	const { findExpenseById } = await import("@/lib/db/expenses");
-	const target = await findExpenseById(householdId, expenseId);
-	if (target.err) return databaseErrorResponse();
-	if (!target.val) {
-		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
-	}
 	if (
 		!(await attachMcpReceipt(householdId, expenseId, {
 			bytes,

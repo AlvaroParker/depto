@@ -126,7 +126,6 @@ export async function findAvailablePayersForExpense(
 	});
 }
 
-/** Current members with a share of the expense and an account email. */
 export async function findExpenseNotificationRecipients(
 	householdId: string,
 	expenseId: string,

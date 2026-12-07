@@ -13,7 +13,6 @@ interface UserRouteContext {
 	params: Promise<{ id: string }>;
 }
 
-/** Edits a member's login. Allowed only when the admin administers every household it uses. */
 export async function PATCH(request: Request, { params }: UserRouteContext): Promise<Response> {
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
@@ -34,8 +33,14 @@ export async function PATCH(request: Request, { params }: UserRouteContext): Pro
 		return NextResponse.json(
 			{
 				message:
-					"Esta cuenta también participa en otra casa que no administras. Solo su dueño puede cambiar sus datos de acceso.",
+					"Esta cuenta también participa en otra casa que no administras. Solo su dueño puede cambiar sus datos.",
 			},
+			{ status: 403 },
+		);
+	}
+	if (result.val.kind === "owner_only") {
+		return NextResponse.json(
+			{ message: "Solo la persona dueña de la cuenta puede cambiar su usuario o contraseña." },
 			{ status: 403 },
 		);
 	}
@@ -51,7 +56,13 @@ export async function DELETE(request: Request, { params }: UserRouteContext): Pr
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
 
-	const result = await endHouseholdMembership(authorization.actor.householdId, (await params).id);
+	const result = await endHouseholdMembership(
+		authorization.actor.householdId,
+		(await params).id,
+		undefined,
+		undefined,
+		authorization.actor.userId,
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") return memberNotFoundResponse();
 	if (result.val.kind === "last_admin") return lastAdminResponse();

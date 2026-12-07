@@ -11,6 +11,7 @@ export async function DELETE(
 	if (!authorization.allowed) return authorization.response;
 	const revoked = await revokeHouseholdInvitation(
 		authorization.actor.householdId,
+		authorization.actor.userId,
 		(await params).id,
 	);
 	if (revoked.err) return databaseErrorResponse();

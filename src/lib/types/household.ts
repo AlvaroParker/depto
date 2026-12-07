@@ -45,9 +45,10 @@ export interface CreatedHouseholdInvitation extends HouseholdInvitationSummary {
 	token: string;
 }
 
-export type InvitationStatus = "pending" | "accepted" | "expired" | "revoked";
+type InvitationStatus = "pending" | "accepted" | "revoked";
 
 export interface InvitationPreview {
+	householdId: string;
 	householdName: string;
 	role: HouseholdRole;
 	status: InvitationStatus;

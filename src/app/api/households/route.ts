@@ -10,7 +10,6 @@ import { readHouseholdCookie, resolveSessionHousehold } from "@/lib/auth/househo
 import { createHousehold } from "@/lib/db/households";
 import { HouseholdInputSchema, type HouseholdListResponse } from "@/lib/types/household";
 
-/** Lists the households the signed-in account can work in. */
 export async function GET(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
@@ -25,7 +24,6 @@ export async function GET(request: Request): Promise<Response> {
 	});
 }
 
-/** Creates a household. Its creator becomes the first admin and starts working in it. */
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { createHouseholdInvitation, listPendingInvitations } from "@/lib/db/households";
 import { InvitationInputSchema } from "@/lib/types/household";
 
@@ -25,6 +29,7 @@ export async function POST(request: Request): Promise<Response> {
 		parsed.data.role,
 	);
 	if (invitation.err) return databaseErrorResponse();
+	if (!invitation.val) return forbiddenResponse();
 	return NextResponse.json(
 		{ invitation: invitation.val },
 		{ headers: { "Cache-Control": "no-store" }, status: 201 },

@@ -11,7 +11,6 @@ interface HouseholdSettingsProps {
 	initialName: string;
 }
 
-/** Household-wide settings that only the household's admins may change. */
 export function HouseholdSettings({ initialName }: HouseholdSettingsProps) {
 	const router = useRouter();
 	const [name, setName] = useState(initialName);

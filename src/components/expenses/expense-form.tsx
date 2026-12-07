@@ -120,6 +120,8 @@ export function ExpenseForm({
 	const [kindId, setKindId] = useState(
 		expense?.kind.id ??
 			expenseKinds.find((kind) => kind.id === DEFAULT_EXPENSE_KIND_ID)?.id ??
+			// Households created later have their own IDs; their "Otros" category uses this icon.
+			expenseKinds.find((kind) => kind.iconKey === "other")?.id ??
 			expenseKinds[0]?.id ??
 			"",
 	);

@@ -21,7 +21,6 @@ export function createUser(input: CreateManagedUserInput): Promise<ApiResult<Man
 	});
 }
 
-/** Removes the person from the current household only. */
 export function deleteUser(id: string): Promise<ApiResult<null>> {
 	return apiRequest<null>(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

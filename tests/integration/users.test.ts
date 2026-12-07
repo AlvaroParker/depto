@@ -8,11 +8,11 @@ import {
 	setHouseholdMemberRole,
 	updateHouseholdMemberAccount,
 } from "@/lib/db/households";
-import { findAppUserByUsername, hasAnyAccount } from "@/lib/db/users";
+import { changeOwnPassword, findAppUserByUsername, hasAnyAccount } from "@/lib/db/users";
 import { CreateManagedUserInputSchema } from "@/lib/types/user";
 import { verifyPassword } from "@/lib/util/password";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
-import { insertTestUser } from "../fixtures/households";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const ADMIN_ID = "admin-user";
@@ -96,39 +96,33 @@ describe("bootstrap and household members", () => {
 		expect(count?.count).toBe(1);
 	});
 
-	it("never removes or demotes the last active admin at the service and database layers", async () => {
+	it("keeps an admin through account disabling and hands over the role before leaving", async () => {
 		await insertAdmin();
-		// With another member still active, the household stays open and needs an admin.
 		const second = await createMember({
 			displayName: "Segunda",
 			email: "segunda@example.com",
 			password: "clave-segunda-segura",
 			username: "segunda",
 		});
-
-		const removed = await endHouseholdMembership(TEST_HOUSEHOLD_ID, ADMIN_ID, bindings.database);
-		expect(removed.ok && removed.val.kind).toBe("last_admin");
-		const demoted = await setHouseholdMemberRole(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			"member",
-			bindings.database,
-		);
-		expect(demoted.ok && demoted.val.kind).toBe("last_admin");
 		await expect(
 			bindings.database
 				.prepare("UPDATE app_users SET disabled_at = ? WHERE id = ?")
 				.bind(new Date().toISOString(), ADMIN_ID)
 				.run(),
 		).rejects.toThrow(/last_active_admin/);
-		const membership = await bindings.database
-			.prepare("SELECT role, active FROM participants WHERE user_id = ?")
-			.bind(ADMIN_ID)
-			.first<{ active: number; role: string }>();
-		expect(membership).toEqual({ active: 1, role: "admin" });
+		// A member cannot promote themselves; the admin check runs inside the write.
+		const selfPromotion = await setHouseholdMemberRole(
+			TEST_HOUSEHOLD_ID,
+			second.id,
+			second.id,
+			"admin",
+			bindings.database,
+		);
+		expect(selfPromotion.ok && selfPromotion.val.kind).toBe("not_found");
 
 		const promoted = await setHouseholdMemberRole(
 			TEST_HOUSEHOLD_ID,
+			ADMIN_ID,
 			second.id,
 			"admin",
 			bindings.database,
@@ -200,17 +194,16 @@ describe("bootstrap and household members", () => {
 		expect(after.ok && after.val.map(({ username }) => username)).toEqual(["admin"]);
 	});
 
-	it("updates member accounts, preserving or replacing their password as requested", async () => {
+	it("lets admins edit names and emails but leaves logins to their owners", async () => {
 		await insertAdmin();
 		const originalPassword = "clave-user-original";
-		const replacementPassword = "clave-user-renovada";
 		const user = await createMember({
 			displayName: "Invitada original",
 			email: "original@example.com",
 			password: originalPassword,
-			username: "invitada-original",
+			username: "invitada",
 		});
-		const occupied = await createMember({
+		await createMember({
 			displayName: "Usuario ocupado",
 			email: "ocupado@example.com",
 			password: "clave-user-ocupada",
@@ -221,86 +214,60 @@ describe("bootstrap and household members", () => {
 			TEST_HOUSEHOLD_ID,
 			ADMIN_ID,
 			user.id,
-			{
-				displayName: "  Invitada renovada  ",
-				email: "RENOVADA@EXAMPLE.COM",
-				username: "INVITADA.NUEVA",
-			},
+			{ displayName: "  Invitada renovada  ", email: "RENOVADA@EXAMPLE.COM", username: "invitada" },
 			bindings.database,
 		);
 		expect(renamed.ok && renamed.val).toMatchObject({
 			kind: "updated",
-			user: {
-				displayName: "Invitada renovada",
-				email: "renovada@example.com",
-				username: "invitada.nueva",
-			},
+			user: { displayName: "Invitada renovada", email: "renovada@example.com" },
 		});
-		const renamedParticipant = await bindings.database
+		const participant = await bindings.database
 			.prepare("SELECT name FROM participants WHERE id = ?")
 			.bind(user.participantId)
 			.first<{ name: string }>();
-		expect(renamedParticipant?.name).toBe("Invitada renovada");
-		const afterRename = await findAppUserByUsername("invitada.nueva", bindings.database);
-		expect(
-			afterRename.ok &&
-				afterRename.val &&
-				(await verifyPassword(originalPassword, afterRename.val.passwordHash)),
-		).toBe(true);
+		expect(participant?.name).toBe("Invitada renovada");
 
-		const passwordChanged = await updateHouseholdMemberAccount(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			user.id,
-			{
-				displayName: "Invitada renovada",
-				email: "renovada@example.com",
-				password: replacementPassword,
-				username: "invitada.nueva",
-			},
-			bindings.database,
-		);
-		expect(passwordChanged.ok && passwordChanged.val.kind).toBe("updated");
-		const afterPasswordChange = await findAppUserByUsername("invitada.nueva", bindings.database);
-		if (afterPasswordChange.err || !afterPasswordChange.val) {
-			throw new Error("Updated user was not found.");
+		// Changing another person's password or username would let an admin sign in as them.
+		const edit = { displayName: "Invitada renovada", email: "renovada@example.com" };
+		for (const takeover of [
+			{ ...edit, password: "clave-del-admin-123", username: "invitada" },
+			{ ...edit, username: "otra-cuenta" },
+		]) {
+			const result = await updateHouseholdMemberAccount(
+				TEST_HOUSEHOLD_ID,
+				ADMIN_ID,
+				user.id,
+				takeover,
+				bindings.database,
+			);
+			expect(result.ok && result.val.kind).toBe("owner_only");
 		}
-		expect(await verifyPassword(originalPassword, afterPasswordChange.val.passwordHash)).toBe(
-			false,
-		);
-		expect(await verifyPassword(replacementPassword, afterPasswordChange.val.passwordHash)).toBe(
+		const stored = await findAppUserByUsername("invitada", bindings.database);
+		expect(stored.ok && (await verifyPassword(originalPassword, stored.val!.passwordHash))).toBe(
 			true,
 		);
-
-		const conflict = await updateHouseholdMemberAccount(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			user.id,
-			{
-				displayName: "Invitada renovada",
-				email: "renovada@example.com",
-				username: occupied.username,
-			},
-			bindings.database,
-		);
-		expect(conflict.ok && conflict.val.kind).toBe("username_taken");
 		const emailConflict = await updateHouseholdMemberAccount(
 			TEST_HOUSEHOLD_ID,
 			ADMIN_ID,
 			user.id,
-			{
-				displayName: "Invitada renovada",
-				email: "OCUPADO@EXAMPLE.COM",
-				username: "invitada.nueva",
-			},
+			{ ...edit, email: "OCUPADO@EXAMPLE.COM", username: "invitada" },
 			bindings.database,
 		);
 		expect(emailConflict.ok && emailConflict.val.kind).toBe("email_taken");
-		const afterConflicts = await bindings.database
-			.prepare("SELECT email FROM app_users WHERE id = ?")
-			.bind(user.id)
-			.first<{ email: string }>();
-		expect(afterConflicts?.email).toBe("renovada@example.com");
+
+		// The owner changes their own password only by proving the current one.
+		const wrong = await changeOwnPassword(
+			user.id,
+			{ currentPassword: "incorrecta", newPassword: "clave-nueva-propia" },
+			bindings.database,
+		);
+		expect(wrong.ok && wrong.val).toBe("wrong_password");
+		const changed = await changeOwnPassword(
+			user.id,
+			{ currentPassword: originalPassword, newPassword: "clave-nueva-propia" },
+			bindings.database,
+		);
+		expect(changed.ok && changed.val).toBe("changed");
 	});
 
 	it("protects shared, removed, and missing accounts from profile edits", async () => {
@@ -325,40 +292,48 @@ describe("bootstrap and household members", () => {
 		if (elsewhere.err) throw elsewhere.val;
 		await endHouseholdMembership(TEST_HOUSEHOLD_ID, removed.id, bindings.database);
 
-		const edit = {
-			displayName: "No permitido",
-			email: "no-permitido@example.com",
-			username: "no-permitido",
-		};
+		const edit = { displayName: "No permitido", email: "no-permitido@example.com" };
 		const sharedResult = await updateHouseholdMemberAccount(
 			TEST_HOUSEHOLD_ID,
 			ADMIN_ID,
 			shared.id,
-			edit,
+			{ ...edit, username: "compartida" },
 			bindings.database,
 		);
 		expect(sharedResult.ok && sharedResult.val.kind).toBe("account_shared");
-		const removedResult = await updateHouseholdMemberAccount(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			removed.id,
-			edit,
-			bindings.database,
-		);
-		expect(removedResult.ok && removedResult.val.kind).toBe("not_found");
-		const missing = await updateHouseholdMemberAccount(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			"missing-user",
-			edit,
-			bindings.database,
-		);
-		expect(missing.ok && missing.val.kind).toBe("not_found");
-
+		for (const id of [removed.id, "missing-user"]) {
+			const result = await updateHouseholdMemberAccount(
+				TEST_HOUSEHOLD_ID,
+				ADMIN_ID,
+				id,
+				{ ...edit, username: "retirada" },
+				bindings.database,
+			);
+			expect(result.ok && result.val.kind).toBe("not_found");
+		}
 		const unchanged = await bindings.database
-			.prepare("SELECT username FROM app_users WHERE id IN (?, ?) ORDER BY username")
+			.prepare("SELECT display_name FROM app_users WHERE id IN (?, ?) ORDER BY display_name")
 			.bind(shared.id, removed.id)
-			.all<{ username: string }>();
-		expect(unchanged.results.map(({ username }) => username)).toEqual(["compartida", "retirada"]);
+			.all<{ display_name: string }>();
+		expect(unchanged.results.map(({ display_name }) => display_name)).toEqual([
+			"Compartida",
+			"Retirada",
+		]);
+
+		// Belonging to a household you do not administer never stops you editing your own account.
+		await insertTestHousehold(bindings.database, "elsewhere", "Otra", "elsewhere-");
+		await prepareTestMembership(bindings.database, {
+			householdId: "elsewhere",
+			participantId: "elsewhere_admin",
+			userId: ADMIN_ID,
+		}).run();
+		const ownEdit = await updateHouseholdMemberAccount(
+			TEST_HOUSEHOLD_ID,
+			ADMIN_ID,
+			ADMIN_ID,
+			{ displayName: "Admin renovada", email: "admin@example.com", username: "admin-nueva" },
+			bindings.database,
+		);
+		expect(ownEdit.ok && ownEdit.val.kind).toBe("updated");
 	});
 });

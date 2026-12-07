@@ -4,7 +4,7 @@ import { LogIn, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { type FormEvent, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { acceptInvitation, registerWithInvitation } from "@/lib/api/households";
@@ -35,7 +35,10 @@ export function InvitationResponse({ loginHref, signedInAs, token }: InvitationR
 		});
 	}
 
-	function register(formData: FormData) {
+	// onSubmit, not a form action: React resets action forms, which would erase a rejected entry.
+	function register(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const formData = new FormData(event.currentTarget);
 		setError("");
 		setFieldErrors({});
 		const username = String(formData.get("username") ?? "");
@@ -93,7 +96,7 @@ export function InvitationResponse({ loginHref, signedInAs, token }: InvitationR
 			</Link>
 			<div className="border-line border-t pt-6">
 				<h2 className="font-display text-2xl font-semibold">Crear una cuenta</h2>
-				<form action={register} className="mt-5 grid gap-5">
+				<form className="mt-5 grid gap-5" onSubmit={register}>
 					<Field
 						autoComplete="name"
 						error={fieldErrors.displayName?.[0]}

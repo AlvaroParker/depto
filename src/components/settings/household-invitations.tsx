@@ -13,11 +13,10 @@ interface HouseholdInvitationsProps {
 	initialInvitations: HouseholdInvitationSummary[];
 }
 
-/** Single-use links that let an existing or new account join this household. */
 export function HouseholdInvitations({ initialInvitations }: HouseholdInvitationsProps) {
 	const [invitations, setInvitations] = useState(initialInvitations);
 	const [role, setRole] = useState<HouseholdRole>("member");
-	const [link, setLink] = useState("");
+	const [link, setLink] = useState<{ id: string; url: string } | null>(null);
 	const [message, setMessage] = useState("");
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -33,7 +32,7 @@ export function HouseholdInvitations({ initialInvitations }: HouseholdInvitation
 			}
 			const { token, ...summary } = result.val.invitation;
 			setInvitations((current) => [summary, ...current]);
-			setLink(`${window.location.origin}/invitations/${token}`);
+			setLink({ id: summary.id, url: `${window.location.origin}/invitations/${token}` });
 			setMessage(
 				"Comparte este enlace solo con la persona invitada. Sirve una vez durante 7 días.",
 			);
@@ -50,13 +49,14 @@ export function HouseholdInvitations({ initialInvitations }: HouseholdInvitation
 				return;
 			}
 			setInvitations((current) => current.filter((invitation) => invitation.id !== id));
+			setLink((current) => (current?.id === id ? null : current));
 			setMessage("La invitación fue anulada.");
 		});
 	}
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(link);
+			if (link) await navigator.clipboard.writeText(link.url);
 			setMessage("Enlace copiado.");
 		} catch {
 			setMessage("Copia el enlace manualmente.");
@@ -107,7 +107,7 @@ export function HouseholdInvitations({ initialInvitations }: HouseholdInvitation
 			</div>
 			{link ? (
 				<div className="border-line bg-paper-strong/60 mt-4 flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border p-3">
-					<code className="min-w-0 flex-1 basis-48 text-xs break-all">{link}</code>
+					<code className="min-w-0 flex-1 basis-48 text-xs break-all">{link.url}</code>
 					<Button onClick={copy} variant="secondary">
 						<Copy aria-hidden size={16} /> Copiar
 					</Button>

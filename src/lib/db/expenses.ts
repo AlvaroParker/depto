@@ -20,7 +20,7 @@ import type {
 	ExpenseSummary,
 	ExpenseSplitMode,
 } from "@/lib/types/expense";
-import type { HouseholdRole } from "@/lib/const/roles";
+import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import { createId } from "@/lib/util/ids";
@@ -95,7 +95,6 @@ interface ParticipantRow {
 export interface ExpenseListContext {
 	currentParticipantId?: string | null;
 	database?: D1Database;
-	/** Every listing is limited to one household. */
 	householdId: string;
 	participantScopeId?: string | null;
 }
@@ -438,6 +437,22 @@ async function prepareExpenseCreation(
 				),
 		);
 	});
+	// New splits include only current members. Someone removed after the checks above but before this
+	// batch commits makes the amount invalid, which aborts the whole transaction.
+	statements.push(
+		database
+			.prepare(
+				`UPDATE expenses SET amount_minor = 0
+				 WHERE id = ?1 AND EXISTS (
+				   SELECT 1 FROM participants p
+				   WHERE p.active = 0 AND (
+				     p.id = expenses.paid_by_participant_id
+				     OR p.id IN (SELECT participant_id FROM expense_shares WHERE expense_id = ?1)
+				   )
+				 )`,
+			)
+			.bind(expenseId),
+	);
 	return { expenseId, statements };
 }
 
@@ -746,11 +761,6 @@ async function prepareExpenseUpdate(
 	} as const;
 }
 
-/** Changing the money in an open split is an administrative correction for the household. */
-function canChangeOpenSplitFinancials(actor: ExpenseMutationActor | undefined): boolean {
-	return actor?.householdRole === "admin";
-}
-
 export async function previewExpenseUpdate(
 	householdId: string,
 	existing: ExpenseDetail,
@@ -764,7 +774,7 @@ export async function previewExpenseUpdate(
 		if (
 			plan.financialChange &&
 			existing.splitMode === "open" &&
-			!canChangeOpenSplitFinancials(actor)
+			!(actor && canManageHousehold(actor.householdRole))
 		)
 			return { kind: "forbidden" } as const;
 		return {
@@ -803,7 +813,7 @@ export async function updateExpense(
 		if (
 			plan.financialChange &&
 			existing.splitMode === "open" &&
-			!canChangeOpenSplitFinancials(actor)
+			!(actor && canManageHousehold(actor.householdRole))
 		)
 			return { kind: "forbidden" };
 		if (plan.changes.some((change) => change.paymentReset) && !input.resetPaidReimbursements)

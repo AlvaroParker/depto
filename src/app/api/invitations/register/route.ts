@@ -4,7 +4,6 @@ import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server
 import { registerWithInvitation } from "@/lib/db/households";
 import { InvitationRegistrationInputSchema } from "@/lib/types/user";
 
-/** Creates a new login from an invitation link and joins its household in one step. */
 export async function POST(request: Request): Promise<Response> {
 	if (request.headers.get("authorization") !== null) {
 		return NextResponse.json({ message: "Solicitud no válida." }, { status: 400 });
@@ -14,7 +13,7 @@ export async function POST(request: Request): Promise<Response> {
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await registerWithInvitation(parsed.data.token, parsed.data);
 	if (result.err) return databaseErrorResponse();
-	if (result.val.kind === "invalid") {
+	if (result.val.kind === "invalid" || result.val.kind === "already_member") {
 		return NextResponse.json(
 			{ message: "Esta invitación ya no es válida. Pide una nueva a quien administra la casa." },
 			{ status: 410 },

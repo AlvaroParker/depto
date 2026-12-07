@@ -2,7 +2,7 @@ import type { HouseholdRole } from "@/lib/const/roles";
 import type { OAuthScope } from "@/lib/types/oauth";
 
 /** An account acting through its active membership in one household. */
-export interface HouseholdActor {
+interface HouseholdActor {
 	displayName: string;
 	householdId: string;
 	householdRole: HouseholdRole;
