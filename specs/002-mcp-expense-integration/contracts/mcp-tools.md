@@ -1,5 +1,11 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 1.3.0
+
+Apply D1 migrations `0017` through `0022` in order before deploying the Worker. After
+deployment, refresh the connector. The `initialize` response reports `serverInfo.version`
+as `1.3.0`, and `tools/list` returns 28 tools.
+
 ## Endpoint
 
 `POST /mcp` accepts Streamable HTTP JSON-RPC. The server is stateless and JSON-response-only. Each request constructs, connects, handles, and closes its own server/transport. `GET /mcp` and `DELETE /mcp` return `405` with `Allow: POST`. Unauthenticated POST returns the OAuth bearer challenge.
