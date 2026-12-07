@@ -192,6 +192,7 @@ export const ExpensePatchSchema = ExpenseFieldsSchema.extend({
 
 export const ExpenseQuerySchema = z
 	.object({
+		state: z.enum(["active", "deleted"]).optional(),
 		dateFrom: ExpenseDateSchema.optional(),
 		dateTo: ExpenseDateSchema.optional(),
 		kind: z.string().trim().optional(),
@@ -240,6 +241,7 @@ export interface ExpenseShare {
 }
 
 export interface ExpenseSummary {
+	deletedAt?: string;
 	id: string;
 	name: string;
 	description: string | null;

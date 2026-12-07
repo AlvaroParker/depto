@@ -22,6 +22,7 @@ import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate
 import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
 import { RecordReimbursementSchema, ReimbursementResultSchema } from "@/lib/types/reimbursement";
 import { ExpenseHistoryEvent, ExpenseHistoryQuery } from "@/lib/db/expense-history";
+import { RestoreImpactSchema } from "@/lib/db/restore-expense";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -153,6 +154,10 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Busca gastos de la casa con fechas inclusivas y paginación. pending=mine muestra reembolsos pendientes del usuario conectado.",
 		{
+			state: z
+				.enum(["active", "deleted"])
+				.optional()
+				.describe("Usa deleted para buscar el ID y la fecha de eliminación de un gasto."),
 			kind: z.string().optional(),
 			payer: z.string().optional(),
 			page: z.number().int().min(1).max(1_000_000).optional(),
@@ -276,6 +281,19 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ expense: ExpenseSchema },
 		(input) => handlers.updateExpenseTool(input.expenseId, input, actor),
 		destructive,
+	);
+	register(
+		"restore_expense",
+		"expenses:write",
+		"Restaura un gasto eliminado por ID. Usa list_expenses con state=deleted para encontrarlo. Con previewOnly=true calcula el impacto sin restaurarlo. Confirma antes de aplicar.",
+		{ expenseId, previewOnly: z.boolean().default(false) },
+		{
+			expenseId: z.string(),
+			status: z.enum(["already_active", "preview", "restored"]),
+			balanceImpact: RestoreImpactSchema,
+		},
+		(input) => handlers.restoreExpenseTool(input.expenseId, input.previewOnly, actor),
+		write,
 	);
 	register(
 		"delete_expense",
