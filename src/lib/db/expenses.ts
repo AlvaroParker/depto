@@ -27,6 +27,7 @@ import { splitAmount } from "@/lib/util/split-amount";
 import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
 
 interface ExpenseRow {
+	version: number;
 	itemization?: string | null;
 	amount_minor: number;
 	created_at: string;
@@ -139,7 +140,7 @@ const expenseSelect = (detail = false) => `
 	SELECT e.id, e.name, e.description, e.amount_minor, e.currency, e.expense_date,
 	       e.receipt_object_key, e.receipt_filename, e.receipt_content_type,
 	       e.receipt_size_bytes, e.created_by_user_id, e.created_at, e.updated_at,
-	       e.split_mode, ${detail ? "e.itemization," : ""}
+	       e.split_mode, ${detail ? "e.itemization, e.version," : ""}
 	       k.id AS kind_id, k.name AS kind_name, k.icon_key AS kind_icon_key,
 	       k.sort_order AS kind_sort_order,
 	       p.id AS payer_id, p.name AS payer_name, p.slug AS payer_slug,
@@ -243,6 +244,7 @@ function resolveShareAmounts(
 function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 	return {
 		...mapSummary(row, shares),
+		version: row.version,
 		itemization: row.itemization ? (JSON.parse(row.itemization) as AllocatedReceipt) : null,
 		createdAt: row.created_at,
 		createdByUserId: row.created_by_user_id,
@@ -572,11 +574,124 @@ export type ExpenseMutation =
 	| { kind: "updated"; expense: ExpenseDetail; removedPaymentProofObjectKeys: string[] }
 	| { kind: "not_found" }
 	| { kind: "itemization_required" }
+	| { kind: "version_conflict" }
 	| { kind: "paid_reset_required" }
 	| { kind: "forbidden" };
 
 export interface ExpenseMutationActor {
 	role: UserRole;
+}
+
+async function prepareExpenseUpdate(
+	database: D1Database,
+	existing: ExpenseDetail,
+	input: ExpensePatch,
+) {
+	const id = existing.id;
+	const receipt =
+		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
+	if (receipt)
+		input = {
+			...input,
+			splitMode: "custom",
+			participantIds: receipt.shareAllocations.map((a) => a.participantId),
+			shareAllocations: receipt.shareAllocations,
+		};
+	const itemization = receipt?.itemization ?? existing.itemization;
+	const serializedItemization = itemization ? JSON.stringify(itemization) : null;
+	const currentParticipantIds = existing.shares.map((share) => share.participant.id).sort();
+	const requestedParticipantIds = [...input.participantIds].sort();
+	const requestedSplitMode = input.splitMode ?? existing.splitMode;
+	const selectedParticipants = await findSelectedParticipants(database, input.participantIds, id);
+	await assertPayerAvailable(database, input.paidByParticipantId, id);
+	if (
+		requestedSplitMode === "open" &&
+		!selectedParticipants.some((participant) => participant.id === input.paidByParticipantId)
+	) {
+		throw new Error("Open splits require the payer to receive a share.");
+	}
+	const requestedAmounts = resolveShareAmounts(input, selectedParticipants, requestedSplitMode);
+	const requestedAmountByParticipant = new Map(
+		selectedParticipants.map((participant, index) => [participant.id, requestedAmounts[index]]),
+	);
+	const financialChange =
+		existing.amountMinor !== input.amountMinor ||
+		existing.payer.id !== input.paidByParticipantId ||
+		existing.splitMode !== requestedSplitMode ||
+		currentParticipantIds.length !== requestedParticipantIds.length ||
+		currentParticipantIds.some(
+			(participantId, index) => participantId !== requestedParticipantIds[index],
+		) ||
+		existing.shares.some(
+			(share) => requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
+		);
+	if (
+		existing.itemization &&
+		!receipt &&
+		(input.amountMinor !== existing.amountMinor ||
+			requestedSplitMode !== "custom" ||
+			existing.shares.length !== selectedParticipants.length ||
+			existing.shares.some(
+				(s) => requestedAmountByParticipant.get(s.participant.id) !== s.shareAmountMinor,
+			))
+	)
+		return { kind: "itemization_required" } as const;
+
+	const before = new Map(existing.shares.map((share) => [share.participant.id, share]));
+	const affected = existing.shares.filter(
+		(share) =>
+			existing.payer.id !== input.paidByParticipantId ||
+			requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
+	);
+	const affectedIds = new Set(affected.map((s) => s.id));
+	const changes = [...new Set([...currentParticipantIds, ...requestedParticipantIds])]
+		.sort()
+		.map((participantId) => {
+			const share = before.get(participantId);
+			const beforeAmountMinor = share?.shareAmountMinor ?? null;
+			const afterAmountMinor = requestedAmountByParticipant.get(participantId) ?? null;
+			return {
+				participantId,
+				beforeAmountMinor,
+				afterAmountMinor,
+				deltaMinor: (afterAmountMinor ?? 0) - (beforeAmountMinor ?? 0),
+				paymentReset: Boolean(share && affectedIds.has(share.id) && share.status === "paid"),
+				proofRemoved: Boolean(share && affectedIds.has(share.id) && share.paymentProof),
+			};
+		});
+	return {
+		kind: "ready",
+		input,
+		requestedSplitMode,
+		selectedParticipants,
+		requestedAmounts,
+		financialChange,
+		serializedItemization,
+		affected,
+		changes,
+	} as const;
+}
+
+export async function previewExpenseUpdate(
+	existing: ExpenseDetail,
+	input: ExpensePatch,
+	actor: ExpenseMutationActor,
+	database: D1Database = getDatabase(),
+) {
+	return safeDbCall(async () => {
+		const plan = await prepareExpenseUpdate(database, existing, input);
+		if (plan.kind !== "ready") return plan;
+		if (plan.financialChange && existing.splitMode === "open" && actor.role === "user")
+			return { kind: "forbidden" } as const;
+		return {
+			kind: "preview",
+			version: existing.version!,
+			beforePayerId: existing.payer.id,
+			afterPayerId: input.paidByParticipantId,
+			changes: plan.changes,
+			requiresPaidReset: plan.changes.some((change) => change.paymentReset),
+		} as const;
+	});
 }
 
 export async function updateExpense(
@@ -585,139 +700,102 @@ export async function updateExpense(
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 	actor?: ExpenseMutationActor,
+	expectedVersion?: number,
 ): Promise<Result<ExpenseMutation, DbError>> {
 	return safeDbCall(async () => {
 		const existing = await findExpense(database, id);
 		if (!existing) return { kind: "not_found" };
-		const receipt =
-			input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
-		if (receipt)
-			input = {
-				...input,
-				splitMode: "custom",
-				participantIds: receipt.shareAllocations.map((a) => a.participantId),
-				shareAllocations: receipt.shareAllocations,
-			};
-		const itemization = receipt?.itemization ?? existing.itemization;
-		const serializedItemization = itemization ? JSON.stringify(itemization) : null;
-		let removedPaymentProofObjectKeys: string[] = [];
-		const currentParticipantIds = existing.shares.map((share) => share.participant.id).sort();
-		const requestedParticipantIds = [...input.participantIds].sort();
-		const requestedSplitMode = input.splitMode ?? existing.splitMode;
-		const selectedParticipants = await findSelectedParticipants(database, input.participantIds, id);
-		await assertPayerAvailable(database, input.paidByParticipantId, id);
+		if (expectedVersion !== undefined && expectedVersion !== existing.version)
+			return { kind: "version_conflict" };
+		const plan = await prepareExpenseUpdate(database, existing, input);
+		if (plan.kind !== "ready") return plan;
 		if (
-			requestedSplitMode === "open" &&
-			!selectedParticipants.some((participant) => participant.id === input.paidByParticipantId)
-		) {
-			throw new Error("Open splits require the payer to receive a share.");
-		}
-		const requestedAmounts = resolveShareAmounts(input, selectedParticipants, requestedSplitMode);
-		const requestedAmountByParticipant = new Map(
-			selectedParticipants.map((participant, index) => [participant.id, requestedAmounts[index]]),
-		);
-		const financialChange =
-			existing.amountMinor !== input.amountMinor ||
-			existing.payer.id !== input.paidByParticipantId ||
-			existing.splitMode !== requestedSplitMode ||
-			currentParticipantIds.length !== requestedParticipantIds.length ||
-			currentParticipantIds.some(
-				(participantId, index) => participantId !== requestedParticipantIds[index],
-			) ||
-			existing.shares.some(
-				(share) =>
-					requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
-			);
-		if (
-			existing.itemization &&
-			!receipt &&
-			(input.amountMinor !== existing.amountMinor ||
-				requestedSplitMode !== "custom" ||
-				existing.shares.length !== selectedParticipants.length ||
-				existing.shares.some(
-					(s) => requestedAmountByParticipant.get(s.participant.id) !== s.shareAmountMinor,
-				))
+			plan.financialChange &&
+			existing.splitMode === "open" &&
+			actor?.role !== "admin" &&
+			actor?.role !== "root"
 		)
-			return { kind: "itemization_required" };
-		if (financialChange) {
-			if (existing.splitMode === "open" && actor?.role !== "root" && actor?.role !== "admin") {
-				return { kind: "forbidden" };
-			}
-			const hasPaid = existing.shares.some((share) => share.status === "paid");
-			if (hasPaid && !input.resetPaidReimbursements) return { kind: "paid_reset_required" };
-			const proofKeys = await database
+			return { kind: "forbidden" };
+		if (plan.changes.some((change) => change.paymentReset) && !input.resetPaidReimbursements)
+			return { kind: "paid_reset_required" };
+		const timestamp = now.toISOString();
+		// A failed version check aborts the entire D1 batch, including all share writes.
+		const statements = [
+			database
 				.prepare(
-					`SELECT proof.object_key
-					 FROM expense_share_payment_proofs proof
-					 JOIN expense_shares share ON share.id = proof.share_id
-					 WHERE share.expense_id = ?`,
-				)
-				.bind(id)
-				.all<{ object_key: string }>();
-			removedPaymentProofObjectKeys = proofKeys.results.map((proof) => proof.object_key);
-			const participants = selectedParticipants;
-			const timestamp = now.toISOString();
-			const amounts = requestedAmounts;
-			const statements: D1PreparedStatement[] = [
-				database
-					.prepare(
-						"UPDATE expenses SET itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?, split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-					)
-					.bind(
-						serializedItemization,
-						input.name,
-						input.description || null,
-						input.amountMinor,
-						input.currency,
-						input.expenseDate,
-						input.kindId,
-						requestedSplitMode,
-						input.paidByParticipantId,
-						timestamp,
-						id,
-					),
-				database.prepare("DELETE FROM expense_shares WHERE expense_id = ?").bind(id),
-			];
-			participants.forEach((participant, index) => {
-				const isPayer = participant.id === input.paidByParticipantId;
-				statements.push(
-					database
-						.prepare(
-							"INSERT INTO expense_shares (id, expense_id, participant_id, share_amount_minor, status, paid_to_participant_id, paid_at, marked_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
-						)
-						.bind(
-							createId(),
-							id,
-							participant.id,
-							amounts[index],
-							isPayer ? "settled" : "pending",
-							isPayer ? null : input.paidByParticipantId,
-							timestamp,
-							timestamp,
-						),
-				);
-			});
-			await database.batch(statements);
-		} else {
-			await database
-				.prepare(
-					"UPDATE expenses SET itemization = ?, name = ?, description = ?, currency = ?, expense_date = ?, kind_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+					`UPDATE expenses SET
+			version = CASE WHEN version = ? AND deleted_at IS NULL THEN version + 1 ELSE 0 END,
+			itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?,
+			split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ?`,
 				)
 				.bind(
-					serializedItemization,
+					existing.version,
+					plan.serializedItemization,
 					input.name,
 					input.description || null,
+					input.amountMinor,
 					input.currency,
 					input.expenseDate,
 					input.kindId,
-					now.toISOString(),
+					plan.requestedSplitMode,
+					input.paidByParticipantId,
+					timestamp,
 					id,
+				),
+		];
+		const affectedIds = new Set(plan.affected.map((s) => s.id));
+		const retained = new Set(
+			existing.shares.filter((s) => !affectedIds.has(s.id)).map((s) => s.participant.id),
+		);
+		const removedPaymentProofObjectKeys: string[] = [];
+		if (plan.affected.length) {
+			const placeholders = plan.affected.map(() => "?").join(",");
+			const keys = await database
+				.prepare(
+					`SELECT object_key FROM expense_share_payment_proofs WHERE share_id IN (${placeholders})`,
 				)
-				.run();
+				.bind(...affectedIds)
+				.all<{ object_key: string }>();
+			removedPaymentProofObjectKeys.push(...keys.results.map((row) => row.object_key));
+			statements.push(
+				database
+					.prepare(`DELETE FROM expense_shares WHERE expense_id = ? AND id IN (${placeholders})`)
+					.bind(id, ...affectedIds),
+			);
+		}
+		plan.selectedParticipants.forEach((participant, index) => {
+			if (retained.has(participant.id)) return;
+			const isPayer = participant.id === input.paidByParticipantId;
+			statements.push(
+				database
+					.prepare(
+						`INSERT INTO expense_shares
+				(id,expense_id,participant_id,share_amount_minor,status,paid_to_participant_id,created_at,updated_at)
+				VALUES (?,?,?,?,?,?,?,?)`,
+					)
+					.bind(
+						createId(),
+						id,
+						participant.id,
+						plan.requestedAmounts[index],
+						isPayer ? "settled" : "pending",
+						isPayer ? null : input.paidByParticipantId,
+						timestamp,
+						timestamp,
+					),
+			);
+		});
+		try {
+			await database.batch(statements);
+		} catch (cause) {
+			if (!String(cause).includes("valid_expense_version")) throw cause;
+			// The version check also fails when the expense was deleted concurrently.
+			if (!(await findExpense(database, id))) return { kind: "not_found" };
+			return { kind: "version_conflict" };
 		}
 		const updated = await findExpense(database, id);
 		if (!updated) return { kind: "not_found" };
-		return { expense: updated, kind: "updated", removedPaymentProofObjectKeys };
+		return { kind: "updated", expense: updated, removedPaymentProofObjectKeys };
 	});
 }
 
@@ -733,6 +811,6 @@ export async function softDeleteExpense(
 			)
 			.bind(now.toISOString(), now.toISOString(), id)
 			.run();
-		return result.meta.changes === 1;
+		return result.meta.changes > 0;
 	});
 }

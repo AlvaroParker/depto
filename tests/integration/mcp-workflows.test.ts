@@ -177,9 +177,104 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(invalid.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" });
 	});
 
+	it("previews an item-only patch, rejects a stale payment/proof version, and preserves unrelated shares", async () => {
+		const client = await connect();
+		const input = {
+			...expenseInput(),
+			amountMinor: 200,
+			itemization: {
+				items: [
+					{ id: "bread", label: "Pan", netAmountMinor: 100 },
+					{
+						id: "milk",
+						label: "Leche",
+						netAmountMinor: 100,
+						participantIds: ["participant_trinidad"],
+					},
+				],
+			},
+		};
+		const created = await call(client, "create_expense", input);
+		const expense = z.object({ expense: ExpenseSchema }).parse(created.structuredContent).expense;
+		const args = {
+			expenseId: expense.id,
+			itemEdits: [{ id: "bread", participantIds: ["participant_camila"] }],
+		};
+		const preview = await call(client, "preview_expense_update", args);
+		expect(preview.structuredContent).toMatchObject({
+			preview: {
+				version: expense.version,
+				changes: expect.arrayContaining([
+					{
+						participantId: "participant_alvaro",
+						beforeAmountMinor: 50,
+						afterAmountMinor: 0,
+						deltaMinor: -50,
+						proofRemoved: false,
+						paymentReset: false,
+					},
+				]),
+			},
+		});
+		await call(client, "mark_my_payment_paid_with_proof", { expenseId: expense.id, proofInline });
+		const conflict = await client.callTool({
+			name: "update_expense",
+			arguments: { ...args, expectedVersion: expense.version },
+		});
+		expect(conflict.structuredContent).toMatchObject({ code: "VERSION_CONFLICT" });
+		const preview2 = await call(client, "preview_expense_update", args);
+		expect(preview2.structuredContent).toMatchObject({
+			preview: {
+				requiresPaidReset: true,
+				changes: expect.arrayContaining([
+					expect.objectContaining({
+						participantId: "participant_alvaro",
+						proofRemoved: true,
+						paymentReset: true,
+					}),
+				]),
+			},
+		});
+		const checked = z
+			.object({ preview: z.object({ version: z.number() }) })
+			.parse(preview2.structuredContent);
+		const updated = await call(client, "update_expense", {
+			...args,
+			expectedVersion: checked.preview.version,
+			resetPaidReimbursements: true,
+		});
+		const modified = z.object({ expense: ExpenseSchema }).parse(updated.structuredContent).expense;
+		expect(modified.itemization!.items[1]).toEqual(expense.itemization!.items[1]);
+		expect(modified.shares[2]).toEqual(expense.shares[2]);
+		const renamed = await call(client, "update_expense", {
+			expenseId: expense.id,
+			name: "Nombre corregido",
+		});
+		expect(renamed.structuredContent).toMatchObject({
+			expense: {
+				name: "Nombre corregido",
+				itemization: modified.itemization,
+				shares: modified.shares,
+			},
+		});
+		const current = z.object({ expense: ExpenseSchema }).parse(renamed.structuredContent).expense;
+		const concurrent = await Promise.all(
+			["Uno", "Dos"].map((name) =>
+				client.callTool({
+					name: "update_expense",
+					arguments: { expenseId: expense.id, expectedVersion: current.version, name },
+				}),
+			),
+		);
+		expect(concurrent.filter((result) => !result.isError)).toHaveLength(1);
+		expect(concurrent.find((result) => result.isError)?.structuredContent).toMatchObject({
+			code: "VERSION_CONFLICT",
+		});
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(20);
+		expect((await client.listTools()).tools).toHaveLength(21);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

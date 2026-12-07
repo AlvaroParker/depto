@@ -185,3 +185,10 @@ participante ascendente. El resultado debe sumar exactamente el total del recibo
 personalizados. `get_expense` devuelve los IDs persistentes, el descuento asignado y el importe
 final por línea. Conserva el ID al editar una línea existente. Las compras anteriores mantienen
 su división original.
+
+`preview_expense_update` y `update_expense` reciben el ID del gasto y los campos que cambian.
+`itemEdits: [{ id, participantIds }]` modifica solo esa línea. Usa `participantIds: null` en una
+línea para restablecer los participantes predeterminados. La previsualización devuelve la
+versión, las partes antes y después y los pagos o comprobantes afectados. Envía esa versión en
+`expectedVersion` al aplicar la edición. Si cambió el gasto, un pago o un comprobante, vuelve a
+previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su ID y su pago.
