@@ -170,7 +170,14 @@ describe("Authenticated MCP SDK workflows", () => {
 				itemization: { items: [{ id: items[0].id, label: "Pan integral" }, { id: "leche" }] },
 			},
 		});
+		// A change that leaves the lines alone must not log item edits.
+		await call(client, "update_expense", { expenseId: expense.id, name: "Compra panadería" });
 		const history = await call(client, "get_expense_history", { expenseId: expense.id });
+		const itemEvents = z
+			.object({ events: z.array(z.object({ action: z.string() })) })
+			.parse(history.structuredContent)
+			.events.filter((event) => event.action === "item_updated");
+		expect(itemEvents).toHaveLength(1);
 		expect(history.structuredContent).toMatchObject({
 			events: expect.arrayContaining([
 				expect.objectContaining({
@@ -506,6 +513,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			amountMinor: 100,
 			idempotencyKey: "history-transfer",
 		});
+		await call(client, "mark_my_payment_paid_with_proof", { expenseId: expense.id, proofInline });
 		await call(client, "update_expense", {
 			expenseId: expense.id,
 			paidByParticipantId: "participant_trinidad",
@@ -535,6 +543,11 @@ describe("Authenticated MCP SDK workflows", () => {
 					after: expect.objectContaining({ reimbursedMinor: 100 }),
 				}),
 				expect.objectContaining({ action: "reimbursement_reversed", actorUserId: "sdk-user" }),
+				expect.objectContaining({
+					action: "proof_removed",
+					actorUserId: "sdk-user",
+					before: expect.objectContaining({ filename: "proof.png" }),
+				}),
 			]),
 		});
 		const first = await call(client, "get_expense_history", { expenseId: expense.id, limit: 1 });

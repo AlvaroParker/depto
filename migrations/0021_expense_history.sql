@@ -89,6 +89,17 @@ BEGIN
     NULL);
 END;
 
+-- Deleting a share cascades to its proof after the share row is gone, so the trigger above
+-- cannot find the expense. Record the proof removal while the share still exists.
+CREATE TRIGGER history_proof_removed_with_share BEFORE DELETE ON expense_shares
+WHEN EXISTS(SELECT 1 FROM expense_share_payment_proofs WHERE share_id=OLD.id)
+BEGIN
+  INSERT INTO expense_history(expense_id,actor_user_id,occurred_at,action,before_json,after_json)
+  VALUES (OLD.expense_id, (SELECT user_id FROM expense_history_actor WHERE singleton=1), COALESCE((SELECT occurred_at FROM expense_history_actor WHERE singleton=1),strftime('%Y-%m-%dT%H:%M:%fZ','now')), 'proof_removed',
+    json_object('shareId', OLD.id, 'filename', (SELECT filename FROM expense_share_payment_proofs WHERE share_id=OLD.id)),
+    NULL);
+END;
+
 CREATE TRIGGER history_reimbursement AFTER INSERT ON reimbursement_allocations
 BEGIN
   INSERT INTO expense_history(expense_id,actor_user_id,occurred_at,action,before_json,after_json)
@@ -114,5 +125,12 @@ BEGIN
   FROM json_each(OLD.itemization, '$.items') o
   FULL OUTER JOIN json_each(NEW.itemization, '$.items') n
     ON json_extract(o.value,'$.id') = json_extract(n.value,'$.id')
-  WHERE o.value IS NOT n.value;
+  -- Compare fields, not raw JSON text, so key order alone never counts as an edit.
+  WHERE o.value IS NULL OR n.value IS NULL
+    OR json_extract(o.value,'$.label') IS NOT json_extract(n.value,'$.label')
+    OR json_extract(o.value,'$.netAmountMinor') IS NOT json_extract(n.value,'$.netAmountMinor')
+    OR json_extract(o.value,'$.participantIds') IS NOT json_extract(n.value,'$.participantIds')
+    OR json_extract(o.value,'$.discountMinor') IS NOT json_extract(n.value,'$.discountMinor')
+    OR json_extract(o.value,'$.finalAmountMinor') IS NOT json_extract(n.value,'$.finalAmountMinor')
+    OR json_extract(o.value,'$.shareAllocations') IS NOT json_extract(n.value,'$.shareAllocations');
 END;
