@@ -73,17 +73,28 @@ export function allocateReceipt(input: ItemizationInput) {
 		const recipients = [...(item.participantIds ?? input.participantIds)].sort();
 		const each = Math.floor(finalAmountMinor / recipients.length);
 		const extra = finalAmountMinor % recipients.length;
-		const shareAllocations = recipients.map((participantId, order) => {
-			const shareAmountMinor = each + Number(order < extra);
+		// Leftover units go to whoever has been allocated the least so far, so rounding
+		// spreads across the receipt instead of always landing on the same participant.
+		const extraRecipients = new Set(
+			[...recipients]
+				.sort((a, b) => (totals.get(a) ?? 0) - (totals.get(b) ?? 0) || (a < b ? -1 : 1))
+				.slice(0, extra),
+		);
+		const shareAllocations = recipients.map((participantId) => {
+			const shareAmountMinor = each + Number(extraRecipients.has(participantId));
 			totals.set(participantId, (totals.get(participantId) ?? 0) + shareAmountMinor);
 			return { participantId, shareAmountMinor };
 		});
+		// Keep keys in AllocatedReceiptSchema order. Re-parsing a stored item through Zod
+		// must yield the same JSON text, or the item history logs phantom edits.
 		return {
-			...item,
 			id: item.id ?? crypto.randomUUID(),
-			shareAllocations,
+			label: item.label,
+			netAmountMinor: item.netAmountMinor,
+			...(item.participantIds ? { participantIds: item.participantIds } : {}),
 			discountMinor: discounts[index].whole,
 			finalAmountMinor,
+			shareAllocations,
 		};
 	});
 	if (totals.size > 90) throw new RangeError("El máximo es de 90 participantes por gasto.");
