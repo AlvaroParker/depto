@@ -10,25 +10,22 @@ async function clearTelegramUserId(page: Page): Promise<void> {
 	});
 }
 
-test("lets regular users manage a unique Telegram ID while hiding it from root", async ({
-	browser,
-}) => {
+test("lets admins and members manage a unique Telegram ID", async ({ browser }) => {
 	const alvaroContext = await browser.newContext();
 	const camilaContext = await browser.newContext();
-	const rootContext = await browser.newContext();
 	const alvaroPage = await alvaroContext.newPage();
 	const camilaPage = await camilaContext.newPage();
-	const rootPage = await rootContext.newPage();
 
 	try {
 		await signIn(alvaroPage, "alvaro");
 		await signIn(camilaPage, "camila");
-		await signIn(rootPage, "root-e2e");
 		await clearTelegramUserId(alvaroPage);
 		await clearTelegramUserId(camilaPage);
 
+		// Alvaro administers the household and still uses Telegram like any participant.
 		await alvaroPage.goto("/settings");
-		await expect(alvaroPage.getByRole("heading", { name: "Tu cuenta" })).toBeVisible();
+		await expect(alvaroPage.getByRole("heading", { name: "Casa E2E" })).toBeVisible();
+		await expect(alvaroPage.getByRole("heading", { name: "Datos de la casa" })).toBeVisible();
 		const alvaroInput = alvaroPage.getByLabel("ID de usuario de Telegram");
 		await alvaroInput.fill("@alvaro");
 		await alvaroPage.getByRole("button", { name: "Guardar ID de Telegram" }).click();
@@ -54,10 +51,7 @@ test("lets regular users manage a unique Telegram ID while hiding it from root",
 			camilaPage.getByText("Ese ID de Telegram ya está configurado en otra cuenta."),
 		).toBeVisible();
 
-		await rootPage.goto("/settings");
-		await expect(rootPage.getByRole("heading", { name: "La casa" })).toBeVisible();
-		await expect(rootPage.getByRole("heading", { name: "Telegram" })).toHaveCount(0);
-		await expect(rootPage.getByLabel("ID de usuario de Telegram")).toHaveCount(0);
+		await expect(camilaPage.getByRole("heading", { name: "Datos de la casa" })).toHaveCount(0);
 
 		await alvaroPage.getByRole("button", { name: "Eliminar ID de Telegram" }).click();
 		const removalDialog = alvaroPage.getByRole("dialog", { name: "Eliminar ID de Telegram" });
@@ -69,6 +63,6 @@ test("lets regular users manage a unique Telegram ID while hiding it from root",
 		await expect(alvaroPage.getByText("Configurado", { exact: true })).toHaveCount(0);
 	} finally {
 		await Promise.allSettled([clearTelegramUserId(alvaroPage), clearTelegramUserId(camilaPage)]);
-		await Promise.all([alvaroContext.close(), camilaContext.close(), rootContext.close()]);
+		await Promise.all([alvaroContext.close(), camilaContext.close()]);
 	}
 });

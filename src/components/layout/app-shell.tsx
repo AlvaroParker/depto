@@ -122,6 +122,21 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 				</div>
 			</aside>
 			<div className="min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] max-[299px]:pb-[calc(10rem+env(safe-area-inset-bottom))] lg:pb-0">
+				{/* Small screens hide the sidebar, so they show the current household here. */}
+				<Link
+					aria-label={`Casa actual: ${membership.householdName}. Ver tus casas`}
+					className="border-line text-ink-muted hover:text-ink flex min-h-11 min-w-0 items-center gap-2 border-b px-4 text-sm lg:hidden"
+					href="/households"
+				>
+					<House aria-hidden className="shrink-0" size={16} />
+					<span className="text-ink min-w-0 flex-1 truncate font-semibold">
+						{membership.householdName}
+					</span>
+					<span className="shrink-0 text-xs">{HOUSEHOLD_ROLE_LABELS[membership.role]}</span>
+					{membershipCount > 1 ? (
+						<ArrowLeftRight aria-hidden className="shrink-0" size={16} />
+					) : null}
+				</Link>
 				{children}
 			</div>
 			<nav

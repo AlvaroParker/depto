@@ -133,7 +133,7 @@ test("wraps long expense content without horizontal scrolling", async ({ page })
 });
 
 test("wraps a maximum-length account name on the narrow dashboard", async ({ browser, page }) => {
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	const password = process.env.E2E_PASSWORD;
 	if (!password) throw new Error("E2E_PASSWORD was not configured.");
 	const displayName = "NombreExtraordinariamenteLargo".repeat(3).slice(0, 80);
@@ -178,7 +178,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 test("bounds long dialogs and keeps their controls reachable on narrow phones", async ({
 	page,
 }) => {
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	for (const { height, width } of [
 		{ height: 700, width: 200 },
 		{ height: 640, width: 360 },
@@ -212,9 +212,9 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 
 	await page.setViewportSize({ height: 700, width: 200 });
 	await page.goto("/settings/users");
-	await page.getByRole("button", { name: "Eliminar acceso de Alvaro" }).click();
-	const deleteDialog = page.getByRole("dialog", { name: "Eliminar acceso" });
-	await expectNoHorizontalOverflowWithin(deleteDialog, "delete-user dialog at 200x700");
+	await page.getByRole("button", { name: "Quitar a Camila de la casa" }).click();
+	const deleteDialog = page.getByRole("dialog", { name: "Quitar de la casa" });
+	await expectNoHorizontalOverflowWithin(deleteDialog, "remove-member dialog at 200x700");
 	await page.keyboard.press("Escape");
 
 	await page.goto("/settings/categories");

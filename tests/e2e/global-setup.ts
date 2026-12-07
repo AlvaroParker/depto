@@ -1,5 +1,30 @@
 import { request } from "@playwright/test";
 
+const BANK_ACCOUNTS = {
+	alvaro: {
+		accountNumber: "001234567",
+		accountType: "Cuenta Corriente",
+		bankName: "Banco de Chile",
+		rut: "18.972.631-7",
+	},
+	camila: {
+		accountNumber: "009068826",
+		accountType: "Cuenta Vista",
+		bankName: "Banco Estado",
+		rut: "9.068.826-K",
+	},
+	trinidad: {
+		accountNumber: "778899",
+		accountType: "Cuenta de Ahorro",
+		bankName: "Banco del Hogar",
+		rut: "18.972.631-7",
+	},
+} as const;
+
+/**
+ * The first login creates the household and becomes its participating admin. Alvaro plays that
+ * role; Camila and Trinidad join as members, so every split still involves the same three people.
+ */
 export default async function globalSetup(): Promise<void> {
 	if (process.env.E2E_BOOTSTRAP) return;
 	const password = process.env.E2E_PASSWORD;
@@ -10,58 +35,43 @@ export default async function globalSetup(): Promise<void> {
 	try {
 		const bootstrap = await context.post("/api/bootstrap", {
 			data: {
-				displayName: "Administradora E2E",
+				displayName: "Alvaro",
+				email: "alvaro@example.com",
+				householdName: "Casa E2E",
 				password,
 				passwordConfirmation: password,
-				username: "root-e2e",
+				username: "alvaro",
 			},
 		});
-		if (!bootstrap.ok()) throw new Error("Could not bootstrap the E2E root user.");
+		if (!bootstrap.ok()) throw new Error("Could not bootstrap the E2E household.");
 		const csrfResponse = await context.get("/api/auth/csrf");
 		const { csrfToken } = (await csrfResponse.json()) as { csrfToken: string };
 		const signIn = await context.post("/api/auth/callback/credentials", {
-			form: { callbackUrl: "/", csrfToken, password, username: "root-e2e" },
+			form: { callbackUrl: "/", csrfToken, password, username: "alvaro" },
 		});
-		if (!signIn.ok()) throw new Error("Could not authenticate the E2E root user.");
+		if (!signIn.ok()) throw new Error("Could not authenticate the E2E household admin.");
 		for (const [username, displayName, email] of [
-			["alvaro", "Alvaro", "alvaro@example.com"],
 			["camila", "Camila", "camila@example.com"],
 			["trinidad", "Trinidad", "trinidad@example.com"],
 		] as const) {
 			const response = await context.post("/api/admin/users", {
-				data: { displayName, email, password, role: "user", username },
+				data: { displayName, email, password, role: "member", username },
 			});
 			if (!response.ok()) throw new Error(`Could not create E2E user ${username}.`);
-			const payload = (await response.json()) as {
-				user: { participantId: string | null };
-			};
-			if (!payload.user.participantId) throw new Error(`Missing participant for ${username}.`);
-			const bankAccount =
-				username === "alvaro"
-					? {
-							accountNumber: "001234567",
-							accountType: "Cuenta Corriente",
-							bankName: "Banco de Chile",
-							rut: "18.972.631-7",
-						}
-					: username === "camila"
-						? {
-								accountNumber: "009068826",
-								accountType: "Cuenta Vista",
-								bankName: "Banco Estado",
-								rut: "9.068.826-K",
-							}
-						: {
-								accountNumber: "778899",
-								accountType: "Cuenta de Ahorro",
-								bankName: "Banco del Hogar",
-								rut: "18.972.631-7",
-							};
+		}
+		const roster = await context.get("/api/admin/users");
+		if (!roster.ok()) throw new Error("Could not list the E2E household.");
+		const { users } = (await roster.json()) as {
+			users: Array<{ participantId: string; username: keyof typeof BANK_ACCOUNTS }>;
+		};
+		for (const user of users) {
 			const accountResponse = await context.put(
-				`/api/admin/participants/${payload.user.participantId}/bank-account`,
-				{ data: bankAccount },
+				`/api/admin/participants/${user.participantId}/bank-account`,
+				{ data: BANK_ACCOUNTS[user.username] },
 			);
-			if (!accountResponse.ok()) throw new Error(`Could not create bank account for ${username}.`);
+			if (!accountResponse.ok()) {
+				throw new Error(`Could not create bank account for ${user.username}.`);
+			}
 		}
 	} finally {
 		await context.dispose();

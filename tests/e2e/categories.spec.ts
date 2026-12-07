@@ -14,7 +14,7 @@ test("lets an admin create and edit an icon category, then use and filter it", a
 	const editedName = uniqueName("Celebraciones");
 	const expenseName = uniqueName("Cena familiar");
 
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/settings/categories");
 	await page.getByLabel("Nombre", { exact: true }).fill(initialName);
 	await page.getByLabel("Viajes", { exact: true }).check();
@@ -39,7 +39,8 @@ test("lets an admin create and edit an icon category, then use and filter it", a
 	await expect(page).toHaveURL(/\/expenses\/[0-9a-f-]+$/);
 	await expect(page.getByText(editedName, { exact: false })).toBeVisible();
 
-	await page.goto("/expenses");
+	// The household admin is also a participant, so the list starts on their personal pending view.
+	await page.goto("/expenses?pending=all");
 	await page.getByLabel("Filtrar por categoría").selectOption({ label: editedName });
 	await expect(page.getByText(`Categoría: ${editedName}`, { exact: true })).toBeVisible();
 	await expect(page.getByText(expenseName, { exact: true })).toBeVisible();
