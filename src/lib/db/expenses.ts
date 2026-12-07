@@ -28,6 +28,8 @@ import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization"
 
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 
+import { expenseReimbursements } from "./reimbursements";
+
 interface ExpenseRow {
 	merchant_name: string | null;
 	merchant_rut: string | null;
@@ -60,6 +62,8 @@ interface ExpenseRow {
 }
 
 interface ShareRow {
+	reimbursed_minor: number;
+	remaining_minor: number;
 	expense_id: string;
 	id: string;
 	marked_by_user_id: string | null;
@@ -186,6 +190,8 @@ function mapShare(row: ShareRow): ExpenseShare {
 					}
 				: null,
 		shareAmountMinor: row.share_amount_minor,
+		reimbursedMinor: row.reimbursed_minor,
+		remainingMinor: row.remaining_minor,
 		status: row.status,
 	};
 }
@@ -274,7 +280,7 @@ async function findShares(
 	const placeholders = expenseIds.map(() => "?").join(", ");
 	const result = await database
 		.prepare(
-			`SELECT s.id, s.expense_id, s.share_amount_minor, s.status,
+			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,
@@ -303,8 +309,11 @@ async function findExpense(database: D1Database, id: string): Promise<ExpenseDet
 		.bind(id)
 		.first<ExpenseRow>();
 	if (!row) return null;
-	const shares = await findShares(database, [id]);
-	return mapDetail(row, shares.get(id) ?? []);
+	const [shares, reimbursements] = await Promise.all([
+		findShares(database, [id]),
+		expenseReimbursements(database, id),
+	]);
+	return { ...mapDetail(row, shares.get(id) ?? []), reimbursements };
 }
 
 interface PreparedExpenseCreation {
@@ -594,6 +603,7 @@ export type ExpenseMutation =
 	| { kind: "forbidden" };
 
 export interface ExpenseMutationActor {
+	userId?: string;
 	role: UserRole;
 }
 
@@ -670,7 +680,9 @@ async function prepareExpenseUpdate(
 				beforeAmountMinor,
 				afterAmountMinor,
 				deltaMinor: (afterAmountMinor ?? 0) - (beforeAmountMinor ?? 0),
-				paymentReset: Boolean(share && affectedIds.has(share.id) && share.status === "paid"),
+				paymentReset: Boolean(
+					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
+				),
 				proofRemoved: Boolean(share && affectedIds.has(share.id) && share.paymentProof),
 			};
 		});
@@ -775,6 +787,13 @@ export async function updateExpense(
 		const removedPaymentProofObjectKeys: string[] = [];
 		if (plan.affected.length) {
 			const placeholders = plan.affected.map(() => "?").join(",");
+			statements.push(
+				database
+					.prepare(
+						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=? WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
+					)
+					.bind(timestamp, actor?.userId ?? null, ...affectedIds),
+			);
 			const keys = await database
 				.prepare(
 					`SELECT object_key FROM expense_share_payment_proofs WHERE share_id IN (${placeholders})`,

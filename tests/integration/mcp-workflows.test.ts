@@ -364,9 +364,131 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ total: 0, results: [] });
 	});
 
+	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
+		const client = await connect();
+		async function create(day: string) {
+			const res = await call(client, "create_expense", {
+				...expenseInput(),
+				amountMinor: 1000,
+				expenseDate: day,
+			});
+			return z.object({ expense: ExpenseSchema }).parse(res.structuredContent).expense;
+		}
+		const first = await create("2026-09-01"),
+			second = await create("2026-09-02"),
+			third = await create("2026-09-03");
+		const args = {
+			paidToParticipantId: "participant_camila",
+			amountMinor: 650,
+			idempotencyKey: "transfer-one",
+			proofInline,
+		};
+		const retries = await Promise.all([
+			call(client, "record_reimbursement", args),
+			call(client, "record_reimbursement", args),
+		]);
+		expect(
+			retries
+				.map((r) => z.object({ replayed: z.boolean() }).parse(r.structuredContent).replayed)
+				.sort(),
+		).toEqual([false, true]);
+		const receipt = z
+			.object({ payment: z.object({ id: z.string() }) })
+			.parse(retries[0].structuredContent).payment;
+		expect(retries[0].structuredContent).toMatchObject({
+			payment: {
+				remainingMinor: 850,
+				proofAttached: true,
+				allocations: [
+					{ expenseId: first.id, amountMinor: 500, remainingMinor: 0 },
+					{ expenseId: second.id, amountMinor: 150, remainingMinor: 350 },
+				],
+			},
+		});
+		const detail = await call(client, "get_expense", { expenseId: second.id });
+		expect(detail.structuredContent).toMatchObject({
+			expense: {
+				shares: expect.arrayContaining([
+					expect.objectContaining({ remainingMinor: 350, reimbursedMinor: 150, status: "pending" }),
+				]),
+				reimbursements: [{ id: receipt.id, amountMinor: 150 }],
+			},
+		});
+		await call(client, "read_expense_file", {
+			expenseId: second.id,
+			kind: "reimbursement_proof",
+			reimbursementId: receipt.id,
+		});
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: { amountOwedMinor: 850 },
+		});
+		expect(
+			(
+				await call(client, "get_my_debt_breakdown", {
+					counterpartyId: "participant_camila",
+					direction: "owed_by_caller",
+				})
+			).structuredContent,
+		).toMatchObject({ debt: { totalAmountMinor: 850 } });
+		await call(client, "set_my_payment_status", { expenseId: second.id, status: "pending" });
+		const spending = await call(client, "get_my_spending_report", {
+			dateFrom: "2026-09-01",
+			dateTo: "2026-09-30",
+		});
+		expect(spending.structuredContent).toMatchObject({
+			report: { reimbursedAmountMinor: 650, pendingToPayAmountMinor: 850 },
+		});
+		const excess = await client.callTool({
+			name: "record_reimbursement",
+			arguments: { ...args, idempotencyKey: "excess", expenseIds: [third.id], amountMinor: 501 },
+		});
+		expect(excess.structuredContent).toMatchObject({ code: "INSUFFICIENT_BALANCE" });
+		const partial = await call(client, "record_reimbursement", {
+			...args,
+			proofInline: undefined,
+			idempotencyKey: "selected",
+			expenseIds: [third.id],
+			amountMinor: 50,
+		});
+		expect(partial.structuredContent).toMatchObject({
+			payment: { remainingMinor: 800, allocations: [{ expenseId: third.id, remainingMinor: 450 }] },
+		});
+		const conflict = await client.callTool({
+			name: "record_reimbursement",
+			arguments: { ...args, amountMinor: 649 },
+		});
+		expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+		expect(
+			(await call(client, "pay_all_my_debt", { paidToParticipantId: "participant_camila" }))
+				.structuredContent,
+		).toMatchObject({ payment: { amountPaidMinor: 800 } });
+		await call(client, "set_my_payment_status", { expenseId: first.id, status: "pending" });
+		const reopened = await call(client, "get_expense", { expenseId: first.id });
+		expect(reopened.structuredContent).toMatchObject({
+			expense: {
+				reimbursements: [{ id: receipt.id, reversedByUserId: "sdk-user" }],
+				shares: expect.arrayContaining([
+					expect.objectContaining({ remainingMinor: 500, reimbursedMinor: 0 }),
+				]),
+			},
+		});
+		// Reopening a share that a bulk payment completed keeps the earlier partial transfer.
+		await call(client, "set_my_payment_status", { expenseId: third.id, status: "pending" });
+		expect(
+			(await call(client, "get_expense", { expenseId: third.id })).structuredContent,
+		).toMatchObject({
+			expense: {
+				reimbursements: [{ amountMinor: 50, reversedAt: null }],
+				shares: expect.arrayContaining([
+					expect.objectContaining({ remainingMinor: 450, reimbursedMinor: 50, status: "pending" }),
+				]),
+			},
+		});
+	});
+
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(23);
+		expect((await client.listTools()).tools).toHaveLength(24);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),

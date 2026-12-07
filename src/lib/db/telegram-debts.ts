@@ -60,14 +60,14 @@ export async function findTelegramDebtBreakdown(
 		const [aggregateResult, expensesResult] = await database.batch([
 			database
 				.prepare(
-					`SELECT COALESCE(SUM(s.share_amount_minor), 0) AS total_amount_minor,
+					`SELECT COALESCE(SUM(s.remaining_minor), 0) AS total_amount_minor,
 					        COUNT(*) AS total_expense_count
 					 ${TELEGRAM_DEBT_FILTER}`,
 				)
 				.bind(debtorId, creditorId),
 			database
 				.prepare(
-					`SELECT e.id, e.name, e.expense_date, s.share_amount_minor
+					`SELECT e.id, e.name, e.expense_date, s.remaining_minor AS share_amount_minor
 					 ${TELEGRAM_DEBT_FILTER}
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC
 					 LIMIT ? OFFSET ?`,

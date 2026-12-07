@@ -20,6 +20,7 @@ import {
 } from "@/lib/types/spending-insights";
 import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate-expenses";
 import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
+import { RecordReimbursementSchema, ReimbursementResultSchema } from "@/lib/types/reimbursement";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -301,11 +302,21 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"Lee el contenido privado de un recibo o comprobante de pago. Usa shareId de get_expense para payment_proof. Devuelve imágenes o un recurso PDF incorporado; no genera enlaces públicos.",
 		{
 			expenseId,
-			kind: z.enum(["receipt", "payment_proof"]),
+			kind: z.enum(["receipt", "payment_proof", "reimbursement_proof"]),
+			reimbursementId: z.string().min(1).optional(),
 			shareId: z.string().min(1).optional(),
 		},
 		{ file: FileMetadataSchema },
 		(input) => handlers.readExpenseFileTool(input, actor),
+	);
+	register(
+		"record_reimbursement",
+		"reimbursements:write",
+		"Registra un monto exacto en CLP del usuario conectado. Usa expenseIds para priorizar gastos específicos u omítelos para pagar primero los más antiguos. Permite pagos parciales y comprobante opcional. Reutiliza la misma clave al reintentar.",
+		{ ...RecordReimbursementSchema.shape, ...proofInput },
+		{ payment: ReimbursementResultSchema, replayed: z.boolean() },
+		(input) => handlers.recordReimbursementTool(input, input.proof ?? input.proofInline, actor),
+		{ ...write, fileParams: ["proof"] },
 	);
 	register(
 		"pay_all_my_debt",

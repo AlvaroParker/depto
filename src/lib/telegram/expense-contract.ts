@@ -114,6 +114,8 @@ export interface TelegramExpenseSummary {
 	shares: Array<{
 		participant: { id: string; name: string };
 		shareAmountMinor: number;
+		reimbursedMinor?: number;
+		remainingMinor?: number;
 		status: "settled" | "pending" | "paid";
 	}>;
 	splitMode: "equal" | "custom";

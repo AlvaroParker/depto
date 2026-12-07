@@ -84,6 +84,8 @@ export interface TelegramExpenseKindDto {
 export interface TelegramExpenseShareDto {
 	participant: TelegramParticipantDto;
 	shareAmountMinor: number;
+	reimbursedMinor?: number;
+	remainingMinor?: number;
 	status: ShareStatus;
 }
 

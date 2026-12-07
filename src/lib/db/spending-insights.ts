@@ -151,16 +151,16 @@ export function getMySpendingReport(
 				`SELECT e.kind_id AS kindId, k.name AS kindName, COUNT(*) AS expenseCount,
 				 SUM(COALESCE(own.share_amount_minor, 0)) AS allocatedAmountMinor,
 				 SUM(CASE WHEN e.paid_by_participant_id = ? THEN e.amount_minor ELSE 0 END) AS paidUpfrontAmountMinor,
-				 SUM(CASE WHEN own.status = 'paid' THEN own.share_amount_minor ELSE 0 END) AS reimbursedAmountMinor,
-				 SUM(CASE WHEN own.status = 'pending' THEN own.share_amount_minor ELSE 0 END) AS pendingToPayAmountMinor,
+				 SUM(COALESCE(own.reimbursed_minor,0)) AS reimbursedAmountMinor,
+				 SUM(COALESCE(own.remaining_minor,0)) AS pendingToPayAmountMinor,
 				 SUM(COALESCE(incoming.received, 0)) AS receivedReimbursementsAmountMinor,
 				 SUM(COALESCE(incoming.pending, 0)) AS pendingToReceiveAmountMinor
 				 FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id
 				 LEFT JOIN expense_shares own ON own.expense_id = e.id AND own.participant_id = ?
 				 LEFT JOIN (
 				   SELECT expense_id,
-				     SUM(CASE WHEN status = 'paid' THEN share_amount_minor ELSE 0 END) AS received,
-				     SUM(CASE WHEN status = 'pending' THEN share_amount_minor ELSE 0 END) AS pending
+				     SUM(reimbursed_minor) AS received,
+				     SUM(remaining_minor) AS pending
 				   FROM expense_shares WHERE paid_to_participant_id = ? GROUP BY expense_id
 				 ) incoming ON incoming.expense_id = e.id
 				 WHERE e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?

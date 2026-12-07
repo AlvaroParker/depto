@@ -54,6 +54,16 @@ import { DuplicateExpenseQuery, findDuplicateExpenses } from "@/lib/db/duplicate
 
 import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-search";
 
+import {
+	lookupReimbursement,
+	recordReimbursement,
+	findReimbursementProof,
+} from "@/lib/db/reimbursements";
+import { RecordReimbursementSchema } from "@/lib/types/reimbursement";
+import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
+import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
+import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -463,7 +473,12 @@ export async function removeReceiptTool(expenseId: string, actor: OAuthActor) {
 }
 
 export async function readExpenseFileTool(
-	input: { expenseId: string; kind: "receipt" | "payment_proof"; shareId?: string },
+	input: {
+		expenseId: string;
+		kind: "receipt" | "payment_proof" | "reimbursement_proof";
+		shareId?: string;
+		reimbursementId?: string;
+	},
 	actor: OAuthActor,
 ) {
 	const denied = requireScope(actor, "expenses:read");
@@ -479,10 +494,14 @@ export async function readExpenseFileTool(
 			"Selecciona una parte de este gasto mediante shareId.",
 			"VALIDATION_ERROR",
 		);
+	if (input.kind === "reimbursement_proof" && !input.reimbursementId)
+		return mcpBusinessError("Selecciona el ID del reembolso.", "VALIDATION_ERROR");
 	const file =
-		input.kind === "receipt"
-			? await findExpenseReceipt(input.expenseId)
-			: await findSharePaymentProof(input.shareId!);
+		input.kind === "reimbursement_proof"
+			? await findReimbursementProof(input.expenseId, input.reimbursementId!)
+			: input.kind === "receipt"
+				? await findExpenseReceipt(input.expenseId)
+				: await findSharePaymentProof(input.shareId!);
 	if (file.err) return mcpBusinessError("No pudimos cargar el archivo.");
 	if (!file.val) return mcpBusinessError("Este gasto o parte no tiene archivo.", "NOT_FOUND");
 	try {
@@ -513,6 +532,68 @@ export async function readExpenseFileTool(
 		return result;
 	} catch {
 		return mcpBusinessError("No pudimos leer el archivo. Inténtalo nuevamente.");
+	}
+}
+
+export async function recordReimbursementTool(input: unknown, proof: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "reimbursements:write");
+	if (denied) return denied;
+	const parsed = RecordReimbursementSchema.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const data = parsed.data;
+	if (actor.participantId === data.paidToParticipantId)
+		return mcpBusinessError("Selecciona a otra persona.", "INVALID_TARGET");
+	const file = proof === undefined ? null : McpFileInputSchema.safeParse(proof);
+	if (file && !file.success) return mcpValidationError(file.error);
+	const descriptor = file?.data;
+	const hash = await sha256Base64Url(
+		JSON.stringify({
+			target: data.paidToParticipantId,
+			amount: data.amountMinor,
+			expenses: data.expenseIds ?? null,
+			proof: descriptor && "file_id" in descriptor ? descriptor.file_id : (descriptor ?? null),
+		}),
+	);
+	const existing = await lookupReimbursement(actor.userId, data.idempotencyKey, hash);
+	const conflict = () => mcpBusinessError("La clave ya se usó con otros datos.", "CONFLICT");
+	if (existing)
+		return existing.kind === "conflict"
+			? conflict()
+			: mcpSuccess("Pago ya registrado.", { payment: existing.payment, replayed: true });
+	let metadata: PaymentProofStorageMetadata | null = null;
+	if (descriptor) {
+		try {
+			const acquired = await acquireFile(descriptor, proofTypes);
+			const validated = validatePaymentProofMetadata({
+				...acquired,
+				sizeBytes: acquired.bytes.byteLength,
+			});
+			metadata = {
+				...validated,
+				objectKey: createBulkPaymentProofObjectKey(validated.contentType),
+			};
+			await getBindings().RECEIPTS.put(metadata.objectKey, acquired.bytes, {
+				httpMetadata: { contentType: metadata.contentType },
+			});
+		} catch {
+			if (metadata) await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
+			return mcpBusinessError("No pudimos guardar el comprobante.", "INVALID_FILE");
+		}
+	}
+	try {
+		const result = await recordReimbursement(data, actor, hash, metadata);
+		if (result.kind === "conflict") return conflict();
+		if (result.kind === "insufficient_balance")
+			return mcpBusinessError(
+				"El monto supera la deuda pendiente o la selección contiene gastos que no puedes pagar.",
+				"INSUFFICIENT_BALANCE",
+			);
+		return mcpSuccess("Reembolso registrado.", {
+			payment: result.payment,
+			replayed: result.replayed,
+		});
+	} finally {
+		if (metadata) await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
 	}
 }
 

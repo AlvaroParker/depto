@@ -42,7 +42,7 @@ export async function previewBulkPayment(
 			.prepare(
 				`SELECT p.id, p.name, p.slug, p.sort_order,
 				        COUNT(s.id) AS paid_expense_count,
-				        COALESCE(SUM(s.share_amount_minor), 0) AS amount_paid_minor
+				        COALESCE(SUM(s.remaining_minor), 0) AS amount_paid_minor
 				 FROM participants p
 				 LEFT JOIN expense_shares s
 				   ON s.paid_to_participant_id = p.id
@@ -90,7 +90,7 @@ export async function payAllPendingShares(
 				.prepare(
 					`UPDATE expense_shares
 					 SET status = 'paid', paid_at = ?, marked_by_user_id = ?, updated_at = ?,
-					     bulk_payment_id = ?
+					     bulk_paid_minor = remaining_minor, bulk_payment_id = ?
 					 WHERE participant_id = ?
 					   AND paid_to_participant_id = ?
 					   AND status = 'pending'
@@ -129,7 +129,7 @@ export async function payAllPendingShares(
 				.prepare(
 					`SELECT p.id, p.name, p.slug, p.sort_order,
 					        COUNT(s.id) AS paid_expense_count,
-					        COALESCE(SUM(s.share_amount_minor), 0) AS amount_paid_minor
+					        COALESCE(SUM(s.bulk_paid_minor), 0) AS amount_paid_minor
 					 FROM expense_shares s
 					 JOIN participants p ON p.id = s.paid_to_participant_id
 					 WHERE s.bulk_payment_id = ? AND s.status = 'paid'

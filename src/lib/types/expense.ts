@@ -8,6 +8,8 @@ import { allocateReceipt, ItemizationSchema, type AllocatedReceipt } from "./ite
 
 import { receiptIdentityFields, type ReceiptIdentity } from "./receipt-identity";
 
+import type { ExpenseReimbursementSchema } from "./reimbursement";
+
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export const ExpenseSplitModeSchema = z.enum(["equal", "custom", "open"]);
@@ -225,6 +227,8 @@ export type ExpenseQuery = z.infer<typeof ExpenseQuerySchema>;
 export type ShareStatus = "settled" | "pending" | "paid";
 
 export interface ExpenseShare {
+	reimbursedMinor?: number;
+	remainingMinor?: number;
 	id: string;
 	participant: Participant;
 	shareAmountMinor: number;
@@ -255,6 +259,7 @@ export interface OpenShareAmountResponse {
 
 export interface ExpenseDetail extends ExpenseSummary, ReceiptIdentity {
 	version?: number;
+	reimbursements?: z.infer<typeof ExpenseReimbursementSchema>[];
 	itemization?: AllocatedReceipt | null;
 	receiptFilename: string | null;
 	receiptContentType: string | null;

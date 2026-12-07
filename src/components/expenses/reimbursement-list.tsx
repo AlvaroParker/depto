@@ -195,7 +195,11 @@ export function ReimbursementList({
 				{shares.map((share) => {
 					const ownsShare = canManageShare(share, currentUser);
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
-					const amountEditable = splitMode === "open" && share.status === "pending" && ownsShare;
+					const amountEditable =
+						splitMode === "open" &&
+						share.status === "pending" &&
+						!share.reimbursedMinor &&
+						ownsShare;
 					return (
 						<div className="grid min-h-20 gap-3 py-4" key={share.id}>
 							<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
@@ -224,6 +228,11 @@ export function ReimbursementList({
 								</div>
 								<strong className="font-display min-w-0 text-xl [overflow-wrap:anywhere]">
 									{formatMoney(share.shareAmountMinor, currency)}
+									{share.status === "pending" && !!share.reimbursedMinor && (
+										<small className="block">
+											Pendiente {formatMoney(share.remainingMinor ?? 0, currency)}
+										</small>
+									)}
 								</strong>
 							</div>
 
@@ -331,7 +340,7 @@ export function ReimbursementList({
 			<Dialog
 				description={
 					paymentShare
-						? `${paymentShare.participant.name} debe ${formatMoney(paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
+						? `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
 						: undefined
 				}
 				onClose={() => !pending && setPaymentShare(null)}
