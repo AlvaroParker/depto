@@ -57,7 +57,7 @@ export function searchExpenseItems(
 			params.push(input.participantId);
 		}
 		const source = `FROM expenses e JOIN json_each(e.itemization,'$.items') i WHERE ${where.join(" AND ")}`;
-		const [count, page] = await database.batch([
+		const [count, page] = await database.batch<Record<string, unknown>>([
 			database.prepare(`SELECT COUNT(*) AS total ${source}`).bind(...params),
 			database
 				.prepare(
