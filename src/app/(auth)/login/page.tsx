@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { LoginForm } from "@/components/auth/login-form";
 import { hasAnyAccount } from "@/lib/db/users";
+import { safeLocalPath } from "@/lib/util/request";
 
 export const metadata: Metadata = { title: "Ingresar" };
 export const dynamic = "force-dynamic";
@@ -17,13 +18,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 	if (!configured.val) redirect("/setup");
 	const session = await auth();
 	if (session?.user) redirect("/");
-	const requestedCallback = (await searchParams).callbackUrl;
-	const callbackUrl =
-		typeof requestedCallback === "string" &&
-		requestedCallback.startsWith("/") &&
-		!requestedCallback.startsWith("//")
-			? requestedCallback
-			: "/";
+	const callbackUrl = safeLocalPath((await searchParams).callbackUrl);
 
 	return (
 		<div className="grid min-h-screen lg:grid-cols-[minmax(0,1.1fr)_minmax(28rem,0.9fr)]">

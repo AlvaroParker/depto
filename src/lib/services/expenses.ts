@@ -65,7 +65,7 @@ async function sendCreationNotification(
 		expense,
 		recipients.val,
 		actor.displayName,
-		email,
+		{ ...email, householdId: actor.householdId },
 		email.fetcher,
 	);
 	return delivery.kind === "failed" ? "failed" : delivery.kind === "skipped" ? "skipped" : "sent";
@@ -96,19 +96,16 @@ export async function createExpenseForActor(
 export async function createIdempotentExpenseForActor(
 	input: ExpenseCreateInput,
 	actor: ExpenseCreator,
-	idempotency: ExpenseIdempotencyInput,
+	idempotency: Omit<ExpenseIdempotencyInput, "householdId" | "userId">,
 	dependencies: ExpenseServiceDependencies = {},
 ): Promise<CreateIdempotentExpenseServiceResult> {
-	if (idempotency.householdId !== actor.householdId) {
-		throw new Error("Retry records must belong to the creator's household.");
-	}
 	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
 	if (!kind.val) return { kind: "invalid_kind" };
 	const created = await createExpenseIdempotently(
 		input,
 		actor.userId,
-		idempotency,
+		{ ...idempotency, householdId: actor.householdId, userId: actor.userId },
 		dependencies.database,
 	);
 	if (created.err) return { kind: "storage_error" };

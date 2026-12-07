@@ -193,11 +193,9 @@ export async function createTelegramExpense(
 			expenseInput.data,
 			actor.actor,
 			{
-				householdId: actor.actor.householdId,
 				idempotencyKey: idempotencyKey(parsed.data.updateId),
 				requestHash,
 				toolName: TELEGRAM_EXPENSE_IDEMPOTENCY_TOOL,
-				userId: actor.actor.userId,
 			},
 			expenseDependencies(dependencies),
 		);

@@ -3,6 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { isHouseholdRole } from "@/lib/const/roles";
 import { getDatabase } from "@/lib/db/bindings";
+import { activeMembershipSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { HouseholdMembership } from "@/lib/types/household";
 
@@ -25,14 +26,13 @@ interface TelegramPrivacyNoticeVersionRow {
 }
 
 /** A linked Telegram account with every household it can currently act in. */
-export interface TelegramAccount {
+interface TelegramAccount {
 	displayName: string;
 	memberships: HouseholdMembership[];
 	userId: string;
 	username: string;
 }
 
-/** A Telegram account acting through one active membership. */
 export interface TelegramExpenseActor {
 	displayName: string;
 	householdId: string;
@@ -54,9 +54,7 @@ export type ClearTelegramUserIdOutcome = { kind: "cleared" } | { kind: "not_foun
 
 // The bot may act only for enabled accounts that still belong to at least one open household.
 const HAS_ACTIVE_MEMBERSHIP_SQL = `EXISTS (
-	SELECT 1 FROM participants p
-	JOIN households h ON h.id = p.household_id AND h.archived_at IS NULL
-	WHERE p.user_id = u.id AND p.active = 1
+	SELECT 1 FROM participants p WHERE p.user_id = u.id AND ${activeMembershipSql("p")}
 )`;
 
 export async function findTelegramAccountByTelegramUserId(

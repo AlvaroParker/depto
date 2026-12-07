@@ -46,8 +46,7 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		id: householdId,
 		name: householdName,
 	}));
-	const selectedHouseholdId =
-		context.kind === "household" ? context.membership.householdId : (households[0]?.id ?? "");
+	const selectedHouseholdId = context.kind === "household" ? context.membership.householdId : null;
 	const client = await findOAuthClient(fields.client_id);
 	const scopes = parseOAuthScopes(fields.scope);
 	let origin: string;

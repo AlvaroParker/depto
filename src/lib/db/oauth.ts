@@ -13,6 +13,7 @@ import { createId } from "@/lib/util/ids";
 import { parseOAuthScopes, serializeOAuthScopes } from "@/lib/oauth/validation";
 import { OAUTH_SCOPES } from "@/lib/oauth/constants";
 import { isHouseholdRole } from "@/lib/const/roles";
+import { activeMembershipSql } from "@/lib/db/membership-sql";
 
 interface OAuthClientRow {
 	client_secret_hash: string | null;
@@ -69,11 +70,11 @@ export interface RefreshTokenRow {
 }
 
 // A grant works only while its account is an active member of the household chosen at consent.
-function grantMembershipSql(grantAlias: string, userColumn: string): string {
+function grantMembershipSql(householdColumn: string, userColumn: string): string {
 	return `EXISTS (
 		SELECT 1 FROM participants mp
-		JOIN households mh ON mh.id = mp.household_id AND mh.archived_at IS NULL
-		WHERE mp.household_id = ${grantAlias}.household_id AND mp.user_id = ${userColumn} AND mp.active = 1
+		WHERE mp.household_id = ${householdColumn} AND mp.user_id = ${userColumn}
+		  AND ${activeMembershipSql("mp")}
 	)`;
 }
 
@@ -86,7 +87,7 @@ async function loadAuthorizationCode(
 			`SELECT c.*, cl.client_secret_hash, cl.token_endpoint_auth_method,
 			 cl.revoked_at AS client_revoked_at, g.revoked_at AS grant_revoked_at,
 			 u.disabled_at AS user_disabled_at,
-			 ${grantMembershipSql("g", "c.user_id")} AS membership_active
+			 ${grantMembershipSql("g.household_id", "c.user_id")} AS membership_active
 			 FROM oauth_authorization_codes c
 			 JOIN oauth_clients cl ON cl.id = c.client_id
 			 JOIN oauth_grants g ON g.id = c.grant_id
@@ -254,20 +255,16 @@ export async function createGrantAndAuthorizationCode(
 			database
 				.prepare(
 					`UPDATE oauth_authorization_codes SET revoked_at = ?
-					 WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL AND consumed_at IS NULL`,
+					 WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL AND consumed_at IS NULL
+					   AND grant_id IN (SELECT id FROM oauth_grants WHERE household_id = ?)`,
 				)
-				.bind(timestamp, input.clientId, input.userId),
+				.bind(timestamp, input.clientId, input.userId, input.householdId),
 			database
 				.prepare(
 					`INSERT INTO oauth_grants
 					 (id, client_id, user_id, resource, scopes, created_at, updated_at, household_id)
 					 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7
-					 WHERE EXISTS (
-					   SELECT 1 FROM participants p
-					   JOIN households h ON h.id = p.household_id AND h.archived_at IS NULL
-					   JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
-					   WHERE p.household_id = ?7 AND p.user_id = ?3 AND p.active = 1
-					 )`,
+					 WHERE ${grantMembershipSql("?7", "?3")}`,
 				)
 				.bind(
 					grantId,
@@ -389,7 +386,7 @@ export async function redeemAuthorizationCode(
 			JOIN app_users u ON u.id = c.user_id
 			WHERE c.id = ? AND c.consumed_at IS NULL AND c.revoked_at IS NULL AND c.expires_at > ?
 			AND g.revoked_at IS NULL AND cl.revoked_at IS NULL AND u.disabled_at IS NULL
-			AND ${grantMembershipSql("g", "c.user_id")}`,
+			AND ${grantMembershipSql("g.household_id", "c.user_id")}`,
 				)
 				.bind(
 					accessId,
@@ -527,7 +524,7 @@ export async function findRefreshToken(
 				`SELECT r.*, cl.client_secret_hash, cl.token_endpoint_auth_method,
 				 cl.revoked_at AS client_revoked_at, g.revoked_at AS grant_revoked_at,
 				 u.disabled_at AS user_disabled_at,
-				 ${grantMembershipSql("g", "r.user_id")} AS membership_active
+				 ${grantMembershipSql("g.household_id", "r.user_id")} AS membership_active
 				 FROM oauth_refresh_tokens r
 				 JOIN oauth_clients cl ON cl.id = r.client_id
 				 JOIN oauth_grants g ON g.id = r.grant_id
@@ -593,7 +590,7 @@ export async function rotateRefreshToken(
 					   AND EXISTS (
 					     SELECT 1 FROM oauth_grants g
 					     WHERE g.id = oauth_refresh_tokens.grant_id AND g.revoked_at IS NULL
-					       AND ${grantMembershipSql("g", "oauth_refresh_tokens.user_id")}
+					       AND ${grantMembershipSql("g.household_id", "oauth_refresh_tokens.user_id")}
 					   )`,
 				)
 				.bind(

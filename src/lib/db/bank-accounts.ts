@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { activeMembershipSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type {
 	BankAccountType,
@@ -31,14 +32,14 @@ export type UpsertBankAccountOutcome =
 export type DeleteBankAccountOutcome =
 	{ kind: "deleted" } | { kind: "not_found" } | { kind: "no_account" };
 
-// Bank details belong to a membership. Transfers show the member's account email for reference.
+// Members use their account email; historical participants without an account keep their own.
 const TRANSFER_DETAILS_SELECT = `
 	SELECT a.participant_id, a.rut, a.account_type, a.account_number,
-	       a.bank_name, a.created_at, a.updated_at, p.name, u.email
+	       a.bank_name, a.created_at, a.updated_at, p.name, COALESCE(u.email, p.email) AS email
 	FROM participant_bank_accounts a
 	JOIN participants p ON p.id = a.participant_id
-	JOIN app_users u ON u.id = p.user_id
-	WHERE p.household_id = ? AND u.email IS NOT NULL`;
+	LEFT JOIN app_users u ON u.id = p.user_id
+	WHERE p.household_id = ? AND COALESCE(u.email, p.email) IS NOT NULL`;
 
 function mapBankAccount(row: BankAccountRow): ParticipantBankAccount {
 	return {
@@ -64,7 +65,6 @@ function mapTransferDetails(row: BankTransferDetailsRow): BankTransferDetails {
 	};
 }
 
-/** Admins manage bank details only for current members of their own household. */
 async function isManageableParticipant(
 	householdId: string,
 	participantId: string,
@@ -72,10 +72,8 @@ async function isManageableParticipant(
 ): Promise<boolean> {
 	const row = await database
 		.prepare(
-			`SELECT 1 AS present
-			 FROM participants p
-			 JOIN app_users u ON u.id = p.user_id
-			 WHERE p.household_id = ? AND p.id = ? AND p.active = 1 AND u.disabled_at IS NULL`,
+			`SELECT 1 AS present FROM participants p
+			 WHERE p.household_id = ? AND p.id = ? AND ${activeMembershipSql("p")}`,
 		)
 		.bind(householdId, participantId)
 		.first<{ present: number }>();

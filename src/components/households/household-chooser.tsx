@@ -13,10 +13,11 @@ import type { HouseholdMembership } from "@/lib/types/household";
 
 interface HouseholdChooserProps {
 	currentHouseholdId: string | null;
+	next: string;
 	memberships: HouseholdMembership[];
 }
 
-export function HouseholdChooser({ currentHouseholdId, memberships }: HouseholdChooserProps) {
+export function HouseholdChooser({ currentHouseholdId, memberships, next }: HouseholdChooserProps) {
 	const router = useRouter();
 	const [name, setName] = useState("");
 	const [nameError, setNameError] = useState("");
@@ -33,7 +34,7 @@ export function HouseholdChooser({ currentHouseholdId, memberships }: HouseholdC
 				setError(result.val.message);
 				return;
 			}
-			router.push("/");
+			router.push(next);
 			router.refresh();
 		});
 	}
@@ -169,7 +170,7 @@ export function HouseholdChooser({ currentHouseholdId, memberships }: HouseholdC
 			<Dialog
 				description={
 					leaving
-						? `Dejarás de tener acceso a ${leaving.householdName} y sus aplicaciones conectadas a esa casa se desconectarán. Tus gastos y pagos históricos se conservan.${
+						? `Dejarás de tener acceso a ${leaving.householdName} y sus aplicaciones conectadas a esa casa se desconectarán. Tus gastos y pagos históricos se conservan. Si eres la única persona en la casa, se cerrará y nadie podrá volver a abrirla.${
 								leavingIsOnlyMembership
 									? " Es tu única casa: no tendrás acceso a gastos hasta crear o unirte a otra."
 									: ""

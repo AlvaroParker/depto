@@ -8,7 +8,7 @@ import { MAX_RECEIPT_SIZE_BYTES, RECEIPT_CONTENT_TYPES } from "@/lib/const/recei
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findExpenseById, listExpenses } from "@/lib/db/expenses";
-import { findActiveParticipants, findParticipantById } from "@/lib/db/participants";
+import { findActiveParticipants, findHouseholdParticipant } from "@/lib/db/participants";
 import {
 	acknowledgeTelegramPrivacyNoticeVersionByTelegramUserId,
 	findTelegramPrivacyNoticeVersionByTelegramUserId,
@@ -266,7 +266,7 @@ export async function getTelegramDebtBreakdown(
 	if (actor.actor.participantId === parsed.data.counterpartyId) {
 		return failure("invalid_request");
 	}
-	const counterparty = await findParticipantById(
+	const counterparty = await findHouseholdParticipant(
 		actor.actor.householdId,
 		parsed.data.counterpartyId,
 		dependencies.database,

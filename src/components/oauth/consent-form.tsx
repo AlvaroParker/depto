@@ -3,9 +3,9 @@ import type { HouseholdSummary } from "@/lib/types/household";
 interface ConsentFormProps {
 	clientName: string;
 	fields: Record<string, string>;
-	/** Households the account can bind this connection to. */
 	households: HouseholdSummary[];
-	selectedHouseholdId: string;
+	/** Null when the choice is ambiguous: the person must pick a household explicitly. */
+	selectedHouseholdId: string | null;
 	scopes: string[];
 }
 

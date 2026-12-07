@@ -289,14 +289,11 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 	const parsed = ExpenseCreateInputSchema.safeParse(expenseInput);
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const requestHash = await sha256Base64Url(JSON.stringify(parsed.data));
-	const reservationInput = {
-		householdId: actor.householdId,
+	const created = await createIdempotentExpenseForActor(parsed.data, actor, {
 		idempotencyKey,
 		requestHash,
 		toolName: "create_expense",
-		userId: actor.userId,
-	};
-	const created = await createIdempotentExpenseForActor(parsed.data, actor, reservationInput);
+	});
 	if (created.kind === "conflict") {
 		return mcpBusinessError("La clave de idempotencia ya se usó con otros datos.", "CONFLICT");
 	}

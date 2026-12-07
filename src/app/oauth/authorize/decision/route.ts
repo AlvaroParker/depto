@@ -1,5 +1,4 @@
 import { auth } from "@/auth";
-import { findActiveMembership } from "@/lib/db/households";
 import {
 	consumeOAuthRateLimit,
 	createGrantAndAuthorizationCode,
@@ -64,21 +63,14 @@ export async function POST(request: Request) {
 		destination.searchParams.set("state", state);
 		return Response.redirect(destination, 303);
 	}
-	// The grant is bound to the household chosen on the consent screen, and only while the account
-	// is still an active member there. Switching households in the browser never moves it.
-	const membership = await findActiveMembership(session.user.id, value("household_id"));
-	if (membership.err) {
-		return oauthErrorResponse("temporarily_unavailable", "Authorization is unavailable.", 503);
-	}
-	if (!membership.val) {
-		return oauthErrorResponse("access_denied", "Choose a household you belong to.", 403);
-	}
+	// The grant is bound to the household chosen on the consent screen; it is only created while the
+	// account is an active member there. Switching households in the browser never moves it.
 	const code = createOAuthCredential();
 	const issued = await createGrantAndAuthorizationCode({
 		clientId,
 		codeChallenge: value("code_challenge"),
 		codeHash: await sha256Base64Url(code),
-		householdId: membership.val.householdId,
+		householdId: value("household_id"),
 		redirectUri,
 		resource,
 		scopes,

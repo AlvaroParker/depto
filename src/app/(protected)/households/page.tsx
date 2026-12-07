@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
 import { HouseholdChooser } from "@/components/households/household-chooser";
 import { requireAccountPage } from "@/lib/auth/page";
+import { safeLocalPath } from "@/lib/util/request";
 
 export const metadata: Metadata = { title: "Tus casas" };
 
-export default async function HouseholdsPage() {
+interface HouseholdsPageProps {
+	searchParams: Promise<{ next?: string | string[] }>;
+}
+
+export default async function HouseholdsPage({ searchParams }: HouseholdsPageProps) {
 	const context = await requireAccountPage();
+	const next = safeLocalPath((await searchParams).next);
 	const memberships = context.kind === "no_household" ? [] : context.memberships;
 	const currentHouseholdId = context.kind === "household" ? context.membership.householdId : null;
 	return (
@@ -26,7 +32,11 @@ export default async function HouseholdsPage() {
 						? "Crea una casa para empezar a registrar gastos, o abre el enlace de invitación que te enviaron."
 						: "Tus gastos, saldos y permisos son independientes en cada casa. Las aplicaciones conectadas siguen ligadas a la casa que elegiste al conectarlas."}
 				</p>
-				<HouseholdChooser currentHouseholdId={currentHouseholdId} memberships={memberships} />
+				<HouseholdChooser
+					currentHouseholdId={currentHouseholdId}
+					memberships={memberships}
+					next={next}
+				/>
 			</div>
 		</main>
 	);
