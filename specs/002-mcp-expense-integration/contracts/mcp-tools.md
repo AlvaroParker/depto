@@ -222,3 +222,12 @@ gastos activos y cada deuda pendiente que se reincorpora al saldo. `inactivePart
 al pagador o deudores desactivados cuyas deudas vuelven a contar. Un segundo intento sobre un
 gasto activo tiene impacto cero. Los pagos, comprobantes, líneas e historial permanecen en el gasto.
 `state` solo existe en MCP. La lista web y la API REST muestran únicamente gastos activos.
+
+`configure_expense_expectation` crea o reemplaza una regla con un ID estable, nombre, mes inicial
+y uno o más criterios de coincidencia. `intervalMonths` indica cada cuántos meses se espera.
+Por ejemplo, una regla bimestral iniciada en `2026-01` vence en enero, marzo y mayo. Un día 31
+se ajusta al último día de meses más cortos. El importe previsto es orientativo.
+
+`list_expected_expenses` recibe, por ejemplo, `month: "2026-03"`. Devuelve cada regla vigente
+y hasta diez IDs de gastos candidatos. Distingue una coincidencia única de varias compras o
+reglas superpuestas. Las reglas se guardan separadas del libro de gastos y nunca crean compras.

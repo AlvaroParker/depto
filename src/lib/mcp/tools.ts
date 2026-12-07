@@ -68,6 +68,13 @@ import { ExpenseHistoryQuery, getExpenseHistory } from "@/lib/db/expense-history
 
 import { restoreExpense } from "@/lib/db/restore-expense";
 
+import {
+	ExpectationInput,
+	ExpectedExpenseQuery,
+	configureExpectation,
+	listExpectedExpenses,
+} from "@/lib/db/expected-expenses";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -114,6 +121,40 @@ function reimbursementError(kind: string) {
 		messages[kind] ?? "No pudimos aplicar el cambio de reembolso.",
 		kind.toUpperCase(),
 	);
+}
+
+export async function configureExpenseExpectationTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:write");
+	if (denied) return denied;
+	const parsed = ExpectationInput.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const data = parsed.data;
+	if (data.endMonth && data.endMonth < data.startMonth)
+		return mcpBusinessError("El fin debe ser igual o posterior al inicio.", "VALIDATION_ERROR");
+	if (!data.kindId && !data.merchantName && !data.expenseName)
+		return mcpBusinessError(
+			"Define al menos una categoría, comercio o nombre de gasto.",
+			"VALIDATION_ERROR",
+		);
+	const result = await configureExpectation(data, actor.userId);
+	if (result.err) return mcpBusinessError("No pudimos guardar la regla.");
+	if (!result.val)
+		return mcpBusinessError("Revisa los IDs de categoría y pagador.", "VALIDATION_ERROR");
+	return mcpSuccess("Regla de gasto esperado guardada.", { expectation: data });
+}
+
+export async function listExpectedExpensesTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = ExpectedExpenseQuery.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const result = await listExpectedExpenses(parsed.data);
+	return result.err
+		? mcpBusinessError("No pudimos consultar los gastos esperados.")
+		: mcpSuccess(
+				"Cuentas previstas según las reglas configuradas y los gastos activos registrados.",
+				result.val,
+			);
 }
 
 export async function getExpenseReferenceData(actor: OAuthActor) {
