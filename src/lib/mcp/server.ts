@@ -18,6 +18,7 @@ import {
 	MySpendingInputSchema,
 	MySpendingSchema,
 } from "@/lib/types/spending-insights";
+import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate-expenses";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -168,6 +169,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ expenseId },
 		{ expense: ExpenseSchema },
 		(input) => handlers.getExpenseTool(input.expenseId, actor),
+	);
+	register(
+		"find_duplicate_expenses",
+		"expenses:read",
+		"Busca posibles duplicados por RUT, tipo y folio, o por comercio, fecha y total. Una coincidencia solo por fecha y total es débil. Consulta la compra por su ID antes de crear otra.",
+		DuplicateExpenseQuery.shape,
+		{ matches: z.array(DuplicateExpenseMatch), truncated: z.boolean() },
+		(input) => handlers.findDuplicateExpensesTool(input, actor),
 	);
 	register(
 		"preview_expense_split",

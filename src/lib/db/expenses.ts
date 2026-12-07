@@ -26,7 +26,13 @@ import { splitAmount } from "@/lib/util/split-amount";
 
 import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
 
+import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
+
 interface ExpenseRow {
+	merchant_name: string | null;
+	merchant_rut: string | null;
+	receipt_type: string | null;
+	receipt_folio: string | null;
 	version: number;
 	itemization?: string | null;
 	amount_minor: number;
@@ -140,7 +146,7 @@ const expenseSelect = (detail = false) => `
 	SELECT e.id, e.name, e.description, e.amount_minor, e.currency, e.expense_date,
 	       e.receipt_object_key, e.receipt_filename, e.receipt_content_type,
 	       e.receipt_size_bytes, e.created_by_user_id, e.created_at, e.updated_at,
-	       e.split_mode, ${detail ? "e.itemization, e.version," : ""}
+	       e.split_mode, ${detail ? "e.itemization, e.version, e.merchant_name, e.merchant_rut, e.receipt_type, e.receipt_folio," : ""}
 	       k.id AS kind_id, k.name AS kind_name, k.icon_key AS kind_icon_key,
 	       k.sort_order AS kind_sort_order,
 	       p.id AS payer_id, p.name AS payer_name, p.slug AS payer_slug,
@@ -245,6 +251,10 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 	return {
 		...mapSummary(row, shares),
 		version: row.version,
+		merchantName: row.merchant_name,
+		merchantRut: row.merchant_rut,
+		receiptType: row.receipt_type,
+		folio: row.receipt_folio,
 		itemization: row.itemization ? (JSON.parse(row.itemization) as AllocatedReceipt) : null,
 		createdAt: row.created_at,
 		createdByUserId: row.created_by_user_id,
@@ -344,6 +354,7 @@ async function prepareExpenseCreation(
 	) {
 		throw new Error("Zero-value shares cannot start paid.");
 	}
+	const identity = normalizeReceiptIdentity(input);
 	const expenseId = createId();
 	const timestamp = now.toISOString();
 	const statements: D1PreparedStatement[] = [
@@ -351,8 +362,8 @@ async function prepareExpenseCreation(
 			.prepare(
 				`INSERT INTO expenses
 				 (id, name, description, amount_minor, currency, expense_date, kind_id, split_mode,
-				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization, merchant_name, merchant_rut, receipt_type, receipt_folio)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				expenseId,
@@ -368,6 +379,10 @@ async function prepareExpenseCreation(
 				timestamp,
 				timestamp,
 				receipt ? JSON.stringify(receipt.itemization) : null,
+				identity.merchantName,
+				identity.merchantRut,
+				identity.receiptType,
+				identity.folio,
 			),
 	];
 	participants.forEach((participant, index) => {
@@ -707,6 +722,12 @@ export async function updateExpense(
 		if (!existing) return { kind: "not_found" };
 		if (expectedVersion !== undefined && expectedVersion !== existing.version)
 			return { kind: "version_conflict" };
+		const identity = normalizeReceiptIdentity({
+			merchantName: input.merchantName === undefined ? existing.merchantName : input.merchantName,
+			merchantRut: input.merchantRut === undefined ? existing.merchantRut : input.merchantRut,
+			receiptType: input.receiptType === undefined ? existing.receiptType : input.receiptType,
+			folio: input.folio === undefined ? existing.folio : input.folio,
+		});
 		const plan = await prepareExpenseUpdate(database, existing, input);
 		if (plan.kind !== "ready") return plan;
 		if (
@@ -725,11 +746,15 @@ export async function updateExpense(
 				.prepare(
 					`UPDATE expenses SET
 			version = CASE WHEN version = ? AND deleted_at IS NULL THEN version + 1 ELSE 0 END,
-			itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?,
+			merchant_name = ?, merchant_rut = ?, receipt_type = ?, receipt_folio = ?, itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?,
 			split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ?`,
 				)
 				.bind(
 					existing.version,
+					identity.merchantName,
+					identity.merchantRut,
+					identity.receiptType,
+					identity.folio,
 					plan.serializedItemization,
 					input.name,
 					input.description || null,
