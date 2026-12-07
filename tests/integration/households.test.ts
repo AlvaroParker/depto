@@ -23,6 +23,7 @@ import {
 	acceptInvitation,
 	createHouseholdInvitation,
 	endHouseholdMembership,
+	removeHouseholdMember,
 	listActiveMemberships,
 	previewInvitation,
 	registerWithInvitation,
@@ -691,9 +692,9 @@ describe("households, memberships, and roles", () => {
 		).toBe("unauthorized");
 	});
 
-	it("writes to the household a page was rendered for and rejects cross-site writes", async () => {
+	it("refuses writes from a tab whose household the browser has switched away from", async () => {
 		signIn("ana");
-		// The browser now remembers the cabin, but the open settings page was rendered for home.
+		// The browser now remembers the cabin, but this tab was rendered for home.
 		const rename = (headers: Record<string, string>) =>
 			renameHouseholdRoute(
 				request("/api/admin/household", CABIN, {
@@ -702,19 +703,13 @@ describe("households, memberships, and roles", () => {
 					method: "PATCH",
 				}),
 			);
-		expect((await rename({ "x-depto-household": HOME })).status).toBe(200);
-		const names = await database
-			.prepare("SELECT id, name FROM households WHERE id IN (?, ?) ORDER BY id")
-			.bind(CABIN, HOME)
-			.all();
-		expect(names.results).toEqual([
-			{ id: CABIN, name: "Cabaña" },
-			{ id: HOME, name: "Casa renombrada" },
-		]);
-		// A page for a household the account no longer belongs to never falls back to another one.
+		const names = () => database.prepare("SELECT id, name FROM households ORDER BY id").all();
+		const before = (await names()).results;
+		expect((await rename({ "x-depto-household": HOME })).status).toBe(409);
 		expect((await rename({ "x-depto-household": "household_gone" })).status).toBe(409);
+		expect((await names()).results).toEqual(before);
 		expect(
-			(await rename({ origin: "https://evil.example", "x-depto-household": HOME })).status,
+			(await rename({ origin: "https://evil.example", "x-depto-household": CABIN })).status,
 		).toBe(401);
 	});
 
@@ -741,9 +736,14 @@ describe("households, memberships, and roles", () => {
 		const bogus = await registerWithInvitation("x".repeat(43), stranger, database);
 		expect(bogus.unwrap()).toEqual({ kind: "invalid" });
 
+		// A refused removal (here by a member) leaves the target's access untouched.
+		const refused = await removeHouseholdMember(CABIN, "ana", "carla", database);
+		expect(refused.unwrap().kind).toBe("not_found");
+		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("pending");
+
 		// Once the sender stops being an admin, their pending invitations stop working.
 		await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database);
-		await endHouseholdMembership(CABIN, "carla", database, undefined, "ana");
+		await removeHouseholdMember(CABIN, "ana", "carla", database);
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
 		const late = await registerWithInvitation(
 			link.token,

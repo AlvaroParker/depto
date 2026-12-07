@@ -159,12 +159,10 @@ export function UserManagement({
 		setDialogError("");
 		setEditFieldErrors({});
 		setNotice("");
-		const password = String(formData.get("password") ?? "");
 		startTransition(async () => {
 			const result = await updateUser(editingUser.id, {
 				displayName: String(formData.get("displayName") ?? ""),
 				email: String(formData.get("email") ?? ""),
-				...(password ? { password } : {}),
 				username: String(formData.get("username") ?? editingUser.username),
 			});
 			if (result.err) {
@@ -506,7 +504,7 @@ export function UserManagement({
 				description={
 					editingUser
 						? editingSelf
-							? "Actualiza tus datos y, si quieres, tu usuario y contraseña."
+							? "Actualiza tus datos. Tu contraseña se cambia en Ajustes → Tu contraseña."
 							: `Actualiza el nombre y el correo de @${editingUser.username}. Solo esa persona puede cambiar su usuario y contraseña.`
 						: undefined
 				}
@@ -547,18 +545,6 @@ export function UserManagement({
 							required
 							type="email"
 						/>
-						{editingSelf ? (
-							<Field
-								autoComplete="new-password"
-								error={editFieldErrors.password?.[0]}
-								hint="Déjala en blanco para conservar la contraseña actual."
-								id="edit-password"
-								label="Nueva contraseña"
-								minLength={12}
-								name="password"
-								type="password"
-							/>
-						) : null}
 						{dialogErrorMessage}
 						<div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
 							<Button disabled={pending} onClick={closeDialogs} variant="secondary">

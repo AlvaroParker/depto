@@ -8,9 +8,8 @@ import {
 	setHouseholdMemberRole,
 	updateHouseholdMemberAccount,
 } from "@/lib/db/households";
-import { changeOwnPassword, findAppUserByUsername, hasAnyAccount } from "@/lib/db/users";
+import { changeOwnPassword, hasAnyAccount } from "@/lib/db/users";
 import { CreateManagedUserInputSchema } from "@/lib/types/user";
-import { verifyPassword } from "@/lib/util/password";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
@@ -119,24 +118,9 @@ describe("bootstrap and household members", () => {
 			bindings.database,
 		);
 		expect(selfPromotion.ok && selfPromotion.val.kind).toBe("not_found");
-
-		const promoted = await setHouseholdMemberRole(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			second.id,
-			"admin",
-			bindings.database,
-		);
-		expect(promoted.ok && promoted.val.kind).toBe("updated");
-		const removedWithAnotherAdmin = await endHouseholdMembership(
-			TEST_HOUSEHOLD_ID,
-			ADMIN_ID,
-			bindings.database,
-		);
-		expect(removedWithAnotherAdmin.ok && removedWithAnotherAdmin.val.kind).toBe("updated");
 	});
 
-	it("lets an admin create members and remove them while keeping their history", async () => {
+	it("lets an admin create members with unique logins", async () => {
 		await insertAdmin();
 		const member = await createMember({
 			displayName: "Invitada",
@@ -181,17 +165,6 @@ describe("bootstrap and household members", () => {
 			{ role: "admin", username: "admin" },
 			{ role: "member", username: "invitada" },
 		]);
-
-		const removed = await endHouseholdMembership(TEST_HOUSEHOLD_ID, member.id, bindings.database);
-		expect(removed.ok && removed.val.kind).toBe("updated");
-		const formerParticipant = await bindings.database
-			.prepare("SELECT active, left_at, user_id FROM participants WHERE id = ?")
-			.bind(member.participantId)
-			.first<{ active: number; left_at: string | null; user_id: string }>();
-		expect(formerParticipant).toMatchObject({ active: 0, user_id: member.id });
-		expect(formerParticipant?.left_at).not.toBeNull();
-		const after = await listHouseholdMembers(TEST_HOUSEHOLD_ID, ADMIN_ID, bindings.database);
-		expect(after.ok && after.val.map(({ username }) => username)).toEqual(["admin"]);
 	});
 
 	it("lets admins edit names and emails but leaves logins to their owners", async () => {
@@ -227,25 +200,16 @@ describe("bootstrap and household members", () => {
 			.first<{ name: string }>();
 		expect(participant?.name).toBe("Invitada renovada");
 
-		// Changing another person's password or username would let an admin sign in as them.
+		// Changing another person's username would let an admin take over their login.
 		const edit = { displayName: "Invitada renovada", email: "renovada@example.com" };
-		for (const takeover of [
-			{ ...edit, password: "clave-del-admin-123", username: "invitada" },
+		const takeover = await updateHouseholdMemberAccount(
+			TEST_HOUSEHOLD_ID,
+			ADMIN_ID,
+			user.id,
 			{ ...edit, username: "otra-cuenta" },
-		]) {
-			const result = await updateHouseholdMemberAccount(
-				TEST_HOUSEHOLD_ID,
-				ADMIN_ID,
-				user.id,
-				takeover,
-				bindings.database,
-			);
-			expect(result.ok && result.val.kind).toBe("owner_only");
-		}
-		const stored = await findAppUserByUsername("invitada", bindings.database);
-		expect(stored.ok && (await verifyPassword(originalPassword, stored.val!.passwordHash))).toBe(
-			true,
+			bindings.database,
 		);
+		expect(takeover.ok && takeover.val.kind).toBe("owner_only");
 		const emailConflict = await updateHouseholdMemberAccount(
 			TEST_HOUSEHOLD_ID,
 			ADMIN_ID,

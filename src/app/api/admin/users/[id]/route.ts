@@ -6,7 +6,7 @@ import {
 	memberNotFoundResponse,
 } from "@/lib/api/household-responses";
 import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
-import { endHouseholdMembership, updateHouseholdMemberAccount } from "@/lib/db/households";
+import { removeHouseholdMember, updateHouseholdMemberAccount } from "@/lib/db/households";
 import { UpdateManagedUserInputSchema, type ManagedUserResponse } from "@/lib/types/user";
 
 interface UserRouteContext {
@@ -56,12 +56,10 @@ export async function DELETE(request: Request, { params }: UserRouteContext): Pr
 	const authorization = await authorizeHouseholdAdmin(request);
 	if (!authorization.allowed) return authorization.response;
 
-	const result = await endHouseholdMembership(
+	const result = await removeHouseholdMember(
 		authorization.actor.householdId,
-		(await params).id,
-		undefined,
-		undefined,
 		authorization.actor.userId,
+		(await params).id,
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") return memberNotFoundResponse();

@@ -30,7 +30,6 @@ import type {
 	UpdateManagedUserInput,
 } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
-import { hashPassword } from "@/lib/util/password";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -421,7 +420,7 @@ type UpdateMemberOutcome =
 
 /**
  * Admins may correct another member's name and email; only the account owner may change its
- * username or password, so no role can take over someone else's login. Authorization is
+ * username, and passwords change only through the owner's own password form. Authorization is
  * re-checked inside the write, so a concurrent role or membership change cannot slip through.
  */
 export async function updateHouseholdMemberAccount(
@@ -436,7 +435,7 @@ export async function updateHouseholdMemberAccount(
 		const target = await readManagedUser(database, householdId, adminUserId, userId);
 		if (!target) return { kind: "not_found" };
 		const self = userId === adminUserId;
-		if (!self && (input.password || normalizeUsername(input.username) !== target.username)) {
+		if (!self && normalizeUsername(input.username) !== target.username) {
 			return { kind: "owner_only" };
 		}
 		if (!target.canEditAccount) return { kind: "account_shared" };
@@ -444,20 +443,18 @@ export async function updateHouseholdMemberAccount(
 		if (conflict) return { kind: conflict };
 		const displayName = input.displayName.trim();
 		const timestamp = now.toISOString();
-		const passwordHash = self && input.password ? await hashPassword(input.password) : null;
 		let updated: D1Result;
 		try {
 			[updated] = await database.batch([
 				database
 					.prepare(
 						`UPDATE app_users
-						 SET username = ?3, display_name = ?4, email = ?5,
-						     password_hash = COALESCE(?6, password_hash), updated_at = ?7
+						 SET username = ?3, display_name = ?4, email = ?5, updated_at = ?6
 						 WHERE id = ?2 AND disabled_at IS NULL
-						   AND ${activeAdminSql("?8", "?1")}
+						   AND ${activeAdminSql("?7", "?1")}
 						   AND EXISTS (
 						     SELECT 1 FROM participants target
-						     WHERE target.household_id = ?8 AND target.user_id = ?2 AND target.active = 1
+						     WHERE target.household_id = ?7 AND target.user_id = ?2 AND target.active = 1
 						   )
 						   AND ${canEditAccountSql("?2")}`,
 					)
@@ -467,7 +464,6 @@ export async function updateHouseholdMemberAccount(
 						self ? normalizeUsername(input.username) : target.username,
 						displayName,
 						normalizeEmail(input.email),
-						passwordHash,
 						timestamp,
 						householdId,
 					),
@@ -524,26 +520,31 @@ function prepareAccessRevocations(
 	userId: string,
 	timestamp: string,
 ): D1PreparedStatement[] {
-	const grants = "SELECT id FROM oauth_grants WHERE household_id = ? AND user_id = ?";
+	// Only revoke when this batch actually ended the membership; a refused removal changes nothing.
+	const ended = `EXISTS (SELECT 1 FROM participants WHERE household_id = ?2 AND user_id = ?3
+		AND active = 0 AND left_at = ?1)`;
+	const grants = "SELECT id FROM oauth_grants WHERE household_id = ?2 AND user_id = ?3";
 	return [
 		...["oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens"].map((table) =>
 			database
 				.prepare(
-					`UPDATE ${table} SET revoked_at = COALESCE(revoked_at, ?) WHERE grant_id IN (${grants})`,
+					`UPDATE ${table} SET revoked_at = COALESCE(revoked_at, ?1)
+					 WHERE grant_id IN (${grants}) AND ${ended}`,
 				)
 				.bind(timestamp, householdId, userId),
 		),
 		database
 			.prepare(
-				`UPDATE oauth_grants SET revoked_at = ?, updated_at = ?
-				 WHERE household_id = ? AND user_id = ? AND revoked_at IS NULL`,
+				`UPDATE oauth_grants SET revoked_at = ?1, updated_at = ?1
+				 WHERE household_id = ?2 AND user_id = ?3 AND revoked_at IS NULL AND ${ended}`,
 			)
-			.bind(timestamp, timestamp, householdId, userId),
+			.bind(timestamp, householdId, userId),
 		// Invitations carry their sender's authority, which ends with the membership.
 		database
 			.prepare(
-				`UPDATE household_invitations SET revoked_at = ?
-				 WHERE household_id = ? AND created_by_user_id = ? AND accepted_at IS NULL AND revoked_at IS NULL`,
+				`UPDATE household_invitations SET revoked_at = ?1
+				 WHERE household_id = ?2 AND created_by_user_id = ?3 AND accepted_at IS NULL
+				   AND revoked_at IS NULL AND ${ended}`,
 			)
 			.bind(timestamp, householdId, userId),
 	];
@@ -553,21 +554,40 @@ function prepareAccessRevocations(
  * Ends the account's access to this household only. The participant row stays, so historical
  * expenses and payments keep their identity, and connections bound to the household are revoked.
  * When no other enabled member remains, the household closes instead of losing its last admin.
- * Pass `adminUserId` when an admin removes someone; it is re-checked inside the write.
  */
-export async function endHouseholdMembership(
+export function endHouseholdMembership(
 	householdId: string,
 	userId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-	adminUserId?: string,
+) {
+	return endMembership(householdId, userId, null, database, now);
+}
+
+/** An admin removes someone else; the admin's authority is re-checked inside the write. */
+export function removeHouseholdMember(
+	householdId: string,
+	adminUserId: string,
+	userId: string,
+	database: D1Database = getDatabase(),
+	now: Date = new Date(),
+) {
+	// Removing yourself is leaving, which needs no admin check (and may close the household).
+	const remover = adminUserId === userId ? null : adminUserId;
+	return endMembership(householdId, userId, remover, database, now);
+}
+
+async function endMembership(
+	householdId: string,
+	userId: string,
+	adminUserId: string | null,
+	database: D1Database,
+	now: Date,
 ): Promise<Result<MembershipChangeOutcome & { householdClosed?: boolean }, DbError>> {
 	return safeDbCall(async () => {
 		const timestamp = now.toISOString();
-		// Removing yourself is leaving, which needs no admin check (and may close the household).
-		const removedByAdmin = adminUserId !== undefined && adminUserId !== userId;
-		const actor = removedByAdmin ? adminUserId : userId;
-		const authorized = removedByAdmin ? activeAdminSql("?2", "?4") : "?4 = ?3";
+		const actor = adminUserId ?? userId;
+		const authorized = adminUserId ? activeAdminSql("?2", "?4") : "?4 = ?3";
 		try {
 			const [closed, ended] = await database.batch([
 				database

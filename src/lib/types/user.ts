@@ -93,13 +93,10 @@ export type CreateManagedUserInput = z.infer<typeof CreateManagedUserInputSchema
 export const UpdateManagedUserInputSchema = z.object({
 	displayName: displayNameSchema,
 	email: emailSchema,
-	password: passwordSchema.optional(),
 	username: usernameSchema,
 });
 
-export interface UpdateManagedUserInput extends z.infer<typeof UpdateManagedUserInputSchema> {
-	password?: string;
-}
+export type UpdateManagedUserInput = z.infer<typeof UpdateManagedUserInputSchema>;
 
 export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
 	passwordConfirmation: z.string(),
