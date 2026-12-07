@@ -45,6 +45,29 @@ export function actorAuthenticationErrorResponse(
 		response.headers.set("Retry-After", "5");
 		return diagnostic(response);
 	}
+	if (result.kind === "household_required") {
+		return diagnostic(
+			NextResponse.json(
+				{
+					code: "HOUSEHOLD_REQUIRED",
+					households: result.households,
+					message: "Elige la casa en la que quieres trabajar.",
+				},
+				{ status: 409 },
+			),
+		);
+	}
+	if (result.kind === "no_household") {
+		return diagnostic(
+			NextResponse.json(
+				{
+					code: "NO_HOUSEHOLD",
+					message: "Tu cuenta no pertenece a ninguna casa. Crea una o acepta una invitación.",
+				},
+				{ status: 403 },
+			),
+		);
+	}
 	if (result.kind === "forbidden") {
 		const response = forbiddenResponse();
 		response.headers.set(

@@ -26,6 +26,7 @@ export const DuplicateExpenseMatch = z.object({
 const merchantSql = foldSql("coalesce(e.merchant_name,e.name)");
 
 export function findDuplicateExpenses(
+	householdId: string,
 	input: z.infer<typeof DuplicateExpenseQuery>,
 	database = getDatabase(),
 ) {
@@ -34,7 +35,7 @@ export function findDuplicateExpenses(
 		const candidates = await database
 			.prepare(
 				`
-			WITH probe(rut,doc,folio,merchant,day,total,excluded) AS (VALUES (?,?,?,?,?,?,?)),
+			WITH probe(rut,doc,folio,merchant,day,total,excluded,household) AS (VALUES (?,?,?,?,?,?,?,?)),
 			matches AS (
 				SELECT e.id AS expenseId,e.name,e.expense_date AS expenseDate,e.amount_minor AS amountMinor,
 					e.merchant_name AS merchantName,e.merchant_rut AS merchantRut,e.receipt_type AS receiptType,e.receipt_folio AS folio,
@@ -43,7 +44,7 @@ export function findDuplicateExpenses(
 						WHEN (e.merchant_rut=p.rut OR ${merchantSql}=p.merchant) THEN 'merchant_date_total'
 						ELSE 'date_total' END AS reason
 				FROM expenses e CROSS JOIN probe p
-				WHERE e.deleted_at IS NULL AND e.id IS NOT p.excluded AND (
+				WHERE e.household_id = p.household AND e.deleted_at IS NULL AND e.id IS NOT p.excluded AND (
 					(e.merchant_rut=p.rut AND e.receipt_type=p.doc AND e.receipt_folio=p.folio) OR
 					(e.expense_date=p.day AND e.amount_minor=p.total
 					 AND (p.rut IS NULL OR e.merchant_rut IS NULL OR e.merchant_rut=p.rut)
@@ -63,6 +64,7 @@ export function findDuplicateExpenses(
 				input.expenseDate ?? null,
 				input.amountMinor ?? null,
 				input.excludeExpenseId ?? null,
+				householdId,
 			)
 			.all<z.infer<typeof DuplicateExpenseMatch>>();
 		return { matches: candidates.results.slice(0, 50), truncated: candidates.results.length > 50 };

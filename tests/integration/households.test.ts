@@ -1,0 +1,655 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { auth } from "@/auth";
+import { POST as createMemberRoute } from "@/app/api/admin/users/route";
+import { DELETE as removeMemberRoute } from "@/app/api/admin/users/[id]/route";
+import { PUT as setRoleRoute } from "@/app/api/admin/users/[id]/role/route";
+import { GET as listKindsRoute } from "@/app/api/admin/expense-kinds/route";
+import { POST as createInformationRoute } from "@/app/api/household-information/route";
+import { GET as listExpensesRoute, POST as createExpenseRoute } from "@/app/api/expenses/route";
+import { GET as getExpenseRoute } from "@/app/api/expenses/[id]/route";
+import { GET as getReceiptRoute } from "@/app/api/expenses/[id]/receipt/route";
+import { PATCH as setShareStatusRoute } from "@/app/api/expense-shares/[id]/status/route";
+import { PUT as selectHouseholdRoute } from "@/app/api/households/current/route";
+import { POST as mcpRoute } from "@/app/mcp/route";
+import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
+import { findSharePaymentProof } from "@/lib/db/expense-shares";
+import { getExpenseReport } from "@/lib/db/expense-reports";
+import { searchExpenseItems } from "@/lib/db/expense-item-search";
+import { configureExpectation, listExpectedExpenses } from "@/lib/db/expected-expenses";
+import {
+	endHouseholdMembership,
+	listActiveMemberships,
+	setHouseholdMemberRole,
+} from "@/lib/db/households";
+import {
+	createGrantAndAuthorizationCode,
+	createOAuthClient,
+	findAccessTokenPrincipal,
+	insertAccessAndRefreshTokens,
+} from "@/lib/db/oauth";
+import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
+import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
+import { getTelegramBalance } from "@/lib/telegram/conversation-service";
+import { createTelegramExpense } from "@/lib/telegram/expense-service";
+import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import {
+	insertTestHousehold,
+	prepareTestAccount,
+	prepareTestMembership,
+} from "../fixtures/households";
+import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+
+const state = vi.hoisted(() => ({
+	database: undefined as D1Database | undefined,
+	receipts: undefined as R2Bucket | undefined,
+}));
+vi.mock("@/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/db/bindings", () => ({
+	getDatabase: () => state.database,
+	getBindings: () => ({
+		APP_BASE_URL: "https://expenses.example",
+		DB: state.database,
+		RECEIPTS: state.receipts,
+		RESEND_API_KEY: "",
+		RESEND_FROM_EMAIL: "",
+	}),
+}));
+
+const origin = "https://expenses.example";
+const HOME = TEST_HOUSEHOLD_ID;
+const CABIN = "household_cabin";
+// Ana is an admin at home and a member at the cabin; Bruno lives only at home; Carla runs the cabin.
+const ACCOUNTS = {
+	ana: { displayName: "Ana", home: "participant_alvaro", cabin: "cabin_ana" },
+	bruno: { displayName: "Bruno", home: "participant_camila" },
+	carla: { displayName: "Carla", cabin: "cabin_carla" },
+} as const;
+
+type AccountName = keyof typeof ACCOUNTS;
+
+function signIn(name: AccountName) {
+	(auth as unknown as Mock).mockResolvedValue({
+		expires: "2099-01-01T00:00:00.000Z",
+		user: { displayName: ACCOUNTS[name].displayName, id: name, username: name },
+	});
+}
+
+function request(path: string, householdId: string, init: RequestInit = {}) {
+	return new Request(`${origin}${path}`, {
+		...init,
+		headers: {
+			"content-type": "application/json",
+			cookie: `depto-household=${householdId}`,
+			...init.headers,
+		},
+	});
+}
+
+const params = <T>(value: T) => ({ params: Promise.resolve(value) });
+
+function expenseInput(overrides: Partial<ExpenseCreateInput> = {}): ExpenseCreateInput {
+	return {
+		amountMinor: 9000,
+		currency: "CLP",
+		expenseDate: "2026-11-05",
+		kindId: "kind-groceries",
+		name: "Supermercado",
+		paidByParticipantId: ACCOUNTS.ana.home,
+		participantIds: [ACCOUNTS.ana.home, ACCOUNTS.bruno.home],
+		sendEmailNotifications: false,
+		...overrides,
+	};
+}
+
+async function cabinExpense(database: D1Database): Promise<ExpenseDetail> {
+	const created = await createExpense(
+		CABIN,
+		expenseInput({
+			itemization: {
+				items: [{ id: "item-1", label: "Leña seca", netAmountMinor: 4000 }],
+			},
+			kindId: "cabin-kind-other",
+			name: "Leña",
+			amountMinor: 4000,
+			paidByParticipantId: ACCOUNTS.carla.cabin,
+			participantIds: [ACCOUNTS.carla.cabin, ACCOUNTS.ana.cabin],
+		}),
+		"carla",
+		database,
+	);
+	if (created.err) throw created.val.cause;
+	return created.val;
+}
+
+describe("households, memberships, and roles", () => {
+	let bindings: TestBindings;
+	let database: D1Database;
+
+	beforeEach(async () => {
+		bindings = await createTestBindings();
+		database = bindings.database;
+		state.database = database;
+		state.receipts = bindings.receipts;
+		await insertTestHousehold(database, CABIN, "Cabaña", "cabin-");
+		await database.batch([
+			prepareTestAccount(database, {
+				displayName: "Ana",
+				email: "ana@example.com",
+				id: "ana",
+				telegramUserId: "1001",
+			}),
+			prepareTestAccount(database, {
+				displayName: "Bruno",
+				email: "bruno@example.com",
+				id: "bruno",
+				telegramUserId: "1002",
+			}),
+			prepareTestAccount(database, {
+				displayName: "Carla",
+				email: "carla@example.com",
+				id: "carla",
+			}),
+			prepareTestMembership(database, {
+				participantId: ACCOUNTS.ana.home,
+				role: "admin",
+				userId: "ana",
+			}),
+			prepareTestMembership(database, {
+				participantId: ACCOUNTS.bruno.home,
+				role: "member",
+				userId: "bruno",
+			}),
+			prepareTestMembership(database, {
+				householdId: CABIN,
+				name: "Ana",
+				participantId: ACCOUNTS.ana.cabin,
+				role: "member",
+				userId: "ana",
+			}),
+			prepareTestMembership(database, {
+				householdId: CABIN,
+				name: "Carla",
+				participantId: ACCOUNTS.carla.cabin,
+				role: "admin",
+				userId: "carla",
+			}),
+		]);
+	});
+
+	afterEach(async () => {
+		vi.mocked(auth as unknown as Mock).mockReset();
+		await bindings.dispose();
+	});
+
+	it("lets an admin pay, owe, and settle in the same household they manage", async () => {
+		signIn("ana");
+		const created = await createExpenseRoute(
+			request("/api/expenses", HOME, { body: JSON.stringify(expenseInput()), method: "POST" }),
+		);
+		expect(created.status).toBe(201);
+		const groceries = (await created.json()) as ExpenseDetail;
+		expect(groceries.payer.id).toBe(ACCOUNTS.ana.home);
+
+		signIn("bruno");
+		const owed = await createExpenseRoute(
+			request("/api/expenses", HOME, {
+				body: JSON.stringify(
+					expenseInput({ name: "Gas", paidByParticipantId: ACCOUNTS.bruno.home }),
+				),
+				method: "POST",
+			}),
+		);
+		const gas = (await owed.json()) as ExpenseDetail;
+		const anaShare = gas.shares.find((share) => share.participant.id === ACCOUNTS.ana.home)!;
+		expect(anaShare).toMatchObject({ remainingMinor: 4500, status: "pending" });
+
+		signIn("ana");
+		const settled = await setShareStatusRoute(
+			request(`/api/expense-shares/${anaShare.id}/status`, HOME, {
+				body: JSON.stringify({ status: "paid" }),
+				method: "PATCH",
+			}),
+			params({ id: anaShare.id }),
+		);
+		expect(settled.status).toBe(200);
+		expect(await settled.json()).toMatchObject({ status: "paid" });
+
+		// Being an admin never lets Ana act for Bruno.
+		const brunoShare = groceries.shares.find(
+			(share) => share.participant.id === ACCOUNTS.bruno.home,
+		)!;
+		const impersonated = await setShareStatusRoute(
+			request(`/api/expense-shares/${brunoShare.id}/status`, HOME, {
+				body: JSON.stringify({ status: "paid" }),
+				method: "PATCH",
+			}),
+			params({ id: brunoShare.id }),
+		);
+		expect(impersonated.status).toBe(403);
+	});
+
+	it("keeps members to ordinary expense workflows", async () => {
+		signIn("bruno");
+		const forbidden = await Promise.all([
+			createMemberRoute(
+				request("/api/admin/users", HOME, {
+					body: JSON.stringify({
+						displayName: "Intrusa",
+						email: "intrusa@example.com",
+						password: "una-clave-muy-segura",
+						username: "intrusa",
+					}),
+					method: "POST",
+				}),
+			),
+			setRoleRoute(
+				request("/api/admin/users/bruno/role", HOME, {
+					body: JSON.stringify({ role: "admin" }),
+					method: "PUT",
+				}),
+				params({ id: "bruno" }),
+			),
+			listKindsRoute(request("/api/admin/expense-kinds", HOME)),
+			createInformationRoute(
+				request("/api/household-information", HOME, {
+					body: JSON.stringify({ fields: [], iconKey: "house", title: "Wifi" }),
+					method: "POST",
+				}),
+			),
+		]);
+		expect(forbidden.map((response) => response.status)).toEqual([403, 403, 403, 403]);
+		const created = await createExpenseRoute(
+			request("/api/expenses", HOME, {
+				body: JSON.stringify(expenseInput({ paidByParticipantId: ACCOUNTS.bruno.home })),
+				method: "POST",
+			}),
+		);
+		expect(created.status).toBe(201);
+	});
+
+	it("uses each household's role for an account that belongs to two", async () => {
+		signIn("ana");
+		const asHomeAdmin = await listKindsRoute(request("/api/admin/expense-kinds", HOME));
+		const asCabinMember = await listKindsRoute(request("/api/admin/expense-kinds", CABIN));
+		expect([asHomeAdmin.status, asCabinMember.status]).toEqual([200, 403]);
+		const homeKinds = (await asHomeAdmin.json()) as { kinds: { id: string }[] };
+		expect(homeKinds.kinds.every(({ id }) => !id.startsWith("cabin-"))).toBe(true);
+
+		// Without a remembered choice, the ambiguous browser session must pick a household.
+		const ambiguous = await listExpensesRoute(new Request(`${origin}/api/expenses`));
+		expect(ambiguous.status).toBe(409);
+		expect(await ambiguous.json()).toMatchObject({ code: "HOUSEHOLD_REQUIRED" });
+
+		signIn("bruno");
+		const single = await listExpensesRoute(new Request(`${origin}/api/expenses`));
+		expect(single.status).toBe(200);
+		const switchedAway = await selectHouseholdRoute(
+			request("/api/households/current", HOME, {
+				body: JSON.stringify({ householdId: CABIN }),
+				method: "PUT",
+			}),
+		);
+		expect(switchedAway.status).toBe(404);
+	});
+
+	it("isolates expense details, receipts, proofs, reports, searches, and rules", async () => {
+		const cabin = await cabinExpense(database);
+		await bindings.receipts.put("receipts/cabin/receipt.png", new Uint8Array([1, 2, 3]));
+		await database
+			.prepare(
+				`UPDATE expenses SET receipt_object_key = 'receipts/cabin/receipt.png',
+				 receipt_filename = 'leña.png', receipt_content_type = 'image/png', receipt_size_bytes = 3
+				 WHERE id = ?`,
+			)
+			.bind(cabin.id)
+			.run();
+
+		signIn("ana");
+		const fromHome = await Promise.all([
+			getExpenseRoute(request(`/api/expenses/${cabin.id}`, HOME), params({ id: cabin.id })),
+			getReceiptRoute(request(`/api/expenses/${cabin.id}/receipt`, HOME), params({ id: cabin.id })),
+		]);
+		expect(fromHome.map((response) => response.status)).toEqual([404, 404]);
+		const fromCabin = await getReceiptRoute(
+			request(`/api/expenses/${cabin.id}/receipt`, CABIN),
+			params({ id: cabin.id }),
+		);
+		expect(fromCabin.status).toBe(200);
+
+		const homeList = await listExpenses({ pending: undefined }, { database, householdId: HOME });
+		const report = await getExpenseReport(
+			HOME,
+			{ dateFrom: "2026-01-01", dateTo: "2026-12-31" },
+			database,
+		);
+		const search = await searchExpenseItems(HOME, { page: 1, pageSize: 25, q: "leña" }, database);
+		const proof = await findSharePaymentProof(HOME, cabin.shares[0].id, database);
+		expect(homeList.unwrap().expenses).toEqual([]);
+		expect(report.unwrap().expenseCount).toBe(0);
+		expect(search.unwrap().total).toBe(0);
+		expect(proof.unwrap()).toBeNull();
+		expect((await findExpenseById(HOME, cabin.id, database)).unwrap()).toBeNull();
+
+		// The same caller-chosen rule ID can exist in both households without overwriting the other.
+		const rule = { enabled: true, expenseName: "Leña", intervalMonths: 1, label: "Leña" };
+		await configureExpectation(
+			CABIN,
+			{ ...rule, id: "firewood", startMonth: "2026-11" },
+			"carla",
+			database,
+		);
+		await configureExpectation(
+			HOME,
+			{ ...rule, id: "firewood", label: "Otra regla", startMonth: "2026-11" },
+			"ana",
+			database,
+		);
+		const cabinRules = await listExpectedExpenses(
+			CABIN,
+			{ month: "2026-11", page: 1, pageSize: 25 },
+			database,
+		);
+		const homeRules = await listExpectedExpenses(
+			HOME,
+			{ month: "2026-11", page: 1, pageSize: 25 },
+			database,
+		);
+		expect(cabinRules.unwrap().expectations).toMatchObject([
+			{ id: "firewood", label: "Leña", status: "recorded" },
+		]);
+		expect(homeRules.unwrap().expectations).toMatchObject([
+			{ id: "firewood", label: "Otra regla", status: "missing" },
+		]);
+	});
+
+	it("rejects cross-household payers and shares in the database itself", async () => {
+		await expect(
+			database
+				.prepare(
+					`INSERT INTO expenses (id, household_id, name, amount_minor, currency, expense_date,
+					 paid_by_participant_id, created_by_user_id, created_at, updated_at, kind_id)
+					 VALUES ('cross', ?, 'Cruce', 100, 'CLP', '2026-11-01', ?, 'ana', 'now', 'now', 'kind-other')`,
+				)
+				.bind(HOME, ACCOUNTS.carla.cabin)
+				.run(),
+		).rejects.toThrow(/must belong to its household/);
+		const home = await createExpense(HOME, expenseInput(), "ana", database);
+		await expect(
+			database
+				.prepare(
+					`INSERT INTO expense_shares (id, expense_id, participant_id, share_amount_minor, status,
+					 paid_to_participant_id, created_at, updated_at)
+					 VALUES ('cross-share', ?, ?, 1, 'pending', ?, 'now', 'now')`,
+				)
+				.bind(home.unwrap().id, ACCOUNTS.carla.cabin, ACCOUNTS.ana.home)
+				.run(),
+		).rejects.toThrow(/within the expense household/);
+	});
+
+	it("never replays a retry from another household", async () => {
+		const key = {
+			idempotencyKey: "same-key",
+			requestHash: "same-hash",
+			toolName: "create_expense",
+		};
+		const actor = { displayName: "Ana", userId: "ana" };
+		const first = await createIdempotentExpenseForActor(
+			expenseInput(),
+			{ ...actor, householdId: HOME },
+			{ ...key, householdId: HOME, userId: "ana" },
+			{ database },
+		);
+		expect(first.kind).toBe("created");
+		const elsewhere = await createIdempotentExpenseForActor(
+			expenseInput({
+				kindId: "cabin-kind-groceries",
+				paidByParticipantId: ACCOUNTS.ana.cabin,
+				participantIds: [ACCOUNTS.ana.cabin, ACCOUNTS.carla.cabin],
+			}),
+			{ ...actor, householdId: CABIN },
+			{ ...key, householdId: CABIN, userId: "ana" },
+			{ database },
+		);
+		expect(elsewhere.kind).toBe("conflict");
+		const retried = await createIdempotentExpenseForActor(
+			expenseInput(),
+			{ ...actor, householdId: HOME },
+			{ ...key, householdId: HOME, userId: "ana" },
+			{ database },
+		);
+		expect(retried.kind === "replayed" && first.kind === "created" && retried.expense.id).toBe(
+			first.kind === "created" ? first.expense.id : null,
+		);
+		const homeExpenses = await listExpenses({}, { database, householdId: HOME });
+		expect(homeExpenses.unwrap().total).toBe(1);
+	});
+
+	it("protects the last active admin even under concurrent writes", async () => {
+		await database.batch([
+			prepareTestAccount(database, { displayName: "Dora", id: "dora" }),
+			prepareTestMembership(database, {
+				participantId: "participant_dora",
+				role: "admin",
+				userId: "dora",
+			}),
+		]);
+		const [demoted, removed] = await Promise.all([
+			setHouseholdMemberRole(HOME, "ana", "member", database),
+			endHouseholdMembership(HOME, "dora", database),
+		]);
+		const outcomes = [demoted.unwrap().kind, removed.unwrap().kind].sort();
+		expect(outcomes).toEqual(["last_admin", "updated"]);
+		const admins = await database
+			.prepare(
+				"SELECT COUNT(*) AS total FROM participants WHERE household_id = ? AND role = 'admin' AND active = 1",
+			)
+			.bind(HOME)
+			.first<{ total: number }>();
+		expect(admins?.total).toBe(1);
+
+		// The remaining admin can neither leave nor be demoted while others still belong.
+		const [remainingAdmin] = demoted.unwrap().kind === "updated" ? ["dora"] : ["ana"];
+		expect((await endHouseholdMembership(HOME, remainingAdmin, database)).unwrap().kind).toBe(
+			"last_admin",
+		);
+		expect(
+			(await setHouseholdMemberRole(HOME, remainingAdmin, "member", database)).unwrap().kind,
+		).toBe("last_admin");
+	});
+
+	it("closes a household instead of stranding it when its only member leaves", async () => {
+		await database.batch([
+			database.prepare(
+				"INSERT INTO households (id, name, created_at, updated_at) VALUES ('solo', 'Solo', 'now', 'now')",
+			),
+			prepareTestMembership(database, {
+				householdId: "solo",
+				participantId: "solo_ana",
+				role: "admin",
+				userId: "ana",
+			}),
+		]);
+		const left = await endHouseholdMembership("solo", "ana", database);
+		expect(left.unwrap()).toEqual({ householdClosed: true, kind: "updated" });
+		const remaining = await listActiveMemberships("ana", database);
+		expect(
+			remaining
+				.unwrap()
+				.map(({ householdId }) => householdId)
+				.sort(),
+		).toEqual([HOME, CABIN].sort());
+	});
+
+	it("removing someone ends their access while preserving their history", async () => {
+		const history = await createExpense(HOME, expenseInput(), "ana", database);
+		signIn("ana");
+		const removed = await removeMemberRoute(
+			request("/api/admin/users/bruno", HOME, { method: "DELETE" }),
+			params({ id: "bruno" }),
+		);
+		expect(removed.status).toBe(204);
+
+		// Bruno has no household left, so he has no ledger access at all.
+		signIn("bruno");
+		const blocked = await listExpensesRoute(request("/api/expenses", HOME));
+		expect(blocked.status).toBe(403);
+		expect(await blocked.json()).toMatchObject({ code: "NO_HOUSEHOLD" });
+
+		// His identity stays on old expenses, but he cannot join new splits.
+		const preserved = await findExpenseById(HOME, history.unwrap().id, database);
+		expect(preserved.unwrap()?.shares.map(({ participant }) => participant.name)).toContain(
+			"Camila",
+		);
+		expect((await createExpense(HOME, expenseInput(), "ana", database)).err).toBe(true);
+	});
+
+	it("binds MCP grants to the consented household and ends them when membership ends", async () => {
+		const cabin = await cabinExpense(database);
+		await createExpense(HOME, expenseInput(), "ana", database);
+		const client = await createOAuthClient(
+			{
+				clientSecretHash: null,
+				grantTypes: ["authorization_code"],
+				name: "Agente",
+				redirectUris: ["https://client.example/callback"],
+				responseTypes: ["code"],
+				tokenEndpointAuthMethod: "none",
+			},
+			database,
+		);
+		const scopes = ["expenses:read" as const];
+		const grant = await createGrantAndAuthorizationCode(
+			{
+				clientId: client.unwrap().id,
+				codeChallenge: "a".repeat(43),
+				codeHash: await sha256Base64Url(crypto.randomUUID()),
+				householdId: CABIN,
+				redirectUri: "https://client.example/callback",
+				resource: origin,
+				scopes,
+				userId: "ana",
+			},
+			database,
+		);
+		const token = createOAuthCredential();
+		await insertAccessAndRefreshTokens(
+			{
+				accessTokenHash: await sha256Base64Url(token),
+				clientId: client.unwrap().id,
+				grantId: grant.unwrap()!.grantId,
+				resource: origin,
+				scopes,
+				userId: "ana",
+			},
+			database,
+		);
+		// Bruno is not a cabin member, so a grant for him there is refused outright.
+		const refused = await createGrantAndAuthorizationCode(
+			{
+				clientId: client.unwrap().id,
+				codeChallenge: "a".repeat(43),
+				codeHash: await sha256Base64Url(crypto.randomUUID()),
+				householdId: CABIN,
+				redirectUri: "https://client.example/callback",
+				resource: origin,
+				scopes,
+				userId: "bruno",
+			},
+			database,
+		);
+		expect(refused.unwrap()).toBeNull();
+
+		const mcp = new Client({ name: "household-binding", version: "1" });
+		await mcp.connect(
+			new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+				fetch: async (input, init) => {
+					const forwarded = new Request(input, init);
+					forwarded.headers.set("host", "expenses.example");
+					// A browser selection for another household must not redirect the agent.
+					forwarded.headers.set("cookie", `depto-household=${HOME}`);
+					return mcpRoute(forwarded);
+				},
+				requestInit: { headers: { authorization: `Bearer ${token}` } },
+			}),
+		);
+		const listed = await mcp.callTool({ arguments: {}, name: "list_expenses" });
+		const page = (listed.structuredContent as { page: { expenses: { id: string }[] } }).page;
+		expect(page.expenses.map(({ id }) => id)).toEqual([cabin.id]);
+		const reference = await mcp.callTool({ arguments: {}, name: "get_expense_reference_data" });
+		expect(reference.structuredContent).toMatchObject({
+			callerParticipant: { id: ACCOUNTS.ana.cabin },
+		});
+		await mcp.close();
+
+		const tokenHash = await sha256Base64Url(token);
+		expect((await findAccessTokenPrincipal(tokenHash, origin, database)).unwrap()).toMatchObject({
+			householdId: CABIN,
+			householdRole: "member",
+			participantId: ACCOUNTS.ana.cabin,
+		});
+		expect((await endHouseholdMembership(CABIN, "ana", database)).unwrap().kind).toBe("updated");
+		expect((await findAccessTokenPrincipal(tokenHash, origin, database)).unwrap()).toBeNull();
+		// Leaving the cabin does not touch Ana's home membership.
+		expect((await listActiveMemberships("ana", database)).unwrap()).toMatchObject([
+			{ householdId: HOME, role: "admin" },
+		]);
+	});
+
+	it("asks Telegram users with several households to choose before recording", async () => {
+		const telegramExpense = {
+			amountMinor: 3000,
+			description: null,
+			expenseDate: "2026-11-06",
+			kindId: "cabin-kind-other",
+			name: "Pan",
+			paidByParticipantId: ACCOUNTS.ana.cabin,
+			participantIds: [ACCOUNTS.ana.cabin, ACCOUNTS.carla.cabin],
+			shareAllocations: [],
+			splitMode: "equal" as const,
+		};
+		const dependencies = {
+			appBaseUrl: origin,
+			database,
+			receipts: bindings.receipts,
+			resendFromEmail: "",
+		};
+		const ambiguous = await createTelegramExpense(
+			{ expense: telegramExpense, telegramUserId: "1001", updateId: 1, version: 1 },
+			undefined,
+			dependencies,
+		);
+		expect(ambiguous).toMatchObject({
+			households: [
+				{ id: CABIN, name: "Cabaña" },
+				{ id: HOME, name: "Casa de prueba" },
+			],
+			kind: "household_required",
+		});
+		const recorded = await createTelegramExpense(
+			{
+				expense: telegramExpense,
+				householdId: CABIN,
+				telegramUserId: "1001",
+				updateId: 1,
+				version: 1,
+			},
+			undefined,
+			dependencies,
+		);
+		expect(recorded.kind).toBe("created");
+		const cabinPage = await listExpenses({}, { database, householdId: CABIN });
+		expect(cabinPage.unwrap().total).toBe(1);
+
+		// Bruno has a single household and keeps working without choosing.
+		expect(
+			(await getTelegramBalance({ telegramUserId: "1002", version: 1 }, { database })).kind,
+		).toBe("ok");
+		await endHouseholdMembership(HOME, "bruno", database);
+		expect(
+			(await getTelegramBalance({ telegramUserId: "1002", version: 1 }, { database })).kind,
+		).toBe("unauthorized");
+	});
+});

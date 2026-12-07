@@ -1,14 +1,15 @@
 import { z } from "zod";
-import type { UserRole } from "@/lib/const/roles";
+import { HOUSEHOLD_ROLES, type HouseholdRole } from "@/lib/const/roles";
 import type { ParticipantBankAccount } from "@/lib/types/bank-account";
+import { HouseholdNameSchema } from "@/lib/types/household";
 
+/** A login. Household access and roles come from its memberships, never from the account. */
 export interface AppUser {
 	id: string;
 	username: string;
 	passwordHash: string;
 	displayName: string;
-	participantId: string | null;
-	role: UserRole;
+	email: string | null;
 	disabledAt: string | null;
 }
 
@@ -16,19 +17,19 @@ export interface SessionUser {
 	id: string;
 	username: string;
 	displayName: string;
-	participantId: string | null;
-	role: UserRole;
 }
 
+/** An active member as shown to the admins of one household. */
 export interface ManagedUser {
 	bankAccount: ParticipantBankAccount | null;
+	/** False when the account also belongs to a household the viewer does not administer. */
+	canEditAccount: boolean;
 	createdAt: string;
-	disabledAt: string | null;
 	displayName: string;
 	email: string | null;
 	id: string;
-	participantId: string | null;
-	role: UserRole;
+	participantId: string;
+	role: HouseholdRole;
 	username: string;
 }
 
@@ -57,41 +58,36 @@ export const emailSchema = z
 	.email("Ingresa un correo válido.")
 	.max(254, "El correo no puede superar los 254 caracteres.");
 
-export const BootstrapRootInputSchema = z
+const accountFields = {
+	displayName: displayNameSchema,
+	email: emailSchema,
+	password: passwordSchema,
+	username: usernameSchema,
+};
+
+/** The first login on an empty installation creates its first household and becomes its admin. */
+export const BootstrapInputSchema = z
 	.object({
-		displayName: displayNameSchema,
-		password: passwordSchema,
+		...accountFields,
+		householdName: HouseholdNameSchema,
 		passwordConfirmation: z.string(),
-		username: usernameSchema,
 	})
 	.refine((input) => input.password === input.passwordConfirmation, {
 		message: "Las contraseñas no coinciden.",
 		path: ["passwordConfirmation"],
 	});
 
-export interface BootstrapRootInput {
-	displayName: string;
-	password: string;
-	passwordConfirmation: string;
-	username: string;
-}
+export type BootstrapInput = z.infer<typeof BootstrapInputSchema>;
 
-export const CreateManagedUserInputSchema = z.discriminatedUnion("role", [
-	z.object({
-		displayName: displayNameSchema,
-		email: emailSchema,
-		password: passwordSchema,
-		role: z.literal("user"),
-		username: usernameSchema,
-	}),
-	z.object({
-		displayName: displayNameSchema,
-		email: z.undefined().optional(),
-		password: passwordSchema,
-		role: z.literal("admin"),
-		username: usernameSchema,
-	}),
-]);
+export const AccountInputSchema = z.object(accountFields);
+
+export type AccountInput = z.infer<typeof AccountInputSchema>;
+
+/** Admins create a new login that joins the current household. Invitees default to member. */
+export const CreateManagedUserInputSchema = z.object({
+	...accountFields,
+	role: z.enum(HOUSEHOLD_ROLES).default("member"),
+});
 
 export type CreateManagedUserInput = z.infer<typeof CreateManagedUserInputSchema>;
 
@@ -105,6 +101,14 @@ export const UpdateManagedUserInputSchema = z.object({
 export interface UpdateManagedUserInput extends z.infer<typeof UpdateManagedUserInputSchema> {
 	password?: string;
 }
+
+export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
+	passwordConfirmation: z.string(),
+	token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "La invitación no es válida."),
+}).refine((input) => input.password === input.passwordConfirmation, {
+	message: "Las contraseñas no coinciden.",
+	path: ["passwordConfirmation"],
+});
 
 export interface ManagedUserResponse {
 	user: ManagedUser;

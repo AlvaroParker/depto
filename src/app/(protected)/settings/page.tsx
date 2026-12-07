@@ -1,83 +1,101 @@
-import { KeyRound, Tags } from "lucide-react";
+import { Building2, KeyRound, type LucideIcon, Tags } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { auth } from "@/auth";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
+import { HouseholdSettings } from "@/components/settings/household-settings";
 import { TelegramAccountSettings } from "@/components/settings/telegram-account-settings";
-import { canManageUsers } from "@/lib/const/roles";
+import { requireAccountPage } from "@/lib/auth/page";
+import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
 import { listOAuthGrantsForUser } from "@/lib/db/oauth";
 import { findTelegramUserIdForUser } from "@/lib/db/telegram";
-import type { OAuthGrantSummary } from "@/lib/types/oauth";
 
 export const metadata: Metadata = { title: "Ajustes" };
 
+interface SettingsLinkProps {
+	description: string;
+	href: string;
+	icon: LucideIcon;
+	iconClassName: string;
+	title: string;
+}
+
+function SettingsLink({ description, href, icon: Icon, iconClassName, title }: SettingsLinkProps) {
+	return (
+		<Link
+			className="border-line bg-paper hover:border-accent/35 flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border p-4 transition sm:flex-nowrap sm:gap-4 sm:p-5"
+			href={href}
+		>
+			<span className={`grid size-11 shrink-0 place-items-center rounded-2xl ${iconClassName}`}>
+				<Icon aria-hidden size={21} />
+			</span>
+			<span className="min-w-0 flex-1 basis-28 [overflow-wrap:anywhere]">
+				<strong className="block text-sm">{title}</strong>
+				<span className="text-ink-muted mt-1 block text-xs">{description}</span>
+			</span>
+		</Link>
+	);
+}
+
 export default async function SettingsPage() {
-	const session = await auth();
-	const canManage = session?.user ? canManageUsers(session.user.role) : false;
-	let grants: OAuthGrantSummary[] = [];
-	let telegramUserId: string | null = null;
-	if (session?.user.role === "user") {
-		const [grantsResult, telegramResult] = await Promise.all([
-			listOAuthGrantsForUser(session.user.id),
-			findTelegramUserIdForUser(session.user.id),
-		]);
-		grants = grantsResult.ok ? grantsResult.val : [];
-		if (telegramResult.err || telegramResult.val.kind === "not_found") {
-			throw new Error("Could not load the Telegram profile setting.");
-		}
-		telegramUserId = telegramResult.val.telegramUserId;
+	const context = await requireAccountPage();
+	const membership = context.kind === "household" ? context.membership : null;
+	const canManage = membership ? canManageHousehold(membership.role) : false;
+	const [grantsResult, telegramResult] = await Promise.all([
+		listOAuthGrantsForUser(context.account.id),
+		findTelegramUserIdForUser(context.account.id),
+	]);
+	if (telegramResult.err || telegramResult.val.kind === "not_found") {
+		throw new Error("Could not load the Telegram profile setting.");
 	}
 	return (
 		<main className="px-5 py-8 sm:px-8 lg:px-12 lg:py-11">
 			<div className="mx-auto max-w-3xl">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">Ajustes</p>
-				<h1 className="font-display mt-2 text-4xl font-semibold">
-					{canManage ? "La casa" : "Tu cuenta"}
+				<h1 className="font-display mt-2 text-4xl font-semibold [overflow-wrap:anywhere]">
+					{membership ? membership.householdName : "Tu cuenta"}
 				</h1>
 				<p className="text-ink-muted mt-3">
-					{canManage
-						? "Administra los accesos y las categorías que usa el hogar."
+					{membership
+						? `Participas como ${HOUSEHOLD_ROLE_LABELS[membership.role].toLowerCase()}. ${
+								canManage
+									? "Administra las personas, las categorías y los datos de la casa."
+									: "Administra tus datos personales y las aplicaciones conectadas."
+							}`
 						: "Administra tus datos personales y las aplicaciones que pueden acceder a tu cuenta."}
 				</p>
-				{canManage ? (
-					<div className="mt-8 grid gap-4 sm:grid-cols-2">
-						<Link
-							className="border-line bg-paper hover:border-accent/35 flex items-center gap-4 rounded-2xl border p-5 transition"
-							href="/settings/users"
-						>
-							<span className="bg-accent/10 text-accent-strong grid size-11 place-items-center rounded-2xl">
-								<KeyRound aria-hidden size={21} />
-							</span>
-							<span>
-								<strong className="block text-sm">Administrar usuarios</strong>
-								<span className="text-ink-muted mt-1 block text-xs">
-									Crea administradores y usuarios, o retira sus accesos.
-								</span>
-							</span>
-						</Link>
-						<Link
-							className="border-line bg-paper hover:border-accent/35 flex items-center gap-4 rounded-2xl border p-5 transition"
-							href="/settings/categories"
-						>
-							<span className="bg-positive/10 text-positive-strong grid size-11 place-items-center rounded-2xl">
-								<Tags aria-hidden size={21} />
-							</span>
-							<span>
-								<strong className="block text-sm">Administrar categorías</strong>
-								<span className="text-ink-muted mt-1 block text-xs">
-									Crea categorías y elige sus iconos.
-								</span>
-							</span>
-						</Link>
-					</div>
+				<div className="mt-8 grid gap-4 sm:grid-cols-2">
+					{canManage ? (
+						<>
+							<SettingsLink
+								description="Invita personas, asigna roles o retira sus accesos a esta casa."
+								href="/settings/users"
+								icon={KeyRound}
+								iconClassName="bg-accent/10 text-accent-strong"
+								title="Administrar usuarios"
+							/>
+							<SettingsLink
+								description="Crea categorías y elige sus iconos."
+								href="/settings/categories"
+								icon={Tags}
+								iconClassName="bg-positive/10 text-positive-strong"
+								title="Administrar categorías"
+							/>
+						</>
+					) : null}
+					<SettingsLink
+						description="Cambia de casa, crea una nueva o sal de una."
+						href="/households"
+						icon={Building2}
+						iconClassName="bg-ink/6 text-ink"
+						title="Tus casas"
+					/>
+				</div>
+				{membership && canManage ? (
+					<HouseholdSettings initialName={membership.householdName} />
 				) : null}
-				{session?.user.role === "user" ? (
-					<>
-						<TelegramAccountSettings initialTelegramUserId={telegramUserId} />
-						<ConnectedApplications initialGrants={grants} />
-					</>
-				) : null}
+				<TelegramAccountSettings initialTelegramUserId={telegramResult.val.telegramUserId} />
+				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">
 					<SignOutButton showLabel />
 				</div>

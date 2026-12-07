@@ -13,6 +13,7 @@ import { findExpenseNotificationRecipients } from "@/lib/db/participants";
 import { type ExpenseEmailConfig, sendExpenseCreatedEmails } from "@/lib/email/expense-created";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import type { ExpenseQuery } from "@/lib/types/expense";
+import type { MemberActor } from "@/lib/types/actor";
 
 export type CreateExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
@@ -32,14 +33,25 @@ export interface ExpenseServiceDependencies {
 	email?: ExpenseEmailConfig & { fetcher?: typeof fetch };
 }
 
+/** The creator of an expense, acting through a membership of the household it is recorded in. */
+export interface ExpenseCreator {
+	displayName: string;
+	householdId: string;
+	userId: string;
+}
+
 async function sendCreationNotification(
 	expense: ExpenseDetail,
-	actor: { displayName: string },
+	actor: ExpenseCreator,
 	input: ExpenseCreateInput,
 	dependencies: ExpenseServiceDependencies,
 ): Promise<"sent" | "skipped" | "failed"> {
 	if (input.sendEmailNotifications === false) return "skipped";
-	const recipients = await findExpenseNotificationRecipients(expense.id, dependencies.database);
+	const recipients = await findExpenseNotificationRecipients(
+		actor.householdId,
+		expense.id,
+		dependencies.database,
+	);
 	if (recipients.err) return "failed";
 	const defaultBindings = dependencies.email ? null : getBindings();
 	const email =
@@ -61,13 +73,18 @@ async function sendCreationNotification(
 
 export async function createExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: { displayName: string; userId: string },
+	actor: ExpenseCreator,
 	dependencies: ExpenseServiceDependencies = {},
 ): Promise<CreateExpenseServiceResult> {
-	const kind = await findExpenseKindById(input.kindId, dependencies.database);
+	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
 	if (!kind.val) return { kind: "invalid_kind" };
-	const created = await createExpense(input, actor.userId, dependencies.database);
+	const created = await createExpense(
+		actor.householdId,
+		input,
+		actor.userId,
+		dependencies.database,
+	);
 	if (created.err) return { kind: "storage_error" };
 	return {
 		expense: created.val,
@@ -78,11 +95,14 @@ export async function createExpenseForActor(
 
 export async function createIdempotentExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: { displayName: string; userId: string },
+	actor: ExpenseCreator,
 	idempotency: ExpenseIdempotencyInput,
 	dependencies: ExpenseServiceDependencies = {},
 ): Promise<CreateIdempotentExpenseServiceResult> {
-	const kind = await findExpenseKindById(input.kindId, dependencies.database);
+	if (idempotency.householdId !== actor.householdId) {
+		throw new Error("Retry records must belong to the creator's household.");
+	}
+	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
 	if (!kind.val) return { kind: "invalid_kind" };
 	const created = await createExpenseIdempotently(
@@ -100,13 +120,13 @@ export async function createIdempotentExpenseForActor(
 	};
 }
 
-export function listExpensesForActor(
-	query: Partial<ExpenseQuery>,
-	actor: { participantId: string | null },
-) {
-	return listExpenses(query, { currentParticipantId: actor.participantId });
+export function listExpensesForActor(query: Partial<ExpenseQuery>, actor: MemberActor) {
+	return listExpenses(query, {
+		currentParticipantId: actor.participantId,
+		householdId: actor.householdId,
+	});
 }
 
-export function getExpenseForActor(id: string) {
-	return findExpenseById(id);
+export function getExpenseForActor(id: string, actor: Pick<MemberActor, "householdId">) {
+	return findExpenseById(actor.householdId, id);
 }

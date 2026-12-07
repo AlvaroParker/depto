@@ -7,17 +7,13 @@ import {
 	type BulkPaymentMutation,
 } from "@/lib/db/bulk-payments";
 import { getBindings } from "@/lib/db/bindings";
-import type { UserRole } from "@/lib/const/roles";
+import type { MemberActor } from "@/lib/types/actor";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { createId } from "@/lib/util/ids";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 
-export interface BulkPaymentActor {
-	participantId: string;
-	role: UserRole;
-	userId: string;
-}
+export type BulkPaymentActor = MemberActor;
 
 export interface BulkPaymentProofFile {
 	bytes: Uint8Array;
@@ -41,7 +37,11 @@ export async function payAllActorDebt(
 	actor: BulkPaymentActor,
 ): Promise<Result<BulkPaymentMutation, BulkPaymentServiceError>> {
 	if (actor.participantId === paidToParticipantId) return Ok({ kind: "self_target" });
-	const preview = await previewBulkPayment(actor.participantId, paidToParticipantId);
+	const preview = await previewBulkPayment(
+		actor.householdId,
+		actor.participantId,
+		paidToParticipantId,
+	);
 	if (preview.err) return Err({ kind: "database_error" });
 	if (!preview.val) return Ok({ kind: "not_found" });
 	if (preview.val.paidExpenseCount === 0) return Ok({ kind: "no_debt" });
@@ -60,6 +60,7 @@ export async function payAllActorDebt(
 	}
 
 	const result = await payAllPendingShares(
+		actor.householdId,
 		actor.participantId,
 		paidToParticipantId,
 		actor.userId,

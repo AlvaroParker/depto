@@ -3,7 +3,6 @@ import { authenticateRequestActor } from "@/lib/auth/actor";
 import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
-	forbiddenResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { createExpenseForActor, listExpensesForActor } from "@/lib/services/expenses";
@@ -16,9 +15,6 @@ export async function GET(request: Request): Promise<NextResponse> {
 	const url = new URL(request.url);
 	const parsed = ExpenseQuerySchema.safeParse(Object.fromEntries(url.searchParams));
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	if (parsed.data.pending === "mine" && !authenticated.actor.participantId) {
-		return forbiddenResponse();
-	}
 	const result = await listExpensesForActor(parsed.data, authenticated.actor);
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json(result.val);

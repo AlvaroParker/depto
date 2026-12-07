@@ -23,8 +23,8 @@ export async function reserveMcpIdempotencyRecord(
 		const inserted = await database
 			.prepare(
 				`INSERT INTO mcp_idempotency_records
-				 (id, user_id, tool_name, idempotency_key, request_hash, expense_id, created_at, expires_at)
-				 VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+				 (id, user_id, tool_name, idempotency_key, request_hash, expense_id, created_at, expires_at, household_id)
+				 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)
 				 ON CONFLICT(user_id, tool_name, idempotency_key) DO NOTHING`,
 			)
 			.bind(
@@ -35,12 +35,15 @@ export async function reserveMcpIdempotencyRecord(
 				input.requestHash,
 				now.toISOString(),
 				new Date(now.getTime() + 24 * 60 * 60_000).toISOString(),
+				input.householdId,
 			)
 			.run();
 		if (inserted.meta.changes === 1) return { kind: "reserved" };
 		const existing = await readExpenseIdempotencyRecord(input, database);
 		if (!existing) throw new Error("Idempotency reservation disappeared.");
-		if (existing.requestHash !== input.requestHash) return { kind: "conflict" };
+		if (existing.householdId !== input.householdId || existing.requestHash !== input.requestHash) {
+			return { kind: "conflict" };
+		}
 		return { expenseId: existing.expenseId, kind: "existing" };
 	});
 }
@@ -54,9 +57,16 @@ export async function completeMcpIdempotencyRecord(
 			.prepare(
 				`UPDATE mcp_idempotency_records SET expense_id = ?
 				 WHERE user_id = ? AND tool_name = ? AND idempotency_key = ?
-				   AND request_hash = ? AND expense_id IS NULL`,
+				   AND request_hash = ? AND household_id = ? AND expense_id IS NULL`,
 			)
-			.bind(input.expenseId, input.userId, input.toolName, input.idempotencyKey, input.requestHash)
+			.bind(
+				input.expenseId,
+				input.userId,
+				input.toolName,
+				input.idempotencyKey,
+				input.requestHash,
+				input.householdId,
+			)
 			.run();
 		return updated.meta.changes === 1;
 	});
@@ -71,9 +81,15 @@ export async function releaseMcpIdempotencyReservation(
 			.prepare(
 				`DELETE FROM mcp_idempotency_records
 				 WHERE user_id = ? AND tool_name = ? AND idempotency_key = ?
-				   AND request_hash = ? AND expense_id IS NULL`,
+				   AND request_hash = ? AND household_id = ? AND expense_id IS NULL`,
 			)
-			.bind(input.userId, input.toolName, input.idempotencyKey, input.requestHash)
+			.bind(
+				input.userId,
+				input.toolName,
+				input.idempotencyKey,
+				input.requestHash,
+				input.householdId,
+			)
 			.run();
 	});
 }

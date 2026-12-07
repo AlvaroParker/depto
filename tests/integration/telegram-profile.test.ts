@@ -23,18 +23,16 @@ import {
 	findTelegramUserIdForUser,
 	setTelegramUserIdForUser,
 } from "@/lib/db/telegram";
+import { insertTestUser, prepareTestAccount } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
-const CREATED_AT = "2026-08-31T12:00:00.000Z";
 const TELEGRAM_URL = "https://expenses.example/api/profile/telegram";
 
-function userSession(id = "user-alvaro", participantId = "participant_alvaro") {
+function userSession(id = "user-alvaro") {
 	return {
 		user: {
 			displayName: "Alvaro",
 			id,
-			participantId,
-			role: "user",
 			username: "alvaro",
 		},
 	};
@@ -56,24 +54,18 @@ describe("Telegram profile persistence and route", () => {
 		state.database = bindings.database;
 		state.auth.mockReset();
 		state.auth.mockResolvedValue(userSession());
-		await bindings.database.batch([
-			bindings.database
-				.prepare(
-					`INSERT INTO app_users
-					 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-					 VALUES ('user-alvaro', 'alvaro', 'hash', 'Alvaro',
-					 'participant_alvaro', 'user', ?, ?)`,
-				)
-				.bind(CREATED_AT, CREATED_AT),
-			bindings.database
-				.prepare(
-					`INSERT INTO app_users
-					 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-					 VALUES ('user-camila', 'camila', 'hash', 'Camila',
-					 'participant_camila', 'user', ?, ?)`,
-				)
-				.bind(CREATED_AT, CREATED_AT),
-		]);
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user-alvaro",
+			participantId: "participant_alvaro",
+			username: "alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			id: "user-camila",
+			participantId: "participant_camila",
+			username: "camila",
+		});
 	});
 
 	afterEach(async () => {
@@ -214,7 +206,7 @@ describe("Telegram profile persistence and route", () => {
 		});
 	});
 
-	it("rejects unauthenticated, bearer, and privileged callers", async () => {
+	it("rejects unauthenticated and bearer callers but lets any account manage its own ID", async () => {
 		state.auth.mockResolvedValueOnce(null);
 		const unauthenticated = await putTelegramUserId(putRequest("123"));
 		expect(unauthenticated.status).toBe(401);
@@ -224,25 +216,21 @@ describe("Telegram profile persistence and route", () => {
 		);
 		expect(bearer.status).toBe(401);
 
-		state.auth.mockResolvedValueOnce({
-			user: {
-				displayName: "Administradora",
-				id: "admin",
-				participantId: null,
-				role: "admin",
-				username: "admin",
-			},
-		});
-		const privileged = await putTelegramUserId(putRequest("123"));
-		expect(privileged.status).toBe(403);
+		// The Telegram ID belongs to the account, not to a household membership, so an account
+		// with no household can still store it; Telegram RPCs reject it until it joins one.
+		await prepareTestAccount(bindings.database, { id: "user-without-household" }).run();
+		state.auth.mockResolvedValueOnce(userSession("user-without-household"));
+		const accountOnly = await putTelegramUserId(putRequest("123"));
+		expect(accountOnly.status).toBe(200);
+		expect(await accountOnly.json()).toEqual({ telegramUserId: "123" });
 	});
 
 	it("maps stale sessions to 404 and database failures to 503", async () => {
-		state.auth.mockResolvedValueOnce(userSession("missing", "participant_trinidad"));
+		state.auth.mockResolvedValueOnce(userSession("missing"));
 		const missing = await putTelegramUserId(putRequest("123"));
 		expect(missing.status).toBe(404);
 
-		state.auth.mockResolvedValueOnce(userSession("missing", "participant_trinidad"));
+		state.auth.mockResolvedValueOnce(userSession("missing"));
 		const missingDelete = await deleteTelegramUserId(
 			new Request(TELEGRAM_URL, { method: "DELETE" }),
 		);

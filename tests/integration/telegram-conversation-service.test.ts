@@ -9,6 +9,8 @@ import {
 	type TelegramConversationServiceDependencies,
 } from "@/lib/telegram/conversation-service";
 import type { ExpenseDetail } from "@/lib/types/expense";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-08-31T12:00:00.000Z");
@@ -27,28 +29,27 @@ describe("Telegram conversation read service", () => {
 	beforeEach(async () => {
 		bindings = await createTestBindings();
 		dependencies = { database: bindings.database };
-		await bindings.database.batch([
-			bindings.database.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role,
-				  telegram_user_id, created_at, updated_at)
-				 VALUES ('user_alvaro', 'alvaro', 'hash', 'Alvaro', 'participant_alvaro',
-				         'user', '111111', '${NOW.toISOString()}', '${NOW.toISOString()}')`,
-			),
-			bindings.database.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role,
-				  telegram_user_id, created_at, updated_at)
-				 VALUES ('user_camila', 'camila', 'hash', 'Camila', 'participant_camila',
-				         'user', '222222', '${NOW.toISOString()}', '${NOW.toISOString()}')`,
-			),
-		]);
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			telegramUserId: "111111",
+			username: "alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			id: "user_camila",
+			participantId: "participant_camila",
+			telegramUserId: "222222",
+			username: "camila",
+		});
 
 		async function expense(
-			input: Parameters<typeof createExpense>[0],
+			input: Parameters<typeof createExpense>[1],
 			createdAtOffset: number,
 		): Promise<ExpenseDetail> {
 			const created = await createExpense(
+				TEST_HOUSEHOLD_ID,
 				input,
 				"user_alvaro",
 				bindings.database,
@@ -124,6 +125,7 @@ describe("Telegram conversation read service", () => {
 					participant: { id: "participant_alvaro", name: "Alvaro", slug: "alvaro" },
 				},
 				currencies: ["CLP"],
+				household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
 				fileLimits: {
 					paymentProofs: {
 						contentTypes: ["image/jpeg", "image/png", "image/webp"],
@@ -318,6 +320,7 @@ describe("Telegram conversation read service", () => {
 			["Luz", 2_000, "2026-09-02", 6_000],
 		] as const) {
 			const created = await createExpense(
+				TEST_HOUSEHOLD_ID,
 				{
 					amountMinor,
 					currency: "CLP",
@@ -381,6 +384,7 @@ describe("Telegram conversation read service", () => {
 
 	it("excludes paid, deleted, zero, and unrelated shares from debt totals", async () => {
 		const paid = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 2_000,
 				currency: "CLP",
@@ -395,6 +399,7 @@ describe("Telegram conversation read service", () => {
 			new Date(NOW.getTime() + 7_000),
 		);
 		const deleted = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 3_000,
 				currency: "CLP",
@@ -409,6 +414,7 @@ describe("Telegram conversation read service", () => {
 			new Date(NOW.getTime() + 8_000),
 		);
 		const zero = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 1_000,
 				currency: "CLP",
@@ -468,10 +474,10 @@ describe("Telegram conversation read service", () => {
 		await bindings.database
 			.prepare(
 				`INSERT INTO participants
-				 (id, name, slug, sort_order, active, created_at, updated_at)
-				 VALUES ('participant_nobody', 'Nobody', 'nobody', 4, 1, ?, ?)`,
+				 (id, name, slug, sort_order, active, created_at, updated_at, household_id)
+				 VALUES ('participant_nobody', 'Nobody', 'nobody', 4, 1, ?, ?, ?)`,
 			)
-			.bind(NOW.toISOString(), NOW.toISOString())
+			.bind(NOW.toISOString(), NOW.toISOString(), TEST_HOUSEHOLD_ID)
 			.run();
 		const zero = await getTelegramDebtBreakdown(
 			{
@@ -612,6 +618,24 @@ describe("Telegram conversation read service", () => {
 		).toEqual({ kind: "unauthorized", version: 1 });
 
 		await bindings.database
+			.prepare("UPDATE participants SET active = 0, left_at = ? WHERE id = 'participant_alvaro'")
+			.bind(NOW.toISOString())
+			.run();
+		expect(await getTelegramExpenseContext(actorRequest, dependencies)).toEqual({
+			kind: "unauthorized",
+			version: 1,
+		});
+		expect(
+			await getTelegramExpense(
+				{ ...actorRequest, expenseId: expenses.actorAsPayer.id },
+				dependencies,
+			),
+		).toEqual({ kind: "unauthorized", version: 1 });
+
+		await bindings.database
+			.prepare("UPDATE participants SET active = 1, left_at = NULL WHERE id = 'participant_alvaro'")
+			.run();
+		await bindings.database
 			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = 'user_alvaro'")
 			.bind(NOW.toISOString())
 			.run();
@@ -646,6 +670,58 @@ describe("Telegram conversation read service", () => {
 				dependencies,
 			),
 		).toEqual({ kind: "unauthorized", version: 1 });
+	});
+
+	it("requires a household choice for several memberships and never reads across households", async () => {
+		await insertTestHousehold(bindings.database, "household_other", "Otra casa", "other-");
+		await prepareTestMembership(bindings.database, {
+			householdId: "household_other",
+			participantId: "participant_alvaro_other",
+			userId: "user_alvaro",
+		}).run();
+
+		const households = [
+			{ id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
+			{ id: "household_other", name: "Otra casa" },
+		];
+		expect(await getTelegramExpenseContext(actorRequest, dependencies)).toEqual({
+			households,
+			kind: "household_required",
+			version: 1,
+		});
+		expect(await listTelegramExpenses({ ...actorRequest, query: {} }, dependencies)).toEqual({
+			households,
+			kind: "household_required",
+			version: 1,
+		});
+
+		const context = await getTelegramExpenseContext(
+			{ ...actorRequest, householdId: TEST_HOUSEHOLD_ID },
+			dependencies,
+		);
+		expect(context).toMatchObject({
+			data: {
+				caller: { participant: { id: "participant_alvaro" } },
+				household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
+			},
+			kind: "ok",
+		});
+
+		const other = { ...actorRequest, householdId: "household_other" };
+		expect(await getTelegramExpenseContext(other, dependencies)).toMatchObject({
+			data: {
+				caller: { participant: { id: "participant_alvaro_other" } },
+				household: { id: "household_other", name: "Otra casa" },
+			},
+			kind: "ok",
+		});
+		expect(
+			await getTelegramExpense({ ...other, expenseId: expenses.actorAsPayer.id }, dependencies),
+		).toEqual({ kind: "not_found", version: 1 });
+		expect(await listTelegramExpenses({ ...other, query: {} }, dependencies)).toMatchObject({
+			data: { expenses: [], total: 0 },
+			kind: "ok",
+		});
 	});
 
 	it("rejects malformed request data before touching the ledger", async () => {

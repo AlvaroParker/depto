@@ -53,6 +53,7 @@ interface PersonalDebtRow extends ParticipantRow {
 export interface DashboardContext {
 	currentParticipantId?: string | null;
 	database?: D1Database;
+	householdId: string;
 }
 
 function mapParticipant(row: ParticipantRow): Participant {
@@ -60,6 +61,7 @@ function mapParticipant(row: ParticipantRow): Participant {
 }
 
 async function getPersonalSummary(
+	householdId: string,
 	participantId: string,
 	database: D1Database,
 ): Promise<PersonalDashboardSummary> {
@@ -91,10 +93,11 @@ async function getPersonalSummary(
 				   (SELECT COALESCE(SUM(paid_expense.amount_minor), 0)
 				    FROM expenses paid_expense
 				    WHERE paid_expense.deleted_at IS NULL
-				      AND paid_expense.paid_by_participant_id = ?) AS paid_by_me_minor
+				      AND paid_expense.paid_by_participant_id = ?
+				      AND paid_expense.household_id = ?) AS paid_by_me_minor
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
-				 WHERE e.deleted_at IS NULL`,
+				 WHERE e.deleted_at IS NULL AND e.household_id = ?`,
 			)
 			.bind(
 				participantId,
@@ -105,6 +108,8 @@ async function getPersonalSummary(
 				participantId,
 				participantId,
 				participantId,
+				householdId,
+				householdId,
 			)
 			.first<PersonalAggregateRow>(),
 		database
@@ -119,7 +124,7 @@ async function getPersonalSummary(
 				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? THEN s.expense_id END)
 				          AS amount_due_to_me_expense_count
 				 FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL
+				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
 				 JOIN participants p ON p.id = CASE
 				   WHEN s.participant_id = ? THEN s.paid_to_participant_id
 				   ELSE s.participant_id
@@ -135,12 +140,16 @@ async function getPersonalSummary(
 				participantId,
 				participantId,
 				participantId,
+				householdId,
 				participantId,
 				participantId,
 				participantId,
 			)
 			.all<PersonalDebtRow>(),
-		listExpenses({ page: 1, pageSize: 5 }, { database, participantScopeId: participantId }),
+		listExpenses(
+			{ page: 1, pageSize: 5 },
+			{ database, householdId, participantScopeId: participantId },
+		),
 	]);
 	if (recentResult.err) throw recentResult.val.cause;
 	const values: PersonalAggregateRow = aggregate ?? {
@@ -174,35 +183,43 @@ async function getPersonalSummary(
 	};
 }
 
-async function getHouseholdSummary(database: D1Database): Promise<HouseholdDashboardSummary> {
+async function getHouseholdSummary(
+	householdId: string,
+	database: D1Database,
+): Promise<HouseholdDashboardSummary> {
 	const [participantResult, total, paidResult, shareResult, matrixResult, recentResult] =
 		await Promise.all([
 			database
 				.prepare(
-					"SELECT id, name, slug, sort_order FROM participants WHERE active = 1 ORDER BY sort_order",
+					"SELECT id, name, slug, sort_order FROM participants WHERE household_id = ? AND active = 1 ORDER BY sort_order",
 				)
+				.bind(householdId)
 				.all<ParticipantRow>(),
 			database
 				.prepare(
-					"SELECT COUNT(*) AS expense_count, COALESCE(SUM(amount_minor), 0) AS total_amount_minor FROM expenses WHERE deleted_at IS NULL",
+					"SELECT COUNT(*) AS expense_count, COALESCE(SUM(amount_minor), 0) AS total_amount_minor FROM expenses WHERE household_id = ? AND deleted_at IS NULL",
 				)
+				.bind(householdId)
 				.first<TotalRow>(),
 			database
 				.prepare(
-					"SELECT paid_by_participant_id AS participant_id, SUM(amount_minor) AS amount_minor FROM expenses WHERE deleted_at IS NULL GROUP BY paid_by_participant_id",
+					"SELECT paid_by_participant_id AS participant_id, SUM(amount_minor) AS amount_minor FROM expenses WHERE household_id = ? AND deleted_at IS NULL GROUP BY paid_by_participant_id",
 				)
+				.bind(householdId)
 				.all<GroupedRow>(),
 			database
 				.prepare(
-					"SELECT s.participant_id, SUM(s.share_amount_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL GROUP BY s.participant_id",
+					"SELECT s.participant_id, SUM(s.share_amount_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.household_id = ? AND e.deleted_at IS NULL GROUP BY s.participant_id",
 				)
+				.bind(householdId)
 				.all<GroupedRow>(),
 			database
 				.prepare(
-					"SELECT s.participant_id AS from_id, s.paid_to_participant_id AS to_id, SUM(s.remaining_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL AND s.status = 'pending' AND s.share_amount_minor > 0 GROUP BY s.participant_id, s.paid_to_participant_id ORDER BY s.participant_id, s.paid_to_participant_id",
+					"SELECT s.participant_id AS from_id, s.paid_to_participant_id AS to_id, SUM(s.remaining_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.household_id = ? AND e.deleted_at IS NULL AND s.status = 'pending' AND s.share_amount_minor > 0 GROUP BY s.participant_id, s.paid_to_participant_id ORDER BY s.participant_id, s.paid_to_participant_id",
 				)
+				.bind(householdId)
 				.all<MatrixRow>(),
-			listExpenses({ page: 1, pageSize: 5 }, { database }),
+			listExpenses({ page: 1, pageSize: 5 }, { database, householdId }),
 		]);
 	if (recentResult.err) throw recentResult.val.cause;
 	const participants = participantResult.results.map(mapParticipant);
@@ -243,12 +260,12 @@ async function getHouseholdSummary(database: D1Database): Promise<HouseholdDashb
 }
 
 export async function getDashboardSummary(
-	context: DashboardContext = {},
+	context: DashboardContext,
 ): Promise<Result<DashboardSummary, DbError>> {
 	return safeDbCall<DashboardSummary>(() => {
 		const database = context.database ?? getDatabase();
 		return context.currentParticipantId
-			? getPersonalSummary(context.currentParticipantId, database)
-			: getHouseholdSummary(database);
+			? getPersonalSummary(context.householdId, context.currentParticipantId, database)
+			: getHouseholdSummary(context.householdId, database);
 	});
 }

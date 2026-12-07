@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { findActiveMembership } from "@/lib/db/households";
 import {
 	consumeOAuthRateLimit,
 	createGrantAndAuthorizationCode,
@@ -16,8 +17,8 @@ export async function POST(request: Request) {
 		return oauthErrorResponse("invalid_request", "The consent origin is invalid.", 403);
 	}
 	const session = await auth();
-	if (!session?.user || session.user.role !== "user" || !session.user.participantId) {
-		return oauthErrorResponse("access_denied", "A regular participant account is required.", 403);
+	if (!session?.user) {
+		return oauthErrorResponse("access_denied", "A signed-in household member is required.", 403);
 	}
 	const form = await request.formData();
 	const value = (name: string) =>
@@ -63,17 +64,30 @@ export async function POST(request: Request) {
 		destination.searchParams.set("state", state);
 		return Response.redirect(destination, 303);
 	}
+	// The grant is bound to the household chosen on the consent screen, and only while the account
+	// is still an active member there. Switching households in the browser never moves it.
+	const membership = await findActiveMembership(session.user.id, value("household_id"));
+	if (membership.err) {
+		return oauthErrorResponse("temporarily_unavailable", "Authorization is unavailable.", 503);
+	}
+	if (!membership.val) {
+		return oauthErrorResponse("access_denied", "Choose a household you belong to.", 403);
+	}
 	const code = createOAuthCredential();
 	const issued = await createGrantAndAuthorizationCode({
 		clientId,
 		codeChallenge: value("code_challenge"),
 		codeHash: await sha256Base64Url(code),
+		householdId: membership.val.householdId,
 		redirectUri,
 		resource,
 		scopes,
 		userId: session.user.id,
 	});
 	if (issued.err) return oauthErrorResponse("server_error", "Authorization is unavailable.", 503);
+	if (!issued.val) {
+		return oauthErrorResponse("access_denied", "Choose a household you belong to.", 403);
+	}
 	destination.searchParams.set("code", code);
 	destination.searchParams.set("state", state);
 	return Response.redirect(destination, 303);

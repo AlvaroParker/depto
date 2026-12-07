@@ -7,6 +7,7 @@ import {
 	recordFailedLogin,
 } from "@/lib/db/login-attempts";
 import { hashPassword } from "@/lib/util/password";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T12:00:00.000Z");
@@ -17,22 +18,15 @@ describe("credentials authentication and login limits", () => {
 	beforeEach(async () => {
 		bindings = await createTestBindings();
 		const passwordHash = await hashPassword("clave-de-prueba");
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			username: "alvaro",
+		});
 		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, created_at, updated_at, disabled_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				passwordHash,
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-				null,
-			)
+			.prepare("UPDATE app_users SET password_hash = ? WHERE id = ?")
+			.bind(passwordHash, "user_alvaro")
 			.run();
 	});
 
@@ -56,7 +50,7 @@ describe("credentials authentication and login limits", () => {
 		});
 
 		expect(result.ok).toBe(true);
-		expect(result.val).toMatchObject({ id: "user_alvaro", participantId: "participant_alvaro" });
+		expect(result.val).toEqual({ displayName: "Alvaro", id: "user_alvaro", username: "alvaro" });
 		const usernameAttempts = await bindings.database
 			.prepare("SELECT COUNT(*) AS count FROM login_attempts WHERE scope = 'username'")
 			.first<{ count: number }>();

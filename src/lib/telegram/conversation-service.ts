@@ -11,10 +11,9 @@ import { findExpenseById, listExpenses } from "@/lib/db/expenses";
 import { findActiveParticipants, findParticipantById } from "@/lib/db/participants";
 import {
 	acknowledgeTelegramPrivacyNoticeVersionByTelegramUserId,
-	findTelegramExpenseActorByTelegramUserId,
 	findTelegramPrivacyNoticeVersionByTelegramUserId,
-	type TelegramExpenseActor,
 } from "@/lib/db/telegram";
+import { resolveTelegramActor, type TelegramActorResolution } from "./actor";
 import { findTelegramDebtBreakdown } from "@/lib/db/telegram-debts";
 import type { ExpenseDetail, ExpenseQuery, ExpenseSummary } from "@/lib/types/expense";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -51,11 +50,21 @@ export interface TelegramConversationServiceDependencies {
 	database: D1Database;
 }
 
-type ActorResolution =
-	{ actor: TelegramExpenseActor; kind: "found" } | { kind: "storage_error" | "unauthorized" };
-
 function failure<T>(kind: TelegramReadFailureKind): TelegramReadResult<T> {
 	return { kind, version: TELEGRAM_CONVERSATION_RPC_VERSION };
+}
+
+function actorFailure<T>(
+	resolution: Exclude<TelegramActorResolution, { kind: "found" }>,
+): TelegramReadResult<T> {
+	if (resolution.kind === "household_required") {
+		return {
+			households: resolution.households,
+			kind: "household_required",
+			version: TELEGRAM_CONVERSATION_RPC_VERSION,
+		};
+	}
+	return failure(resolution.kind);
 }
 
 function success<T>(data: T): TelegramReadResult<T> {
@@ -68,15 +77,6 @@ function privacyNoticeState(acknowledgedVersion: number) {
 		currentVersion: TELEGRAM_PRIVACY_NOTICE_VERSION,
 		required: acknowledgedVersion < TELEGRAM_PRIVACY_NOTICE_VERSION,
 	};
-}
-
-async function resolveActor(
-	telegramUserId: string,
-	database: D1Database,
-): Promise<ActorResolution> {
-	const actor = await findTelegramExpenseActorByTelegramUserId(telegramUserId, database);
-	if (actor.err) return { kind: "storage_error" };
-	return actor.val ? { actor: actor.val, kind: "found" } : { kind: "unauthorized" };
 }
 
 function mapParticipant(participant: Participant): TelegramParticipantDto {
@@ -167,11 +167,15 @@ export async function getTelegramExpenseContext(
 ): Promise<GetTelegramExpenseContextResult> {
 	const parsed = GetTelegramExpenseContextRequestSchema.safeParse(request);
 	if (!parsed.success) return failure("invalid_request");
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return failure(actor.kind);
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
 	const [participants, categories] = await Promise.all([
-		findActiveParticipants(dependencies.database),
-		listExpenseKinds(dependencies.database),
+		findActiveParticipants(actor.actor.householdId, dependencies.database),
+		listExpenseKinds(actor.actor.householdId, dependencies.database),
 	]);
 	if (participants.err || categories.err) return failure("storage_error");
 	const callerParticipant = participants.val.find(({ id }) => id === actor.actor.participantId);
@@ -183,6 +187,7 @@ export async function getTelegramExpenseContext(
 		},
 		categories: categories.val.map(mapExpenseKind),
 		currencies: ["CLP"],
+		household: { id: actor.actor.householdId, name: actor.householdName },
 		fileLimits: {
 			paymentProofs: {
 				contentTypes: [...PAYMENT_PROOF_CONTENT_TYPES],
@@ -205,11 +210,16 @@ export async function getTelegramBalance(
 ): Promise<GetTelegramBalanceResult> {
 	const parsed = GetTelegramBalanceRequestSchema.safeParse(request);
 	if (!parsed.success) return failure("invalid_request");
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return failure(actor.kind);
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
 	const summary = await getDashboardSummary({
 		currentParticipantId: actor.actor.participantId,
 		database: dependencies.database,
+		householdId: actor.actor.householdId,
 	});
 	if (summary.err || summary.val.view !== "personal") return failure("storage_error");
 	try {
@@ -247,12 +257,20 @@ export async function getTelegramDebtBreakdown(
 	if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(offset + parsed.data.pageSize)) {
 		return failure("invalid_request");
 	}
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return failure(actor.kind);
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
 	if (actor.actor.participantId === parsed.data.counterpartyId) {
 		return failure("invalid_request");
 	}
-	const counterparty = await findParticipantById(parsed.data.counterpartyId, dependencies.database);
+	const counterparty = await findParticipantById(
+		actor.actor.householdId,
+		parsed.data.counterpartyId,
+		dependencies.database,
+	);
 	if (counterparty.err) return failure("storage_error");
 	if (!counterparty.val) return failure("not_found");
 	const breakdown = await findTelegramDebtBreakdown(
@@ -260,6 +278,7 @@ export async function getTelegramDebtBreakdown(
 			callerParticipantId: actor.actor.participantId,
 			counterpartyId: counterparty.val.id,
 			direction: parsed.data.direction,
+			householdId: actor.actor.householdId,
 			page: parsed.data.page,
 			pageSize: parsed.data.pageSize,
 		},
@@ -316,11 +335,16 @@ export async function listTelegramExpenses(
 ): Promise<ListTelegramExpensesResult> {
 	const parsed = ListTelegramExpensesRequestSchema.safeParse(request);
 	if (!parsed.success) return failure("invalid_request");
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return failure(actor.kind);
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
 	const page = await listExpenses(mapListQuery(parsed.data.query), {
 		currentParticipantId: actor.actor.participantId,
 		database: dependencies.database,
+		householdId: actor.actor.householdId,
 		participantScopeId: actor.actor.participantId,
 	});
 	if (page.err) return failure("storage_error");
@@ -343,9 +367,17 @@ export async function getTelegramExpense(
 ): Promise<GetTelegramExpenseResult> {
 	const parsed = GetTelegramExpenseRequestSchema.safeParse(request);
 	if (!parsed.success) return failure("invalid_request");
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return failure(actor.kind);
-	const expense = await findExpenseById(parsed.data.expenseId, dependencies.database);
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
+	const expense = await findExpenseById(
+		actor.actor.householdId,
+		parsed.data.expenseId,
+		dependencies.database,
+	);
 	if (expense.err) return failure("storage_error");
 	if (
 		!expense.val ||

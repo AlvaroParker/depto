@@ -25,20 +25,30 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 	);
 }
 
-export function findReimbursementProof(expenseId: string, id: string, database = getDatabase()) {
+export function findReimbursementProof(
+	householdId: string,
+	expenseId: string,
+	id: string,
+	database = getDatabase(),
+) {
 	return safeDbCall(() =>
 		database
 			.prepare(
 				`SELECT r.proof_key AS objectKey,r.proof_filename AS filename,r.proof_type AS contentType,r.proof_size AS sizeBytes
 		FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id=r.id JOIN expenses e ON e.id=a.expense_id
-		WHERE e.id=? AND e.deleted_at IS NULL AND r.id=? AND r.proof_key IS NOT NULL`,
+		WHERE e.household_id=? AND r.household_id=e.household_id AND e.id=? AND e.deleted_at IS NULL AND r.id=? AND r.proof_key IS NOT NULL`,
 			)
-			.bind(expenseId, id)
+			.bind(householdId, expenseId, id)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }
 
+/**
+ * Replays a recorded payment for the same key. A key first used in another household is a
+ * conflict, so retries never cross the household boundary or reveal another household's payment.
+ */
 export async function lookupReimbursement(
+	householdId: string,
 	userId: string,
 	key: string,
 	hash: string,
@@ -46,12 +56,14 @@ export async function lookupReimbursement(
 ) {
 	const row = await database
 		.prepare(
-			`SELECT id,request_hash,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached FROM reimbursements WHERE user_id=? AND idempotency_key=?`,
+			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached FROM reimbursements WHERE user_id=? AND idempotency_key=?`,
 		)
 		.bind(userId, key)
-		.first<{ id: string; request_hash: string; proofAttached: number }>();
+		.first<{ id: string; household_id: string; request_hash: string; proofAttached: number }>();
 	if (!row) return null;
-	if (row.request_hash !== hash) return { kind: "conflict" } as const;
+	if (row.household_id !== householdId || row.request_hash !== hash) {
+		return { kind: "conflict" } as const;
+	}
 	const lines = await database
 		.prepare(
 			`SELECT expense_id AS expenseId,share_id AS shareId,amount_minor AS amountMinor,remaining_minor AS remainingMinor FROM reimbursement_allocations WHERE reimbursement_id=? ORDER BY rowid`,
@@ -70,7 +82,7 @@ export async function lookupReimbursement(
 
 export async function recordReimbursement(
 	input: z.infer<typeof RecordReimbursementSchema>,
-	actor: { userId: string; participantId: string },
+	actor: { householdId: string; participantId: string; userId: string },
 	hash: string,
 	proof: PaymentProofStorageMetadata | null,
 	database = getDatabase(),
@@ -79,13 +91,14 @@ export async function recordReimbursement(
 		timestamp = new Date().toISOString();
 	const selection = input.expenseIds ? JSON.stringify(input.expenseIds) : null;
 	const source = `FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
-		WHERE e.deleted_at IS NULL AND s.participant_id=? AND s.paid_to_participant_id=? AND s.remaining_minor>0`;
+		WHERE e.household_id=? AND e.deleted_at IS NULL AND s.participant_id=? AND s.paid_to_participant_id=? AND s.remaining_minor>0`;
 	const participants = [actor.participantId, input.paidToParticipantId];
+	const scopedParticipants = [actor.householdId, ...participants];
 	const statements = [
 		database
 			.prepare(
-				`INSERT INTO reimbursements (id,user_id,debtor_id,creditor_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+				`INSERT INTO reimbursements (id,user_id,debtor_id,creditor_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size,household_id)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			)
 			.bind(
 				id,
@@ -99,6 +112,7 @@ export async function recordReimbursement(
 				proof?.filename ?? null,
 				proof?.contentType ?? null,
 				proof?.sizeBytes ?? null,
+				actor.householdId,
 			),
 		database
 			.prepare(
@@ -117,7 +131,7 @@ export async function recordReimbursement(
 			)
 			.bind(
 				selection,
-				...participants,
+				...scopedParticipants,
 				selection,
 				selection,
 				id,
@@ -144,18 +158,30 @@ export async function recordReimbursement(
 			.prepare(
 				`UPDATE reimbursements SET remaining_minor=(SELECT COALESCE(SUM(s.remaining_minor),0) ${source}) WHERE id=?`,
 			)
-			.bind(...participants, id),
+			.bind(...scopedParticipants, id),
 	];
 	try {
 		await expenseActorBatch(database, actor.userId, timestamp, statements);
 	} catch (cause) {
-		const existing = await lookupReimbursement(actor.userId, input.idempotencyKey, hash, database);
+		const existing = await lookupReimbursement(
+			actor.householdId,
+			actor.userId,
+			input.idempotencyKey,
+			hash,
+			database,
+		);
 		if (existing) return { ...existing, replayed: true };
 		if (String(cause).includes("reimbursement_exact"))
 			return { kind: "insufficient_balance" } as const;
 		throw cause;
 	}
-	const saved = await lookupReimbursement(actor.userId, input.idempotencyKey, hash, database);
+	const saved = await lookupReimbursement(
+		actor.householdId,
+		actor.userId,
+		input.idempotencyKey,
+		hash,
+		database,
+	);
 	if (!saved || saved.kind !== "recorded") throw new Error("No se pudo leer el pago registrado.");
 	return { ...saved, replayed: false };
 }

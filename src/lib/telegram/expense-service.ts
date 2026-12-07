@@ -2,10 +2,8 @@ import "server-only";
 
 import { findExpenseIdempotencyRecord } from "@/lib/db/expense-idempotency";
 import { findExpenseById } from "@/lib/db/expenses";
-import {
-	findTelegramExpenseActorByTelegramUserId,
-	type TelegramExpenseActor,
-} from "@/lib/db/telegram";
+import type { TelegramExpenseActor } from "@/lib/db/telegram";
+import { resolveTelegramActor, type TelegramActorResolution } from "./actor";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import {
 	createIdempotentExpenseForActor,
@@ -34,8 +32,15 @@ export interface TelegramExpenseServiceDependencies {
 	fetcher?: typeof fetch;
 }
 
-type ActorResolution =
-	{ actor: TelegramExpenseActor; kind: "found" } | { kind: "storage_error" | "unauthorized" };
+function actorFailure(resolution: Exclude<TelegramActorResolution, { kind: "found" }>) {
+	return resolution.kind === "household_required"
+		? {
+				households: resolution.households,
+				kind: "household_required" as const,
+				version: TELEGRAM_EXPENSE_RPC_VERSION,
+			}
+		: { kind: resolution.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
+}
 
 type ExpenseResolution =
 	| { expense: ExpenseDetail; kind: "found" }
@@ -83,15 +88,6 @@ function mapExpense(expense: ExpenseDetail): TelegramExpenseSummary {
 	};
 }
 
-async function resolveActor(
-	telegramUserId: string,
-	database: D1Database,
-): Promise<ActorResolution> {
-	const actor = await findTelegramExpenseActorByTelegramUserId(telegramUserId, database);
-	if (actor.err) return { kind: "storage_error" };
-	return actor.val ? { actor: actor.val, kind: "found" } : { kind: "unauthorized" };
-}
-
 async function resolveExpense(
 	actor: TelegramExpenseActor,
 	updateId: number,
@@ -99,6 +95,7 @@ async function resolveExpense(
 ): Promise<ExpenseResolution> {
 	const record = await findExpenseIdempotencyRecord(
 		{
+			householdId: actor.householdId,
 			idempotencyKey: idempotencyKey(updateId),
 			toolName: TELEGRAM_EXPENSE_IDEMPOTENCY_TOOL,
 			userId: actor.userId,
@@ -106,9 +103,10 @@ async function resolveExpense(
 		database,
 	);
 	if (record.err) return { kind: "storage_error" };
-	if (!record.val) return { kind: "not_found" };
+	// An update recorded in another household is invisible from this one.
+	if (!record.val || record.val === "conflict") return { kind: "not_found" };
 	if (!record.val.expenseId) return { kind: "in_progress" };
-	const expense = await findExpenseById(record.val.expenseId, database);
+	const expense = await findExpenseById(actor.householdId, record.val.expenseId, database);
 	if (expense.err || !expense.val) return { kind: "storage_error" };
 	return { expense: expense.val, kind: "found" };
 }
@@ -133,8 +131,12 @@ export async function findTelegramExpense(
 ): Promise<FindTelegramExpenseResult> {
 	const parsed = FindTelegramExpenseRequestSchema.safeParse(request);
 	if (!parsed.success) return { kind: "invalid_request", version: TELEGRAM_EXPENSE_RPC_VERSION };
-	const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-	if (actor.kind !== "found") return { kind: actor.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
+	const actor = await resolveTelegramActor(
+		parsed.data.telegramUserId,
+		parsed.data.householdId,
+		dependencies.database,
+	);
+	if (actor.kind !== "found") return actorFailure(actor);
 	const resolved = await resolveExpense(actor.actor, parsed.data.updateId, dependencies.database);
 	if (resolved.kind !== "found") {
 		return { kind: resolved.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
@@ -167,8 +169,12 @@ export async function createTelegramExpense(
 		) {
 			return { kind: "invalid_request", version: TELEGRAM_EXPENSE_RPC_VERSION };
 		}
-		const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-		if (actor.kind !== "found") return { kind: actor.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
+		const actor = await resolveTelegramActor(
+			parsed.data.telegramUserId,
+			parsed.data.householdId,
+			dependencies.database,
+		);
+		if (actor.kind !== "found") return actorFailure(actor);
 		const expenseInput = ExpenseCreateInputSchema.safeParse({
 			...parsed.data.expense,
 			currency: "CLP",
@@ -187,6 +193,7 @@ export async function createTelegramExpense(
 			expenseInput.data,
 			actor.actor,
 			{
+				householdId: actor.actor.householdId,
 				idempotencyKey: idempotencyKey(parsed.data.updateId),
 				requestHash,
 				toolName: TELEGRAM_EXPENSE_IDEMPOTENCY_TOOL,
@@ -213,6 +220,7 @@ export async function createTelegramExpense(
 			receipt = "failed";
 			try {
 				const attachment = await attachReceiptStreamIfMissing(
+					actor.actor.householdId,
 					created.expense.id,
 					parsed.data.receipt,
 					receiptStream,
@@ -228,7 +236,11 @@ export async function createTelegramExpense(
 		} else {
 			receiptHandled = true;
 		}
-		const current = await findExpenseById(created.expense.id, dependencies.database);
+		const current = await findExpenseById(
+			actor.actor.householdId,
+			created.expense.id,
+			dependencies.database,
+		);
 		const expense = current.ok && current.val ? current.val : created.expense;
 		try {
 			return {
@@ -255,8 +267,12 @@ export async function attachTelegramExpenseReceipt(
 	try {
 		const parsed = AttachTelegramExpenseReceiptRequestSchema.safeParse(request);
 		if (!parsed.success) return { kind: "invalid_request", version: TELEGRAM_EXPENSE_RPC_VERSION };
-		const actor = await resolveActor(parsed.data.telegramUserId, dependencies.database);
-		if (actor.kind !== "found") return { kind: actor.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
+		const actor = await resolveTelegramActor(
+			parsed.data.telegramUserId,
+			parsed.data.householdId,
+			dependencies.database,
+		);
+		if (actor.kind !== "found") return actorFailure(actor);
 		const resolved = await resolveExpense(actor.actor, parsed.data.updateId, dependencies.database);
 		if (resolved.kind !== "found") {
 			return { kind: resolved.kind, version: TELEGRAM_EXPENSE_RPC_VERSION };
@@ -265,6 +281,7 @@ export async function attachTelegramExpenseReceipt(
 		try {
 			attachment = (
 				await attachReceiptStreamIfMissing(
+					actor.actor.householdId,
 					resolved.expense.id,
 					parsed.data.receipt,
 					receiptStream,
@@ -284,7 +301,11 @@ export async function attachTelegramExpenseReceipt(
 				version: TELEGRAM_EXPENSE_RPC_VERSION,
 			};
 		}
-		const current = await findExpenseById(resolved.expense.id, dependencies.database);
+		const current = await findExpenseById(
+			actor.actor.householdId,
+			resolved.expense.id,
+			dependencies.database,
+		);
 		if (current.err || !current.val) {
 			return { kind: "storage_error", version: TELEGRAM_EXPENSE_RPC_VERSION };
 		}

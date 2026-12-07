@@ -7,6 +7,8 @@ import {
 	findTelegramExpense,
 	type TelegramExpenseServiceDependencies,
 } from "@/lib/telegram/expense-service";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = "2026-08-31T12:00:00.000Z";
@@ -93,28 +95,22 @@ describe("Telegram expense application service", () => {
 			resendApiKey: "test-resend-key",
 			resendFromEmail: "La cuenta <info@depto.parker.ci>",
 		};
-		await bindings.database.batch([
-			bindings.database.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role,
-				  telegram_user_id, created_at, updated_at)
-				 VALUES ('user_alvaro', 'alvaro', 'hash', 'Alvaro', 'participant_alvaro', 'user',
-				         '111111', '${NOW}', '${NOW}')`,
-			),
-			bindings.database.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role,
-				  telegram_user_id, created_at, updated_at)
-				 VALUES ('user_camila', 'camila', 'hash', 'Camila', 'participant_camila', 'user',
-				         '222222', '${NOW}', '${NOW}')`,
-			),
-			bindings.database
-				.prepare("UPDATE participants SET email = ? WHERE id = ?")
-				.bind("alvaro@example.com", "participant_alvaro"),
-			bindings.database
-				.prepare("UPDATE participants SET email = ? WHERE id = ?")
-				.bind("camila@example.com", "participant_camila"),
-		]);
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			email: "alvaro@example.com",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			telegramUserId: "111111",
+			username: "alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			email: "camila@example.com",
+			id: "user_camila",
+			participantId: "participant_camila",
+			telegramUserId: "222222",
+			username: "camila",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
@@ -277,7 +273,9 @@ describe("Telegram expense application service", () => {
 			receipt: "failed",
 		});
 		if (!("expense" in failed)) throw new Error("Expected a created expense.");
-		expect((await findExpenseReceipt(failed.expense.id, bindings.database)).val).toBeNull();
+		expect(
+			(await findExpenseReceipt(TEST_HOUSEHOLD_ID, failed.expense.id, bindings.database)).val,
+		).toBeNull();
 		expect((await bindings.receipts.list()).objects).toHaveLength(0);
 
 		const repaired = await attachTelegramExpenseReceipt(
@@ -371,6 +369,17 @@ describe("Telegram expense application service", () => {
 			),
 		).toEqual({ kind: "unauthorized", version: 1 });
 		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_alvaro'")
+			.run();
+		const removedReceipt = cancellableReceiptStream();
+		expect(
+			await createTelegramExpense(createRequest(), removedReceipt.stream, dependencies),
+		).toEqual({ kind: "unauthorized", version: 1 });
+		expect(removedReceipt.wasCancelled()).toBe(true);
+		await bindings.database
+			.prepare("UPDATE participants SET active = 1 WHERE id = 'participant_alvaro'")
+			.run();
+		await bindings.database
 			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = 'user_alvaro'")
 			.bind(NOW)
 			.run();
@@ -386,6 +395,7 @@ describe("Telegram expense application service", () => {
 			.run();
 		await reserveMcpIdempotencyRecord(
 			{
+				householdId: TEST_HOUSEHOLD_ID,
 				idempotencyKey: "telegram-update/99",
 				requestHash: "legacy-hash",
 				toolName: "telegram_create_expense",
@@ -399,6 +409,38 @@ describe("Telegram expense application service", () => {
 				dependencies,
 			),
 		).toEqual({ kind: "in_progress", version: 1 });
+	});
+
+	it("requires a household choice for several memberships and keeps update IDs per household", async () => {
+		const created = await createTelegramExpense(textOnlyRequest(55), undefined, dependencies);
+		if (!("expense" in created)) throw new Error("Expected a created expense.");
+		await insertTestHousehold(bindings.database, "household_other", "Otra casa", "other-");
+		await prepareTestMembership(bindings.database, {
+			householdId: "household_other",
+			participantId: "participant_alvaro_other",
+			userId: "user_alvaro",
+		}).run();
+
+		const unchosenReceipt = cancellableReceiptStream();
+		expect(
+			await createTelegramExpense(createRequest(56), unchosenReceipt.stream, dependencies),
+		).toEqual({
+			households: [
+				{ id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
+				{ id: "household_other", name: "Otra casa" },
+			],
+			kind: "household_required",
+			version: 1,
+		});
+		expect(unchosenReceipt.wasCancelled()).toBe(true);
+
+		const lookup = { telegramUserId: "111111", updateId: 55, version: 1 } as const;
+		expect(
+			await findTelegramExpense({ ...lookup, householdId: TEST_HOUSEHOLD_ID }, dependencies),
+		).toMatchObject({ expense: { id: created.expense.id }, kind: "found" });
+		expect(
+			await findTelegramExpense({ ...lookup, householdId: "household_other" }, dependencies),
+		).toEqual({ kind: "not_found", version: 1 });
 	});
 
 	it("rejects invalid categories and malformed commands without database writes", async () => {

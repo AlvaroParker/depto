@@ -34,8 +34,18 @@ export const ExpenseHistoryEvent = z.object({
 	before: z.record(z.string(), z.unknown()).nullable(),
 	after: z.record(z.string(), z.unknown()).nullable(),
 });
-export function getExpenseHistory(input: z.infer<typeof ExpenseHistoryQuery>, db = getDatabase()) {
+export function getExpenseHistory(
+	householdId: string,
+	input: z.infer<typeof ExpenseHistoryQuery>,
+	db = getDatabase(),
+) {
 	return safeDbCall(async () => {
+		// History of an expense in another household reads exactly like a missing expense.
+		const owned = await db
+			.prepare("SELECT id FROM expenses WHERE household_id=? AND id=?")
+			.bind(householdId, input.expenseId)
+			.first();
+		if (!owned) return null;
 		const rows = await db
 			.prepare(
 				`SELECT h.id AS eventId,h.action,h.occurred_at AS at,h.actor_user_id AS actorUserId,u.display_name AS actorName,
@@ -57,11 +67,6 @@ export function getExpenseHistory(input: z.infer<typeof ExpenseHistoryQuery>, db
 				after: row.afterJson ? JSON.parse(row.afterJson) : null,
 			}),
 		);
-		if (
-			!events.length &&
-			!(await db.prepare("SELECT id FROM expenses WHERE id=?").bind(input.expenseId).first())
-		)
-			return null;
 		return {
 			events,
 			nextBeforeEventId: rows.results.length > input.limit ? events.at(-1)!.eventId : null,

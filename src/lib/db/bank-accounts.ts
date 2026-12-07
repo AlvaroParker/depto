@@ -31,6 +31,15 @@ export type UpsertBankAccountOutcome =
 export type DeleteBankAccountOutcome =
 	{ kind: "deleted" } | { kind: "not_found" } | { kind: "no_account" };
 
+// Bank details belong to a membership. Transfers show the member's account email for reference.
+const TRANSFER_DETAILS_SELECT = `
+	SELECT a.participant_id, a.rut, a.account_type, a.account_number,
+	       a.bank_name, a.created_at, a.updated_at, p.name, u.email
+	FROM participant_bank_accounts a
+	JOIN participants p ON p.id = a.participant_id
+	JOIN app_users u ON u.id = p.user_id
+	WHERE p.household_id = ? AND u.email IS NOT NULL`;
+
 function mapBankAccount(row: BankAccountRow): ParticipantBankAccount {
 	return {
 		accountNumber: row.account_number,
@@ -55,7 +64,9 @@ function mapTransferDetails(row: BankTransferDetailsRow): BankTransferDetails {
 	};
 }
 
+/** Admins manage bank details only for current members of their own household. */
 async function isManageableParticipant(
+	householdId: string,
 	participantId: string,
 	database: D1Database,
 ): Promise<boolean> {
@@ -63,52 +74,50 @@ async function isManageableParticipant(
 		.prepare(
 			`SELECT 1 AS present
 			 FROM participants p
-			 JOIN app_users u ON u.participant_id = p.id
-			 WHERE p.id = ? AND p.active = 1 AND u.role = 'user' AND u.disabled_at IS NULL`,
+			 JOIN app_users u ON u.id = p.user_id
+			 WHERE p.household_id = ? AND p.id = ? AND p.active = 1 AND u.disabled_at IS NULL`,
 		)
-		.bind(participantId)
+		.bind(householdId, participantId)
 		.first<{ present: number }>();
 	return row?.present === 1;
 }
 
 export async function findParticipantBankAccount(
+	householdId: string,
 	participantId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ParticipantBankAccount | null, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
 			.prepare(
-				`SELECT participant_id, rut, account_type, account_number, bank_name,
-				        created_at, updated_at
-				 FROM participant_bank_accounts
-				 WHERE participant_id = ?`,
+				`SELECT a.participant_id, a.rut, a.account_type, a.account_number, a.bank_name,
+				        a.created_at, a.updated_at
+				 FROM participant_bank_accounts a
+				 JOIN participants p ON p.id = a.participant_id
+				 WHERE p.household_id = ? AND a.participant_id = ?`,
 			)
-			.bind(participantId)
+			.bind(householdId, participantId)
 			.first<BankAccountRow>();
 		return row ? mapBankAccount(row) : null;
 	});
 }
 
 export async function findBankTransferDetails(
+	householdId: string,
 	participantId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<BankTransferDetails | null, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
-			.prepare(
-				`SELECT a.participant_id, a.rut, a.account_type, a.account_number,
-				        a.bank_name, a.created_at, a.updated_at, p.name, p.email
-				 FROM participant_bank_accounts a
-				 JOIN participants p ON p.id = a.participant_id
-				 WHERE a.participant_id = ? AND p.email IS NOT NULL`,
-			)
-			.bind(participantId)
+			.prepare(`${TRANSFER_DETAILS_SELECT} AND a.participant_id = ?`)
+			.bind(householdId, participantId)
 			.first<BankTransferDetailsRow>();
 		return row ? mapTransferDetails(row) : null;
 	});
 }
 
 export async function findBankTransferDetailsByParticipantIds(
+	householdId: string,
 	participantIds: string[],
 	database: D1Database = getDatabase(),
 ): Promise<Result<Record<string, BankTransferDetails>, DbError>> {
@@ -117,14 +126,8 @@ export async function findBankTransferDetailsByParticipantIds(
 		if (!uniqueIds.length) return {};
 		const placeholders = uniqueIds.map(() => "?").join(", ");
 		const result = await database
-			.prepare(
-				`SELECT a.participant_id, a.rut, a.account_type, a.account_number,
-				        a.bank_name, a.created_at, a.updated_at, p.name, p.email
-				 FROM participant_bank_accounts a
-				 JOIN participants p ON p.id = a.participant_id
-				 WHERE a.participant_id IN (${placeholders}) AND p.email IS NOT NULL`,
-			)
-			.bind(...uniqueIds)
+			.prepare(`${TRANSFER_DETAILS_SELECT} AND a.participant_id IN (${placeholders})`)
+			.bind(householdId, ...uniqueIds)
 			.all<BankTransferDetailsRow>();
 		return Object.fromEntries(
 			result.results.map((row) => [row.participant_id, mapTransferDetails(row)]),
@@ -133,13 +136,16 @@ export async function findBankTransferDetailsByParticipantIds(
 }
 
 export async function upsertParticipantBankAccount(
+	householdId: string,
 	participantId: string,
 	input: ParticipantBankAccountInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<UpsertBankAccountOutcome, DbError>> {
 	return safeDbCall(async () => {
-		if (!(await isManageableParticipant(participantId, database))) return { kind: "not_found" };
+		if (!(await isManageableParticipant(householdId, participantId, database))) {
+			return { kind: "not_found" };
+		}
 		const timestamp = now.toISOString();
 		await database
 			.prepare(
@@ -177,11 +183,14 @@ export async function upsertParticipantBankAccount(
 }
 
 export async function deleteParticipantBankAccount(
+	householdId: string,
 	participantId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<DeleteBankAccountOutcome, DbError>> {
 	return safeDbCall(async () => {
-		if (!(await isManageableParticipant(participantId, database))) return { kind: "not_found" };
+		if (!(await isManageableParticipant(householdId, participantId, database))) {
+			return { kind: "not_found" };
+		}
 		const deleted = await database
 			.prepare("DELETE FROM participant_bank_accounts WHERE participant_id = ?")
 			.bind(participantId)

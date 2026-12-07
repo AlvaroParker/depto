@@ -1,73 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { canManageUsers, isUserRole } from "@/lib/const/roles";
+import { canManageHousehold, isHouseholdRole } from "@/lib/const/roles";
 import { CreateManagedUserInputSchema, UpdateManagedUserInputSchema } from "@/lib/types/user";
 
-describe("role-based access control", () => {
-	it("allows root and admins to manage users but not regular users", () => {
-		expect(canManageUsers("root")).toBe(true);
-		expect(canManageUsers("admin")).toBe(true);
-		expect(canManageUsers("user")).toBe(false);
+const newAccount = {
+	displayName: "Persona",
+	email: "PERSONA@EXAMPLE.COM",
+	password: "una-clave-muy-segura",
+	username: "persona",
+};
+
+describe("household roles", () => {
+	it("lets household admins manage the household but not members", () => {
+		expect(canManageHousehold("admin")).toBe(true);
+		expect(canManageHousehold("member")).toBe(false);
 	});
 
-	it("recognizes exactly the three persisted roles", () => {
-		expect(["root", "admin", "user"].every(isUserRole)).toBe(true);
-		expect(isUserRole("owner")).toBe(false);
-		expect(isUserRole(["admin", "user"])).toBe(false);
+	it("recognizes exactly the two household roles", () => {
+		expect(["admin", "member"].every(isHouseholdRole)).toBe(true);
+		expect(["root", "user", "owner"].some(isHouseholdRole)).toBe(false);
+		expect(isHouseholdRole(["admin"])).toBe(false);
 	});
 
-	it("never accepts root as a role through regular user creation", () => {
-		const result = CreateManagedUserInputSchema.safeParse({
-			displayName: "Segundo root",
-			password: "una-clave-muy-segura",
-			role: "root",
-			username: "segundo-root",
+	it("creates new members by default and rejects retired deployment roles", () => {
+		expect(CreateManagedUserInputSchema.parse(newAccount)).toMatchObject({
+			email: "persona@example.com",
+			role: "member",
 		});
-		expect(result.success).toBe(false);
+		expect(CreateManagedUserInputSchema.parse({ ...newAccount, role: "admin" }).role).toBe("admin");
+		for (const role of ["root", "user"]) {
+			expect(CreateManagedUserInputSchema.safeParse({ ...newAccount, role }).success).toBe(false);
+		}
+		expect(
+			CreateManagedUserInputSchema.safeParse({ ...newAccount, email: undefined }).success,
+		).toBe(false);
 	});
 
 	it("allows password-preserving edits but validates a supplied replacement password", () => {
-		expect(
-			UpdateManagedUserInputSchema.safeParse({
-				displayName: "Nombre actualizado",
-				email: "persona@example.com",
-				username: "usuario-actualizado",
-			}).success,
-		).toBe(true);
-		expect(
-			UpdateManagedUserInputSchema.safeParse({
-				displayName: "Nombre actualizado",
-				email: "persona@example.com",
-				password: "muy-corta",
-				username: "usuario-actualizado",
-			}).success,
-		).toBe(false);
-	});
-
-	it("requires a valid participant email only for regular-user creation", () => {
-		expect(
-			CreateManagedUserInputSchema.safeParse({
-				displayName: "Persona",
-				password: "una-clave-muy-segura",
-				role: "user",
-				username: "persona",
-			}).success,
-		).toBe(false);
-		expect(
-			CreateManagedUserInputSchema.safeParse({
-				displayName: "Persona",
-				email: "PERSONA@EXAMPLE.COM",
-				password: "una-clave-muy-segura",
-				role: "user",
-				username: "persona",
-			}).data,
-		).toMatchObject({ email: "persona@example.com" });
-		expect(
-			CreateManagedUserInputSchema.safeParse({
-				displayName: "Admin",
-				password: "una-clave-muy-segura",
-				role: "admin",
-				username: "admin-nuevo",
-			}).success,
-		).toBe(true);
+		const edit = {
+			displayName: "Nombre actualizado",
+			email: "persona@example.com",
+			username: "usuario-actualizado",
+		};
+		expect(UpdateManagedUserInputSchema.safeParse(edit).success).toBe(true);
+		expect(UpdateManagedUserInputSchema.safeParse({ ...edit, password: "muy-corta" }).success).toBe(
+			false,
+		);
 	});
 });

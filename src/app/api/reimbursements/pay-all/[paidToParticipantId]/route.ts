@@ -20,13 +20,6 @@ export async function POST(
 	if (authenticated.kind !== "authenticated") {
 		return actorAuthenticationErrorResponse(authenticated, request);
 	}
-	if (!authenticated.actor.participantId) {
-		return NextResponse.json(
-			{ message: "Tu cuenta no está vinculada a una persona del hogar." },
-			{ status: 403 },
-		);
-	}
-
 	let proofFile: BulkPaymentProofFile | null = null;
 	const declaredFilename = request.headers.get("x-receipt-filename");
 	const declaredSize = request.headers.get("x-receipt-size");
@@ -61,11 +54,11 @@ export async function POST(
 		proofFile = { bytes, contentType: metadata.contentType, filename: metadata.filename };
 	}
 
-	const result = await payAllActorDebt((await params).paidToParticipantId, proofFile, {
-		participantId: authenticated.actor.participantId,
-		role: authenticated.actor.role,
-		userId: authenticated.actor.userId,
-	});
+	const result = await payAllActorDebt(
+		(await params).paidToParticipantId,
+		proofFile,
+		authenticated.actor,
+	);
 	if (result.err) {
 		if (result.val.kind === "database_error") return databaseErrorResponse();
 		return NextResponse.json(

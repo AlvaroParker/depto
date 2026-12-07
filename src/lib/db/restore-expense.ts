@@ -17,6 +17,7 @@ export const RestoreImpactSchema = z.object({
 	inactiveParticipantIds: z.array(z.string()),
 });
 export function restoreExpense(
+	householdId: string,
 	id: string,
 	actorUserId: string,
 	previewOnly: boolean,
@@ -25,29 +26,31 @@ export function restoreExpense(
 	return safeDbCall(async () => {
 		const now = new Date().toISOString();
 		const statements = [
-			db.prepare("SELECT id,amount_minor,deleted_at FROM expenses WHERE id=?").bind(id),
+			db
+				.prepare("SELECT id,amount_minor,deleted_at FROM expenses WHERE household_id=? AND id=?")
+				.bind(householdId, id),
 			db
 				.prepare(
 					`SELECT s.participant_id AS fromParticipantId,s.paid_to_participant_id AS toParticipantId,s.remaining_minor AS amountMinor
-				FROM expense_shares s JOIN expenses e ON e.id=s.expense_id WHERE e.id=? AND e.deleted_at IS NOT NULL AND s.remaining_minor>0 ORDER BY s.participant_id`,
+				FROM expense_shares s JOIN expenses e ON e.id=s.expense_id WHERE e.household_id=? AND e.id=? AND e.deleted_at IS NOT NULL AND s.remaining_minor>0 ORDER BY s.participant_id`,
 				)
-				.bind(id),
+				.bind(householdId, id),
 			db
 				.prepare(
-					`SELECT p.id FROM participants p WHERE p.active=0 AND p.id IN (
-					SELECT e.paid_by_participant_id FROM expenses e WHERE e.id=? AND e.deleted_at IS NOT NULL
+					`SELECT p.id FROM participants p WHERE p.active=0 AND p.household_id=?1 AND p.id IN (
+					SELECT e.paid_by_participant_id FROM expenses e WHERE e.household_id=?1 AND e.id=?2 AND e.deleted_at IS NOT NULL
 					UNION SELECT s.participant_id FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
-					WHERE e.id=? AND e.deleted_at IS NOT NULL AND s.remaining_minor>0) ORDER BY p.id`,
+					WHERE e.household_id=?1 AND e.id=?2 AND e.deleted_at IS NOT NULL AND s.remaining_minor>0) ORDER BY p.id`,
 				)
-				.bind(id, id),
+				.bind(householdId, id),
 		];
 		if (!previewOnly)
 			statements.push(
 				db
 					.prepare(
-						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE id=? AND deleted_at IS NOT NULL",
+						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND deleted_at IS NOT NULL",
 					)
-					.bind(now, id),
+					.bind(now, householdId, id),
 			);
 		const [before, owed, inactive] = previewOnly
 			? await db.batch<Record<string, unknown>>(statements)

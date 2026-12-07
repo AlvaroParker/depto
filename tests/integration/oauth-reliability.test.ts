@@ -12,12 +12,14 @@ import {
 	revokeOAuthGrantForUser,
 } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { createExpense } from "@/lib/db/expenses";
 
 const state = vi.hoisted(() => ({ database: undefined as D1Database | undefined }));
 vi.mock("@/auth", () => ({
-	auth: async () => ({ user: { id: "user", role: "user", participantId: "participant_alvaro" } }),
+	auth: async () => ({ user: { displayName: "User", id: "user", username: "user" } }),
 }));
 vi.mock("@/lib/db/bindings", () => ({
 	getDatabase: () => state.database,
@@ -31,13 +33,11 @@ describe("OAuth reliability", () => {
 	beforeEach(async () => {
 		bindings = await createTestBindings();
 		state.database = bindings.database;
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-			(id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-			VALUES ('user', 'user', 'hash', 'User', 'participant_alvaro', 'user', '2026-01-01', '2026-01-01')`,
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "User",
+			id: "user",
+			participantId: "participant_alvaro",
+		});
 	});
 	afterEach(async () => {
 		vi.restoreAllMocks();
@@ -62,6 +62,7 @@ describe("OAuth reliability", () => {
 				clientId: client.val.id,
 				codeHash: await sha256Base64Url(code),
 				codeChallenge: await sha256Base64Url(verifier),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: client.val.redirectUris[0],
 				resource: origin,
 				scopes: ["expenses:read", "offline_access"],
@@ -70,6 +71,7 @@ describe("OAuth reliability", () => {
 			bindings.database,
 		);
 		if (grant.err) throw grant.val;
+		if (!grant.val) throw new Error("Grant was not created.");
 		const request = () =>
 			new Request(`${origin}/oauth/token`, {
 				method: "POST",
@@ -261,6 +263,7 @@ describe("OAuth reliability", () => {
 						redirect_uri: "https://client.example/callback",
 						code_challenge_method: "S256",
 						code_challenge: "a".repeat(43),
+						household_id: TEST_HOUSEHOLD_ID,
 					}),
 				}),
 			);
@@ -307,6 +310,7 @@ describe("OAuth reliability", () => {
 	});
 	it("cleans abandoned reservations but retains completed financial idempotency", async () => {
 		const expense = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 1000,
 				currency: "CLP",
@@ -327,9 +331,9 @@ describe("OAuth reliability", () => {
 		] as const) {
 			await bindings.database
 				.prepare(
-					"INSERT INTO mcp_idempotency_records (id, user_id, tool_name, idempotency_key, request_hash, expense_id, created_at, expires_at) VALUES (?, 'user', 'create_expense', ?, 'hash', ?, '2020-01-01', '2020-01-02')",
+					"INSERT INTO mcp_idempotency_records (id, user_id, tool_name, idempotency_key, request_hash, expense_id, created_at, expires_at, household_id) VALUES (?, 'user', 'create_expense', ?, 'hash', ?, '2020-01-01', '2020-01-02', ?)",
 				)
-				.bind(key, key, expenseId)
+				.bind(key, key, expenseId, TEST_HOUSEHOLD_ID)
 				.run();
 		}
 		expect((await cleanupOAuthRecords(bindings.database)).val).toMatchObject({

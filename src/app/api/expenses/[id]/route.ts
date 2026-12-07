@@ -33,7 +33,8 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 	}
 	const parsed = ExpensePatchSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const expenseKind = await findExpenseKindById(parsed.data.kindId);
+	const { householdId } = authenticated.actor;
+	const expenseKind = await findExpenseKindById(householdId, parsed.data.kindId);
 	if (expenseKind.err) return databaseErrorResponse();
 	if (!expenseKind.val) {
 		return NextResponse.json(
@@ -45,10 +46,17 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 			{ status: 400 },
 		);
 	}
-	const result = await updateExpense((await params).id, parsed.data, undefined, undefined, {
-		role: authenticated.actor.role,
-		userId: authenticated.actor.userId,
-	});
+	const result = await updateExpense(
+		householdId,
+		(await params).id,
+		parsed.data,
+		undefined,
+		undefined,
+		{
+			householdRole: authenticated.actor.householdRole,
+			userId: authenticated.actor.userId,
+		},
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
@@ -84,6 +92,7 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const result = await softDeleteExpense(
+		authenticated.actor.householdId,
 		(await params).id,
 		undefined,
 		undefined,
@@ -100,7 +109,7 @@ export async function GET(request: Request, { params }: ExpenseRouteContext) {
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const { id } = await params;
-	const result = await getExpenseForActor(id);
+	const result = await getExpenseForActor(id, authenticated.actor);
 	if (result.err) return databaseErrorResponse();
 	if (!result.val) {
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });

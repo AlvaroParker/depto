@@ -20,7 +20,7 @@ import type {
 	ExpenseSummary,
 	ExpenseSplitMode,
 } from "@/lib/types/expense";
-import type { UserRole } from "@/lib/const/roles";
+import type { HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import { createId } from "@/lib/util/ids";
@@ -95,11 +95,15 @@ interface ParticipantRow {
 export interface ExpenseListContext {
 	currentParticipantId?: string | null;
 	database?: D1Database;
+	/** Every listing is limited to one household. */
+	householdId: string;
 	participantScopeId?: string | null;
 }
 
+/** Current members, plus former members already on this expense when editing it. */
 async function findSelectedParticipants(
 	database: D1Database,
+	householdId: string,
 	participantIds: string[],
 	expenseId?: string,
 ): Promise<ParticipantRow[]> {
@@ -110,12 +114,14 @@ async function findSelectedParticipants(
 		     WHERE expense_id = ? AND participant_id = participants.id
 		   )`
 		: "active = 1";
-	const bindings = expenseId ? [expenseId, ...participantIds] : participantIds;
+	const bindings = expenseId
+		? [householdId, expenseId, ...participantIds]
+		: [householdId, ...participantIds];
 	const result = await database
 		.prepare(
 			`SELECT id, name, slug, sort_order
 			 FROM participants
-			 WHERE (${availability}) AND id IN (${placeholders})
+			 WHERE household_id = ? AND (${availability}) AND id IN (${placeholders})
 			 ORDER BY sort_order ASC`,
 		)
 		.bind(...bindings)
@@ -128,6 +134,7 @@ async function findSelectedParticipants(
 
 async function assertPayerAvailable(
 	database: D1Database,
+	householdId: string,
 	payerId: string,
 	expenseId?: string,
 ): Promise<void> {
@@ -137,12 +144,12 @@ async function assertPayerAvailable(
 		     WHERE id = ? AND paid_by_participant_id = participants.id
 		   )`
 		: "";
-	const bindings = expenseId ? [payerId, expenseId] : [payerId];
+	const bindings = expenseId ? [householdId, payerId, expenseId] : [householdId, payerId];
 	const payer = await database
 		.prepare(
 			`SELECT id
 			 FROM participants
-			 WHERE id = ? AND (active = 1 ${historicalAvailability})`,
+			 WHERE household_id = ? AND id = ? AND (active = 1 ${historicalAvailability})`,
 		)
 		.bind(...bindings)
 		.first<{ id: string }>();
@@ -307,10 +314,16 @@ async function findShares(
 	return grouped;
 }
 
-async function findExpense(database: D1Database, id: string): Promise<ExpenseDetail | null> {
+async function findExpense(
+	database: D1Database,
+	householdId: string,
+	id: string,
+): Promise<ExpenseDetail | null> {
 	const row = await database
-		.prepare(`${expenseSelect(true)} WHERE e.id = ? AND e.deleted_at IS NULL`)
-		.bind(id)
+		.prepare(
+			`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
+		)
+		.bind(householdId, id)
 		.first<ExpenseRow>();
 	if (!row) return null;
 	const [shares, reimbursements] = await Promise.all([
@@ -326,6 +339,7 @@ interface PreparedExpenseCreation {
 }
 
 async function prepareExpenseCreation(
+	householdId: string,
 	input: ExpenseCreateInput,
 	createdByUserId: string,
 	database: D1Database,
@@ -340,8 +354,8 @@ async function prepareExpenseCreation(
 			participantIds: receipt.shareAllocations.map((a) => a.participantId),
 			shareAllocations: receipt.shareAllocations,
 		};
-	const participants = await findSelectedParticipants(database, input.participantIds);
-	await assertPayerAvailable(database, input.paidByParticipantId);
+	const participants = await findSelectedParticipants(database, householdId, input.participantIds);
+	await assertPayerAvailable(database, householdId, input.paidByParticipantId);
 	const splitMode = input.splitMode ?? "equal";
 	if (
 		splitMode === "open" &&
@@ -374,12 +388,13 @@ async function prepareExpenseCreation(
 		database
 			.prepare(
 				`INSERT INTO expenses
-				 (id, name, description, amount_minor, currency, expense_date, kind_id, split_mode,
+				 (id, household_id, name, description, amount_minor, currency, expense_date, kind_id, split_mode,
 				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization, merchant_name, merchant_rut, receipt_type, receipt_folio)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				expenseId,
+				householdId,
 				input.name,
 				input.description || null,
 				input.amountMinor,
@@ -438,23 +453,35 @@ async function resolveExistingIdempotentExpense(
 ): Promise<Exclude<IdempotentExpenseCreationOutcome, { kind: "created" }> | null> {
 	const existing = await readExpenseIdempotencyRecord(idempotency, database);
 	if (!existing) return null;
-	if (existing.requestHash !== idempotency.requestHash) return { kind: "conflict" };
+	if (
+		existing.householdId !== idempotency.householdId ||
+		existing.requestHash !== idempotency.requestHash
+	) {
+		return { kind: "conflict" };
+	}
 	if (!existing.expenseId) return { kind: "in_progress" };
-	const expense = await findExpense(database, existing.expenseId);
+	const expense = await findExpense(database, idempotency.householdId, existing.expenseId);
 	if (!expense) throw new Error("Idempotent expense could not be read.");
 	return { expense, kind: "replayed" };
 }
 
 export async function createExpense(
+	householdId: string,
 	input: ExpenseCreateInput,
 	createdByUserId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<ExpenseDetail, DbError>> {
 	return safeDbCall(async () => {
-		const prepared = await prepareExpenseCreation(input, createdByUserId, database, now);
+		const prepared = await prepareExpenseCreation(
+			householdId,
+			input,
+			createdByUserId,
+			database,
+			now,
+		);
 		await expenseActorBatch(database, createdByUserId, now.toISOString(), prepared.statements);
-		const expense = await findExpense(database, prepared.expenseId);
+		const expense = await findExpense(database, householdId, prepared.expenseId);
 		if (!expense) throw new Error("Created expense could not be read.");
 		return expense;
 	});
@@ -474,7 +501,13 @@ export async function createExpenseIdempotently(
 		const existing = await resolveExistingIdempotentExpense(database, idempotency);
 		if (existing) return existing;
 
-		const prepared = await prepareExpenseCreation(input, createdByUserId, database, now);
+		const prepared = await prepareExpenseCreation(
+			idempotency.householdId,
+			input,
+			createdByUserId,
+			database,
+			now,
+		);
 		prepared.statements.push(
 			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
 		);
@@ -485,29 +518,33 @@ export async function createExpenseIdempotently(
 			if (raced) return raced;
 			throw cause;
 		}
-		const expense = await findExpense(database, prepared.expenseId);
+		const expense = await findExpense(database, idempotency.householdId, prepared.expenseId);
 		if (!expense) throw new Error("Created expense could not be read.");
 		return { expense, kind: "created" };
 	});
 }
 
 export async function findExpenseById(
+	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ExpenseDetail | null, DbError>> {
-	return safeDbCall(() => findExpense(database, id));
+	return safeDbCall(() => findExpense(database, householdId, id));
 }
 
 export async function listExpenses(
-	query: Partial<ExpenseQuery> = {},
-	context: ExpenseListContext = {},
+	query: Partial<ExpenseQuery>,
+	context: ExpenseListContext,
 ): Promise<Result<ExpensePage, DbError>> {
 	return safeDbCall(async () => {
 		const database = context.database ?? getDatabase();
 		const page = query.page ?? 1;
 		const pageSize = query.pageSize ?? 25;
-		const where = [query.state === "deleted" ? "e.deleted_at IS NOT NULL" : "e.deleted_at IS NULL"];
-		const bindings: unknown[] = [];
+		const where = [
+			"e.household_id = ?",
+			query.state === "deleted" ? "e.deleted_at IS NOT NULL" : "e.deleted_at IS NULL",
+		];
+		const bindings: unknown[] = [context.householdId];
 		if (query.dateFrom) {
 			where.push("e.expense_date >= ?");
 			bindings.push(query.dateFrom);
@@ -608,11 +645,12 @@ export type ExpenseMutation =
 
 export interface ExpenseMutationActor {
 	userId?: string;
-	role: UserRole;
+	householdRole: HouseholdRole;
 }
 
 async function prepareExpenseUpdate(
 	database: D1Database,
+	householdId: string,
 	existing: ExpenseDetail,
 	input: ExpensePatch,
 ) {
@@ -631,8 +669,13 @@ async function prepareExpenseUpdate(
 	const currentParticipantIds = existing.shares.map((share) => share.participant.id).sort();
 	const requestedParticipantIds = [...input.participantIds].sort();
 	const requestedSplitMode = input.splitMode ?? existing.splitMode;
-	const selectedParticipants = await findSelectedParticipants(database, input.participantIds, id);
-	await assertPayerAvailable(database, input.paidByParticipantId, id);
+	const selectedParticipants = await findSelectedParticipants(
+		database,
+		householdId,
+		input.participantIds,
+		id,
+	);
+	await assertPayerAvailable(database, householdId, input.paidByParticipantId, id);
 	if (
 		requestedSplitMode === "open" &&
 		!selectedParticipants.some((participant) => participant.id === input.paidByParticipantId)
@@ -703,16 +746,26 @@ async function prepareExpenseUpdate(
 	} as const;
 }
 
+/** Changing the money in an open split is an administrative correction for the household. */
+function canChangeOpenSplitFinancials(actor: ExpenseMutationActor | undefined): boolean {
+	return actor?.householdRole === "admin";
+}
+
 export async function previewExpenseUpdate(
+	householdId: string,
 	existing: ExpenseDetail,
 	input: ExpensePatch,
 	actor: ExpenseMutationActor,
 	database: D1Database = getDatabase(),
 ) {
 	return safeDbCall(async () => {
-		const plan = await prepareExpenseUpdate(database, existing, input);
+		const plan = await prepareExpenseUpdate(database, householdId, existing, input);
 		if (plan.kind !== "ready") return plan;
-		if (plan.financialChange && existing.splitMode === "open" && actor.role === "user")
+		if (
+			plan.financialChange &&
+			existing.splitMode === "open" &&
+			!canChangeOpenSplitFinancials(actor)
+		)
 			return { kind: "forbidden" } as const;
 		return {
 			kind: "preview",
@@ -726,6 +779,7 @@ export async function previewExpenseUpdate(
 }
 
 export async function updateExpense(
+	householdId: string,
 	id: string,
 	input: ExpensePatch,
 	database: D1Database = getDatabase(),
@@ -734,7 +788,7 @@ export async function updateExpense(
 	expectedVersion?: number,
 ): Promise<Result<ExpenseMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await findExpense(database, id);
+		const existing = await findExpense(database, householdId, id);
 		if (!existing) return { kind: "not_found" };
 		if (expectedVersion !== undefined && expectedVersion !== existing.version)
 			return { kind: "version_conflict" };
@@ -744,13 +798,12 @@ export async function updateExpense(
 			receiptType: input.receiptType === undefined ? existing.receiptType : input.receiptType,
 			folio: input.folio === undefined ? existing.folio : input.folio,
 		});
-		const plan = await prepareExpenseUpdate(database, existing, input);
+		const plan = await prepareExpenseUpdate(database, householdId, existing, input);
 		if (plan.kind !== "ready") return plan;
 		if (
 			plan.financialChange &&
 			existing.splitMode === "open" &&
-			actor?.role !== "admin" &&
-			actor?.role !== "root"
+			!canChangeOpenSplitFinancials(actor)
 		)
 			return { kind: "forbidden" };
 		if (plan.changes.some((change) => change.paymentReset) && !input.resetPaidReimbursements)
@@ -838,16 +891,17 @@ export async function updateExpense(
 		} catch (cause) {
 			if (!String(cause).includes("valid_expense_version")) throw cause;
 			// The version check also fails when the expense was deleted concurrently.
-			if (!(await findExpense(database, id))) return { kind: "not_found" };
+			if (!(await findExpense(database, householdId, id))) return { kind: "not_found" };
 			return { kind: "version_conflict" };
 		}
-		const updated = await findExpense(database, id);
+		const updated = await findExpense(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		return { kind: "updated", expense: updated, removedPaymentProofObjectKeys };
 	});
 }
 
 export async function softDeleteExpense(
+	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
@@ -857,9 +911,10 @@ export async function softDeleteExpense(
 		const [result] = await expenseActorBatch(database, actorUserId, now.toISOString(), [
 			database
 				.prepare(
-					"UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+					`UPDATE expenses SET deleted_at = ?, updated_at = ?
+					 WHERE household_id = ? AND id = ? AND deleted_at IS NULL`,
 				)
-				.bind(now.toISOString(), now.toISOString(), id),
+				.bind(now.toISOString(), now.toISOString(), householdId, id),
 		]);
 		return result.meta.changes > 0;
 	});

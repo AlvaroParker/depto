@@ -60,8 +60,6 @@ export async function authenticateCredentials({
 	return Ok({
 		displayName: user.displayName,
 		id: user.id,
-		participantId: user.participantId,
-		role: user.role,
 		username: user.username,
 	});
 }

@@ -35,6 +35,7 @@ function mapParticipant(row: BulkPaymentTargetRow): Participant {
 }
 
 export async function previewBulkPayment(
+	householdId: string,
 	participantId: string,
 	paidToParticipantId: string,
 	database: D1Database = getDatabase(),
@@ -48,17 +49,17 @@ export async function previewBulkPayment(
 				 FROM participants p
 				 LEFT JOIN expense_shares s
 				   ON s.paid_to_participant_id = p.id
-				  AND s.participant_id = ?
+				  AND s.participant_id = ?1
 				  AND s.status = 'pending'
 				  AND s.share_amount_minor > 0
 				  AND EXISTS (
 				    SELECT 1 FROM expenses e
-				    WHERE e.id = s.expense_id AND e.deleted_at IS NULL
+				    WHERE e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?3
 				  )
-				 WHERE p.id = ?
+				 WHERE p.id = ?2 AND p.household_id = ?3
 				 GROUP BY p.id, p.name, p.slug, p.sort_order`,
 			)
-			.bind(participantId, paidToParticipantId)
+			.bind(participantId, paidToParticipantId, householdId)
 			.first<BulkPaymentTargetRow>();
 		if (!row) return null;
 		return {
@@ -70,6 +71,7 @@ export async function previewBulkPayment(
 }
 
 export async function payAllPendingShares(
+	householdId: string,
 	participantId: string,
 	paidToParticipantId: string,
 	actorUserId: string,
@@ -81,8 +83,8 @@ export async function payAllPendingShares(
 	return safeDbCall(async () => {
 		if (participantId === paidToParticipantId) return { kind: "self_target" };
 		const target = await database
-			.prepare("SELECT id FROM participants WHERE id = ?")
-			.bind(paidToParticipantId)
+			.prepare("SELECT id FROM participants WHERE id = ? AND household_id = ?")
+			.bind(paidToParticipantId, householdId)
 			.first<{ id: string }>();
 		if (!target) return { kind: "not_found" };
 
@@ -100,9 +102,18 @@ export async function payAllPendingShares(
 					   AND EXISTS (
 					     SELECT 1 FROM expenses e
 					     WHERE e.id = expense_shares.expense_id AND e.deleted_at IS NULL
+					       AND e.household_id = ?
 					   )`,
 				)
-				.bind(paidAt, actorUserId, paidAt, operationId, participantId, paidToParticipantId),
+				.bind(
+					paidAt,
+					actorUserId,
+					paidAt,
+					operationId,
+					participantId,
+					paidToParticipantId,
+					householdId,
+				),
 		];
 		if (proof) {
 			statements.push(

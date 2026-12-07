@@ -23,12 +23,15 @@ import { createExpense } from "@/lib/db/expenses";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { payAllActorDebt } from "@/lib/services/bulk-payments";
 import { setActorPaymentStatus } from "@/lib/services/reimbursements";
+import type { MemberActor } from "@/lib/types/actor";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { prepareTestAccount, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-12T15:00:00.000Z");
-const ALVARO_ACTOR = {
+const ALVARO_ACTOR: MemberActor = {
+	householdId: TEST_HOUSEHOLD_ID,
 	participantId: "participant_alvaro",
-	role: "user" as const,
 	userId: "user_alvaro",
 };
 
@@ -39,21 +42,19 @@ describe("bulk payments", () => {
 		bindings = await createTestBindings();
 		state.database = bindings.database;
 		state.receipts = bindings.receipts;
-		await bindings.database.batch(
-			[
-				["user_alvaro", "alvaro", "Alvaro", "participant_alvaro"],
-				["user_camila", "camila", "Camila", "participant_camila"],
-				["user_trinidad", "trinidad", "Trinidad", "participant_trinidad"],
-			].map(([id, username, displayName, participantId]) =>
-				bindings.database
-					.prepare(
-						`INSERT INTO app_users
-						 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-						 VALUES (?, ?, 'hash', ?, ?, 'user', ?, ?)`,
-					)
-					.bind(id, username, displayName, participantId, NOW.toISOString(), NOW.toISOString()),
+		const members = [
+			["user_alvaro", "Alvaro", "participant_alvaro"],
+			["user_camila", "Camila", "participant_camila"],
+			["user_trinidad", "Trinidad", "participant_trinidad"],
+		] as const;
+		await bindings.database.batch([
+			...members.map(([id, displayName]) =>
+				prepareTestAccount(bindings.database, { displayName, id }),
 			),
-		);
+			...members.map(([userId, name, participantId]) =>
+				prepareTestMembership(bindings.database, { name, participantId, userId }),
+			),
+		]);
 	});
 
 	afterEach(async () => {
@@ -69,6 +70,7 @@ describe("bulk payments", () => {
 		participants: string[],
 	) {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor,
 				currency: "CLP",
@@ -113,6 +115,7 @@ describe("bulk payments", () => {
 		const dashboard = await getDashboardSummary({
 			currentParticipantId: "participant_alvaro",
 			database: bindings.database,
+			householdId: TEST_HOUSEHOLD_ID,
 		});
 		if (dashboard.err || dashboard.val.view !== "personal") throw new Error("Missing dashboard");
 		expect(

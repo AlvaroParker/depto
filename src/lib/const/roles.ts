@@ -1,21 +1,18 @@
-export const USER_ROLES = ["root", "admin", "user"] as const;
+/** Roles an account holds within one household. There are no deployment-wide roles. */
+export const HOUSEHOLD_ROLES = ["admin", "member"] as const;
 
-export type UserRole = (typeof USER_ROLES)[number];
+export type HouseholdRole = (typeof HOUSEHOLD_ROLES)[number];
 
-export const MANAGEABLE_USER_ROLES = ["admin", "user"] as const;
-
-export type ManageableUserRole = (typeof MANAGEABLE_USER_ROLES)[number];
-
-export const ROLE_LABELS: Record<UserRole, string> = {
+export const HOUSEHOLD_ROLE_LABELS: Record<HouseholdRole, string> = {
 	admin: "Administrador",
-	root: "Root",
-	user: "Usuario",
+	member: "Miembro",
 };
 
-export function canManageUsers(role: UserRole): boolean {
-	return role === "root" || role === "admin";
+/** Admins manage the roster, invitations, roles, categories, and household settings. */
+export function canManageHousehold(role: HouseholdRole): boolean {
+	return role === "admin";
 }
 
-export function isUserRole(value: unknown): value is UserRole {
-	return typeof value === "string" && USER_ROLES.some((role) => role === value);
+export function isHouseholdRole(value: unknown): value is HouseholdRole {
+	return typeof value === "string" && HOUSEHOLD_ROLES.some((role) => role === value);
 }

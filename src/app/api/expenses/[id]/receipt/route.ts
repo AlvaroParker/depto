@@ -44,8 +44,15 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 			{ status: 400 },
 		);
 	}
+	const { householdId } = authenticated.actor;
+	const { findExpenseById } = await import("@/lib/db/expenses");
+	const target = await findExpenseById(householdId, expenseId);
+	if (target.err) return databaseErrorResponse();
+	if (!target.val) {
+		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+	}
 	if (
-		!(await attachMcpReceipt(expenseId, {
+		!(await attachMcpReceipt(householdId, expenseId, {
 			bytes,
 			contentType: metadata.contentType,
 			filename: metadata.filename,
@@ -53,8 +60,7 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	) {
 		return NextResponse.json({ message: "No pudimos guardar el comprobante." }, { status: 503 });
 	}
-	const { findExpenseById } = await import("@/lib/db/expenses");
-	const expense = await findExpenseById(expenseId);
+	const expense = await findExpenseById(householdId, expenseId);
 	if (expense.err || !expense.val) return databaseErrorResponse();
 	return NextResponse.json(expense.val);
 }
@@ -63,7 +69,7 @@ export async function GET(request: Request, { params }: ReceiptRouteContext) {
 	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const receipt = await findExpenseReceipt((await params).id);
+	const receipt = await findExpenseReceipt(authenticated.actor.householdId, (await params).id);
 	if (receipt.err) return databaseErrorResponse();
 	if (!receipt.val)
 		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });
@@ -87,7 +93,7 @@ export async function DELETE(request: Request, { params }: ReceiptRouteContext) 
 	});
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const detached = await detachExpenseReceipt((await params).id);
+	const detached = await detachExpenseReceipt(authenticated.actor.householdId, (await params).id);
 	if (detached.err) return databaseErrorResponse();
 	if (!detached.val.found) {
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });

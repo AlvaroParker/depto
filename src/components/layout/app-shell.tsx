@@ -1,4 +1,5 @@
 import {
+	ArrowLeftRight,
 	BookOpenText,
 	CircleDollarSign,
 	House,
@@ -10,10 +11,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { HouseholdMembership } from "@/lib/types/household";
 import type { SessionUser } from "@/lib/types/user";
 import { ActiveNavigationLink } from "@/components/layout/active-navigation-link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
-import { canManageUsers, ROLE_LABELS } from "@/lib/const/roles";
+import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
 
 const baseNavigation = [
 	{ href: "/", icon: House, label: "Resumen" },
@@ -24,11 +26,36 @@ const baseNavigation = [
 
 interface AppShellProps {
 	children: ReactNode;
+	/** The household the browser is working in, or null while none is selected. */
+	membership: HouseholdMembership | null;
+	membershipCount: number;
 	user: SessionUser;
 }
 
-export function AppShell({ children, user }: AppShellProps) {
-	const navigation = canManageUsers(user.role)
+/** Shown while the account has no household selected: only account-level pages are reachable. */
+function AccountShell({ children, user }: { children: ReactNode; user: SessionUser }) {
+	return (
+		<div className="mx-auto min-h-dvh max-w-[92rem]">
+			<header className="border-line flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+				<Link className="flex items-center gap-3" href="/households">
+					<span className="bg-accent text-accent-foreground grid size-10 place-items-center rounded-2xl">
+						<CircleDollarSign aria-hidden size={22} strokeWidth={1.8} />
+					</span>
+					<strong className="font-display text-lg leading-none">La cuenta</strong>
+				</Link>
+				<div className="flex min-w-0 items-center gap-3">
+					<p className="text-ink-muted min-w-0 truncate text-sm">@{user.username}</p>
+					<SignOutButton />
+				</div>
+			</header>
+			{children}
+		</div>
+	);
+}
+
+export function AppShell({ children, membership, membershipCount, user }: AppShellProps) {
+	if (!membership) return <AccountShell user={user}>{children}</AccountShell>;
+	const navigation = canManageHousehold(membership.role)
 		? [
 				...baseNavigation,
 				{ href: "/settings/categories", icon: Tags, label: "Categorías" },
@@ -50,6 +77,16 @@ export function AppShell({ children, user }: AppShellProps) {
 							de la casa
 						</small>
 					</span>
+				</Link>
+				<Link
+					aria-label={`Casa actual: ${membership.householdName}. Ver tus casas`}
+					className="border-line hover:border-accent/35 mt-6 flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition"
+					href="/households"
+				>
+					<span className="min-w-0 flex-1 truncate font-semibold">{membership.householdName}</span>
+					{membershipCount > 1 ? (
+						<ArrowLeftRight aria-hidden className="text-ink-muted shrink-0" size={16} />
+					) : null}
 				</Link>
 				<nav aria-label="Principal" className="mt-12 grid gap-2">
 					{navigation.map(({ href, icon: Icon, label }) => (
@@ -78,7 +115,7 @@ export function AppShell({ children, user }: AppShellProps) {
 					<div className="min-w-0 flex-1">
 						<p className="truncate text-sm font-semibold">{user.displayName}</p>
 						<p className="text-ink-muted truncate text-xs">
-							@{user.username} · {ROLE_LABELS[user.role]}
+							@{user.username} · {HOUSEHOLD_ROLE_LABELS[membership.role]}
 						</p>
 					</div>
 					<SignOutButton />

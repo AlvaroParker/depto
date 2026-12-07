@@ -110,6 +110,7 @@ async function loadFields(
 
 async function loadItem(
 	database: D1Database,
+	householdId: string,
 	id: string,
 ): Promise<HouseholdInformationItem | null> {
 	const row = await database
@@ -117,9 +118,9 @@ async function loadItem(
 			`SELECT ${ITEM_COLUMNS}
 			 FROM household_information_items i
 			 JOIN app_users u ON u.id = i.updated_by_user_id
-			 WHERE i.id = ? AND i.archived_at IS NULL`,
+			 WHERE i.household_id = ? AND i.id = ? AND i.archived_at IS NULL`,
 		)
-		.bind(id)
+		.bind(householdId, id)
 		.first<HouseholdInformationItemRow>();
 	if (!row) return null;
 	const fields = await loadFields(database, [id]);
@@ -143,6 +144,7 @@ function fieldStatements(
 }
 
 export async function listHouseholdInformation(
+	householdId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<HouseholdInformationItem[], DbError>> {
 	return safeDbCall(async () => {
@@ -151,9 +153,10 @@ export async function listHouseholdInformation(
 				`SELECT ${ITEM_COLUMNS}
 				 FROM household_information_items i
 				 JOIN app_users u ON u.id = i.updated_by_user_id
-				 WHERE i.archived_at IS NULL
+				 WHERE i.household_id = ? AND i.archived_at IS NULL
 				 ORDER BY i.sort_order`,
 			)
+			.bind(householdId)
 			.all<HouseholdInformationItemRow>();
 		const fields = await loadFields(
 			database,
@@ -170,6 +173,7 @@ export async function listHouseholdInformation(
 }
 
 export async function createHouseholdInformation(
+	householdId: string,
 	input: HouseholdInformationInput,
 	userId: string,
 	database: D1Database = getDatabase(),
@@ -182,13 +186,16 @@ export async function createHouseholdInformation(
 			database
 				.prepare(
 					`INSERT INTO household_information_items
-					 (id, title, icon_key, provider_name, customer_reference, payment_url, notes,
-					  sort_order, created_by_user_id, updated_by_user_id, created_at, updated_at)
-					 SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1, ?, ?, ?, ?
-					 FROM household_information_items`,
+					 (id, household_id, title, icon_key, provider_name, customer_reference, payment_url, notes,
+					  retired_sort_key, sort_order, created_by_user_id, updated_by_user_id, created_at, updated_at)
+					 SELECT ?, ?, ?, ?, ?, ?, ?, ?,
+					        (SELECT COALESCE(MAX(retired_sort_key), 0) + 1 FROM household_information_items),
+					        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM household_information_items WHERE household_id = ?2),
+					        ?, ?, ?, ?`,
 				)
 				.bind(
 					id,
+					householdId,
 					input.title,
 					input.iconKey,
 					input.providerName ?? null,
@@ -202,13 +209,14 @@ export async function createHouseholdInformation(
 				),
 			...fieldStatements(database, id, input),
 		]);
-		const item = await loadItem(database, id);
+		const item = await loadItem(database, householdId, id);
 		if (!item) throw new Error("Created household information could not be read.");
 		return item;
 	});
 }
 
 export async function updateHouseholdInformation(
+	householdId: string,
 	id: string,
 	input: HouseholdInformationInput,
 	userId: string,
@@ -217,8 +225,10 @@ export async function updateHouseholdInformation(
 ): Promise<Result<UpdateHouseholdInformationOutcome, DbError>> {
 	return safeDbCall(async () => {
 		const current = await database
-			.prepare("SELECT id FROM household_information_items WHERE id = ? AND archived_at IS NULL")
-			.bind(id)
+			.prepare(
+				"SELECT id FROM household_information_items WHERE household_id = ? AND id = ? AND archived_at IS NULL",
+			)
+			.bind(householdId, id)
 			.first<{ id: string }>();
 		if (!current) return { kind: "not_found" };
 		await database.batch([
@@ -243,13 +253,14 @@ export async function updateHouseholdInformation(
 			database.prepare("DELETE FROM household_information_fields WHERE item_id = ?").bind(id),
 			...fieldStatements(database, id, input),
 		]);
-		const item = await loadItem(database, id);
+		const item = await loadItem(database, householdId, id);
 		if (!item) return { kind: "not_found" };
 		return { item, kind: "updated" };
 	});
 }
 
 export async function archiveHouseholdInformation(
+	householdId: string,
 	id: string,
 	userId: string,
 	database: D1Database = getDatabase(),
@@ -260,9 +271,9 @@ export async function archiveHouseholdInformation(
 			.prepare(
 				`UPDATE household_information_items
 				 SET archived_at = ?, updated_at = ?, updated_by_user_id = ?
-				 WHERE id = ? AND archived_at IS NULL`,
+				 WHERE household_id = ? AND id = ? AND archived_at IS NULL`,
 			)
-			.bind(now.toISOString(), now.toISOString(), userId, id)
+			.bind(now.toISOString(), now.toISOString(), userId, householdId, id)
 			.run();
 		return result.meta.changes ? { kind: "archived" } : { kind: "not_found" };
 	});

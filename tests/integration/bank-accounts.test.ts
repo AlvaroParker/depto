@@ -24,10 +24,13 @@ import {
 	findParticipantBankAccount,
 	upsertParticipantBankAccount,
 } from "@/lib/db/bank-accounts";
-import { listManagedUsers } from "@/lib/db/users";
+import { listHouseholdMembers } from "@/lib/db/households";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-12T15:00:00.000Z");
+const HOUSEHOLD = TEST_HOUSEHOLD_ID;
 
 describe("participant bank accounts", () => {
 	let bindings: TestBindings;
@@ -37,26 +40,21 @@ describe("participant bank accounts", () => {
 		state.database = bindings.database;
 		state.auth.mockReset();
 		state.auth.mockResolvedValue({
-			user: {
-				displayName: "Administradora",
-				id: "admin",
-				participantId: null,
-				role: "admin",
-				username: "admin",
-			},
+			user: { displayName: "Administradora", id: "admin", username: "admin" },
 		});
-		await bindings.database.batch([
-			bindings.database
-				.prepare(
-					`INSERT INTO app_users
-					 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-					 VALUES ('user_camila', 'camila', 'hash', 'Camila', 'participant_camila', 'user', ?, ?)`,
-				)
-				.bind(NOW.toISOString(), NOW.toISOString()),
-			bindings.database
-				.prepare("UPDATE participants SET email = ? WHERE id = 'participant_camila'")
-				.bind("camila@example.com"),
-		]);
+		await insertTestUser(bindings.database, {
+			displayName: "Administradora",
+			id: "admin",
+			participantId: "participant_admin",
+			role: "admin",
+			username: "admin",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			email: "camila@example.com",
+			id: "user_camila",
+			participantId: "participant_camila",
+		});
 	});
 
 	afterEach(async () => {
@@ -66,6 +64,7 @@ describe("participant bank accounts", () => {
 
 	it("creates and replaces the participant's single bank account", async () => {
 		const created = await upsertParticipantBankAccount(
+			HOUSEHOLD,
 			"participant_camila",
 			{
 				accountNumber: "001234",
@@ -80,6 +79,7 @@ describe("participant bank accounts", () => {
 
 		const updatedAt = new Date("2026-07-12T16:00:00.000Z");
 		const replaced = await upsertParticipantBankAccount(
+			HOUSEHOLD,
 			"participant_camila",
 			{
 				accountNumber: "998877",
@@ -102,7 +102,7 @@ describe("participant bank accounts", () => {
 			.prepare("SELECT COUNT(*) AS count FROM participant_bank_accounts")
 			.first<{ count: number }>();
 		expect(count?.count).toBe(1);
-		const users = await listManagedUsers(bindings.database);
+		const users = await listHouseholdMembers(HOUSEHOLD, "admin", bindings.database);
 		expect(users.ok && users.val.find(({ id }) => id === "user_camila")?.bankAccount).toMatchObject(
 			{
 				accountNumber: "998877",
@@ -113,6 +113,7 @@ describe("participant bank accounts", () => {
 
 	it("resolves complete transfer details in single and batch reads", async () => {
 		await upsertParticipantBankAccount(
+			HOUSEHOLD,
 			"participant_camila",
 			{
 				accountNumber: "001234",
@@ -124,7 +125,11 @@ describe("participant bank accounts", () => {
 			NOW,
 		);
 
-		const detail = await findBankTransferDetails("participant_camila", bindings.database);
+		const detail = await findBankTransferDetails(
+			HOUSEHOLD,
+			"participant_camila",
+			bindings.database,
+		);
 		expect(detail.ok && detail.val).toEqual({
 			accountNumber: "001234",
 			accountType: "Cuenta Vista",
@@ -135,6 +140,7 @@ describe("participant bank accounts", () => {
 			rut: "18.972.631-7",
 		});
 		const details = await findBankTransferDetailsByParticipantIds(
+			HOUSEHOLD,
 			["participant_camila", "participant_alvaro"],
 			bindings.database,
 		);
@@ -143,6 +149,7 @@ describe("participant bank accounts", () => {
 
 	it("rejects unmanaged participants and supports explicit removal", async () => {
 		const missing = await upsertParticipantBankAccount(
+			HOUSEHOLD,
 			"participant_alvaro",
 			{
 				accountNumber: "123",
@@ -156,6 +163,7 @@ describe("participant bank accounts", () => {
 		expect(missing.ok && missing.val.kind).toBe("not_found");
 
 		await upsertParticipantBankAccount(
+			HOUSEHOLD,
 			"participant_camila",
 			{
 				accountNumber: "123",
@@ -166,21 +174,23 @@ describe("participant bank accounts", () => {
 			bindings.database,
 			NOW,
 		);
-		const deleted = await deleteParticipantBankAccount("participant_camila", bindings.database);
+		const deleted = await deleteParticipantBankAccount(
+			HOUSEHOLD,
+			"participant_camila",
+			bindings.database,
+		);
 		expect(deleted.ok && deleted.val.kind).toBe("deleted");
-		const after = await findParticipantBankAccount("participant_camila", bindings.database);
+		const after = await findParticipantBankAccount(
+			HOUSEHOLD,
+			"participant_camila",
+			bindings.database,
+		);
 		expect(after.ok && after.val).toBeNull();
 	});
 
 	it("protects the manager route and returns field validation errors", async () => {
 		state.auth.mockResolvedValueOnce({
-			user: {
-				displayName: "Camila",
-				id: "user_camila",
-				participantId: "participant_camila",
-				role: "user",
-				username: "camila",
-			},
+			user: { displayName: "Camila", id: "user_camila", username: "camila" },
 		});
 		const context = { params: Promise.resolve({ participantId: "participant_camila" }) };
 		const forbidden = await putBankAccountRoute(
@@ -247,7 +257,7 @@ describe("participant bank accounts", () => {
 		);
 		expect(removed.status).toBe(204);
 		expect(
-			(await findParticipantBankAccount("participant_camila", bindings.database)).val,
+			(await findParticipantBankAccount(HOUSEHOLD, "participant_camila", bindings.database)).val,
 		).toBeNull();
 	});
 });

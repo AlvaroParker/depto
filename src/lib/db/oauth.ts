@@ -12,6 +12,7 @@ import type {
 import { createId } from "@/lib/util/ids";
 import { parseOAuthScopes, serializeOAuthScopes } from "@/lib/oauth/validation";
 import { OAUTH_SCOPES } from "@/lib/oauth/constants";
+import { isHouseholdRole } from "@/lib/const/roles";
 
 interface OAuthClientRow {
 	client_secret_hash: string | null;
@@ -42,10 +43,9 @@ interface AuthorizationCodeRow {
 	revoked_at: string | null;
 	scopes: string;
 	token_endpoint_auth_method: "none" | "client_secret_post";
+	membership_active: number;
 	user_disabled_at: string | null;
 	user_id: string;
-	user_participant_id: string | null;
-	user_role: string;
 }
 
 export interface RefreshTokenRow {
@@ -63,10 +63,18 @@ export interface RefreshTokenRow {
 	rotated_at: string | null;
 	scopes: string;
 	token_endpoint_auth_method: "none" | "client_secret_post";
+	membership_active: number;
 	user_disabled_at: string | null;
 	user_id: string;
-	user_participant_id: string | null;
-	user_role: string;
+}
+
+// A grant works only while its account is an active member of the household chosen at consent.
+function grantMembershipSql(grantAlias: string, userColumn: string): string {
+	return `EXISTS (
+		SELECT 1 FROM participants mp
+		JOIN households mh ON mh.id = mp.household_id AND mh.archived_at IS NULL
+		WHERE mp.household_id = ${grantAlias}.household_id AND mp.user_id = ${userColumn} AND mp.active = 1
+	)`;
 }
 
 async function loadAuthorizationCode(
@@ -77,8 +85,8 @@ async function loadAuthorizationCode(
 		.prepare(
 			`SELECT c.*, cl.client_secret_hash, cl.token_endpoint_auth_method,
 			 cl.revoked_at AS client_revoked_at, g.revoked_at AS grant_revoked_at,
-			 u.disabled_at AS user_disabled_at, u.role AS user_role,
-			 u.participant_id AS user_participant_id
+			 u.disabled_at AS user_disabled_at,
+			 ${grantMembershipSql("g", "c.user_id")} AS membership_active
 			 FROM oauth_authorization_codes c
 			 JOIN oauth_clients cl ON cl.id = c.client_id
 			 JOIN oauth_grants g ON g.id = c.grant_id
@@ -146,8 +154,7 @@ function activeUserAndGrant(row: AuthorizationCodeRow | RefreshTokenRow, now: st
 		!row.client_revoked_at &&
 		!row.grant_revoked_at &&
 		!row.user_disabled_at &&
-		row.user_role === "user" &&
-		Boolean(row.user_participant_id) &&
+		Boolean(row.membership_active) &&
 		row.expires_at > now
 	);
 }
@@ -214,6 +221,8 @@ export async function createGrantAndAuthorizationCode(
 		clientId: string;
 		codeChallenge: string;
 		codeHash: string;
+		/** The household selected at consent. The grant can never act anywhere else. */
+		householdId: string;
 		redirectUri: string;
 		resource: string;
 		scopes: OAuthScope[];
@@ -222,18 +231,26 @@ export async function createGrantAndAuthorizationCode(
 	database: D1Database = getDatabase(),
 	now = new Date(),
 	expiresAt = new Date(now.getTime() + 5 * 60_000),
-): Promise<Result<{ codeId: string; grantId: string }, DbError>> {
+): Promise<Result<{ codeId: string; grantId: string } | null, DbError>> {
 	return safeDbCall(async () => {
 		const grantId = createId();
 		const codeId = createId();
 		const timestamp = now.toISOString();
-		await database.batch([
+		const [, , grant] = await database.batch([
 			database
 				.prepare(
 					`UPDATE oauth_grants SET revoked_at = ?, updated_at = ?
-					 WHERE client_id = ? AND user_id = ? AND resource = ? AND revoked_at IS NULL`,
+					 WHERE client_id = ? AND user_id = ? AND resource = ? AND household_id = ?
+					   AND revoked_at IS NULL`,
 				)
-				.bind(timestamp, timestamp, input.clientId, input.userId, input.resource),
+				.bind(
+					timestamp,
+					timestamp,
+					input.clientId,
+					input.userId,
+					input.resource,
+					input.householdId,
+				),
 			database
 				.prepare(
 					`UPDATE oauth_authorization_codes SET revoked_at = ?
@@ -243,8 +260,14 @@ export async function createGrantAndAuthorizationCode(
 			database
 				.prepare(
 					`INSERT INTO oauth_grants
-					 (id, client_id, user_id, resource, scopes, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					 (id, client_id, user_id, resource, scopes, created_at, updated_at, household_id)
+					 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7
+					 WHERE EXISTS (
+					   SELECT 1 FROM participants p
+					   JOIN households h ON h.id = p.household_id AND h.archived_at IS NULL
+					   JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
+					   WHERE p.household_id = ?7 AND p.user_id = ?3 AND p.active = 1
+					 )`,
 				)
 				.bind(
 					grantId,
@@ -253,14 +276,15 @@ export async function createGrantAndAuthorizationCode(
 					input.resource,
 					serializeOAuthScopes(input.scopes),
 					timestamp,
-					timestamp,
+					input.householdId,
 				),
 			database
 				.prepare(
 					`INSERT INTO oauth_authorization_codes
 					 (id, code_hash, grant_id, client_id, user_id, redirect_uri, resource, scopes,
 					  code_challenge, code_challenge_method, created_at, expires_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'S256', ?, ?)`,
+					 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'S256', ?10, ?11
+					 WHERE EXISTS (SELECT 1 FROM oauth_grants WHERE id = ?3)`,
 				)
 				.bind(
 					codeId,
@@ -276,7 +300,7 @@ export async function createGrantAndAuthorizationCode(
 					expiresAt.toISOString(),
 				),
 		]);
-		return { codeId, grantId };
+		return grant.meta.changes === 1 ? { codeId, grantId } : null;
 	});
 }
 
@@ -365,7 +389,7 @@ export async function redeemAuthorizationCode(
 			JOIN app_users u ON u.id = c.user_id
 			WHERE c.id = ? AND c.consumed_at IS NULL AND c.revoked_at IS NULL AND c.expires_at > ?
 			AND g.revoked_at IS NULL AND cl.revoked_at IS NULL AND u.disabled_at IS NULL
-			AND u.role = 'user' AND u.participant_id IS NOT NULL`,
+			AND ${grantMembershipSql("g", "c.user_id")}`,
 				)
 				.bind(
 					accessId,
@@ -502,8 +526,8 @@ export async function findRefreshToken(
 			.prepare(
 				`SELECT r.*, cl.client_secret_hash, cl.token_endpoint_auth_method,
 				 cl.revoked_at AS client_revoked_at, g.revoked_at AS grant_revoked_at,
-				 u.disabled_at AS user_disabled_at, u.role AS user_role,
-				 u.participant_id AS user_participant_id
+				 u.disabled_at AS user_disabled_at,
+				 ${grantMembershipSql("g", "r.user_id")} AS membership_active
 				 FROM oauth_refresh_tokens r
 				 JOIN oauth_clients cl ON cl.id = r.client_id
 				 JOIN oauth_grants g ON g.id = r.grant_id
@@ -565,7 +589,12 @@ export async function rotateRefreshToken(
 					  scopes, created_at, expires_at)
 					 SELECT ?, ?, family_id, generation + 1, grant_id, client_id, user_id, resource,
 					        ?, ?, ? FROM oauth_refresh_tokens
-					 WHERE id = ? AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+					 WHERE id = ? AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+					   AND EXISTS (
+					     SELECT 1 FROM oauth_grants g
+					     WHERE g.id = oauth_refresh_tokens.grant_id AND g.revoked_at IS NULL
+					       AND ${grantMembershipSql("g", "oauth_refresh_tokens.user_id")}
+					   )`,
 				)
 				.bind(
 					nextId,
@@ -618,12 +647,16 @@ export async function findAccessTokenPrincipal(
 		const row = await database
 			.prepare(
 				`SELECT t.id, t.client_id, t.grant_id, t.user_id, t.resource, t.scopes,
-				 t.last_used_at, u.username, u.display_name, u.participant_id, u.role,
-				 u.disabled_at, g.revoked_at AS grant_revoked_at, c.revoked_at AS client_revoked_at
+				 t.last_used_at, u.username, u.display_name, u.disabled_at,
+				 g.revoked_at AS grant_revoked_at, c.revoked_at AS client_revoked_at,
+				 g.household_id, p.id AS participant_id, p.role AS household_role
 				 FROM oauth_access_tokens t
 				 JOIN oauth_grants g ON g.id = t.grant_id
 				 JOIN oauth_clients c ON c.id = t.client_id
 				 JOIN app_users u ON u.id = t.user_id
+				 LEFT JOIN households h ON h.id = g.household_id AND h.archived_at IS NULL
+				 LEFT JOIN participants p
+				   ON p.household_id = h.id AND p.user_id = t.user_id AND p.active = 1
 				 WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > ? AND t.resource = ?`,
 			)
 			.bind(tokenHash, timestamp, resource)
@@ -634,11 +667,12 @@ export async function findAccessTokenPrincipal(
 				display_name: string;
 				grant_id: string;
 				grant_revoked_at: string | null;
+				household_id: string;
+				household_role: string | null;
 				id: string;
 				last_used_at: string | null;
 				participant_id: string | null;
 				resource: string;
-				role: string;
 				scopes: string;
 				user_id: string;
 				username: string;
@@ -648,8 +682,8 @@ export async function findAccessTokenPrincipal(
 			row.disabled_at ||
 			row.grant_revoked_at ||
 			row.client_revoked_at ||
-			row.role !== "user" ||
-			!row.participant_id
+			!row.participant_id ||
+			!isHouseholdRole(row.household_role)
 		) {
 			return null;
 		}
@@ -673,9 +707,10 @@ export async function findAccessTokenPrincipal(
 			clientId: row.client_id,
 			displayName: row.display_name,
 			grantId: row.grant_id,
+			householdId: row.household_id,
+			householdRole: row.household_role,
 			participantId: row.participant_id,
 			resource: row.resource,
-			role: "user",
 			scopes,
 			userId: row.user_id,
 			username: row.username,
@@ -725,13 +760,16 @@ export async function listOAuthGrantsForUser(
 				 (SELECT MAX(t.expires_at) FROM oauth_access_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL) AS access_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.rotated_at IS NULL) AS refresh_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_authorization_codes t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.consumed_at IS NULL) AS code_expires_at,
-				 EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.reuse_detected_at IS NOT NULL) AS refresh_reuse_detected
+				 EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.reuse_detected_at IS NOT NULL) AS refresh_reuse_detected,
+				 h.name AS household_name
 				 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
+				 JOIN households h ON h.id = g.household_id
 				 WHERE g.user_id = ? AND g.revoked_at IS NULL AND c.revoked_at IS NULL
 				 ORDER BY g.created_at DESC`,
 			)
 			.bind(userId)
 			.all<{
+				household_name: string;
 				access_expires_at: string | null;
 				refresh_expires_at: string | null;
 				code_expires_at: string | null;
@@ -756,6 +794,7 @@ export async function listOAuthGrantsForUser(
 							: "expired",
 			clientName: row.client_name,
 			createdAt: row.created_at,
+			householdName: row.household_name,
 			id: row.id,
 			lastUsedAt: row.last_used_at,
 			scopes: parseOAuthScopes(row.scopes) ?? [],

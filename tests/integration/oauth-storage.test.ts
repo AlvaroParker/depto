@@ -17,6 +17,8 @@ import {
 	reserveMcpIdempotencyRecord,
 } from "@/lib/db/mcp-idempotency";
 import { createExpense } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const now = new Date("2026-07-12T12:00:00.000Z");
@@ -27,14 +29,11 @@ describe("OAuth storage lifecycle", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-				 VALUES ('oauth-user', 'oauth-user', 'hash', 'OAuth User', 'participant_alvaro', 'user', ?, ?)`,
-			)
-			.bind(now.toISOString(), now.toISOString())
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "OAuth User",
+			id: "oauth-user",
+			participantId: "participant_alvaro",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
@@ -60,6 +59,7 @@ describe("OAuth storage lifecycle", () => {
 				clientId: clientResult.val.id,
 				codeChallenge: "a".repeat(43),
 				codeHash: await sha256Base64Url(code),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: "https://client.example/callback",
 				resource,
 				scopes: ["expenses:read", "offline_access"],
@@ -70,6 +70,7 @@ describe("OAuth storage lifecycle", () => {
 		);
 		expect(grantResult.ok).toBe(true);
 		if (grantResult.err) throw grantResult.val;
+		if (!grantResult.val) throw new Error("Grant was not created.");
 		return { client: clientResult.val, code, grant: grantResult.val };
 	}
 
@@ -122,7 +123,11 @@ describe("OAuth storage lifecycle", () => {
 			now,
 		);
 		if (principal.err) throw principal.val;
-		expect(principal.val?.participantId).toBe("participant_alvaro");
+		expect(principal.val).toMatchObject({
+			householdId: TEST_HOUSEHOLD_ID,
+			householdRole: "member",
+			participantId: "participant_alvaro",
+		});
 		expect(
 			(
 				await findAccessTokenPrincipal(
@@ -144,6 +149,73 @@ describe("OAuth storage lifecycle", () => {
 				)
 			).val,
 		).toBeNull();
+	});
+
+	it("honors credentials only while the account is an active member of the grant household", async () => {
+		const fixture = await createCode();
+		const accessToken = "member-access-token";
+		const refreshToken = "member-refresh-token";
+		await insertAccessAndRefreshTokens(
+			{
+				accessTokenHash: await sha256Base64Url(accessToken),
+				clientId: fixture.client.id,
+				grantId: fixture.grant.grantId,
+				refreshFamilyId: crypto.randomUUID(),
+				refreshTokenHash: await sha256Base64Url(refreshToken),
+				resource,
+				scopes: ["expenses:read", "offline_access"],
+				userId: "oauth-user",
+			},
+			bindings.database,
+			now,
+		);
+		// Ends the membership directly so outstanding credentials are not revoked as a side effect.
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0, left_at = ? WHERE user_id = ?")
+			.bind(now.toISOString(), "oauth-user")
+			.run();
+
+		const principal = await findAccessTokenPrincipal(
+			await sha256Base64Url(accessToken),
+			resource,
+			bindings.database,
+			now,
+		);
+		expect(principal.ok && principal.val).toBeNull();
+		const code = await consumeAuthorizationCode(
+			await sha256Base64Url(fixture.code),
+			bindings.database,
+			now,
+		);
+		expect(code.ok && code.val).toBeNull();
+		const refresh = await findRefreshToken(await sha256Base64Url(refreshToken), bindings.database);
+		if (refresh.err) throw refresh.val;
+		if (!refresh.val) throw new Error("Missing refresh token");
+		const rotated = await rotateRefreshToken(
+			refresh.val,
+			{
+				accessTokenHash: await sha256Base64Url("former-member-access"),
+				refreshTokenHash: await sha256Base64Url("former-member-refresh"),
+			},
+			bindings.database,
+			now,
+		);
+		expect(rotated.val).toEqual({ kind: "invalid" });
+		const regranted = await createGrantAndAuthorizationCode(
+			{
+				clientId: fixture.client.id,
+				codeChallenge: "a".repeat(43),
+				codeHash: await sha256Base64Url("second-code"),
+				householdId: TEST_HOUSEHOLD_ID,
+				redirectUri: "https://client.example/callback",
+				resource,
+				scopes: ["expenses:read"],
+				userId: "oauth-user",
+			},
+			bindings.database,
+			now,
+		);
+		expect(regranted.ok && regranted.val).toBeNull();
 	});
 
 	it("rotates refresh tokens and revokes the family on reuse", async () => {
@@ -228,6 +300,7 @@ describe("OAuth storage lifecycle", () => {
 
 	it("reserves an idempotency key before the financial write under concurrency", async () => {
 		const input = {
+			householdId: TEST_HOUSEHOLD_ID,
 			idempotencyKey: "concurrent-key",
 			requestHash: "request-hash",
 			toolName: "create_expense",
@@ -243,6 +316,7 @@ describe("OAuth storage lifecycle", () => {
 		);
 
 		const expense = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 1000,
 				currency: "CLP",

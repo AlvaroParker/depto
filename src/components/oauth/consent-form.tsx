@@ -1,6 +1,11 @@
+import type { HouseholdSummary } from "@/lib/types/household";
+
 interface ConsentFormProps {
 	clientName: string;
 	fields: Record<string, string>;
+	/** Households the account can bind this connection to. */
+	households: HouseholdSummary[];
+	selectedHouseholdId: string;
 	scopes: string[];
 }
 
@@ -11,7 +16,14 @@ const scopeLabels: Record<string, string> = {
 	offline_access: "Mantener la conexión cuando no estés usando la aplicación",
 };
 
-export function ConsentForm({ clientName, fields, scopes }: ConsentFormProps) {
+export function ConsentForm({
+	clientName,
+	fields,
+	households,
+	selectedHouseholdId,
+	scopes,
+}: ConsentFormProps) {
+	const single = households.length === 1 ? households[0] : null;
 	return (
 		<main className="bg-canvas text-ink min-h-screen px-4 py-7 sm:px-5 sm:py-12">
 			<section
@@ -39,30 +51,64 @@ export function ConsentForm({ clientName, fields, scopes }: ConsentFormProps) {
 						</li>
 					))}
 				</ul>
-				<form
-					action="/oauth/authorize/decision"
-					className="mt-7 flex flex-col gap-3 sm:flex-row"
-					method="post"
-				>
+				<form action="/oauth/authorize/decision" className="mt-7" method="post">
 					{Object.entries(fields).map(([name, value]) => (
 						<input key={name} name={name} type="hidden" value={value} />
 					))}
-					<button
-						className="bg-accent text-accent-foreground focus-visible:ring-accent max-w-full rounded-xl px-5 py-3 font-bold [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-offset-2"
-						name="decision"
-						type="submit"
-						value="approve"
-					>
-						Permitir conexión
-					</button>
-					<button
-						className="border-line focus-visible:ring-accent max-w-full rounded-xl border px-5 py-3 font-bold [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-offset-2"
-						name="decision"
-						type="submit"
-						value="deny"
-					>
-						Cancelar
-					</button>
+					{single ? (
+						<>
+							<input name="household_id" type="hidden" value={single.id} />
+							<p className="text-ink-muted text-sm [overflow-wrap:anywhere]">
+								La conexión trabajará solo con la casa{" "}
+								<strong className="text-ink">{single.name}</strong>.
+							</p>
+						</>
+					) : (
+						<fieldset>
+							<legend className="text-sm font-bold">Casa que podrá usar la aplicación</legend>
+							<p className="text-ink-muted mt-1 text-xs">
+								La conexión quedará ligada a esta casa, aunque después cambies de casa en el
+								navegador.
+							</p>
+							<div className="mt-3 grid gap-2">
+								{households.map((household) => (
+									<label
+										className="border-line has-[:checked]:border-accent has-[:checked]:bg-accent/5 flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm"
+										key={household.id}
+									>
+										<input
+											className="accent-accent size-4 shrink-0"
+											defaultChecked={household.id === selectedHouseholdId}
+											name="household_id"
+											required
+											type="radio"
+											value={household.id}
+										/>
+										<span className="[overflow-wrap:anywhere]">{household.name}</span>
+									</label>
+								))}
+							</div>
+						</fieldset>
+					)}
+					<div className="mt-6 flex flex-col gap-3 sm:flex-row">
+						<button
+							className="bg-accent text-accent-foreground focus-visible:ring-accent max-w-full rounded-xl px-5 py-3 font-bold [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-offset-2"
+							name="decision"
+							type="submit"
+							value="approve"
+						>
+							Permitir conexión
+						</button>
+						<button
+							className="border-line focus-visible:ring-accent max-w-full rounded-xl border px-5 py-3 font-bold [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-offset-2"
+							formNoValidate
+							name="decision"
+							type="submit"
+							value="deny"
+						>
+							Cancelar
+						</button>
+					</div>
 				</form>
 			</section>
 		</main>

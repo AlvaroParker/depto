@@ -8,6 +8,8 @@ import {
 } from "@/lib/db/expenses";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T20:00:00.000Z");
@@ -16,25 +18,24 @@ describe("expense corrections", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				"hash",
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			username: "alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			id: "user_camila",
+			participantId: "participant_camila",
+			username: "camila",
+		});
 	});
 	afterEach(async () => bindings.dispose());
 
 	it("preserves paid state for descriptive edits and requires confirmation for financial edits", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 9_000,
 				currency: "CLP",
@@ -49,14 +50,17 @@ describe("expense corrections", () => {
 			NOW,
 		);
 		if (created.err) throw new Error("fixture failed");
-		await updateShareStatus(
+		const paid = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
 			created.val.shares[1].id,
 			"paid",
-			{ id: "user_alvaro", participantId: "participant_alvaro", role: "admin" },
+			{ id: "user_camila", participantId: "participant_camila" },
 			bindings.database,
 			NOW,
 		);
+		expect(paid.ok && paid.val.kind).toBe("updated");
 		const descriptive = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 9_000,
@@ -78,6 +82,7 @@ describe("expense corrections", () => {
 		expect(descriptive.val.expense.kind.name).toBe("Gas");
 
 		const conflict = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 10_000,
@@ -94,10 +99,11 @@ describe("expense corrections", () => {
 			NOW,
 		);
 		expect(conflict.ok && conflict.val.kind).toBe("paid_reset_required");
-		const unchanged = await findExpenseById(created.val.id, bindings.database);
+		const unchanged = await findExpenseById(TEST_HOUSEHOLD_ID, created.val.id, bindings.database);
 		expect(unchanged.ok && unchanged.val?.amountMinor).toBe(9_000);
 
 		const confirmed = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 10_000,
@@ -127,6 +133,7 @@ describe("expense corrections", () => {
 
 	it("soft deletes without removing the row or receipt metadata", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 3_000,
 				currency: "CLP",
@@ -147,12 +154,19 @@ describe("expense corrections", () => {
 			)
 			.bind("receipts/a.pdf", "a.pdf", "application/pdf", 10, created.val.id)
 			.run();
-		expect((await softDeleteExpense(created.val.id, bindings.database, NOW)).val).toBe(true);
-		const page = await listExpenses({}, { database: bindings.database });
+		expect(
+			(await softDeleteExpense(TEST_HOUSEHOLD_ID, created.val.id, bindings.database, NOW)).val,
+		).toBe(true);
+		const page = await listExpenses(
+			{},
+			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },
+		);
 		expect(page.ok).toBe(true);
 		if (page.err) return;
 		expect(page.val.total).toBe(0);
-		expect((await findExpenseById(created.val.id, bindings.database)).val).toBeNull();
+		expect(
+			(await findExpenseById(TEST_HOUSEHOLD_ID, created.val.id, bindings.database)).val,
+		).toBeNull();
 		const retained = await bindings.database
 			.prepare("SELECT deleted_at, receipt_object_key FROM expenses WHERE id = ?")
 			.bind(created.val.id)
@@ -165,6 +179,7 @@ describe("expense corrections", () => {
 
 	it("moves an equal expense to an active payer outside the share recipients", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -181,6 +196,7 @@ describe("expense corrections", () => {
 		if (created.err) throw new Error("fixture failed");
 
 		const updated = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 10_000,
@@ -213,6 +229,7 @@ describe("expense corrections", () => {
 
 	it("keeps an inactive current external payer editable but excludes inactive former recipients as payers", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -232,8 +249,16 @@ describe("expense corrections", () => {
 			.bind("participant_alvaro", "participant_camila")
 			.run();
 
-		const recipients = await findParticipantsForExpense(created.val.id, bindings.database);
-		const payers = await findAvailablePayersForExpense(created.val.id, bindings.database);
+		const recipients = await findParticipantsForExpense(
+			TEST_HOUSEHOLD_ID,
+			created.val.id,
+			bindings.database,
+		);
+		const payers = await findAvailablePayersForExpense(
+			TEST_HOUSEHOLD_ID,
+			created.val.id,
+			bindings.database,
+		);
 		expect(recipients.ok && recipients.val.map((participant) => participant.id)).toEqual([
 			"participant_camila",
 			"participant_trinidad",
@@ -244,6 +269,7 @@ describe("expense corrections", () => {
 		]);
 
 		const descriptive = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 10_000,
@@ -263,6 +289,7 @@ describe("expense corrections", () => {
 		expect(descriptive.ok && descriptive.val.kind).toBe("updated");
 
 		const invalidPayer = await updateExpense(
+			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			{
 				amountMinor: 10_000,

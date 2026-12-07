@@ -11,8 +11,11 @@ import {
 	MySpendingSchema,
 } from "@/lib/types/spending-insights";
 import type { ExpenseCreateInput } from "@/lib/types/expense";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
+const HOUSEHOLD = TEST_HOUSEHOLD_ID;
 const alvaro = "participant_alvaro";
 const camila = "participant_camila";
 const trinidad = "participant_trinidad";
@@ -23,18 +26,17 @@ describe("spending insight database reports", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-				 VALUES ('report-user', 'report-user', 'hash', 'Alvaro', ?, 'user', '2026-01-01', '2026-01-01')`,
-			)
-			.bind(alvaro)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "report-user",
+			participantId: alvaro,
+		});
 	});
 	afterEach(async () => bindings.dispose());
 
 	async function expense(amountMinor: number, overrides: Partial<ExpenseCreateInput> = {}) {
 		const result = await createExpense(
+			HOUSEHOLD,
 			{
 				name: "Gasto de prueba",
 				amountMinor,
@@ -67,7 +69,7 @@ describe("spending insight database reports", () => {
 			paidByParticipantId: trinidad,
 		});
 		const deleted = await expense(300_000);
-		await softDeleteExpense(deleted.id, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
 		await expense(999, { expenseDate: "2026-07-31" });
 		await expense(999, { expenseDate: "2026-10-01" });
 		await bindings.database
@@ -76,6 +78,7 @@ describe("spending insight database reports", () => {
 			.run();
 
 		const result = await getExpenseComparison(
+			HOUSEHOLD,
 			{ period: september, baseline: august },
 			bindings.database,
 		);
@@ -107,6 +110,7 @@ describe("spending insight database reports", () => {
 		expect(report.categories.reduce((sum, row) => sum + row.change.amountMinor, 0)).toBe(5000);
 
 		const filtered = await getExpenseComparison(
+			HOUSEHOLD,
 			{ period: september, baseline: august, kind: "kind-common-expenses", payer: alvaro },
 			bindings.database,
 		);
@@ -114,6 +118,7 @@ describe("spending insight database reports", () => {
 		expect(filtered.val.change).toEqual({ amountMinor: 15_000, percent: 15 });
 		expect(filtered.val.categories).toHaveLength(1);
 		const differentPayer = await getExpenseComparison(
+			HOUSEHOLD,
 			{ period: september, baseline: august, kind: "kind-common-expenses", payer: camila },
 			bindings.database,
 		);
@@ -124,13 +129,21 @@ describe("spending insight database reports", () => {
 
 	it("returns null percentages for zero baselines and labels month-to-date ranges", async () => {
 		const period = { ...september, dateTo: "2026-09-15" };
-		const empty = await getExpenseComparison({ period, baseline: august }, bindings.database);
+		const empty = await getExpenseComparison(
+			HOUSEHOLD,
+			{ period, baseline: august },
+			bindings.database,
+		);
 		if (empty.err) throw empty.val;
 		expect(empty.val.change).toEqual({ amountMinor: 0, percent: null });
 		expect(empty.val.categories).toEqual([]);
 		expect(empty.val.period).toMatchObject({ dayCount: 15, coversFullMonths: false });
 		await expense(1000);
-		const added = await getExpenseComparison({ period, baseline: august }, bindings.database);
+		const added = await getExpenseComparison(
+			HOUSEHOLD,
+			{ period, baseline: august },
+			bindings.database,
+		);
 		if (added.err) throw added.val;
 		expect(added.val.change).toEqual({ amountMinor: 1000, percent: null });
 	});
@@ -147,8 +160,9 @@ describe("spending insight database reports", () => {
 			kindId: "kind-water",
 		});
 		const deleted = await expense(999, { expenseDate: "2024-01-01", paidByParticipantId: camila });
-		await softDeleteExpense(deleted.id, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
 		const result = await getExpenseTrends(
+			HOUSEHOLD,
 			{ dateFrom: "2023-12-31", dateTo: "2024-02-29", kind: "kind-other", payer: camila },
 			bindings.database,
 		);
@@ -178,6 +192,7 @@ describe("spending insight database reports", () => {
 			{ month: "2024-02", dayCount: 29, totalAmountMinor: 24, coversFullMonths: true },
 		]);
 		const clipped = await getExpenseTrends(
+			HOUSEHOLD,
 			{ dateFrom: "2024-02-01", dateTo: "2024-02-15" },
 			bindings.database,
 		);
@@ -217,8 +232,8 @@ describe("spending insight database reports", () => {
 		await expense(12_000, { paidByParticipantId: camila, participantIds: [trinidad] });
 		await expense(999, { expenseDate: "2026-08-31" });
 		const deleted = await expense(999);
-		await softDeleteExpense(deleted.id, bindings.database);
-		const result = await getMySpendingReport(september, alvaro, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
+		const result = await getMySpendingReport(HOUSEHOLD, september, alvaro, bindings.database);
 		if (result.err) throw result.val;
 		const report = MySpendingSchema.parse(result.val);
 		expect(report).toMatchObject({
@@ -248,6 +263,7 @@ describe("spending insight database reports", () => {
 			},
 		]);
 		const filtered = await getMySpendingReport(
+			HOUSEHOLD,
 			{ ...september, kind: "kind-water" },
 			alvaro,
 			bindings.database,
@@ -255,7 +271,7 @@ describe("spending insight database reports", () => {
 		if (filtered.err) throw filtered.val;
 		expect(filtered.val.allocatedAmountMinor).toBe(10_000);
 		expect(filtered.val.categories).toHaveLength(1);
-		const other = await getMySpendingReport(september, camila, bindings.database);
+		const other = await getMySpendingReport(HOUSEHOLD, september, camila, bindings.database);
 		if (other.err) throw other.val;
 		expect(other.val).toMatchObject({
 			participantId: camila,
@@ -267,7 +283,7 @@ describe("spending insight database reports", () => {
 	});
 
 	it("returns an empty personal report with zero totals", async () => {
-		const result = await getMySpendingReport(september, alvaro, bindings.database);
+		const result = await getMySpendingReport(HOUSEHOLD, september, alvaro, bindings.database);
 		if (result.err) throw result.val;
 		expect(MySpendingSchema.parse(result.val)).toMatchObject({
 			expenseCount: 0,
@@ -285,11 +301,12 @@ describe("spending insight database reports", () => {
 			await expense(Number.MAX_SAFE_INTEGER, { participantIds: [alvaro] });
 			await expense(1, { kindId, participantIds: [alvaro] });
 			const comparison = await getExpenseComparison(
+				HOUSEHOLD,
 				{ period: september, baseline: august },
 				bindings.database,
 			);
-			const trends = await getExpenseTrends(september, bindings.database);
-			const personal = await getMySpendingReport(september, alvaro, bindings.database);
+			const trends = await getExpenseTrends(HOUSEHOLD, september, bindings.database);
+			const personal = await getMySpendingReport(HOUSEHOLD, september, alvaro, bindings.database);
 			expect(comparison.err).toBe(true);
 			expect(trends.err).toBe(true);
 			expect(personal.err).toBe(true);

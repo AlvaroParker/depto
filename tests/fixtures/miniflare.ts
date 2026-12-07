@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Miniflare } from "miniflare";
+import { TEST_HOUSEHOLD_ID } from "./constants";
+import { insertTestHousehold } from "./households";
 
 export interface TestBindings {
 	database: D1Database;
@@ -60,7 +62,9 @@ export async function createTestBindings(): Promise<TestBindings> {
 		"0020_exact_reimbursements.sql",
 		"0021_expense_history.sql",
 		"0022_recurring_expectations.sql",
+		"0023_household_memberships.sql",
 	]);
+	await insertTestHousehold(bindings.database, TEST_HOUSEHOLD_ID, "Casa de prueba", "");
 	await bindings.database.batch(
 		[
 			["participant_alvaro", "Alvaro", "alvaro", 1],
@@ -69,9 +73,9 @@ export async function createTestBindings(): Promise<TestBindings> {
 		].map(([id, name, slug, sortOrder]) =>
 			bindings.database
 				.prepare(
-					"INSERT INTO participants (id, name, slug, sort_order, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+					"INSERT INTO participants (id, name, slug, sort_order, active, created_at, updated_at, household_id) VALUES (?, ?, ?, ?, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)",
 				)
-				.bind(id, name, slug, sortOrder),
+				.bind(id, name, slug, sortOrder, TEST_HOUSEHOLD_ID),
 		),
 	);
 	return bindings;

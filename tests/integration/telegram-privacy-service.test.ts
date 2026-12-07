@@ -4,6 +4,7 @@ import {
 	getTelegramPrivacyNoticeState,
 	type TelegramConversationServiceDependencies,
 } from "@/lib/telegram/conversation-service";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = "2026-09-01T12:00:00.000Z";
@@ -16,16 +17,13 @@ describe("Telegram privacy notice service", () => {
 	beforeEach(async () => {
 		bindings = await createTestBindings();
 		dependencies = { database: bindings.database };
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role,
-				  telegram_user_id, created_at, updated_at)
-				 VALUES ('user_alvaro', 'alvaro', 'hash', 'Alvaro', 'participant_alvaro',
-				         'user', '111111', ?, ?)`,
-			)
-			.bind(NOW, NOW)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			telegramUserId: "111111",
+			username: "alvaro",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
@@ -80,6 +78,20 @@ describe("Telegram privacy notice service", () => {
 			await getTelegramPrivacyNoticeState({ telegramUserId: "999999", version: 1 }, dependencies),
 		).toEqual({ kind: "unauthorized", version: 1 });
 
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_alvaro'")
+			.run();
+		expect(await getTelegramPrivacyNoticeState(actorRequest, dependencies)).toEqual({
+			kind: "unauthorized",
+			version: 1,
+		});
+		expect(
+			await acknowledgeTelegramPrivacyNotice({ ...actorRequest, noticeVersion: 1 }, dependencies),
+		).toEqual({ kind: "unauthorized", version: 1 });
+
+		await bindings.database
+			.prepare("UPDATE participants SET active = 1 WHERE id = 'participant_alvaro'")
+			.run();
 		await bindings.database
 			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = 'user_alvaro'")
 			.bind(NOW)

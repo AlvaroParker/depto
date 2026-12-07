@@ -11,5 +11,5 @@ export default auth((request) => {
 });
 
 export const config = {
-	matcher: ["/", "/expenses/:path*", "/settings/:path*"],
+	matcher: ["/", "/expenses/:path*", "/settings/:path*", "/household/:path*", "/households/:path*"],
 };

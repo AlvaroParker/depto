@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HouseholdRole } from "@/lib/const/roles";
 
 export const OAuthScopeSchema = z.enum([
 	"expenses:read",
@@ -30,17 +31,20 @@ export interface OAuthGrantSummary {
 	refreshReuseDetected: boolean;
 	clientName: string;
 	createdAt: string;
+	householdName: string;
 	id: string;
 	lastUsedAt: string | null;
 	scopes: OAuthScope[];
 }
 
+/** A token's account acting through its active membership in the grant's household. */
 export interface OAuthAccessTokenPrincipal {
 	clientId: string;
 	grantId: string;
+	householdId: string;
+	householdRole: HouseholdRole;
 	participantId: string;
 	resource: string;
-	role: "user";
 	scopes: OAuthScope[];
 	userId: string;
 	username: string;

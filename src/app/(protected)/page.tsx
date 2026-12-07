@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireHouseholdPage } from "@/lib/auth/page";
 import { PendingMatrix } from "@/components/dashboard/pending-matrix";
 import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overview";
 import { PersonalObligations } from "@/components/dashboard/personal-obligations";
@@ -46,16 +45,17 @@ function RecentExpenses({
 }
 
 export default async function DashboardPage() {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
+	const { account, actor } = await requireHouseholdPage();
 	const result = await getDashboardSummary({
-		currentParticipantId: session.user.participantId,
+		currentParticipantId: actor.participantId,
+		householdId: actor.householdId,
 	});
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
 	const bankTransferDetails =
 		dashboard.view === "personal"
 			? await findBankTransferDetailsByParticipantIds(
+					actor.householdId,
 					dashboard.debtsByParticipant
 						.filter(({ amountOwedMinor }) => amountOwedMinor > 0)
 						.map(({ participant }) => participant.id),
@@ -71,7 +71,7 @@ export default async function DashboardPage() {
 							Tu resumen
 						</p>
 						<h1 className="font-display mt-2 max-w-full text-4xl font-semibold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-5xl">
-							Hola, {session.user.displayName}.
+							Hola, {account.displayName}.
 						</h1>
 						<p className="text-ink-muted mt-3 max-w-xl text-sm leading-6">
 							Lo que debes, lo que te deben y cuánto has gastado hasta ahora.
