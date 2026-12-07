@@ -321,13 +321,13 @@ describe("Authenticated MCP SDK workflows", () => {
 		const input = {
 			...expenseInput(),
 			amountMinor: 100,
-			merchantName: "Mercado",
+			merchantName: "MERCADO ÑUÑOA",
 			itemization: {
 				items: [
-					{ id: "one", label: "Leche 1%", netAmountMinor: 80 },
+					{ id: "one", label: "Jamón 1%", netAmountMinor: 80 },
 					{
 						id: "two",
-						label: "LECHE 0%",
+						label: "JAMÓN 0%",
 						netAmountMinor: 20,
 						participantIds: ["participant_trinidad"],
 					},
@@ -342,15 +342,15 @@ describe("Authenticated MCP SDK workflows", () => {
 			expenseDate: "2026-10-01",
 		});
 		const search = await call(client, "search_expense_items", {
-			q: "leche",
-			merchantName: "mercado",
+			q: "jamón",
+			merchantName: "mercado ñuñoa",
 			participantId: "participant_trinidad",
 			pageSize: 1,
 			page: 2,
 		});
 		expect(search.structuredContent).toMatchObject({
 			total: 2,
-			results: [{ expenseId: expense.id, itemId: "two", label: "LECHE 0%", finalAmountMinor: 20 }],
+			results: [{ expenseId: expense.id, itemId: "two", label: "JAMÓN 0%", finalAmountMinor: 20 }],
 		});
 		await call(client, "delete_expense", {
 			expenseId: z.object({ expense: ExpenseSchema }).parse(second.structuredContent).expense.id,

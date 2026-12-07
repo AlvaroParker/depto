@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
+import { foldSql, foldText } from "./text-fold";
 import { ExpenseDateSchema, ExpenseShareAllocationSchema } from "@/lib/types/expense";
 import { AllocatedReceiptSchema } from "@/lib/types/itemization";
 
@@ -35,9 +36,9 @@ export function searchExpenseItems(
 	return safeDbCall(async () => {
 		const where = [
 			"e.deleted_at IS NULL",
-			"instr(lower(json_extract(i.value,'$.label')),lower(?)) > 0",
+			`instr(${foldSql("json_extract(i.value,'$.label')")},?) > 0`,
 		];
-		const params: string[] = [input.q];
+		const params: string[] = [foldText(input.q)];
 		if (input.dateFrom) {
 			where.push("e.expense_date >= ?");
 			params.push(input.dateFrom);
@@ -47,8 +48,8 @@ export function searchExpenseItems(
 			params.push(input.dateTo);
 		}
 		if (input.merchantName) {
-			where.push("e.merchant_name = ? COLLATE NOCASE");
-			params.push(input.merchantName);
+			where.push(`${foldSql("e.merchant_name")} = ?`);
+			params.push(foldText(input.merchantName));
 		}
 		if (input.participantId) {
 			where.push(
