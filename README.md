@@ -58,22 +58,41 @@ pnpm db:migrate:remote
 pnpm deploy --secrets-file=.env.deploy
 ```
 
-En una instalación nueva, abre `/setup` en tu URL pública apenas termine el despliegue y crea la
-cuenta `root`. Desde **Ajustes → Administrar usuarios**, crea una cuenta `user` por integrante, con
-su correo. Usa esas cuentas para gestionar los gastos desde la web.
+En una instalación nueva, abre `/setup` en tu URL pública apenas termine el despliegue. Ahí creas tu
+cuenta y tu primera casa. Esa cuenta administra la casa y participa en sus gastos como cualquier
+integrante. Desde **Ajustes → Administrar usuarios**, crea una cuenta por integrante con su correo,
+o comparte un enlace de invitación. Las personas nuevas entran como **miembros**.
 
 En despliegues posteriores, vuelve a aplicar las migraciones con `pnpm db:migrate:remote` antes de
-ejecutar `pnpm deploy`. El Worker conserva los secretos ya configurados.
+ejecutar `pnpm deploy`. El Worker conserva los secretos ya configurados. Si actualizas una
+instalación creada antes de las casas, lee primero la
+[nota de despliegue](docs/household-memberships-rollout.md).
+
+## Casas y roles
+
+Una instalación puede alojar varias casas. Cada cuenta participa en una o más, con un rol propio en
+cada una:
+
+- **Administrador**: registra, paga y debe gastos como cualquier integrante. Además, administra las
+  personas, las invitaciones, los roles, las categorías y los datos de la casa.
+- **Miembro**: registra, paga y debe gastos, y gestiona sus propios reembolsos.
+
+Ningún rol permite actuar en nombre de otra persona: cada quien marca y comprueba solo sus propios
+pagos. Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una
+casa, sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras
+casas no cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
 
 ## Activar las integraciones
 
 - Para conectar **MCP**, añade `https://gastos.example.com/mcp` con el dominio de tu instalación en
-  un cliente compatible con Streamable HTTP y OAuth. Inicia sesión con una cuenta `user` y concede
-  los permisos solicitados. Puedes revocarlos en **Ajustes → Aplicaciones conectadas**.
+  un cliente compatible con Streamable HTTP y OAuth. Inicia sesión, elige la casa a la que tendrá
+  acceso y concede los permisos solicitados. La conexión queda ligada a esa casa aunque después
+  cambies de casa en el navegador. Puedes revocarla en **Ajustes → Aplicaciones conectadas**.
   [Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
 - Para activar **Telegram**, despliega Depto primero. Configura un binding de servicio en el Worker
   de tu bot que apunte al Worker de Depto y al entrypoint `TelegramExpenses`. Luego publica el bot.
-  Cada usuario debe guardar su propio ID numérico en **Ajustes → Telegram**.
+  Cada persona debe guardar su propio ID numérico en **Ajustes → Telegram**. Si participa en varias
+  casas, el bot debe indicar la casa en cada solicitud.
   [Contrato de integración](docs/telegram-conversation-rpc.md)
 
 ## Contribuciones y licencia

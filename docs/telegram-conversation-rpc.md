@@ -2,7 +2,26 @@
 
 `TelegramExpenses` exposes additive Worker RPC methods used by the private Telegram bot. They are
 not public HTTP or MCP endpoints. Every request uses a strict version-1 schema and resolves the
-canonical Telegram user ID against an enabled regular account with an active participant.
+canonical Telegram user ID against an enabled account with at least one active household
+membership. The household role does not matter: admins and members use the bot the same way.
+
+## Households
+
+Every expense, balance, and list request acts in exactly one household. Requests accept an optional
+`householdId`:
+
+- An account with one active household may omit it, so existing bots keep working unchanged.
+- An account with several households must send it. Without it, or with a household the account no
+  longer belongs to, the RPC records nothing and answers
+  `{ kind: "household_required", households: [{ id, name }], version: 1 }`. Ask the person which
+  household they mean and repeat the request with that `householdId`.
+- A request never falls back to a different household.
+
+`getTelegramExpenseContext` returns the selected `household: { id, name }`. Store it with the
+conversation so later requests and retries reuse it. Retries are scoped to their household: the
+same `updateId` replays only in the household where it was first recorded. Removing someone from a
+household ends their bot access there on the next request. Privacy notice methods belong to the
+account and do not take a household.
 
 ## Balance and conversational drill-down
 
@@ -25,6 +44,7 @@ dates, and shares.
 {
 	version: 1;
 	telegramUserId: string;
+	householdId?: string; // required when the account has several households
 	counterpartyId: string;
 	direction: "due_to_caller" | "owed_by_caller";
 	page: number;
@@ -57,9 +77,11 @@ Both methods use the existing read result envelope and return `invalid_request`,
 
 ## Deployment order
 
-1. Apply D1 migration `0014_add_telegram_privacy_notice_version.sql`.
+1. Apply D1 migrations through `0023_household_memberships.sql`.
 2. Deploy `depto` with the additive RPC methods.
-3. Deploy `depto-tg` with the conversational tool loop.
+3. Deploy `depto-tg` with the conversational tool loop. Before anyone joins a second household,
+   teach the bot to handle `household_required` and to send `householdId`; single-household accounts
+   need no bot change.
 
 The existing `TelegramExpenses` methods and response shapes do not change, and the Cloudflare
 service binding does not need to be regenerated or reconfigured.

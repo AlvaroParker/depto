@@ -24,7 +24,7 @@ One client has many grants, codes, and token families. Revocation blocks new aut
 
 ## `oauth_grants`
 
-Current consent from one participant-linked regular user to one client/resource.
+Current consent from one account to one client/resource, bound to the household chosen at consent (`household_id`, migration `0023`). The grant acts only through the account's active membership in that household.
 
 | Field                                      | Rules                                    |
 | ------------------------------------------ | ---------------------------------------- |
@@ -109,7 +109,7 @@ Daily maintenance removes codes/access tokens seven days after expiry, stale rat
 
 ## Existing entity invariants
 
-- OAuth-authorized users must have `role = 'user'`, `disabled_at IS NULL`, and a non-null participant.
+- OAuth-authorized accounts must have `disabled_at IS NULL` and an active membership (participant) in the grant's open household. Either household role may connect; removing the membership invalidates codes, access tokens, and refresh rotation.
 - Financial amounts remain integer minor units.
 - Expense/share writes and open-share recalculation remain atomic.
 - Receipt/proof object keys stay internal and are never serialized to OAuth clients or MCP tools.

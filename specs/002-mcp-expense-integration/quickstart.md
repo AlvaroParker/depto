@@ -11,7 +11,7 @@
 
 1. `POST /oauth/register` with a client name, exact callback URI, `grant_types=["authorization_code", "refresh_token"]`, and `scope="expenses:read expenses:write reimbursements:write offline_access"`.
 2. Open `/oauth/authorize` with the returned client ID, `response_type=code`, `state`, `scope=expenses:read expenses:write reimbursements:write offline_access`, the application-origin `resource`, and an S256 challenge.
-3. Sign in as a regular participant-linked user and approve the Spanish consent screen.
+3. Sign in as any account with an active household membership, choose the household the connection may use, and approve the Spanish consent screen.
 4. Exchange the returned code at `/oauth/token` using the verifier, exact callback, and exact resource.
 5. Call `/api/dashboard` with `Authorization: Bearer ...`.
 6. Rotate the refresh token once and confirm the predecessor is rejected and family reuse revokes the successor.
