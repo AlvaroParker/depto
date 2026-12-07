@@ -25,7 +25,8 @@ actualizar una instalación existente.
   nuevos.
 - Las cuentas regulares conservan su participante y todo su historial. Las antiguas `root` y `admin`
   reciben un participante nuevo, sin historial, para poder pagar y deber gastos. Nunca se fusionan
-  personas por nombre ni por correo.
+  personas por nombre ni por correo. Como todo miembro activo, aparecen marcadas por defecto al
+  dividir un gasto nuevo.
 - Los participantes históricos sin cuenta se conservan, con su correo, para que los gastos antiguos
   sigan legibles.
 - El correo de cada cuenta pasa del participante a la cuenta. Las antiguas `root` y `admin` no
@@ -60,8 +61,10 @@ actualizar una instalación existente.
 
 2. Cambia el nombre de la casa en **Ajustes → Datos de la casa**.
 3. Revisa **Ajustes → Administrar usuarios** y cambia a **Miembro** a quienes no deban administrar.
-4. Agrega el correo y los datos bancarios de las antiguas cuentas `root` y `admin` si van a
-   participar en gastos.
+4. **Quita de la casa las cuentas que solo operaban la instalación**, como una antigua `root` de
+   alguien que también tiene cuenta regular. Mientras sigan en la casa, cada gasto nuevo creado desde
+   el formulario las incluye en la división. A las antiguas `root` y `admin` que sí participarán,
+   agrégales correo y datos bancarios.
 5. Avisa que cada persona cambia su propia contraseña en **Ajustes → Tu contraseña**. Ningún rol
    puede cambiar la contraseña o el usuario de otra cuenta.
 6. Si alguien participará en más de una casa, actualiza antes el bot de Telegram para que envíe

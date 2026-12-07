@@ -2,7 +2,6 @@ import { apiRequest, type ApiResult } from "@/lib/api/client";
 import type { HouseholdRole } from "@/lib/const/roles";
 import type {
 	CreatedHouseholdInvitation,
-	HouseholdInvitationSummary,
 	HouseholdMembership,
 	HouseholdSummary,
 } from "@/lib/types/household";
@@ -50,12 +49,6 @@ export function registerWithInvitation(input: {
 	username: string;
 }): Promise<ApiResult<{ household: HouseholdMembership }>> {
 	return apiRequest("/api/invitations/register", { body: JSON.stringify(input), method: "POST" });
-}
-
-export function listInvitations(): Promise<
-	ApiResult<{ invitations: HouseholdInvitationSummary[] }>
-> {
-	return apiRequest("/api/admin/invitations");
 }
 
 export function createInvitation(

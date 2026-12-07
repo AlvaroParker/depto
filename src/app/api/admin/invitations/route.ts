@@ -5,16 +5,8 @@ import {
 	forbiddenResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
-import { createHouseholdInvitation, listPendingInvitations } from "@/lib/db/households";
+import { createHouseholdInvitation } from "@/lib/db/households";
 import { InvitationInputSchema } from "@/lib/types/household";
-
-export async function GET(request: Request): Promise<Response> {
-	const authorization = await authorizeHouseholdAdmin(request);
-	if (!authorization.allowed) return authorization.response;
-	const invitations = await listPendingInvitations(authorization.actor.householdId);
-	if (invitations.err) return databaseErrorResponse();
-	return NextResponse.json({ invitations: invitations.val });
-}
 
 /** Creates a single-use link to join this household. The token is shown only once. */
 export async function POST(request: Request): Promise<Response> {

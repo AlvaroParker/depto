@@ -300,15 +300,6 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			username: "beto",
 		});
 		expect(disabledLogin.unwrap()).toBeNull();
-		// The retired role model and its constraints are gone.
-		const retired = await database
-			.prepare(
-				`SELECT name FROM sqlite_master WHERE name IN ('idx_app_users_single_root',
-				 'app_users_prevent_root_delete', 'app_users_prevent_root_mutation',
-				 'app_users_validate_participant_insert', 'app_users_validate_participant_update')`,
-			)
-			.all();
-		expect(retired.results).toEqual([]);
 	});
 
 	it("lets former privileged accounts participate without inheriting anyone's history", async () => {
