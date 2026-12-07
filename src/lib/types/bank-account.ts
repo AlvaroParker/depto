@@ -44,7 +44,7 @@ export interface BankTransferDetails {
 	accountNumber: string;
 	accountType: BankAccountType;
 	bankName: string;
-	email: string;
+	email: string | null;
 	name: string;
 	participantId: string;
 	rut: string;

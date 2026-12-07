@@ -32,31 +32,15 @@ export async function findActiveParticipants(
 		const result = await database
 			.prepare(
 				`SELECT id, name, slug, sort_order
-				 FROM participants
-				 WHERE household_id = ? AND active = 1
+				 FROM participants p
+				 WHERE household_id = ? AND active = 1 AND NOT EXISTS (
+				   SELECT 1 FROM app_users u WHERE u.id = p.user_id AND u.disabled_at IS NOT NULL
+				 )
 				 ORDER BY sort_order ASC`,
 			)
 			.bind(householdId)
 			.all<ParticipantRow>();
 		return result.results.map(mapParticipant);
-	});
-}
-
-export async function findParticipantById(
-	householdId: string,
-	id: string,
-	database: D1Database = getDatabase(),
-): Promise<Result<Participant | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await database
-			.prepare(
-				`SELECT id, name, slug, sort_order
-				 FROM participants
-				 WHERE household_id = ? AND id = ? AND active = 1`,
-			)
-			.bind(householdId, id)
-			.first<ParticipantRow>();
-		return row ? mapParticipant(row) : null;
 	});
 }
 

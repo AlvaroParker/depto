@@ -437,15 +437,17 @@ async function prepareExpenseCreation(
 				),
 		);
 	});
-	// New splits include only current members. Someone removed after the checks above but before this
-	// batch commits makes the amount invalid, which aborts the whole transaction.
+	// New splits include only current members with enabled accounts. Someone removed or disabled after
+	// the checks above but before this batch commits makes the amount invalid, aborting the batch.
 	statements.push(
 		database
 			.prepare(
 				`UPDATE expenses SET amount_minor = 0
 				 WHERE id = ?1 AND EXISTS (
 				   SELECT 1 FROM participants p
-				   WHERE p.active = 0 AND (
+				   WHERE (p.active = 0 OR EXISTS (
+				     SELECT 1 FROM app_users u WHERE u.id = p.user_id AND u.disabled_at IS NOT NULL
+				   )) AND (
 				     p.id = expenses.paid_by_participant_id
 				     OR p.id IN (SELECT participant_id FROM expense_shares WHERE expense_id = ?1)
 				   )

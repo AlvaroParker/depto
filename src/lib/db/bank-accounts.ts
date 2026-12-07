@@ -22,7 +22,7 @@ interface BankAccountRow {
 }
 
 interface BankTransferDetailsRow extends BankAccountRow {
-	email: string;
+	email: string | null;
 	name: string;
 }
 
@@ -32,14 +32,15 @@ export type UpsertBankAccountOutcome =
 export type DeleteBankAccountOutcome =
 	{ kind: "deleted" } | { kind: "not_found" } | { kind: "no_account" };
 
-// Members use their account email; historical participants without an account keep their own.
+// Current members share their account email. Former members' later email changes stay private,
+// so only an address stored on the participant itself is shown for them.
 const TRANSFER_DETAILS_SELECT = `
-	SELECT a.participant_id, a.rut, a.account_type, a.account_number,
-	       a.bank_name, a.created_at, a.updated_at, p.name, COALESCE(u.email, p.email) AS email
+	SELECT a.participant_id, a.rut, a.account_type, a.account_number, a.bank_name, a.created_at,
+	       a.updated_at, p.name, CASE WHEN p.active = 1 THEN u.email ELSE p.email END AS email
 	FROM participant_bank_accounts a
 	JOIN participants p ON p.id = a.participant_id
 	LEFT JOIN app_users u ON u.id = p.user_id
-	WHERE p.household_id = ? AND COALESCE(u.email, p.email) IS NOT NULL`;
+	WHERE p.household_id = ?`;
 
 function mapBankAccount(row: BankAccountRow): ParticipantBankAccount {
 	return {
