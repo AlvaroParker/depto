@@ -32,7 +32,7 @@ export async function resolveSessionHousehold(
 		: undefined;
 	if (requested) return { kind: "selected", membership: requested, memberships: memberships.val };
 	// A page that names its household must never be redirected to a different one.
-	if (requestedHouseholdId && options.explicit) {
+	if (options.explicit) {
 		return { kind: "required", memberships: memberships.val };
 	}
 	if (memberships.val.length === 1) {
@@ -41,12 +41,16 @@ export async function resolveSessionHousehold(
 	return { kind: "required", memberships: memberships.val };
 }
 
-/** The household a request targets: the page's explicit choice, or the browser's remembered one. */
+/**
+ * The household a request targets. A tab names the household it was rendered for; when the
+ * browser has since switched elsewhere, the tab's layout and pages may disagree, so it gets no
+ * household until it reloads.
+ */
 export function readRequestedHousehold(request: Request): { explicit: boolean; id: string | null } {
 	const explicit = request.headers.get(HOUSEHOLD_HEADER);
-	return explicit
-		? { explicit: true, id: explicit }
-		: { explicit: false, id: readHouseholdCookie(request) };
+	const remembered = readHouseholdCookie(request);
+	if (!explicit) return { explicit: false, id: remembered };
+	return { explicit: true, id: remembered === null || remembered === explicit ? explicit : null };
 }
 
 export function readHouseholdCookie(request: Request): string | null {
