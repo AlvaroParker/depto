@@ -472,6 +472,18 @@ describe("Authenticated MCP SDK workflows", () => {
 				]),
 			},
 		});
+		// Reopening a share that a bulk payment completed keeps the earlier partial transfer.
+		await call(client, "set_my_payment_status", { expenseId: third.id, status: "pending" });
+		expect(
+			(await call(client, "get_expense", { expenseId: third.id })).structuredContent,
+		).toMatchObject({
+			expense: {
+				reimbursements: [{ amountMinor: 50, reversedAt: null }],
+				shares: expect.arrayContaining([
+					expect.objectContaining({ remainingMinor: 450, reimbursedMinor: 50, status: "pending" }),
+				]),
+			},
+		});
 	});
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {

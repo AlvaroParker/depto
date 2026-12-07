@@ -251,12 +251,16 @@ export async function updateShareStatus(
 		}
 		const timestamp = now.toISOString();
 		const statements: D1PreparedStatement[] = [];
+		// Reopening a share undoes whatever completed it. When recorded transfers alone paid it,
+		// reverse them. When a manual or bulk mark completed a partial balance, keep the transfers
+		// that were really made and only reopen the rest.
 		if (status === "pending") {
 			statements.push(
 				database
 					.prepare(
 						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?
-				WHERE share_id=? AND reversed_at IS NULL AND EXISTS(SELECT 1 FROM expense_shares WHERE id=? AND status='paid')`,
+				WHERE share_id=? AND reversed_at IS NULL
+				AND EXISTS(SELECT 1 FROM expense_shares WHERE id=? AND status='paid' AND partial_paid_minor=share_amount_minor)`,
 					)
 					.bind(timestamp, actor.id, id, id),
 			);
@@ -270,7 +274,7 @@ export async function updateShareStatus(
 			database
 				.prepare(
 					`UPDATE expense_shares
-					 SET partial_paid_minor = CASE WHEN ? = 'pending' THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
+					 SET partial_paid_minor = CASE WHEN ? = 'pending' AND partial_paid_minor = share_amount_minor THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 					     bulk_payment_id = NULL
 					 WHERE id = ? AND status = ?`,
 				)
