@@ -47,6 +47,8 @@ import type { OAuthScope } from "@/lib/types/oauth";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
 import { acquireMcpFile, McpFileInputSchema, type McpFileInput } from "./files";
 
+import { allocateReceipt, ItemizationInputSchema } from "@/lib/types/itemization";
+
 const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -143,6 +145,27 @@ export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
 	if (result.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: result.val });
+}
+
+export async function previewExpenseSplitTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = ItemizationInputSchema.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	try {
+		const split = allocateReceipt(parsed.data);
+		const participants = await findActiveParticipants();
+		if (participants.err) return mcpBusinessError("No pudimos cargar los participantes.");
+		const available = new Set(participants.val.map((p) => p.id));
+		if (split.shareAllocations.some((a) => !available.has(a.participantId)))
+			return mcpBusinessError("Hay participantes no disponibles.", "VALIDATION_ERROR");
+		return mcpSuccess("División del recibo en pesos.", split);
+	} catch (cause) {
+		return mcpBusinessError(
+			cause instanceof Error ? cause.message : "División inválida.",
+			"VALIDATION_ERROR",
+		);
+	}
 }
 
 export async function createExpenseTool(input: Record<string, unknown>, actor: OAuthActor) {
@@ -291,6 +314,11 @@ export async function updateExpenseTool(expenseId: string, input: unknown, actor
 	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
 	if (result.val.kind === "not_found")
 		return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
+	if (result.val.kind === "itemization_required")
+		return mcpBusinessError(
+			"Modifica las líneas del recibo para cambiar sus partes.",
+			"ITEMIZATION_REQUIRED",
+		);
 	if (result.val.kind === "paid_reset_required")
 		return mcpBusinessError(
 			"Confirma con el usuario el reinicio de reembolsos antes de enviar resetPaidReimbursements=true.",

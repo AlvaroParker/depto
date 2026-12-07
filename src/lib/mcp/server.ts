@@ -7,7 +7,8 @@ import {
 import { z } from "zod";
 import type { OAuthActor } from "@/lib/types/actor";
 import type { OAuthScope } from "@/lib/types/oauth";
-import { ExpenseDateSchema } from "@/lib/types/expense";
+import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
+import { ExpenseShareAllocationSchema, ExpenseDateSchema } from "@/lib/types/expense";
 import {
 	ExpenseComparisonInputSchema,
 	ExpenseComparisonSchema,
@@ -166,6 +167,17 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ expenseId },
 		{ expense: ExpenseSchema },
 		(input) => handlers.getExpenseTool(input.expenseId, actor),
+	);
+	register(
+		"preview_expense_split",
+		"expenses:read",
+		"Calcula las partes por persona usando líneas y descuentos sin guardar un gasto. participantIds se aplica a las líneas sin participantes propios.",
+		ItemizationInputSchema.shape,
+		{
+			itemization: AllocatedReceiptSchema,
+			shareAllocations: z.array(ExpenseShareAllocationSchema),
+		},
+		(input) => handlers.previewExpenseSplitTool(input, actor),
 	);
 	register(
 		"create_expense",

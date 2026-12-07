@@ -51,6 +51,11 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+	if (result.val.kind === "itemization_required")
+		return NextResponse.json(
+			{ message: "Modifica las líneas del recibo para cambiar sus partes." },
+			{ status: 409 },
+		);
 	if (result.val.kind === "paid_reset_required")
 		return NextResponse.json(
 			{

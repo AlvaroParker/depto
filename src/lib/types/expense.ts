@@ -4,6 +4,8 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProof } from "@/lib/types/payment-proof";
 
+import { allocateReceipt, ItemizationSchema, type AllocatedReceipt } from "./itemization";
+
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export const ExpenseSplitModeSchema = z.enum(["equal", "custom", "open"]);
@@ -45,14 +47,46 @@ export const ExpenseFieldsSchema = z.object({
 		.array(z.string().trim().min(1))
 		.min(1, "Selecciona al menos una persona.")
 		.refine((ids) => new Set(ids).size === ids.length, "No repitas participantes."),
+	itemization: ItemizationSchema.optional(),
 	shareAllocations: z.array(ExpenseShareAllocationSchema).optional(),
 	splitMode: ExpenseSplitModeSchema.optional(),
 });
 
 function validateSplitConfiguration(
-	input: z.infer<typeof ExpenseFieldsSchema>,
+	input: z.infer<typeof ExpenseFieldsSchema> & { initialPaidParticipantIds?: string[] },
 	context: z.RefinementCtx,
 ): void {
+	if (input.itemization) {
+		if (input.splitMode === "open" || input.shareAllocations?.length) {
+			context.addIssue({
+				code: "custom",
+				path: ["itemization"],
+				message: "Las líneas determinan las partes y no admiten cuenta abierta ni montos manuales.",
+			});
+		}
+		try {
+			const allocated = allocateReceipt({ ...input, itemization: input.itemization });
+			if (
+				allocated.shareAllocations.some(
+					(a) =>
+						a.shareAmountMinor === 0 && input.initialPaidParticipantIds?.includes(a.participantId),
+				)
+			) {
+				context.addIssue({
+					code: "custom",
+					path: ["initialPaidParticipantIds"],
+					message: "Un monto de $0 no se puede marcar como pagado.",
+				});
+			}
+		} catch (cause) {
+			context.addIssue({
+				code: "custom",
+				path: ["itemization"],
+				message: cause instanceof Error ? cause.message : "División inválida.",
+			});
+		}
+		return;
+	}
 	const splitMode = input.splitMode ?? "equal";
 	const allocations = input.shareAllocations ?? [];
 	if (splitMode === "open" && !input.participantIds.includes(input.paidByParticipantId)) {
@@ -117,7 +151,9 @@ export const ExpenseCreateInputSchema = ExpenseFieldsSchema.extend({
 	}
 	if (
 		input.initialPaidParticipantIds?.some(
-			(participantId) => !input.participantIds.includes(participantId),
+			(participantId) =>
+				!input.participantIds.includes(participantId) &&
+				!input.itemization?.items.some((item) => item.participantIds?.includes(participantId)),
 		)
 	) {
 		context.addIssue({
@@ -215,6 +251,7 @@ export interface OpenShareAmountResponse {
 }
 
 export interface ExpenseDetail extends ExpenseSummary {
+	itemization?: AllocatedReceipt | null;
 	receiptFilename: string | null;
 	receiptContentType: string | null;
 	receiptSizeBytes: number | null;

@@ -171,3 +171,17 @@ Example: «¿Cuánto me correspondió pagar en septiembre y cuánto sigo debiend
 Generic clients send `{ "base64": "...", "mimeType": "...", "filename": "..." }` in the separate `receiptInline` or `proofInline` parameter. ChatGPT descriptors use `{ "download_url": "https://...", "file_id": "...", "mime_type": "...", "file_name": "..." }`; the last two fields are optional and `filename` remains an optional compatibility alias. Missing names get a safe MIME-derived name. Receipts allow JPEG/PNG/WebP/PDF; proofs allow JPEG/PNG/WebP; decoded/downloaded size is at most 10,485,760 bytes. MIME signatures are checked before storage. Downloads have a 20-second total deadline and a trusted-host allowlist, private/reserved-IP checks and at most three validated redirects. `MCP_FILE_ALLOWED_HOSTS` replaces the default `oaiusercontent.com` allowlist; include that zone when adding trusted file providers for other clients. Client schemas must be refreshed after upgrading from the original file union.
 
 Reference: [OpenAI file descriptors and tool metadata](https://developers.openai.com/plugins/reference), [OAuth challenges](https://developers.openai.com/plugins/build/auth).
+
+## Gastos con líneas de recibo
+
+`preview_expense_split` recibe `amountMinor`, los `participantIds` predeterminados e
+`itemization: { items, discountMinor? }`. Cada línea tiene `label`, `netAmountMinor` después de
+descuentos propios y, opcionalmente, `id` y `participantIds` para sustituir los predeterminados.
+El descuento global se prorratea por importe mediante restos mayores y se desempata por orden
+de línea. Cada línea se reparte en pesos enteros y los pesos restantes se asignan por ID de
+participante ascendente. El resultado debe sumar exactamente el total del recibo.
+
+`create_expense` y `update_expense` aceptan la misma división y guardan sus partes como montos
+personalizados. `get_expense` devuelve los IDs persistentes, el descuento asignado y el importe
+final por línea. Conserva el ID al editar una línea existente. Las compras anteriores mantienen
+su división original.

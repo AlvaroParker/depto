@@ -67,7 +67,7 @@ describe("MCP server definition", () => {
 		expect(body.result.serverInfo.name).toBe("gastos-compartidos");
 	});
 
-	it("discovers nineteen annotated tools with output schemas", async () => {
+	it("discovers annotated tools with output schemas", async () => {
 		const response = await request({ id: 2, jsonrpc: "2.0", method: "tools/list", params: {} });
 		expect(response.status).toBe(200);
 		const body = (await response.json()) as {
@@ -80,6 +80,7 @@ describe("MCP server definition", () => {
 			"get_my_balance",
 			"list_expenses",
 			"get_expense",
+			"preview_expense_split",
 			"create_expense",
 			"set_my_payment_status",
 			"mark_my_payment_paid_with_proof",
