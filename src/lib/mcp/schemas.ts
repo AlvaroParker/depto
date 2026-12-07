@@ -4,6 +4,8 @@ import { ExpenseKindIconKeySchema } from "@/lib/types/expense-kind";
 
 import { AllocatedReceiptSchema } from "@/lib/types/itemization";
 
+import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
+
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ParticipantSchema = z.object({
 	id: z.string(),
@@ -27,6 +29,8 @@ const ProofSchema = FileMetadataSchema.extend({
 	uploadedByUserId: z.string(),
 });
 export const ShareSchema = z.object({
+	reimbursedMinor: money,
+	remainingMinor: money,
 	id: z.string(),
 	participant: ParticipantSchema,
 	shareAmountMinor: money,
@@ -50,6 +54,7 @@ export const ExpenseSummarySchema = z.object({
 	splitMode: z.enum(["equal", "custom", "open"]),
 });
 export const ExpenseSchema = ExpenseSummarySchema.extend({
+	reimbursements: z.array(ExpenseReimbursementSchema),
 	merchantName: z.string().nullable(),
 	merchantRut: z.string().nullable(),
 	receiptType: z.string().nullable(),

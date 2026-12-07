@@ -118,7 +118,10 @@ export function ExpenseList({
 										<WalletCards aria-hidden size={14} /> Debes
 									</p>
 									<strong className="font-display mt-0.5 block text-xl">
-										{formatMoney(personalShare.shareAmountMinor, expense.currency)}
+										{formatMoney(
+											personalShare.remainingMinor ?? personalShare.shareAmountMinor,
+											expense.currency,
+										)}
 									</strong>
 									<p className="text-ink-faint mt-1 text-xs">
 										Total {formatMoney(expense.amountMinor, expense.currency)}

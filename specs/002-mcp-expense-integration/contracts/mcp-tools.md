@@ -202,3 +202,10 @@ para revisar cada candidato. Los candidatos débiles requieren comprobación hum
 fecha, comercio y participante, y paginación. Devuelve el ID del gasto y de la línea, sus
 importes antes y después del descuento global y las partes individuales. Usa `get_expense`
 para abrir el gasto y `read_expense_file` para ver el archivo si existe.
+
+`record_reimbursement` registra un importe exacto entre el usuario conectado y otro participante.
+Con `expenseIds` asigna en el orden indicado. Sin selección usa primero los gastos más antiguos.
+Rechaza la operación completa si excede el saldo elegible. Devuelve lo aplicado y lo pendiente por
+parte, además del saldo total con esa persona al registrar el pago. Repite la misma clave en
+reintentos. `get_expense` devuelve las transferencias aplicadas, con el ID para `read_expense_file`
+de tipo `reimbursement_proof`. Los saldos y los informes reconocen pagos parciales.

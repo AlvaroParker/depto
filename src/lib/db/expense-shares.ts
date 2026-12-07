@@ -8,6 +8,8 @@ import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/ex
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
 
 interface ShareRow {
+	reimbursed_minor: number;
+	remaining_minor: number;
 	expense_amount_minor: number;
 	expense_id: string;
 	expense_payer_id: string;
@@ -75,7 +77,7 @@ export type OpenShareAmountMutation =
 	| { kind: "forbidden" };
 
 const SHARE_SELECT = `
-	SELECT s.id, s.expense_id, s.share_amount_minor, s.status, s.paid_to_participant_id,
+	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
 	       s.paid_at, s.marked_by_user_id, p.id AS participant_id,
 	       p.name AS participant_name, p.slug AS participant_slug,
 	       p.sort_order AS participant_sort_order,
@@ -147,6 +149,8 @@ function mapShare(row: ShareRow): ExpenseShare {
 				}
 			: null,
 		shareAmountMinor: row.share_amount_minor,
+		reimbursedMinor: row.reimbursed_minor,
+		remainingMinor: row.remaining_minor,
 		status: row.status,
 	};
 }
@@ -189,7 +193,9 @@ export async function countPaymentProofObjectReferences(
 ): Promise<Result<number, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
-			.prepare("SELECT COUNT(*) AS total FROM expense_share_payment_proofs WHERE object_key = ?")
+			.prepare(
+				"SELECT (SELECT COUNT(*) FROM expense_share_payment_proofs WHERE object_key = ?1) + (SELECT COUNT(*) FROM reimbursements WHERE proof_key = ?1) AS total",
+			)
 			.bind(objectKey)
 			.first<{ total: number }>();
 		return row?.total ?? 0;
@@ -245,6 +251,16 @@ export async function updateShareStatus(
 		}
 		const timestamp = now.toISOString();
 		const statements: D1PreparedStatement[] = [];
+		if (status === "pending") {
+			statements.push(
+				database
+					.prepare(
+						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?
+				WHERE share_id=? AND reversed_at IS NULL AND EXISTS(SELECT 1 FROM expense_shares WHERE id=? AND status='paid')`,
+					)
+					.bind(timestamp, actor.id, id, id),
+			);
+		}
 		if (status === "pending" && proof) {
 			statements.push(
 				database.prepare("DELETE FROM expense_share_payment_proofs WHERE share_id = ?").bind(id),
@@ -254,16 +270,18 @@ export async function updateShareStatus(
 			database
 				.prepare(
 					`UPDATE expense_shares
-					 SET status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
+					 SET partial_paid_minor = CASE WHEN ? = 'pending' THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 					     bulk_payment_id = NULL
-					 WHERE id = ? AND status != 'settled'`,
+					 WHERE id = ? AND status = ?`,
 				)
 				.bind(
+					status,
 					status,
 					status === "paid" ? timestamp : null,
 					status === "paid" ? actor.id : null,
 					timestamp,
 					id,
+					existing.status,
 				),
 		);
 		await database.batch(statements);
@@ -290,7 +308,7 @@ export async function updateOpenShareAmount(
 		if (existing.expense_split_mode !== "open") return { kind: "not_open" };
 		if (existing.participant_id === existing.expense_payer_id) return { kind: "payer_immutable" };
 		if (!canMutateShare(existing, actor)) return { kind: "forbidden" };
-		if (existing.status === "paid") return { kind: "paid_locked" };
+		if (existing.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (!Number.isSafeInteger(shareAmountMinor) || shareAmountMinor < 0) {
 			throw new Error("Open share amounts must be non-negative safe integers.");
 		}
@@ -319,7 +337,7 @@ export async function updateOpenShareAmount(
 				.prepare(
 					`UPDATE expense_shares
 					 SET share_amount_minor = ?, updated_at = ?
-					 WHERE id = ? AND status = 'pending'
+					 WHERE id = ? AND status = 'pending' AND partial_paid_minor=0
 					   AND EXISTS (
 					     SELECT 1 FROM expenses e
 					     WHERE e.id = expense_shares.expense_id
@@ -359,7 +377,7 @@ export async function updateOpenShareAmount(
 		const updated = await readShare(database, id);
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_split_mode !== "open") return { kind: "not_open" };
-		if (updated.status === "paid") return { kind: "paid_locked" };
+		if (updated.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (updated.share_amount_minor !== shareAmountMinor) return { kind: "amount_exceeds_total" };
 		return {
 			kind: "updated",

@@ -68,22 +68,22 @@ async function getPersonalSummary(
 			.prepare(
 				`SELECT
 				   COALESCE(SUM(CASE
-				     WHEN s.participant_id = ? AND s.status = 'pending' AND s.share_amount_minor > 0 THEN s.share_amount_minor
+				     WHEN s.participant_id = ? AND s.status = 'pending' AND s.remaining_minor > 0 THEN s.remaining_minor
 				     ELSE 0 END), 0) AS amount_owed_minor,
 				   COUNT(DISTINCT CASE
 				     WHEN s.participant_id = ? AND s.status = 'pending' AND s.share_amount_minor > 0 THEN s.expense_id END
 				   ) AS owed_expense_count,
 				   COALESCE(SUM(CASE
-				     WHEN s.paid_to_participant_id = ? AND s.status = 'pending' AND s.share_amount_minor > 0 THEN s.share_amount_minor
+				     WHEN s.paid_to_participant_id = ? AND s.status = 'pending' AND s.remaining_minor > 0 THEN s.remaining_minor
 				     ELSE 0 END), 0) AS amount_due_to_me_minor,
 				   COUNT(DISTINCT CASE
 				     WHEN s.paid_to_participant_id = ? AND s.status = 'pending' AND s.share_amount_minor > 0 THEN s.expense_id END
 				   ) AS due_to_me_expense_count,
 				   COALESCE(SUM(CASE
-				     WHEN s.participant_id = ? AND s.status = 'paid' THEN s.share_amount_minor
+				     WHEN s.participant_id = ? THEN s.reimbursed_minor
 				     ELSE 0 END), 0) AS completed_sent_minor,
 				   COALESCE(SUM(CASE
-				     WHEN s.paid_to_participant_id = ? AND s.status = 'paid' THEN s.share_amount_minor
+				     WHEN s.paid_to_participant_id = ? THEN s.reimbursed_minor
 				     ELSE 0 END), 0) AS completed_received_minor,
 				   COALESCE(SUM(CASE
 				     WHEN s.participant_id = ? THEN s.share_amount_minor ELSE 0 END), 0
@@ -110,9 +110,9 @@ async function getPersonalSummary(
 		database
 			.prepare(
 				`SELECT p.id, p.name, p.slug, p.sort_order,
-				        COALESCE(SUM(CASE WHEN s.participant_id = ? THEN s.share_amount_minor ELSE 0 END), 0)
+				        COALESCE(SUM(CASE WHEN s.participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_owed_minor,
-				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? THEN s.share_amount_minor ELSE 0 END), 0)
+				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_due_to_me_minor,
 				        COUNT(DISTINCT CASE WHEN s.participant_id = ? THEN s.expense_id END)
 				          AS amount_owed_expense_count,
@@ -199,7 +199,7 @@ async function getHouseholdSummary(database: D1Database): Promise<HouseholdDashb
 				.all<GroupedRow>(),
 			database
 				.prepare(
-					"SELECT s.participant_id AS from_id, s.paid_to_participant_id AS to_id, SUM(s.share_amount_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL AND s.status = 'pending' AND s.share_amount_minor > 0 GROUP BY s.participant_id, s.paid_to_participant_id ORDER BY s.participant_id, s.paid_to_participant_id",
+					"SELECT s.participant_id AS from_id, s.paid_to_participant_id AS to_id, SUM(s.remaining_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL AND s.status = 'pending' AND s.share_amount_minor > 0 GROUP BY s.participant_id, s.paid_to_participant_id ORDER BY s.participant_id, s.paid_to_participant_id",
 				)
 				.all<MatrixRow>(),
 			listExpenses({ page: 1, pageSize: 5 }, { database }),

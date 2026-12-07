@@ -74,6 +74,9 @@ function mapExpense(expense: ExpenseDetail): TelegramExpenseSummary {
 		shares: expense.shares.map((share) => ({
 			participant: { id: share.participant.id, name: share.participant.name },
 			shareAmountMinor: share.shareAmountMinor,
+			...(share.status === "pending" && share.reimbursedMinor
+				? { reimbursedMinor: share.reimbursedMinor, remainingMinor: share.remainingMinor }
+				: {}),
 			status: share.status,
 		})),
 		splitMode: expense.splitMode,

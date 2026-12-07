@@ -47,6 +47,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 	}
 	const result = await updateExpense((await params).id, parsed.data, undefined, undefined, {
 		role: authenticated.actor.role,
+		userId: authenticated.actor.userId,
 	});
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")

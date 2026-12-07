@@ -93,6 +93,7 @@ describe("MCP server definition", () => {
 			"attach_expense_receipt",
 			"remove_expense_receipt",
 			"read_expense_file",
+			"record_reimbursement",
 			"pay_all_my_debt",
 			"get_my_debt_breakdown",
 			"get_expense_report",

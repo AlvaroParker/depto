@@ -57,6 +57,7 @@ export async function createTestBindings(): Promise<TestBindings> {
 		"0017_itemized_expenses.sql",
 		"0018_expense_versions.sql",
 		"0019_receipt_identity.sql",
+		"0020_exact_reimbursements.sql",
 	]);
 	await bindings.database.batch(
 		[
