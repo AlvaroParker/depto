@@ -264,11 +264,14 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			row("boss", { former_role: "admin" }),
 			row("root", { former_role: "root" }),
 		]);
-		// The historical participant keeps its row and email and has no account.
+		// The historical participant keeps its row and email but leaves the roster for new expenses.
 		const historical = await database
-			.prepare("SELECT household_id, user_id, role, email FROM participants WHERE id = 'p-old'")
+			.prepare(
+				"SELECT household_id, user_id, role, email, active FROM participants WHERE id = 'p-old'",
+			)
 			.first();
 		expect(historical).toEqual({
+			active: 0,
 			email: "historico@example.com",
 			household_id: INITIAL,
 			role: null,
@@ -389,7 +392,9 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			.first();
 		expect(counts).toEqual({ expenses: 1, payments: 1 });
 	});
+});
 
+describe("migration 0023 on an installation without accounts", () => {
 	it("leaves an empty installation without a household or operator account", async () => {
 		const empty = await createUnmigratedTestBindings();
 		try {

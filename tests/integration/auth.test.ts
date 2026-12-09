@@ -50,7 +50,12 @@ describe("credentials authentication and login limits", () => {
 		});
 
 		expect(result.ok).toBe(true);
-		expect(result.val).toEqual({ displayName: "Alvaro", id: "user_alvaro", username: "alvaro" });
+		expect(result.val).toEqual({
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			sessionVersion: 0,
+			username: "alvaro",
+		});
 		const usernameAttempts = await bindings.database
 			.prepare("SELECT COUNT(*) AS count FROM login_attempts WHERE scope = 'username'")
 			.first<{ count: number }>();

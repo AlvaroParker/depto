@@ -105,7 +105,7 @@ export default async function SettingsPage() {
 					email={account.email ?? ""}
 					username={account.username}
 				/>
-				<PasswordSettings />
+				<PasswordSettings username={account.username} />
 				<TelegramAccountSettings initialTelegramUserId={telegramResult.val.telegramUserId} />
 				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">

@@ -178,6 +178,22 @@ test("lets admins change roles and remove members, and owners edit their own pro
 	await expect(page.getByText("Tus datos fueron actualizados.")).toBeVisible();
 	await page.goto("/settings/users");
 	await expect(page.getByRole("heading", { exact: true, name: editedDisplayName })).toBeVisible();
+
+	// A password change signs out every other session but keeps this one.
+	const otherContext = await browser.newContext();
+	const otherSession = await otherContext.newPage();
+	await signIn(otherSession, memberUsername);
+	await page.goto("/settings");
+	await page.getByLabel("Contraseña actual").fill(password());
+	await page.getByLabel("Contraseña nueva", { exact: true }).fill(`${password()}-nueva`);
+	await page.getByLabel("Repetir contraseña nueva").fill(`${password()}-nueva`);
+	await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+	await expect(page.getByText("Tu contraseña fue actualizada.", { exact: false })).toBeVisible();
+	await page.reload();
+	await expect(page).toHaveURL(/\/settings$/);
+	await otherSession.reload();
+	await expect(otherSession).toHaveURL(/\/login/);
+	await otherContext.close();
 });
 
 test("lets one account work in two households with different roles", async ({ browser, page }) => {

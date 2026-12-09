@@ -35,6 +35,8 @@ import {
 	findAuthorizationCode,
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
+import { changeOwnPassword } from "@/lib/db/users";
+import { hashPassword } from "@/lib/util/password";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
 import { getTelegramBalance, getTelegramDebtBreakdown } from "@/lib/telegram/conversation-service";
@@ -623,6 +625,77 @@ describe("households, memberships, and roles", () => {
 		expect((await listActiveMemberships("ana", database)).unwrap()).toMatchObject([
 			{ householdId: HOME, role: "admin" },
 		]);
+	});
+
+	it("ends connected apps and pending invitations on a password change or account disable", async () => {
+		const client = (
+			await createOAuthClient(
+				{
+					clientSecretHash: null,
+					grantTypes: ["authorization_code"],
+					name: "Agente",
+					redirectUris: ["https://client.example/callback"],
+					responseTypes: ["code"],
+					tokenEndpointAuthMethod: "none",
+				},
+				database,
+			)
+		).unwrap();
+		const connect = async (userId: string, householdId: string) => {
+			const scopes = ["expenses:read" as const];
+			const grant = await createGrantAndAuthorizationCode(
+				{
+					clientId: client.id,
+					codeChallenge: "a".repeat(43),
+					codeHash: await sha256Base64Url(crypto.randomUUID()),
+					householdId,
+					redirectUri: "https://client.example/callback",
+					resource: origin,
+					scopes,
+					userId,
+				},
+				database,
+			);
+			const tokenHash = await sha256Base64Url(createOAuthCredential());
+			await insertAccessAndRefreshTokens(
+				{
+					accessTokenHash: tokenHash,
+					clientId: client.id,
+					grantId: grant.unwrap()!.grantId,
+					resource: origin,
+					scopes,
+					userId,
+				},
+				database,
+			);
+			return tokenHash;
+		};
+		const principal = async (tokenHash: string) =>
+			(await findAccessTokenPrincipal(tokenHash, origin, database)).unwrap();
+
+		await database
+			.prepare("UPDATE app_users SET password_hash = ? WHERE id = 'ana'")
+			.bind(await hashPassword("clave-anterior-de-ana"))
+			.run();
+		const anaToken = await connect("ana", HOME);
+		expect(await principal(anaToken)).not.toBeNull();
+		const changed = await changeOwnPassword(
+			"ana",
+			{ currentPassword: "clave-anterior-de-ana", newPassword: "clave-nueva-de-ana" },
+			database,
+		);
+		expect(changed.unwrap()).toBe("changed");
+		expect(await principal(anaToken)).toBeNull();
+
+		const carlaToken = await connect("carla", CABIN);
+		const link = (await createHouseholdInvitation(CABIN, "carla", "member", database)).unwrap()!;
+		await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database);
+		await database
+			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = 'carla'")
+			.bind(new Date().toISOString())
+			.run();
+		expect(await principal(carlaToken)).toBeNull();
+		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
 	});
 
 	it("asks Telegram users with several households to choose before recording", async () => {

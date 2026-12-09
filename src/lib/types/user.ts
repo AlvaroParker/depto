@@ -11,6 +11,7 @@ export interface AppUser {
 	displayName: string;
 	email: string | null;
 	disabledAt: string | null;
+	sessionVersion: number;
 }
 
 export interface SessionUser {

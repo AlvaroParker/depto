@@ -1,15 +1,18 @@
 "use client";
 
 import { KeyRound, LoaderCircle, Save } from "lucide-react";
+import { signIn } from "next-auth/react";
+import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
 
-export function PasswordSettings() {
+export function PasswordSettings({ username }: { username: string }) {
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
 	const [pending, startTransition] = useTransition();
+	const router = useRouter();
 
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -26,8 +29,18 @@ export function PasswordSettings() {
 				setErrors(result.val.errors ?? { form: [result.val.message] });
 				return;
 			}
+			// The change ends every earlier session, this one included, so sign this tab back in.
+			const renewed = await signIn("credentials", {
+				password: String(data.get("newPassword")),
+				redirect: false,
+				username,
+			});
+			if (renewed?.error) {
+				router.push("/login");
+				return;
+			}
 			form.reset();
-			setNotice("Tu contraseña fue actualizada.");
+			setNotice("Tu contraseña fue actualizada. Las otras sesiones se cerraron.");
 		});
 	}
 

@@ -28,7 +28,8 @@ actualizar una instalación existente.
   personas por nombre ni por correo. Como todo miembro activo, aparecen marcadas por defecto al
   dividir un gasto nuevo.
 - Los participantes históricos sin cuenta se conservan, con su correo, para que los gastos antiguos
-  sigan legibles.
+  y sus saldos sigan legibles, pero dejan de aparecer en gastos nuevos. Si esa persona sigue
+  compartiendo gastos, invítala a la casa.
 - El correo de cada cuenta pasa del participante a la cuenta. Las antiguas `root` y `admin` no
   tenían correo: cada una lo agrega en **Ajustes → Tus datos** para recibir avisos.
 - Los administradores ya no crean cuentas ni editan datos ajenos. Las personas nuevas entran con un
@@ -38,6 +39,8 @@ actualizar una instalación existente.
 - Los gastos, las partes, los saldos, los reembolsos y sus asignaciones, el historial, los
   comprobantes, las reglas recurrentes y los datos de la casa no cambian. Las sesiones abiertas
   siguen funcionando.
+- Cambiar la contraseña cierra las demás sesiones de esa cuenta y desconecta sus aplicaciones.
+  Deshabilitar una cuenta también anula sus conexiones y las invitaciones pendientes que creó.
 
 ## Aplicaciones conectadas y reintentos
 
@@ -73,3 +76,5 @@ actualizar una instalación existente.
 6. Si alguien participará en más de una casa, actualiza antes el bot de Telegram para que envíe
    `householdId` y maneje `household_required`. Consulta el
    [contrato de Telegram](telegram-conversation-rpc.md).
+7. La tabla `household_migration_accounts` solo sirve para la comprobación del paso 1. La aplicación
+   no la usa, y una migración posterior puede eliminarla.

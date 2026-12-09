@@ -13,10 +13,12 @@ interface AppUserRow {
 	email: string | null;
 	id: string;
 	password_hash: string;
+	session_version: number;
 	username: string;
 }
 
-const APP_USER_COLUMNS = "id, username, password_hash, display_name, email, disabled_at";
+const APP_USER_COLUMNS =
+	"id, username, password_hash, display_name, email, disabled_at, session_version";
 
 export function normalizeUsername(username: string): string {
 	return username.trim().toLocaleLowerCase("es-CL");
@@ -33,6 +35,7 @@ function mapAppUser(row: AppUserRow): AppUser {
 		email: row.email,
 		id: row.id,
 		passwordHash: row.password_hash,
+		sessionVersion: row.session_version,
 		username: row.username,
 	};
 }
@@ -92,12 +95,15 @@ export async function changeOwnPassword(
 		}
 		const changed = await database
 			.prepare(
-				`UPDATE app_users SET password_hash = ?, updated_at = ?
-				 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL`,
+				`UPDATE app_users
+				 SET password_hash = ?, updated_at = ?, session_version = session_version + 1
+				 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL
+				 RETURNING id`,
 			)
 			.bind(await hashPassword(input.newPassword), now.toISOString(), userId, user.password_hash)
-			.run();
-		return changed.meta.changes === 1 ? "changed" : "wrong_password";
+			.first();
+		// RETURNING, because D1 also counts the rows the revocation trigger changes.
+		return changed ? "changed" : "wrong_password";
 	});
 }
 

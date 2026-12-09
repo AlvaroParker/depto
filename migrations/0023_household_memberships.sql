@@ -108,6 +108,12 @@ WHERE id IN (
   SELECT participant_id FROM household_migration_accounts WHERE former_role = 'user'
 );
 
+-- A participant without an account has no one who can act for it. It keeps its history but leaves
+-- the roster, so new expenses cannot charge it.
+UPDATE participants
+SET active = 0, left_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE user_id IS NULL AND active = 1;
+
 -- Former root and admin accounts never had a participant. Give each one a new participant with no
 -- history. Disabled accounts stay disabled and, as before, are excluded from new splits.
 WITH missing AS (
@@ -169,6 +175,9 @@ UPDATE app_users SET participant_id = NULL, role = 'user';
 ALTER TABLE app_users RENAME COLUMN participant_id TO retired_participant_id;
 
 ALTER TABLE app_users RENAME COLUMN role TO retired_role;
+
+-- Browser sessions carry this number; changing the password bumps it and signs out other sessions.
+ALTER TABLE app_users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;
 
 CREATE UNIQUE INDEX idx_participants_household_user
   ON participants(household_id, user_id)
@@ -271,17 +280,6 @@ WHEN OLD.disabled_at IS NULL
   )
 BEGIN
   SELECT RAISE(ABORT, 'last_active_admin');
-END;
-
--- A disabled account stops being a current member everywhere, so it cannot join new splits.
--- Its participants and history stay; re-enabling the account does not restore memberships.
-CREATE TRIGGER app_users_disable_ends_memberships
-AFTER UPDATE OF disabled_at ON app_users
-FOR EACH ROW
-WHEN OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL
-BEGIN
-  UPDATE participants SET active = 0, left_at = NEW.disabled_at, updated_at = NEW.disabled_at
-  WHERE user_id = NEW.id AND active = 1;
 END;
 
 -- Categories belong to one household. The original globally unique columns are retired.
@@ -623,3 +621,36 @@ CREATE TABLE household_invitations (
 
 CREATE INDEX idx_household_invitations_household
   ON household_invitations(household_id, created_at DESC);
+
+-- A disabled account stops being a current member everywhere, so it cannot join new splits.
+-- Its participants and history stay; re-enabling the account does not restore memberships.
+CREATE TRIGGER app_users_disable_ends_memberships
+AFTER UPDATE OF disabled_at ON app_users
+FOR EACH ROW
+WHEN OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL
+BEGIN
+  UPDATE participants SET active = 0, left_at = NEW.disabled_at, updated_at = NEW.disabled_at
+  WHERE user_id = NEW.id AND active = 1;
+  UPDATE household_invitations SET revoked_at = NEW.disabled_at
+  WHERE created_by_user_id = NEW.id AND accepted_at IS NULL AND revoked_at IS NULL;
+END;
+
+-- Disabling an account or changing its password ends every connected app.
+CREATE TRIGGER app_users_credentials_revoke_oauth
+AFTER UPDATE OF disabled_at, session_version ON app_users
+FOR EACH ROW
+WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL)
+  OR NEW.session_version <> OLD.session_version
+BEGIN
+  UPDATE oauth_authorization_codes SET revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at)
+  WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE user_id = NEW.id);
+  UPDATE oauth_access_tokens SET revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at)
+  WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE user_id = NEW.id);
+  UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at)
+  WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE user_id = NEW.id);
+  UPDATE oauth_grants
+  SET
+    revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at),
+    updated_at = COALESCE(NEW.disabled_at, NEW.updated_at)
+  WHERE user_id = NEW.id AND revoked_at IS NULL;
+END;

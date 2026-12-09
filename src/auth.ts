@@ -17,6 +17,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		async jwt({ token, user }) {
 			if (user) {
 				token.displayName = user.displayName;
+				token.sessionVersion = user.sessionVersion;
 				token.username = user.username;
 				return token;
 			}
@@ -24,6 +25,8 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 			if (!token.sub) return null;
 			const currentUser = await findAppUserById(token.sub);
 			if (currentUser.err || !currentUser.val || currentUser.val.disabledAt) return null;
+			// A password change bumps the version and ends every session issued before it.
+			if (currentUser.val.sessionVersion !== (token.sessionVersion ?? 0)) return null;
 			token.displayName = currentUser.val.displayName;
 			token.username = currentUser.val.username;
 			return token;
@@ -60,6 +63,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 					displayName: result.val.displayName,
 					id: result.val.id,
 					name: result.val.displayName,
+					sessionVersion: result.val.sessionVersion,
 					username: result.val.username,
 				};
 			},

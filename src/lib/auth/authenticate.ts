@@ -29,7 +29,9 @@ export async function authenticateCredentials({
 	now = new Date(),
 	password,
 	username,
-}: AuthenticateCredentialsInput): Promise<Result<SessionUser | null, DbError>> {
+}: AuthenticateCredentialsInput): Promise<
+	Result<(SessionUser & { sessionVersion: number }) | null, DbError>
+> {
 	const normalizedUsername = normalizeUsername(username);
 	const blocked = await isLoginBlocked({
 		clientAddress,
@@ -60,6 +62,7 @@ export async function authenticateCredentials({
 	return Ok({
 		displayName: user.displayName,
 		id: user.id,
+		sessionVersion: user.sessionVersion,
 		username: user.username,
 	});
 }
