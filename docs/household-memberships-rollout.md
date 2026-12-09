@@ -40,7 +40,9 @@ actualizar una instalación existente.
   comprobantes, las reglas recurrentes y los datos de la casa no cambian. Las sesiones abiertas
   siguen funcionando.
 - Cambiar la contraseña cierra las demás sesiones de esa cuenta y desconecta sus aplicaciones.
-  Deshabilitar una cuenta también anula sus conexiones y las invitaciones pendientes que creó.
+  Deshabilitar una cuenta, que solo se hace directamente en la base (`disabled_at`), también termina
+  sus membresías y anula sus conexiones y las invitaciones pendientes que creó. Las conexiones de
+  cuentas que ya estaban deshabilitadas se anulan durante la migración.
 
 ## Aplicaciones conectadas y reintentos
 

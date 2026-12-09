@@ -215,8 +215,7 @@ export async function createHousehold(
 	return safeDbCall(async () => {
 		const timestamp = now.toISOString();
 		const householdId = createId();
-		// An account disabled meanwhile creates nothing: the membership then has no household to join
-		// and the whole batch fails.
+		// An account disabled meanwhile creates no household, and the request fails.
 		await database.batch([
 			database
 				.prepare(
@@ -508,9 +507,10 @@ export async function listPendingInvitations(
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`SELECT id, role, created_at, expires_at FROM household_invitations
-				 WHERE household_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-				 ORDER BY created_at DESC`,
+				`SELECT i.id, i.role, i.created_at, i.expires_at FROM household_invitations i
+				 WHERE i.household_id = ? AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+				   AND i.expires_at > ? AND ${activeAdminSql("i.household_id", "i.created_by_user_id")}
+				 ORDER BY i.created_at DESC`,
 			)
 			.bind(householdId, now.toISOString())
 			.all<InvitationRow>();

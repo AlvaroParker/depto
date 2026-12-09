@@ -566,6 +566,15 @@ ALTER TABLE oauth_grants ADD COLUMN household_id TEXT
 
 UPDATE oauth_grants SET household_id = 'household-initial';
 
+-- Connections of accounts disabled before this migration end now, so re-enabling an account later
+-- never revives them.
+UPDATE oauth_grants
+SET
+  revoked_at = (SELECT disabled_at FROM app_users WHERE id = oauth_grants.user_id),
+  updated_at = (SELECT disabled_at FROM app_users WHERE id = oauth_grants.user_id)
+WHERE revoked_at IS NULL
+  AND user_id IN (SELECT id FROM app_users WHERE disabled_at IS NOT NULL);
+
 DROP INDEX IF EXISTS idx_oauth_grants_active_client_user_resource;
 
 CREATE UNIQUE INDEX idx_oauth_grants_active_client_user_household

@@ -29,7 +29,7 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 		<div className="flex min-h-screen items-center justify-center px-5 py-12">
 			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-lg rounded-[2rem] border p-7 sm:p-10">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.2em]">INVITACIÓN</p>
-				{invitation && alreadyMember ? (
+				{invitation?.status === "pending" && alreadyMember ? (
 					<>
 						<h1 className="font-display mt-3 text-4xl font-semibold tracking-[-0.03em] [overflow-wrap:anywhere]">
 							Ya participas en {invitation.householdName}.

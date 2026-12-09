@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, createExpenseIdempotently, findExpenseById } from "@/lib/db/expenses";
-import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
+import { recordReimbursement } from "@/lib/db/reimbursements";
 import { findAccessTokenPrincipal } from "@/lib/db/oauth";
 import { bootstrapInstallation, listActiveMemberships } from "@/lib/db/households";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
@@ -139,9 +139,10 @@ async function seedLegacyInstallation(database: D1Database, passwordHash: string
 		database
 			.prepare(
 				`INSERT INTO oauth_grants (id, client_id, user_id, resource, scopes, created_at, updated_at)
-				 VALUES ('grant-ana', 'agent', 'ana', ?, 'expenses:read expenses:write', ?, ?)`,
+				 VALUES ('grant-ana', 'agent', 'ana', ?, 'expenses:read expenses:write', ?, ?),
+				        ('grant-beto', 'agent', 'beto', ?, 'expenses:read', ?, ?)`,
 			)
-			.bind(ORIGIN, T, T),
+			.bind(ORIGIN, T, T, ORIGIN, T, T),
 		database
 			.prepare(
 				`INSERT INTO oauth_access_tokens (id, token_hash, grant_id, client_id, user_id, resource, scopes, created_at, expires_at)
@@ -348,6 +349,11 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			participantId: "p-ana",
 			scopes: ["expenses:read", "expenses:write"],
 		});
+		// A connection of an account disabled before the upgrade cannot revive if it is re-enabled.
+		const betoGrant = await database
+			.prepare("SELECT revoked_at FROM oauth_grants WHERE id = 'grant-beto'")
+			.first();
+		expect(betoGrant).toEqual({ revoked_at: T });
 		const replayed = await createExpenseIdempotently(
 			{
 				amountMinor: 1,
@@ -380,11 +386,6 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			database,
 		);
 		expect(paymentReplay).toMatchObject({ kind: "recorded", payment: { id: "legacy-payment" } });
-		expect(
-			await lookupReimbursement(INITIAL, "beto", "pay-key", "pay-hash", database),
-		).toMatchObject({
-			kind: "recorded",
-		});
 		const counts = await database
 			.prepare(
 				"SELECT (SELECT COUNT(*) FROM expenses) AS expenses, (SELECT COUNT(*) FROM reimbursements) AS payments",

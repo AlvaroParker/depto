@@ -26,12 +26,15 @@ export async function POST(request: Request) {
 	if (suppliedOrigin && suppliedOrigin !== origin) {
 		return Response.json({ error: "invalid_origin" }, { status: 403 });
 	}
+	// MCP accepts only OAuth tokens. Without one, answer with the OAuth challenge before a browser
+	// session gets a chance to report its household instead.
+	if (!request.headers.get("authorization")) {
+		return actorAuthenticationErrorResponse({ kind: "unauthenticated" }, request);
+	}
 	const authenticated = await authenticateRequestActor(request);
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	if (authenticated.actor.source !== "oauth") {
-		return actorAuthenticationErrorResponse({ kind: "unauthenticated" }, request);
-	}
+	if (authenticated.actor.source !== "oauth") throw new Error("MCP requires an OAuth actor.");
 	const transport = new WebStandardStreamableHTTPServerTransport({
 		enableJsonResponse: true,
 		sessionIdGenerator: undefined,
