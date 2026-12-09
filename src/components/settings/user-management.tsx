@@ -265,9 +265,7 @@ export function UserManagement({
 				description={
 					removingUser
 						? removingSelf
-							? users.length === 1
-								? `Eres la única persona en ${householdName}: al salir, la casa se cerrará y nadie podrá volver a abrirla. Sus gastos se conservan, pero dejarán de estar disponibles.`
-								: `Dejarás de tener acceso a ${householdName}. Tus gastos y pagos históricos se conservarán.`
+							? `Dejarás de tener acceso a ${householdName}. Tus gastos y pagos históricos se conservarán. Si nadie más queda en la casa, se cerrará y nadie podrá volver a abrirla.`
 							: `@${removingUser.username} dejará de tener acceso a ${householdName} y no aparecerá en nuevos gastos. Su actividad histórica se conservará y sus otras casas no cambian.`
 						: undefined
 				}

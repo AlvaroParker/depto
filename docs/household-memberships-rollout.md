@@ -9,11 +9,13 @@ actualizar una instalación existente.
 1. **Respalda la base.** Anota un marcador de Time Travel de D1 o exporta la base:
    `pnpm exec wrangler d1 time-travel info expenses-db`. No hay migración inversa; para revertir,
    restaura ese marcador y vuelve a publicar la versión anterior.
-2. **Aplica la migración:** `pnpm db:migrate:remote`.
-3. **Publica la aplicación de inmediato:** `pnpm deploy --secrets-file=.env.deploy`. El código anterior
-   escribe columnas que la migración retira, así que entre los pasos 2 y 3 fallarán los inicios de
+2. **Compila antes de migrar:** `pnpm cf:build`.
+3. **Aplica la migración:** `pnpm db:migrate:remote`.
+4. **Publica la aplicación de inmediato:** `pnpm run deploy:cf --secrets-file=.env.deploy`. Usa
+   `pnpm run`: `pnpm deploy` es otro comando de pnpm y no publica el Worker. El código anterior
+   escribe columnas que la migración retira, así que entre los pasos 3 y 4 fallarán los inicios de
    sesión y las escrituras. Ejecútalos seguidos, en un momento de poco uso.
-4. Si usas el bot de Telegram, publícalo después de Depto. No necesita cambios mientras cada persona
+5. Si usas el bot de Telegram, publícalo después de Depto. No necesita cambios mientras cada persona
    participe en una sola casa.
 
 ## Qué pasa con las cuentas existentes

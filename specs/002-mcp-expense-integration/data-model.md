@@ -35,7 +35,7 @@ Current consent from one account to one client/resource, bound to the household 
 | `created_at`, `updated_at`, `last_used_at` | Audit timestamps                         |
 | `revoked_at`                               | Immediate disconnect marker              |
 
-There is at most one active grant per `(client_id, user_id, resource)`. Re-consent replaces the scope set and revokes prior active credentials before issuing a new code.
+There is at most one active grant per `(client_id, user_id, resource, household_id)`. Re-consent for the same household replaces the scope set and revokes that household's prior active credentials before issuing a new code; grants for other households are unaffected.
 
 ## `oauth_authorization_codes`
 

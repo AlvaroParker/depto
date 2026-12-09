@@ -55,7 +55,7 @@ archivo fuera de Git.
 
 ```bash
 pnpm db:migrate:remote
-pnpm deploy --secrets-file=.env.deploy
+pnpm run deploy --secrets-file=.env.deploy
 ```
 
 En una instalación nueva, abre `/setup` en tu URL pública apenas termine el despliegue. Ahí creas tu
@@ -65,7 +65,7 @@ integrante. El enlace define si entra como **miembro** o **administrador**, y ca
 propia contraseña.
 
 En despliegues posteriores, vuelve a aplicar las migraciones con `pnpm db:migrate:remote` antes de
-ejecutar `pnpm deploy`. El Worker conserva los secretos ya configurados. Si actualizas una
+ejecutar `pnpm run deploy`. Usa `pnpm run`: `pnpm deploy` es otro comando de pnpm. El Worker conserva los secretos ya configurados. Si actualizas una
 instalación creada antes de las casas, lee primero la
 [nota de despliegue](docs/household-memberships-rollout.md).
 

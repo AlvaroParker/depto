@@ -111,6 +111,17 @@ describe("bootstrap and household members", () => {
 			.run();
 		const roster = await findActiveParticipants(TEST_HOUSEHOLD_ID, bindings.database);
 		expect(roster.unwrap().map(({ id }) => id)).not.toContain("participant_segunda");
+
+		// Alone in the household, the admin can be disabled; like leaving, that closes the household.
+		await bindings.database
+			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = ?")
+			.bind(new Date().toISOString(), ADMIN_ID)
+			.run();
+		const household = await bindings.database
+			.prepare("SELECT archived_at IS NOT NULL AS closed FROM households WHERE id = ?")
+			.bind(TEST_HOUSEHOLD_ID)
+			.first();
+		expect(household).toEqual({ closed: 1 });
 	});
 
 	it("lets only the owner change their profile and password", async () => {

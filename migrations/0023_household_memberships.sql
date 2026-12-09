@@ -255,6 +255,7 @@ BEGIN
   SELECT RAISE(ABORT, 'last_active_admin');
 END;
 
+-- An account alone in a household may be disabled: like leaving, that closes the household.
 CREATE TRIGGER app_users_protect_last_admin_disable
 BEFORE UPDATE OF disabled_at ON app_users
 FOR EACH ROW
@@ -267,6 +268,15 @@ WHEN OLD.disabled_at IS NULL
     WHERE mine.user_id = OLD.id
       AND mine.role = 'admin'
       AND mine.active = 1
+      AND EXISTS (
+        SELECT 1
+        FROM participants other
+        JOIN app_users u ON u.id = other.user_id
+        WHERE other.household_id = mine.household_id
+          AND other.id <> mine.id
+          AND other.active = 1
+          AND u.disabled_at IS NULL
+      )
       AND NOT EXISTS (
         SELECT 1
         FROM participants other
@@ -633,6 +643,7 @@ CREATE INDEX idx_household_invitations_household
 
 -- A disabled account stops being a current member everywhere, so it cannot join new splits.
 -- Its participants and history stay; re-enabling the account does not restore memberships.
+-- Households where nobody else remains close, as when the last member leaves.
 -- Bumping the session version ends its browser sessions and, through the trigger below, its
 -- connected apps and pending invitations, so re-enabling it later revives none of them.
 CREATE TRIGGER app_users_disable_ends_memberships
@@ -640,6 +651,18 @@ AFTER UPDATE OF disabled_at ON app_users
 FOR EACH ROW
 WHEN OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL
 BEGIN
+  UPDATE households SET archived_at = NEW.disabled_at, updated_at = NEW.disabled_at
+  WHERE archived_at IS NULL
+    AND id IN (SELECT household_id FROM participants WHERE user_id = NEW.id AND active = 1)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM participants other
+      JOIN app_users u ON u.id = other.user_id
+      WHERE other.household_id = households.id
+        AND other.user_id <> NEW.id
+        AND other.active = 1
+        AND u.disabled_at IS NULL
+    );
   UPDATE participants SET active = 0, left_at = NEW.disabled_at, updated_at = NEW.disabled_at
   WHERE user_id = NEW.id AND active = 1;
   UPDATE app_users SET session_version = session_version + 1 WHERE id = NEW.id;
