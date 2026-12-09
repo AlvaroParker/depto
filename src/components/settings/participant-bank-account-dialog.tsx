@@ -114,14 +114,14 @@ export function ParticipantBankAccountDialog({
 					</div>
 				</div>
 			) : (
-				<form action={submit} className="grid gap-5">
-					<div className="border-line bg-paper-strong flex items-center gap-3 rounded-2xl border px-4 py-3">
+				<form action={submit} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5">
+					<div className="border-line bg-paper-strong flex min-w-0 items-center gap-3 rounded-2xl border px-4 py-3">
 						<span className="bg-accent/10 text-accent-strong grid size-10 shrink-0 place-items-center rounded-xl">
 							<Landmark aria-hidden size={19} />
 						</span>
 						<div className="min-w-0">
-							<p className="truncate text-sm font-semibold">{user.displayName}</p>
-							<p className="text-ink-muted truncate text-xs">{user.email}</p>
+							<p className="text-sm font-semibold [overflow-wrap:anywhere]">{user.displayName}</p>
+							<p className="text-ink-muted text-xs [overflow-wrap:anywhere]">{user.email}</p>
 						</div>
 					</div>
 					<Field

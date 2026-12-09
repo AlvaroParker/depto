@@ -144,7 +144,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 	};
 	const user = users.find(({ username }) => username === "alvaro");
 	if (!user?.email) throw new Error("The Alvaro E2E user was not found.");
-	const update = await page.request.patch(`/api/admin/users/${user.id}`, {
+	const update = await page.request.patch("/api/profile", {
 		data: {
 			displayName,
 			email: user.email,
@@ -164,7 +164,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 		await expectNoHorizontalOverflow(userPage, "dashboard with an 80-character account name");
 	} finally {
 		await context.close();
-		const restore = await page.request.patch(`/api/admin/users/${user.id}`, {
+		const restore = await page.request.patch("/api/profile", {
 			data: {
 				displayName: user.displayName,
 				email: user.email,
@@ -187,8 +187,8 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 		await page.setViewportSize({ height, width });
 		await page.goto("/settings/users");
 		await expectNoHorizontalOverflow(page, `/settings/users at ${width}x${height}`);
-		await page.getByRole("button", { name: "Editar a Alvaro" }).click();
-		const dialog = page.getByRole("dialog", { name: "Editar acceso" });
+		await page.getByRole("button", { name: "Administrar datos bancarios de Alvaro" }).click();
+		const dialog = page.getByRole("dialog", { name: "Datos bancarios" });
 		const sheet = dialog.locator(":scope > div > div");
 		await sheet.evaluate(async (element) => {
 			await Promise.all(element.getAnimations().map((animation) => animation.finished));
@@ -197,12 +197,12 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 		expect(sheetBox).not.toBeNull();
 		expect(sheetBox!.y).toBeGreaterThanOrEqual(0);
 		expect(sheetBox!.y + sheetBox!.height).toBeLessThanOrEqual(height + 1);
-		await expectNoHorizontalOverflowWithin(dialog, `edit-user dialog at ${width}x${height}`);
+		await expectNoHorizontalOverflowWithin(dialog, `bank dialog at ${width}x${height}`);
 
 		const closeButton = dialog.getByRole("button", { name: "Cerrar" });
 		await expect(closeButton).toBeVisible();
 		await expectMinimumTouchTarget(closeButton, `dialog close at ${width}x${height}`);
-		const saveButton = dialog.getByRole("button", { name: "Guardar cambios" });
+		const saveButton = dialog.getByRole("button", { name: "Guardar datos bancarios" });
 		await saveButton.scrollIntoViewIfNeeded();
 		await expect(saveButton).toBeVisible();
 		await expectMinimumTouchTarget(saveButton, `dialog action at ${width}x${height}`);
