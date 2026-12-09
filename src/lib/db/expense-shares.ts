@@ -37,6 +37,8 @@ interface ShareRow {
 export interface ShareMutationActor {
 	id: string;
 	participantId: string;
+	/** Confirming receipt as the person owed is offered in the app only, not to connected apps. */
+	signedIn?: boolean;
 }
 
 export type ShareMutation =
@@ -243,7 +245,7 @@ export async function updateShareStatus(
 		const existing = await readShare(database, householdId, id);
 		// The person owed the money may confirm they received it, which settles debts of people who
 		// can no longer sign in. Only the debtor reopens a share.
-		const access = accessFor(existing, actor, status === "paid");
+		const access = accessFor(existing, actor, status === "paid" && actor.signedIn === true);
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const proof = mapStoredProof(existing);

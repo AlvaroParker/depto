@@ -18,7 +18,6 @@ interface TelegramAccountRow {
 	participant_id: string | null;
 	role: string | null;
 	user_id: string;
-	username: string;
 }
 
 interface TelegramPrivacyNoticeVersionRow {
@@ -30,16 +29,13 @@ interface TelegramAccount {
 	displayName: string;
 	memberships: HouseholdMembership[];
 	userId: string;
-	username: string;
 }
 
 export interface TelegramExpenseActor {
 	displayName: string;
 	householdId: string;
-	householdRole: HouseholdMembership["role"];
 	participantId: string;
 	userId: string;
-	username: string;
 }
 
 export type FindTelegramUserIdOutcome =
@@ -64,7 +60,7 @@ export async function findTelegramAccountByTelegramUserId(
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`SELECT u.id AS user_id, u.username, u.display_name,
+				`SELECT u.id AS user_id, u.display_name,
 				        h.id AS household_id, h.name AS household_name, p.id AS participant_id, p.role
 				 FROM app_users u
 				 LEFT JOIN participants p ON p.user_id = u.id AND p.active = 1
@@ -92,7 +88,6 @@ export async function findTelegramAccountByTelegramUserId(
 			displayName: first.display_name,
 			memberships,
 			userId: first.user_id,
-			username: first.username,
 		};
 	});
 }

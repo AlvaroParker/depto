@@ -37,10 +37,8 @@ export async function resolveTelegramActor(
 		actor: {
 			displayName: account.val.displayName,
 			householdId: membership.householdId,
-			householdRole: membership.role,
 			participantId: membership.participantId,
 			userId: account.val.userId,
-			username: account.val.username,
 		},
 		householdName: membership.householdName,
 		kind: "found",

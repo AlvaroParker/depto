@@ -35,7 +35,11 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 		authenticated.actor.householdId,
 		(await params).id,
 		parsed.data.status,
-		{ id: authenticated.actor.userId, participantId: authenticated.actor.participantId },
+		{
+			id: authenticated.actor.userId,
+			participantId: authenticated.actor.participantId,
+			signedIn: authenticated.actor.source === "session",
+		},
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")

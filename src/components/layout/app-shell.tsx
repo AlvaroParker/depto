@@ -57,6 +57,7 @@ function AccountShell({ children, user }: { children: ReactNode; user: SessionUs
 					<SignOutButton />
 				</div>
 			</header>
+			<HouseholdTabSync householdId={null} />
 			{children}
 		</div>
 	);

@@ -71,25 +71,3 @@ export async function completeMcpIdempotencyRecord(
 		return updated.meta.changes === 1;
 	});
 }
-
-export async function releaseMcpIdempotencyReservation(
-	input: ReservationInput,
-	database: D1Database = getDatabase(),
-): Promise<Result<void, DbError>> {
-	return safeDbCall(async () => {
-		await database
-			.prepare(
-				`DELETE FROM mcp_idempotency_records
-				 WHERE user_id = ? AND tool_name = ? AND idempotency_key = ?
-				   AND request_hash = ? AND household_id = ? AND expense_id IS NULL`,
-			)
-			.bind(
-				input.userId,
-				input.toolName,
-				input.idempotencyKey,
-				input.requestHash,
-				input.householdId,
-			)
-			.run();
-	});
-}

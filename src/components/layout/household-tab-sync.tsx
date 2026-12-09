@@ -7,9 +7,10 @@ const CHANNEL_NAME = "depto-household";
 
 /**
  * Choosing a household in one tab changes the remembered household for the whole browser. Other
- * tabs refresh to follow it, so their layout and their writes never name different households.
+ * tabs refresh to follow it, so their layout and their writes never name different households. A
+ * tab without a household only listens.
  */
-export function HouseholdTabSync({ householdId }: { householdId: string }) {
+export function HouseholdTabSync({ householdId }: { householdId: string | null }) {
 	const router = useRouter();
 
 	useEffect(() => {
@@ -18,7 +19,7 @@ export function HouseholdTabSync({ householdId }: { householdId: string }) {
 		channel.onmessage = (event: MessageEvent<unknown>) => {
 			if (typeof event.data === "string" && event.data !== householdId) router.refresh();
 		};
-		channel.postMessage(householdId);
+		if (householdId) channel.postMessage(householdId);
 		return () => channel.close();
 	}, [householdId, router]);
 
