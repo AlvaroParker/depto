@@ -12,7 +12,7 @@ import { acceptInvitation, registerWithInvitation } from "@/lib/api/households";
 interface InvitationResponseProps {
 	loginHref: string;
 	/** The signed-in username, or null for a visitor without a session. */
-	signedInAs: string | null;
+	signedInAs: { id: string; username: string } | null;
 	token: string;
 }
 
@@ -25,7 +25,8 @@ export function InvitationResponse({ loginHref, signedInAs, token }: InvitationR
 	function join() {
 		setError("");
 		startTransition(async () => {
-			const result = await acceptInvitation(token);
+			if (!signedInAs) return;
+			const result = await acceptInvitation(token, signedInAs.id);
 			if (result.err) {
 				setError(result.val.message);
 				return;
@@ -76,7 +77,7 @@ export function InvitationResponse({ loginHref, signedInAs, token }: InvitationR
 		return (
 			<div className="grid gap-4">
 				<p className="text-ink-muted text-sm">
-					Te unirás con la cuenta <strong className="text-ink">@{signedInAs}</strong>.
+					Te unirás con la cuenta <strong className="text-ink">@{signedInAs.username}</strong>.
 				</p>
 				{errorMessage}
 				<Button disabled={pending} onClick={join}>

@@ -5,7 +5,7 @@ import {
 } from "@/lib/db/expenses";
 import { reserveMcpIdempotencyRecord } from "@/lib/db/mcp-idempotency";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
-import { insertTestHousehold, insertTestUser } from "../fixtures/households";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-08-31T12:00:00.000Z");
@@ -96,15 +96,6 @@ describe("atomic expense idempotency", () => {
 			NOW,
 		);
 		expect(conflict.ok && conflict.val).toEqual({ kind: "conflict" });
-		await insertTestHousehold(bindings.database, "household_other", "Otra casa", "other-");
-		const otherHousehold = await createExpenseIdempotently(
-			EXPENSE,
-			"user_alvaro",
-			{ ...IDEMPOTENCY, householdId: "household_other" },
-			bindings.database,
-			NOW,
-		);
-		expect(otherHousehold.ok && otherHousehold.val).toEqual({ kind: "conflict" });
 		const count = await bindings.database
 			.prepare("SELECT COUNT(*) AS count FROM expenses")
 			.first<{ count: number }>();

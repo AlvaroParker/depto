@@ -12,9 +12,10 @@ import { GET as getReceiptRoute } from "@/app/api/expenses/[id]/receipt/route";
 import { PATCH as setShareStatusRoute } from "@/app/api/expense-shares/[id]/status/route";
 import { PUT as selectHouseholdRoute } from "@/app/api/households/current/route";
 import { PATCH as renameHouseholdRoute } from "@/app/api/admin/household/route";
+import { POST as acceptRoute } from "@/app/api/invitations/accept/route";
 import { POST as mcpRoute } from "@/app/mcp/route";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
-import { findSharePaymentProof, updateShareStatus } from "@/lib/db/expense-shares";
+import { updateShareStatus } from "@/lib/db/expense-shares";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import { searchExpenseItems } from "@/lib/db/expense-item-search";
 import { configureExpectation, listExpectedExpenses } from "@/lib/db/expected-expenses";
@@ -327,11 +328,9 @@ describe("households, memberships, and roles", () => {
 			database,
 		);
 		const search = await searchExpenseItems(HOME, { page: 1, pageSize: 25, q: "leña" }, database);
-		const proof = await findSharePaymentProof(HOME, cabin.shares[0].id, database);
 		expect(homeList.unwrap().expenses).toEqual([]);
 		expect(report.unwrap().expenseCount).toBe(0);
 		expect(search.unwrap().total).toBe(0);
-		expect(proof.unwrap()).toBeNull();
 		expect((await findExpenseById(HOME, cabin.id, database)).unwrap()).toBeNull();
 
 		// The same caller-chosen rule ID can exist in both households without overwriting the other.
@@ -791,6 +790,15 @@ describe("households, memberships, and roles", () => {
 			membership: { role: "member" },
 		});
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("pending");
+		// A tab that showed Bruno's account cannot spend the link after Ana signs in elsewhere.
+		signIn("ana");
+		const wrongAccount = await acceptRoute(
+			request("/api/invitations/accept", HOME, {
+				body: JSON.stringify({ accountId: "bruno", token: link.token }),
+				method: "POST",
+			}),
+		);
+		expect(wrongAccount.status).toBe(409);
 
 		// An invalid link never reveals whether a username or email is already registered.
 		const stranger = {

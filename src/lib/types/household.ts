@@ -30,7 +30,9 @@ export const InvitationInputSchema = z.object({
 	role: z.enum(HOUSEHOLD_ROLES).default("member"),
 });
 
-export const InvitationTokenSchema = z.object({
+/** The account the invitation page showed; another tab may have signed in as someone else. */
+export const InvitationAcceptSchema = z.object({
+	accountId: z.string().min(1),
 	token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "La invitación no es válida."),
 });
 

@@ -279,7 +279,7 @@ export async function updateShareStatus(
 					`UPDATE expense_shares
 					 SET partial_paid_minor = CASE WHEN ? = 'pending' AND partial_paid_minor = share_amount_minor THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 					     bulk_payment_id = NULL
-					 WHERE id = ? AND status = ?`,
+					 WHERE id = ? AND status = ? AND share_amount_minor > 0`,
 				)
 				.bind(
 					status,

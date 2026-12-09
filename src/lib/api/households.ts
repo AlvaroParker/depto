@@ -36,8 +36,12 @@ export function renameHousehold(name: string): Promise<ApiResult<{ household: Ho
 
 export function acceptInvitation(
 	token: string,
+	accountId: string,
 ): Promise<ApiResult<{ household: HouseholdMembership }>> {
-	return apiRequest("/api/invitations/accept", { body: JSON.stringify({ token }), method: "POST" });
+	return apiRequest("/api/invitations/accept", {
+		body: JSON.stringify({ accountId, token }),
+		method: "POST",
+	});
 }
 
 export function registerWithInvitation(input: {

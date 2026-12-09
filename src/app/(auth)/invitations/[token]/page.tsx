@@ -55,7 +55,9 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 						</p>
 						<InvitationResponse
 							loginHref={`/login?callbackUrl=${encodeURIComponent(`/invitations/${token}`)}`}
-							signedInAs={session?.user ? session.user.username : null}
+							signedInAs={
+								session?.user ? { id: session.user.id, username: session.user.username } : null
+							}
 							token={token}
 						/>
 					</>
