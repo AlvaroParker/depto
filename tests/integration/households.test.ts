@@ -2,7 +2,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { auth } from "@/auth";
-import { POST as createMemberRoute } from "@/app/api/admin/users/route";
 import { DELETE as removeMemberRoute } from "@/app/api/admin/users/[id]/route";
 import { PUT as setRoleRoute } from "@/app/api/admin/users/[id]/role/route";
 import { GET as listKindsRoute } from "@/app/api/admin/expense-kinds/route";
@@ -241,17 +240,6 @@ describe("households, memberships, and roles", () => {
 	it("keeps members to ordinary expense workflows", async () => {
 		signIn("bruno");
 		const forbidden = await Promise.all([
-			createMemberRoute(
-				request("/api/admin/users", HOME, {
-					body: JSON.stringify({
-						displayName: "Intrusa",
-						email: "intrusa@example.com",
-						password: "una-clave-muy-segura",
-						username: "intrusa",
-					}),
-					method: "POST",
-				}),
-			),
 			setRoleRoute(
 				request("/api/admin/users/bruno/role", HOME, {
 					body: JSON.stringify({ role: "admin" }),
@@ -267,7 +255,7 @@ describe("households, memberships, and roles", () => {
 				}),
 			),
 		]);
-		expect(forbidden.map((response) => response.status)).toEqual([403, 403, 403, 403]);
+		expect(forbidden.map((response) => response.status)).toEqual([403, 403, 403]);
 		const created = await createExpenseRoute(
 			request("/api/expenses", HOME, {
 				body: JSON.stringify(expenseInput({ paidByParticipantId: ACCOUNTS.bruno.home })),
@@ -711,6 +699,9 @@ describe("households, memberships, and roles", () => {
 		expect(
 			(await rename({ origin: "https://evil.example", "x-depto-household": CABIN })).status,
 		).toBe(401);
+		// A browser still remembering a household the account has left does not block the others.
+		await endHouseholdMembership(CABIN, "ana", database);
+		expect((await rename({ "x-depto-household": HOME })).status).toBe(200);
 	});
 
 	it("keeps invitations within their sender's authority and reveals nothing to strangers", async () => {

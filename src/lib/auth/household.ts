@@ -18,39 +18,38 @@ type HouseholdResolution =
 /**
  * Picks the household for a browser session from current memberships. A remembered choice wins
  * only while the account is still an active member there. One membership needs no choice.
+ *
+ * A tab names the household it was rendered for. It never falls back to another household, and
+ * once the browser has switched to a different current household, the tab's layout and pages may
+ * disagree, so it gets no household until it reloads.
  */
 export async function resolveSessionHousehold(
 	userId: string,
-	requestedHouseholdId: string | null | undefined,
-	options: { explicit?: boolean } = {},
+	rememberedHouseholdId: string | null | undefined,
+	tabHouseholdId?: string | null,
 ): Promise<HouseholdResolution> {
 	const memberships = await listActiveMemberships(userId);
 	if (memberships.err) return { kind: "storage_error" };
 	if (memberships.val.length === 0) return { kind: "none" };
-	const requested = requestedHouseholdId
-		? memberships.val.find((membership) => membership.householdId === requestedHouseholdId)
-		: undefined;
-	if (requested) return { kind: "selected", membership: requested, memberships: memberships.val };
-	// A page that names its household must never be redirected to a different one.
-	if (options.explicit) {
-		return { kind: "required", memberships: memberships.val };
+	const find = (id: string | null | undefined) =>
+		id ? memberships.val.find((membership) => membership.householdId === id) : undefined;
+	const remembered = find(rememberedHouseholdId);
+	if (tabHouseholdId) {
+		const tab = find(tabHouseholdId);
+		if (!tab || (remembered && remembered !== tab)) {
+			return { kind: "required", memberships: memberships.val };
+		}
+		return { kind: "selected", membership: tab, memberships: memberships.val };
 	}
+	if (remembered) return { kind: "selected", membership: remembered, memberships: memberships.val };
 	if (memberships.val.length === 1) {
 		return { kind: "selected", membership: memberships.val[0], memberships: memberships.val };
 	}
 	return { kind: "required", memberships: memberships.val };
 }
 
-/**
- * The household a request targets. A tab names the household it was rendered for; when the
- * browser has since switched elsewhere, the tab's layout and pages may disagree, so it gets no
- * household until it reloads.
- */
-export function readRequestedHousehold(request: Request): { explicit: boolean; id: string | null } {
-	const explicit = request.headers.get(HOUSEHOLD_HEADER);
-	const remembered = readHouseholdCookie(request);
-	if (!explicit) return { explicit: false, id: remembered };
-	return { explicit: true, id: remembered === null || remembered === explicit ? explicit : null };
+export function readTabHousehold(request: Request): string | null {
+	return request.headers.get(HOUSEHOLD_HEADER);
 }
 
 export function readHouseholdCookie(request: Request): string | null {

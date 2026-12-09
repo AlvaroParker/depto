@@ -7,9 +7,9 @@ export function safeLocalPath(value: string | string[] | null | undefined): stri
 	const base = "http://local.invalid";
 	try {
 		const resolved = new URL(value, base);
-		return resolved.origin === base
-			? `${resolved.pathname}${resolved.search}${resolved.hash}`
-			: "/";
+		// Normalizing "/.//evil.com" yields "//evil.com", which would leave the site once reparsed.
+		if (resolved.origin !== base || resolved.pathname.startsWith("//")) return "/";
+		return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 	} catch {
 		return "/";
 	}

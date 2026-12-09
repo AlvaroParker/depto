@@ -6,10 +6,14 @@ describe("safeLocalPath", () => {
 		expect(safeLocalPath("/expenses/abc?tab=1#top")).toBe("/expenses/abc?tab=1#top");
 	});
 
-	it.each(["//evil.example", "/\\evil.example", "/\t/evil.example", "https://evil.example", "x"])(
-		"sends %j home instead of off-site",
-		(value) => {
-			expect(safeLocalPath(value)).toBe("/");
-		},
-	);
+	it.each([
+		"//evil.example",
+		"/\\evil.example",
+		"/\t/evil.example",
+		"/.//evil.example",
+		"https://evil.example",
+		"x",
+	])("sends %j home instead of off-site", (value) => {
+		expect(safeLocalPath(value)).toBe("/");
+	});
 });

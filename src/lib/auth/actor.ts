@@ -1,7 +1,11 @@
 import "server-only";
 
 import { auth } from "@/auth";
-import { readRequestedHousehold, resolveSessionHousehold } from "@/lib/auth/household";
+import {
+	readHouseholdCookie,
+	readTabHousehold,
+	resolveSessionHousehold,
+} from "@/lib/auth/household";
 import { findAccessTokenPrincipal } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
@@ -83,10 +87,11 @@ export async function authenticateRequestActor(
 	if (isCrossOriginWrite(request)) return { kind: "unauthenticated" };
 	const session = await auth();
 	if (!session?.user) return { kind: "unauthenticated" };
-	const requested = readRequestedHousehold(request);
-	const household = await resolveSessionHousehold(session.user.id, requested.id, {
-		explicit: requested.explicit,
-	});
+	const household = await resolveSessionHousehold(
+		session.user.id,
+		readHouseholdCookie(request),
+		readTabHousehold(request),
+	);
 	if (household.kind === "storage_error") return { kind: "storage_error" };
 	if (household.kind === "none") return { kind: "no_household" };
 	if (household.kind === "required") {
