@@ -53,8 +53,3 @@ export interface InvitationPreview {
 	role: HouseholdRole;
 	status: InvitationStatus;
 }
-
-export interface HouseholdListResponse {
-	currentHouseholdId: string | null;
-	households: HouseholdMembership[];
-}

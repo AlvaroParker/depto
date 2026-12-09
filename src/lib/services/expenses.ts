@@ -30,7 +30,7 @@ export type CreateIdempotentExpenseServiceResult =
 
 export interface ExpenseServiceDependencies {
 	database?: D1Database;
-	email?: Omit<ExpenseEmailConfig, "householdId"> & { fetcher?: typeof fetch };
+	email?: ExpenseEmailConfig & { fetcher?: typeof fetch };
 }
 
 /** The creator of an expense, acting through a membership of the household it is recorded in. */
@@ -60,12 +60,13 @@ async function sendCreationNotification(
 			apiKey: defaultBindings?.RESEND_API_KEY,
 			appBaseUrl: defaultBindings?.APP_BASE_URL || "https://depto.parker.ci",
 			from: defaultBindings?.RESEND_FROM_EMAIL || "La cuenta <info@depto.parker.ci>",
-		} satisfies Omit<ExpenseEmailConfig, "householdId">);
+		} satisfies ExpenseEmailConfig);
 	const delivery = await sendExpenseCreatedEmails(
+		actor.householdId,
 		expense,
 		recipients.val,
 		actor.displayName,
-		{ ...email, householdId: actor.householdId },
+		email,
 		email.fetcher,
 	);
 	return delivery.kind === "failed" ? "failed" : delivery.kind === "skipped" ? "skipped" : "sent";

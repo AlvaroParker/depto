@@ -6,23 +6,8 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { authenticateRequestAccount } from "@/lib/auth/actor";
-import { readHouseholdCookie, resolveSessionHousehold } from "@/lib/auth/household";
 import { createHousehold } from "@/lib/db/households";
-import { HouseholdInputSchema, type HouseholdListResponse } from "@/lib/types/household";
-
-export async function GET(request: Request): Promise<Response> {
-	const authenticated = await authenticateRequestAccount(request);
-	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
-	const resolution = await resolveSessionHousehold(
-		authenticated.account.id,
-		readHouseholdCookie(request),
-	);
-	if (resolution.kind === "storage_error") return databaseErrorResponse();
-	return NextResponse.json<HouseholdListResponse>({
-		currentHouseholdId: resolution.kind === "selected" ? resolution.membership.householdId : null,
-		households: resolution.kind === "none" ? [] : resolution.memberships,
-	});
-}
+import { HouseholdInputSchema } from "@/lib/types/household";
 
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);

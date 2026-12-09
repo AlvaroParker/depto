@@ -33,6 +33,7 @@ describe("expense-created email delivery", () => {
 			.fn()
 			.mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
 		const result = await sendExpenseCreatedEmails(
+			"household-1",
 			expense,
 			recipients,
 			"Creador <root>",
@@ -40,7 +41,6 @@ describe("expense-created email delivery", () => {
 				apiKey: "re_test",
 				appBaseUrl: "https://depto.parker.ci/",
 				from: "La cuenta <info@depto.parker.ci>",
-				householdId: "household-1",
 			},
 			fetcher as unknown as typeof fetch,
 		);
@@ -73,6 +73,7 @@ describe("expense-created email delivery", () => {
 		const unusedFetcher = vi.fn();
 		expect(
 			await sendExpenseCreatedEmails(
+				"household-1",
 				expense,
 				recipients,
 				"Creador",
@@ -80,7 +81,6 @@ describe("expense-created email delivery", () => {
 					apiKey: "",
 					appBaseUrl: "http://localhost:3000",
 					from: "sender@example.com",
-					householdId: "household-1",
 				},
 				unusedFetcher as unknown as typeof fetch,
 			),
@@ -89,6 +89,7 @@ describe("expense-created email delivery", () => {
 
 		const failingFetcher = vi.fn().mockResolvedValue(new Response("rate limited", { status: 429 }));
 		const failure = await sendExpenseCreatedEmails(
+			"household-1",
 			expense,
 			recipients,
 			"Creador",
@@ -96,7 +97,6 @@ describe("expense-created email delivery", () => {
 				apiKey: "re_test",
 				appBaseUrl: "https://example.com",
 				from: "sender@example.com",
-				householdId: "household-1",
 			},
 			failingFetcher as unknown as typeof fetch,
 		);
@@ -108,6 +108,7 @@ describe("expense-created email delivery", () => {
 			.fn()
 			.mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
 		await sendExpenseCreatedEmails(
+			"household-1",
 			{
 				...expense,
 				shares: [
@@ -158,7 +159,6 @@ describe("expense-created email delivery", () => {
 				apiKey: "re_test",
 				appBaseUrl: "https://example.com",
 				from: "sender@example.com",
-				householdId: "household-1",
 			},
 			fetcher as unknown as typeof fetch,
 		);

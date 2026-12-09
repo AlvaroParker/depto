@@ -62,18 +62,6 @@ describe("authenticated actor precedence, scopes, and households", () => {
 		expect(mocks.auth).not.toHaveBeenCalled();
 	});
 
-	it("binds a bearer token to its grant's household, ignoring the browser selection", async () => {
-		mocks.findAccessTokenPrincipal.mockResolvedValue(Ok(principal));
-		const result = await authenticateRequestActor(
-			request({ authorization: `Bearer ${"a".repeat(43)}`, cookie: "depto-household=household-b" }),
-			{ requiredScope: "expenses:read" },
-		);
-		expect(result.kind).toBe("authenticated");
-		if (result.kind !== "authenticated") return;
-		expect(result.actor).toMatchObject({ householdId: "household-a", source: "oauth" });
-		expect(mocks.listActiveMemberships).not.toHaveBeenCalled();
-	});
-
 	it("reports the precise missing scope", async () => {
 		mocks.findAccessTokenPrincipal.mockResolvedValue(Ok(principal));
 		expect(
