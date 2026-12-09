@@ -179,6 +179,10 @@ ALTER TABLE app_users RENAME COLUMN role TO retired_role;
 -- Browser sessions carry this number; changing the password bumps it and signs out other sessions.
 ALTER TABLE app_users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;
 
+-- Sessions issued before this migration carry no version, which reads as 0. Accounts disabled
+-- before the upgrade start at 1, so re-enabling one later does not revive such a session.
+UPDATE app_users SET session_version = 1 WHERE disabled_at IS NOT NULL;
+
 CREATE UNIQUE INDEX idx_participants_household_user
   ON participants(household_id, user_id)
   WHERE user_id IS NOT NULL;

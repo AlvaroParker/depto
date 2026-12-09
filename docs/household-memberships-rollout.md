@@ -9,6 +9,12 @@ actualizar una instalación existente.
 1. **Respalda la base.** Anota un marcador de Time Travel de D1 o exporta la base:
    `pnpm exec wrangler d1 time-travel info expenses-db`. No hay migración inversa; para revertir,
    restaura ese marcador y vuelve a publicar la versión anterior.
+
+   Si hay cuentas, al menos una debe estar habilitada. Si todas están deshabilitadas, la casa
+   inicial quedaría sin nadie que la administre y `/setup` no se abre. Habilita una antes de
+   migrar. Esta consulta debe devolver un número mayor que 0, salvo en una instalación sin cuentas:
+   `pnpm exec wrangler d1 execute expenses-db --remote --command "SELECT COUNT(*) FROM app_users WHERE disabled_at IS NULL"`.
+
 2. **Compila antes de migrar:** `pnpm cf:build`.
 3. **Aplica la migración:** `pnpm db:migrate:remote`.
 4. **Publica la aplicación de inmediato:** `pnpm run deploy:cf --secrets-file=.env.deploy`. Usa
