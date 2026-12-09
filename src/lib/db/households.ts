@@ -6,13 +6,7 @@ import { isHouseholdRole, type HouseholdRole } from "@/lib/const/roles";
 import { getDatabase } from "@/lib/db/bindings";
 import { activeAdminSql, activeMembershipSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import {
-	findAccountConflict,
-	normalizeEmail,
-	normalizeUsername,
-	prepareAccountInsert,
-	type AccountConflict,
-} from "@/lib/db/users";
+import { findAccountConflict, prepareAccountInsert, type AccountConflict } from "@/lib/db/users";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import type { BankAccountType, ParticipantBankAccount } from "@/lib/types/bank-account";
 import type {
@@ -22,13 +16,7 @@ import type {
 	HouseholdSummary,
 	InvitationPreview,
 } from "@/lib/types/household";
-import type {
-	AccountInput,
-	BootstrapInput,
-	CreateManagedUserInput,
-	ManagedUser,
-	UpdateManagedUserInput,
-} from "@/lib/types/user";
+import type { AccountInput, BootstrapInput, ManagedUser } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -169,9 +157,7 @@ function prepareDefaultKinds(
 }
 
 type BootstrapOutcome =
-	| { kind: "created"; householdId: string; userId: string }
-	| { kind: "already_completed" }
-	| { kind: AccountConflict };
+	{ kind: "created"; householdId: string; userId: string } | { kind: "already_completed" };
 
 /**
  * Creates the first account and makes it the admin of a household, in one transaction that only
@@ -276,7 +262,6 @@ interface ManagedUserRow {
 	bank_name: string | null;
 	bank_rut: string | null;
 	bank_updated_at: string | null;
-	can_edit_account: number;
 	created_at: string;
 	display_name: string;
 	email: string | null;
@@ -285,32 +270,6 @@ interface ManagedUserRow {
 	role: string;
 	username: string;
 }
-
-// An admin may change another account's name and email only when they administer every household
-// that account belongs to; otherwise one household could rewrite a profile used elsewhere.
-// Usernames and passwords always belong to the account owner. Binds ?1 viewer and the target id.
-function canEditAccountSql(targetColumn: string): string {
-	return `(${targetColumn} = ?1 OR NOT EXISTS (
-		SELECT 1 FROM participants elsewhere
-		WHERE elsewhere.user_id = ${targetColumn} AND elsewhere.active = 1
-		  AND NOT EXISTS (
-		    SELECT 1 FROM participants viewer
-		    WHERE viewer.household_id = elsewhere.household_id AND viewer.user_id = ?1
-		      AND viewer.role = 'admin' AND viewer.active = 1
-		  )
-	))`;
-}
-
-const MANAGED_USER_SELECT = `
-	SELECT u.id, u.username, u.display_name, u.email, u.created_at,
-	       p.id AS participant_id, p.role, ${canEditAccountSql("u.id")} AS can_edit_account,
-	       b.rut AS bank_rut, b.account_type AS bank_account_type,
-	       b.account_number AS bank_account_number, b.bank_name AS bank_name,
-	       b.created_at AS bank_created_at, b.updated_at AS bank_updated_at
-	FROM participants p
-	JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
-	LEFT JOIN participant_bank_accounts b ON b.participant_id = p.id
-	WHERE p.household_id = ?2 AND p.active = 1`;
 
 function mapManagedUser(row: ManagedUserRow): ManagedUser {
 	if (!isHouseholdRole(row.role)) throw new Error(`Unknown household role: ${row.role}`);
@@ -333,7 +292,6 @@ function mapManagedUser(row: ManagedUserRow): ManagedUser {
 			: null;
 	return {
 		bankAccount,
-		canEditAccount: Boolean(row.can_edit_account),
 		createdAt: row.created_at,
 		displayName: row.display_name,
 		email: row.email,
@@ -344,146 +302,27 @@ function mapManagedUser(row: ManagedUserRow): ManagedUser {
 	};
 }
 
-async function readManagedUser(
-	database: D1Database,
-	householdId: string,
-	viewerUserId: string,
-	userId: string,
-): Promise<ManagedUser | null> {
-	const row = await database
-		.prepare(`${MANAGED_USER_SELECT} AND u.id = ?3`)
-		.bind(viewerUserId, householdId, userId)
-		.first<ManagedUserRow>();
-	return row ? mapManagedUser(row) : null;
-}
-
 export async function listHouseholdMembers(
 	householdId: string,
-	viewerUserId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ManagedUser[], DbError>> {
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`${MANAGED_USER_SELECT}
+				`SELECT u.id, u.username, u.display_name, u.email, u.created_at,
+				        p.id AS participant_id, p.role,
+				        b.rut AS bank_rut, b.account_type AS bank_account_type,
+				        b.account_number AS bank_account_number, b.bank_name AS bank_name,
+				        b.created_at AS bank_created_at, b.updated_at AS bank_updated_at
+				 FROM participants p
+				 JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
+				 LEFT JOIN participant_bank_accounts b ON b.participant_id = p.id
+				 WHERE p.household_id = ? AND p.active = 1
 				 ORDER BY CASE p.role WHEN 'admin' THEN 0 ELSE 1 END, lower(u.display_name), lower(u.username)`,
 			)
-			.bind(viewerUserId, householdId)
+			.bind(householdId)
 			.all<ManagedUserRow>();
 		return result.results.map(mapManagedUser);
-	});
-}
-
-type CreateMemberOutcome =
-	{ kind: "created"; user: ManagedUser } | { kind: "forbidden" } | { kind: AccountConflict };
-
-export async function createHouseholdMember(
-	householdId: string,
-	adminUserId: string,
-	input: CreateManagedUserInput,
-	database: D1Database = getDatabase(),
-	now: Date = new Date(),
-): Promise<Result<CreateMemberOutcome, DbError>> {
-	return safeDbCall(async () => {
-		const conflict = await findAccountConflict(input, database);
-		if (conflict) return { kind: conflict };
-		const timestamp = now.toISOString();
-		const account = await prepareAccountInsert(input, database, now);
-		try {
-			await database.batch([
-				account.insert,
-				prepareMembershipUpsert(
-					database,
-					{ householdId, name: account.displayName, role: input.role, userId: account.id },
-					timestamp,
-					activeAdminSql("?", "?"),
-					[householdId, adminUserId],
-				),
-				prepareOrphanAccountCleanup(database, account.id),
-			]);
-		} catch (cause) {
-			const raced = await findAccountConflict(input, database);
-			if (raced) return { kind: raced };
-			throw cause;
-		}
-		const user = await readManagedUser(database, householdId, adminUserId, account.id);
-		return user ? { kind: "created", user } : { kind: "forbidden" };
-	});
-}
-
-type UpdateMemberOutcome =
-	| { kind: "updated"; user: ManagedUser }
-	| { kind: "not_found" }
-	| { kind: "account_shared" }
-	| { kind: "owner_only" }
-	| { kind: AccountConflict };
-
-/**
- * Admins may correct another member's name and email; only the account owner may change its
- * username, and passwords change only through the owner's own password form. Authorization is
- * re-checked inside the write, so a concurrent role or membership change cannot slip through.
- */
-export async function updateHouseholdMemberAccount(
-	householdId: string,
-	adminUserId: string,
-	userId: string,
-	input: UpdateManagedUserInput,
-	database: D1Database = getDatabase(),
-	now: Date = new Date(),
-): Promise<Result<UpdateMemberOutcome, DbError>> {
-	return safeDbCall(async () => {
-		const target = await readManagedUser(database, householdId, adminUserId, userId);
-		if (!target) return { kind: "not_found" };
-		const self = userId === adminUserId;
-		if (!self && normalizeUsername(input.username) !== target.username) {
-			return { kind: "owner_only" };
-		}
-		if (!target.canEditAccount) return { kind: "account_shared" };
-		const conflict = await findAccountConflict(input, database, userId);
-		if (conflict) return { kind: conflict };
-		const displayName = input.displayName.trim();
-		const timestamp = now.toISOString();
-		let updated: D1Result;
-		try {
-			[updated] = await database.batch([
-				database
-					.prepare(
-						`UPDATE app_users
-						 SET username = ?3, display_name = ?4, email = ?5, updated_at = ?6
-						 WHERE id = ?2 AND disabled_at IS NULL
-						   AND ${activeAdminSql("?7", "?1")}
-						   AND EXISTS (
-						     SELECT 1 FROM participants target
-						     WHERE target.household_id = ?7 AND target.user_id = ?2 AND target.active = 1
-						   )
-						   AND ${canEditAccountSql("?2")}`,
-					)
-					.bind(
-						adminUserId,
-						userId,
-						self ? normalizeUsername(input.username) : target.username,
-						displayName,
-						normalizeEmail(input.email),
-						timestamp,
-						householdId,
-					),
-				// Current memberships show the new name. Former ones keep the name in their history.
-				database
-					.prepare(
-						`UPDATE participants SET name = ?, updated_at = ?
-						 WHERE user_id = ? AND active = 1
-						   AND EXISTS (SELECT 1 FROM app_users WHERE id = ? AND updated_at = ?)`,
-					)
-					.bind(displayName, timestamp, userId, userId, timestamp),
-			]);
-		} catch (cause) {
-			const raced = await findAccountConflict(input, database, userId);
-			if (raced) return { kind: raced };
-			throw cause;
-		}
-		if (updated.meta.changes !== 1) return { kind: "account_shared" };
-		const user = await readManagedUser(database, householdId, adminUserId, userId);
-		return user ? { kind: "updated", user } : { kind: "not_found" };
 	});
 }
 

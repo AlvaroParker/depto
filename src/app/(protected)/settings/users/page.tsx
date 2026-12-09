@@ -12,7 +12,7 @@ export default async function UsersPage() {
 	const { actor, membership } = await requireHouseholdPage();
 	if (!canManageHousehold(actor.householdRole)) redirect("/settings");
 	const [users, invitations] = await Promise.all([
-		listHouseholdMembers(actor.householdId, actor.userId),
+		listHouseholdMembers(actor.householdId),
 		listPendingInvitations(actor.householdId),
 	]);
 	if (users.err || invitations.err) throw new Error("Could not load users.");

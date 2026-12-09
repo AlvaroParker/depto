@@ -21,6 +21,10 @@ const BANK_ACCOUNTS = {
 	},
 } as const;
 
+function baseUrl(): string {
+	return process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
+}
+
 /**
  * The first login creates the household and becomes its participating admin. Alvaro plays that
  * role; Camila and Trinidad join as members, so every split still involves the same three people.
@@ -29,9 +33,7 @@ export default async function globalSetup(): Promise<void> {
 	if (process.env.E2E_BOOTSTRAP) return;
 	const password = process.env.E2E_PASSWORD;
 	if (!password) throw new Error("E2E_PASSWORD was not configured.");
-	const context = await request.newContext({
-		baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000",
-	});
+	const context = await request.newContext({ baseURL: baseUrl() });
 	try {
 		const bootstrap = await context.post("/api/bootstrap", {
 			data: {
@@ -54,10 +56,23 @@ export default async function globalSetup(): Promise<void> {
 			["camila", "Camila", "camila@example.com"],
 			["trinidad", "Trinidad", "trinidad@example.com"],
 		] as const) {
-			const response = await context.post("/api/admin/users", {
-				data: { displayName, email, password, role: "member", username },
+			// Each person joins through an invitation and chooses their own password.
+			const invited = await context.post("/api/admin/invitations", { data: { role: "member" } });
+			if (!invited.ok()) throw new Error(`Could not invite E2E user ${username}.`);
+			const { invitation } = (await invited.json()) as { invitation: { token: string } };
+			const guest = await request.newContext({ baseURL: baseUrl() });
+			const registered = await guest.post("/api/invitations/register", {
+				data: {
+					displayName,
+					email,
+					password,
+					passwordConfirmation: password,
+					token: invitation.token,
+					username,
+				},
 			});
-			if (!response.ok()) throw new Error(`Could not create E2E user ${username}.`);
+			await guest.dispose();
+			if (!registered.ok()) throw new Error(`Could not register E2E user ${username}.`);
 		}
 		const roster = await context.get("/api/admin/users");
 		if (!roster.ok()) throw new Error("Could not list the E2E household.");

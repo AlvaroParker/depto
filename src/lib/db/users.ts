@@ -3,7 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type { AccountInput, AppUser } from "@/lib/types/user";
+import type { AccountInput, AppUser, ProfileInput } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
 import { hashPassword, verifyPassword } from "@/lib/util/password";
 
@@ -101,6 +101,53 @@ export async function changeOwnPassword(
 	});
 }
 
+/**
+ * Only the account owner edits its profile. Every current membership shows the new name; former
+ * households keep the name they knew.
+ */
+export async function updateOwnProfile(
+	userId: string,
+	input: ProfileInput,
+	database: D1Database = getDatabase(),
+	now: Date = new Date(),
+): Promise<Result<"updated" | "not_found" | AccountConflict, DbError>> {
+	return safeDbCall(async () => {
+		const conflict = await findAccountConflict(input, database, userId);
+		if (conflict) return conflict;
+		const displayName = input.displayName.trim();
+		const timestamp = now.toISOString();
+		let updated: D1Result;
+		try {
+			[updated] = await database.batch([
+				database
+					.prepare(
+						`UPDATE app_users SET username = ?, display_name = ?, email = ?, updated_at = ?
+						 WHERE id = ? AND disabled_at IS NULL`,
+					)
+					.bind(
+						normalizeUsername(input.username),
+						displayName,
+						normalizeEmail(input.email),
+						timestamp,
+						userId,
+					),
+				database
+					.prepare(
+						`UPDATE participants SET name = ?, updated_at = ?
+						 WHERE user_id = ? AND active = 1
+						   AND EXISTS (SELECT 1 FROM app_users WHERE id = ? AND updated_at = ?)`,
+					)
+					.bind(displayName, timestamp, userId, userId, timestamp),
+			]);
+		} catch (cause) {
+			const raced = await findAccountConflict(input, database, userId);
+			if (raced) return raced;
+			throw cause;
+		}
+		return updated.meta.changes === 1 ? "updated" : "not_found";
+	});
+}
+
 export type AccountConflict = "email_taken" | "username_taken";
 
 export async function findAccountConflict(
@@ -125,10 +172,8 @@ export async function findAccountConflict(
 
 interface PreparedAccount {
 	displayName: string;
-	email: string;
 	id: string;
 	insert: D1PreparedStatement;
-	username: string;
 }
 
 /**
@@ -164,5 +209,5 @@ export async function prepareAccountInsert(
 			timestamp,
 			options.onlyIfEmpty ? 1 : 0,
 		);
-	return { displayName, email, id, insert, username };
+	return { displayName, id, insert };
 }

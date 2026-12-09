@@ -102,7 +102,7 @@ describe("participant bank accounts", () => {
 			.prepare("SELECT COUNT(*) AS count FROM participant_bank_accounts")
 			.first<{ count: number }>();
 		expect(count?.count).toBe(1);
-		const users = await listHouseholdMembers(HOUSEHOLD, "admin", bindings.database);
+		const users = await listHouseholdMembers(HOUSEHOLD, bindings.database);
 		expect(users.ok && users.val.find(({ id }) => id === "user_camila")?.bankAccount).toMatchObject(
 			{
 				accountNumber: "998877",

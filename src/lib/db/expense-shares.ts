@@ -226,24 +226,6 @@ export async function findShareByExpenseAndParticipant(
 	});
 }
 
-export async function findExpenseIdForShare(
-	householdId: string,
-	shareId: string,
-	database: D1Database = getDatabase(),
-): Promise<Result<string | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await database
-			.prepare(
-				`SELECT s.expense_id FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
-				 WHERE s.id = ?`,
-			)
-			.bind(householdId, shareId)
-			.first<{ expense_id: string }>();
-		return row?.expense_id ?? null;
-	});
-}
-
 export async function updateShareStatus(
 	householdId: string,
 	id: string,

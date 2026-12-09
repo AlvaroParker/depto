@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { accountConflictResponse, rememberHousehold } from "@/lib/api/household-responses";
+import { rememberHousehold } from "@/lib/api/household-responses";
 import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
 import { bootstrapInstallation } from "@/lib/db/households";
 import { hasAnyAccount } from "@/lib/db/users";
@@ -34,7 +34,6 @@ export async function POST(request: Request): Promise<Response> {
 	const created = await bootstrapInstallation(parsed.data);
 	if (created.err) return databaseErrorResponse();
 	if (created.val.kind === "already_completed") return alreadyCompletedResponse();
-	if (created.val.kind !== "created") return accountConflictResponse(created.val.kind);
 	return rememberHousehold(
 		NextResponse.json({ householdId: created.val.householdId }, { status: 201 }),
 		created.val.householdId,

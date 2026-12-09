@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HOUSEHOLD_ROLES, type HouseholdRole } from "@/lib/const/roles";
+import type { HouseholdRole } from "@/lib/const/roles";
 import type { ParticipantBankAccount } from "@/lib/types/bank-account";
 import { HouseholdNameSchema } from "@/lib/types/household";
 
@@ -21,8 +21,6 @@ export interface SessionUser {
 
 export interface ManagedUser {
 	bankAccount: ParticipantBankAccount | null;
-	/** False when the account also belongs to a household the viewer does not administer. */
-	canEditAccount: boolean;
 	createdAt: string;
 	displayName: string;
 	email: string | null;
@@ -82,21 +80,14 @@ const AccountInputSchema = z.object(accountFields);
 
 export type AccountInput = z.infer<typeof AccountInputSchema>;
 
-/** Admins create a new login that joins the current household. Invitees default to member. */
-export const CreateManagedUserInputSchema = z.object({
-	...accountFields,
-	role: z.enum(HOUSEHOLD_ROLES).default("member"),
-});
-
-export type CreateManagedUserInput = z.infer<typeof CreateManagedUserInputSchema>;
-
-export const UpdateManagedUserInputSchema = z.object({
+/** Only the account owner edits its profile; it is shared by every household it belongs to. */
+export const ProfileInputSchema = z.object({
 	displayName: displayNameSchema,
 	email: emailSchema,
 	username: usernameSchema,
 });
 
-export type UpdateManagedUserInput = z.infer<typeof UpdateManagedUserInputSchema>;
+export type ProfileInput = z.infer<typeof ProfileInputSchema>;
 
 export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
 	passwordConfirmation: z.string(),
@@ -116,10 +107,6 @@ export const PasswordChangeInputSchema = z
 		message: "Las contraseñas no coinciden.",
 		path: ["newPasswordConfirmation"],
 	});
-
-export interface ManagedUserResponse {
-	user: ManagedUser;
-}
 
 export interface BootstrapStatus {
 	needsBootstrap: boolean;

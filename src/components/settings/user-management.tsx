@@ -4,23 +4,19 @@ import {
 	Landmark,
 	LogOut,
 	Mail,
-	Pencil,
 	Save,
 	ShieldCheck,
 	Trash2,
 	UserCog,
-	UserPlus,
 	UserRound,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
-import type { FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, SelectField } from "@/components/ui/field";
 import { ParticipantBankAccountDialog } from "@/components/settings/participant-bank-account-dialog";
-import { createUser, deleteUser, updateUser, updateUserRole } from "@/lib/api/users";
+import { deleteUser, updateUserRole } from "@/lib/api/users";
 import { HOUSEHOLD_ROLE_LABELS, type HouseholdRole } from "@/lib/const/roles";
 import type { ManagedUser } from "@/lib/types/user";
 import type { ParticipantBankAccount } from "@/lib/types/bank-account";
@@ -48,15 +44,10 @@ export function UserManagement({
 }: UserManagementProps) {
 	const router = useRouter();
 	const [users, setUsers] = useState(initialUsers);
-	const [createRole, setCreateRole] = useState<HouseholdRole>("member");
 	const [removingUser, setRemovingUser] = useState<ManagedUser | null>(null);
-	const [editingUser, setEditingUser] = useState<ManagedUser | null>(null);
 	const [roleUser, setRoleUser] = useState<ManagedUser | null>(null);
 	const [bankUser, setBankUser] = useState<ManagedUser | null>(null);
-	const [formError, setFormError] = useState("");
-	const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
 	const [dialogError, setDialogError] = useState("");
-	const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
 	const [pending, startTransition] = useTransition();
 	const counts = useMemo(
@@ -67,43 +58,11 @@ export function UserManagement({
 		[users],
 	);
 
-	function submit(formData: FormData) {
-		setFormError("");
-		setFieldErrors({});
-		setNotice("");
-		startTransition(async () => {
-			const result = await createUser({
-				displayName: String(formData.get("displayName") ?? ""),
-				email: String(formData.get("email") ?? ""),
-				password: String(formData.get("password") ?? ""),
-				role: createRole,
-				username: String(formData.get("username") ?? ""),
-			});
-			if (result.err) {
-				setFormError(result.val.message);
-				setFieldErrors(result.val.errors ?? {});
-				return;
-			}
-			setUsers((current) => sortUsers([...current, result.val.user]));
-			setNotice(`Acceso creado para ${result.val.user.displayName}.`);
-			const form = document.getElementById("create-user-form");
-			if (form instanceof HTMLFormElement) form.reset();
-			setCreateRole("member");
-		});
-	}
-
-	function submitCreateForm(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		submit(new FormData(event.currentTarget));
-	}
-
 	function closeDialogs() {
 		if (pending) return;
 		setRemovingUser(null);
-		setEditingUser(null);
 		setRoleUser(null);
 		setDialogError("");
-		setEditFieldErrors({});
 	}
 
 	function confirmRemoval() {
@@ -154,30 +113,6 @@ export function UserManagement({
 		});
 	}
 
-	function submitEdit(formData: FormData) {
-		if (!editingUser) return;
-		setDialogError("");
-		setEditFieldErrors({});
-		setNotice("");
-		startTransition(async () => {
-			const result = await updateUser(editingUser.id, {
-				displayName: String(formData.get("displayName") ?? ""),
-				email: String(formData.get("email") ?? ""),
-				username: String(formData.get("username") ?? editingUser.username),
-			});
-			if (result.err) {
-				setDialogError(result.val.message);
-				setEditFieldErrors(result.val.errors ?? {});
-				return;
-			}
-			setUsers((current) =>
-				sortUsers(current.map((user) => (user.id === result.val.user.id ? result.val.user : user))),
-			);
-			setNotice(`El acceso de ${result.val.user.displayName} fue actualizado.`);
-			setEditingUser(null);
-		});
-	}
-
 	function saveBankAccount(bankAccount: ParticipantBankAccount) {
 		if (!bankUser) return;
 		setUsers((current) =>
@@ -205,81 +140,9 @@ export function UserManagement({
 		</p>
 	) : null;
 	const removingSelf = removingUser?.id === currentUserId;
-	const editingSelf = editingUser?.id === currentUserId;
 
 	return (
-		<div className="mt-8 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]">
-			<section className="border-line bg-paper/85 shadow-card max-w-full min-w-0 rounded-3xl border p-4 sm:p-7">
-				<div className="flex min-w-0 flex-wrap items-start gap-4">
-					<span className="bg-accent/10 text-accent-strong grid size-11 shrink-0 place-items-center rounded-2xl">
-						<UserPlus aria-hidden size={21} />
-					</span>
-					<div className="min-w-0 flex-1 basis-32">
-						<h2 className="font-display text-2xl font-semibold [overflow-wrap:anywhere]">
-							Nuevo acceso
-						</h2>
-						<p className="text-ink-muted mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
-							Crea una cuenta nueva que solo tendrá acceso a {householdName}. Si la persona ya tiene
-							cuenta, invítala con un enlace.
-						</p>
-					</div>
-				</div>
-				<form className="mt-7 grid min-w-0 gap-5" id="create-user-form" onSubmit={submitCreateForm}>
-					<Field
-						error={fieldErrors.displayName?.[0]}
-						id="displayName"
-						label="Nombre"
-						name="displayName"
-						required
-					/>
-					<Field
-						autoCapitalize="none"
-						autoComplete="off"
-						error={fieldErrors.username?.[0]}
-						id="username"
-						label="Usuario"
-						name="username"
-						required
-					/>
-					<SelectField
-						error={fieldErrors.role?.[0]}
-						id="role"
-						label="Rol en la casa"
-						name="role"
-						onChange={(event) => setCreateRole(event.target.value === "admin" ? "admin" : "member")}
-						required
-						value={createRole}
-					>
-						<option value="member">{HOUSEHOLD_ROLE_LABELS.member}</option>
-						<option value="admin">{HOUSEHOLD_ROLE_LABELS.admin}</option>
-					</SelectField>
-					<Field
-						autoCapitalize="none"
-						autoComplete="email"
-						error={fieldErrors.email?.[0]}
-						id="email"
-						label="Correo"
-						name="email"
-						required
-						type="email"
-					/>
-					<Field
-						autoComplete="new-password"
-						error={fieldErrors.password?.[0]}
-						hint="Mínimo 12 caracteres."
-						id="password"
-						label="Contraseña inicial"
-						minLength={12}
-						name="password"
-						required
-						type="password"
-					/>
-					<Button className="w-full" disabled={pending} type="submit">
-						<UserPlus aria-hidden size={18} /> {pending ? "Creando acceso…" : "Crear acceso"}
-					</Button>
-				</form>
-			</section>
-
+		<div className="mt-8 min-w-0">
 			<section className="min-w-0">
 				<div className="border-line bg-paper-strong/55 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4">
 					<div>
@@ -290,14 +153,6 @@ export function UserManagement({
 					</div>
 					<Badge>{users.length} en total</Badge>
 				</div>
-				{formError ? (
-					<p
-						className="border-danger/20 bg-danger/8 text-danger mb-4 rounded-xl border px-4 py-3 text-sm"
-						role="alert"
-					>
-						{formError}
-					</p>
-				) : null}
 				{notice ? (
 					<p
 						className="border-positive/20 bg-positive/8 text-positive-strong mb-4 rounded-xl border px-4 py-3 text-sm"
@@ -381,22 +236,6 @@ export function UserManagement({
 									>
 										<UserCog aria-hidden size={17} />
 									</Button>
-									{user.canEditAccount ? (
-										<Button
-											aria-label={`Editar a ${user.displayName}`}
-											className="size-11 shrink-0 p-0"
-											disabled={pending}
-											onClick={() => {
-												setNotice("");
-												setDialogError("");
-												setEditFieldErrors({});
-												setEditingUser(user);
-											}}
-											variant="ghost"
-										>
-											<Pencil aria-hidden size={17} />
-										</Button>
-									) : null}
 									<Button
 										aria-label={
 											isCurrent ? "Salir de esta casa" : `Quitar a ${user.displayName} de la casa`
@@ -494,65 +333,6 @@ export function UserManagement({
 							<Button disabled={pending} type="submit">
 								<Save aria-hidden size={17} />
 								{pending ? "Guardando rol…" : "Guardar rol"}
-							</Button>
-						</div>
-					</form>
-				) : null}
-			</Dialog>
-
-			<Dialog
-				description={
-					editingUser
-						? editingSelf
-							? "Actualiza tus datos. Tu contraseña se cambia en Ajustes → Tu contraseña."
-							: `Actualiza el nombre y el correo de @${editingUser.username}. Solo esa persona puede cambiar su usuario y contraseña.`
-						: undefined
-				}
-				onClose={closeDialogs}
-				open={Boolean(editingUser)}
-				title="Editar acceso"
-			>
-				{editingUser ? (
-					<form action={submitEdit} className="grid gap-5">
-						<Field
-							defaultValue={editingUser.displayName}
-							error={editFieldErrors.displayName?.[0]}
-							id="edit-displayName"
-							label="Nombre visible"
-							name="displayName"
-							required
-						/>
-						{editingSelf ? (
-							<Field
-								autoCapitalize="none"
-								autoComplete="off"
-								defaultValue={editingUser.username}
-								error={editFieldErrors.username?.[0]}
-								id="edit-username"
-								label="Usuario"
-								name="username"
-								required
-							/>
-						) : null}
-						<Field
-							autoCapitalize="none"
-							autoComplete="email"
-							defaultValue={editingUser.email ?? ""}
-							error={editFieldErrors.email?.[0]}
-							id="edit-email"
-							label="Correo"
-							name="email"
-							required
-							type="email"
-						/>
-						{dialogErrorMessage}
-						<div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
-							<Button disabled={pending} onClick={closeDialogs} variant="secondary">
-								Cancelar
-							</Button>
-							<Button disabled={pending} type="submit">
-								<Save aria-hidden size={17} />
-								{pending ? "Guardando cambios del acceso…" : "Guardar cambios"}
 							</Button>
 						</div>
 					</form>

@@ -30,7 +30,9 @@ actualizar una instalación existente.
 - Los participantes históricos sin cuenta se conservan, con su correo, para que los gastos antiguos
   sigan legibles.
 - El correo de cada cuenta pasa del participante a la cuenta. Las antiguas `root` y `admin` no
-  tenían correo: agrégalo para que reciban avisos.
+  tenían correo: cada una lo agrega en **Ajustes → Tus datos** para recibir avisos.
+- Los administradores ya no crean cuentas ni editan datos ajenos. Las personas nuevas entran con un
+  enlace de invitación y eligen su propia contraseña; cada cuenta edita su nombre, usuario y correo.
 - Una instalación con datos que nunca completó la configuración inicial también queda como casa
   inicial; la primera cuenta creada en `/setup` pasa a administrarla.
 - Los gastos, las partes, los saldos, los reembolsos y sus asignaciones, el historial, los
@@ -64,9 +66,10 @@ actualizar una instalación existente.
 4. **Quita de la casa las cuentas que solo operaban la instalación**, como una antigua `root` de
    alguien que también tiene cuenta regular. Mientras sigan en la casa, cada gasto nuevo creado desde
    el formulario las incluye en la división. A las antiguas `root` y `admin` que sí participarán,
-   agrégales correo y datos bancarios.
-5. Avisa que cada persona cambia su propia contraseña en **Ajustes → Tu contraseña**. Ningún rol
-   puede cambiar la contraseña o el usuario de otra cuenta.
+   agrégales datos bancarios.
+5. Avisa que cada persona revisa sus datos en **Ajustes → Tus datos** y cambia su contraseña en
+   **Ajustes → Tu contraseña**. Si un administrador eligió la contraseña de alguien antes de esta
+   versión, esa persona debe cambiarla.
 6. Si alguien participará en más de una casa, actualiza antes el bot de Telegram para que envíe
    `householdId` y maneje `household_required`. Consulta el
    [contrato de Telegram](telegram-conversation-rpc.md).

@@ -1,51 +1,10 @@
-import { NextResponse } from "next/server";
 import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
-import {
-	accountConflictResponse,
-	lastAdminResponse,
-	memberNotFoundResponse,
-} from "@/lib/api/household-responses";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
-import { removeHouseholdMember, updateHouseholdMemberAccount } from "@/lib/db/households";
-import { UpdateManagedUserInputSchema, type ManagedUserResponse } from "@/lib/types/user";
+import { lastAdminResponse, memberNotFoundResponse } from "@/lib/api/household-responses";
+import { databaseErrorResponse } from "@/lib/api/server";
+import { removeHouseholdMember } from "@/lib/db/households";
 
 interface UserRouteContext {
 	params: Promise<{ id: string }>;
-}
-
-export async function PATCH(request: Request, { params }: UserRouteContext): Promise<Response> {
-	const authorization = await authorizeHouseholdAdmin(request);
-	if (!authorization.allowed) return authorization.response;
-
-	const body: unknown = await request.json().catch(() => null);
-	const parsed = UpdateManagedUserInputSchema.safeParse(body);
-	if (!parsed.success) return validationErrorResponse(parsed.error);
-
-	const result = await updateHouseholdMemberAccount(
-		authorization.actor.householdId,
-		authorization.actor.userId,
-		(await params).id,
-		parsed.data,
-	);
-	if (result.err) return databaseErrorResponse();
-	if (result.val.kind === "not_found") return memberNotFoundResponse();
-	if (result.val.kind === "account_shared") {
-		return NextResponse.json(
-			{
-				message:
-					"Esta cuenta también participa en otra casa que no administras. Solo su dueño puede cambiar sus datos.",
-			},
-			{ status: 403 },
-		);
-	}
-	if (result.val.kind === "owner_only") {
-		return NextResponse.json(
-			{ message: "Solo la persona dueña de la cuenta puede cambiar su usuario o contraseña." },
-			{ status: 403 },
-		);
-	}
-	if (result.val.kind !== "updated") return accountConflictResponse(result.val.kind);
-	return NextResponse.json<ManagedUserResponse>({ user: result.val.user });
 }
 
 /**

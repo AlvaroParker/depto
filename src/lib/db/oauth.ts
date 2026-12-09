@@ -760,7 +760,7 @@ export async function listOAuthGrantsForUser(
 				 EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.reuse_detected_at IS NOT NULL) AS refresh_reuse_detected,
 				 h.name AS household_name
 				 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
-				 JOIN households h ON h.id = g.household_id
+				 JOIN households h ON h.id = g.household_id AND h.archived_at IS NULL
 				 WHERE g.user_id = ? AND g.revoked_at IS NULL AND c.revoked_at IS NULL
 				 ORDER BY g.created_at DESC`,
 			)

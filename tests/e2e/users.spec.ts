@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import { currentHouseholdLink, expectHouseholdAdmin, signIn } from "./helpers";
 
 function suffix(): string {
@@ -11,16 +11,27 @@ function password(): string {
 	return value;
 }
 
-async function createAccess(
+/** Admins never choose someone else's password: the new person joins through a link. */
+async function inviteAccount(
 	page: Page,
+	browser: Browser,
 	input: { displayName: string; role: "admin" | "member"; username: string },
 ) {
-	await page.getByLabel("Nombre", { exact: true }).fill(input.displayName);
-	await page.getByLabel("Usuario", { exact: true }).fill(input.username);
-	await page.getByLabel("Rol en la casa", { exact: true }).selectOption(input.role);
-	await page.getByLabel("Correo", { exact: true }).fill(`${input.username}@example.com`);
-	await page.getByLabel("Contraseña inicial").fill(password());
-	await page.getByRole("button", { name: "Crear acceso" }).click();
+	await page.getByLabel("Rol de la persona invitada").selectOption(input.role);
+	await page.getByRole("button", { name: "Crear enlace" }).click();
+	const link = await page.locator("code").filter({ hasText: "/invitations/" }).innerText();
+	const context = await browser.newContext();
+	const guest = await context.newPage();
+	await guest.goto(link);
+	await guest.getByLabel("Tu nombre").fill(input.displayName);
+	await guest.getByLabel("Usuario", { exact: true }).fill(input.username);
+	await guest.getByLabel("Correo", { exact: true }).fill(`${input.username}@example.com`);
+	await guest.getByLabel("Contraseña", { exact: true }).fill(password());
+	await guest.getByLabel("Repetir contraseña").fill(password());
+	await guest.getByRole("button", { name: "Crear cuenta y unirme" }).click();
+	await guest.waitForURL("/");
+	await context.close();
+	await page.reload();
 	await expect(page.getByText(`@${input.username}`, { exact: true })).toBeVisible();
 }
 
@@ -30,11 +41,6 @@ test("blocks members from household administration", async ({ page }) => {
 		const json = { "content-type": "application/json" };
 		return Promise.all([
 			fetch("/api/admin/users").then((response) => response.status),
-			fetch("/api/admin/users/trinidad", {
-				body: JSON.stringify({ displayName: "Sin permiso", username: "sin-permiso" }),
-				headers: json,
-				method: "PATCH",
-			}).then((response) => response.status),
 			fetch("/api/admin/users/camila/role", {
 				body: JSON.stringify({ role: "admin" }),
 				headers: json,
@@ -45,7 +51,7 @@ test("blocks members from household administration", async ({ page }) => {
 			),
 		]);
 	});
-	expect(statuses).toEqual([403, 403, 403, 403]);
+	expect(statuses).toEqual([403, 403, 403]);
 	await expectHouseholdAdmin(page, false);
 	await page.goto("/settings/users");
 	await expect(page).toHaveURL(/\/settings$/);
@@ -54,10 +60,10 @@ test("blocks members from household administration", async ({ page }) => {
 test("keeps keyboard focus inside account dialogs and restores the trigger", async ({ page }) => {
 	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	const trigger = page.getByRole("button", { name: "Editar a Camila" });
+	const trigger = page.getByRole("button", { name: "Cambiar rol de Camila" });
 
 	await trigger.click();
-	const dialog = page.getByRole("dialog", { name: "Editar acceso" });
+	const dialog = page.getByRole("dialog", { name: "Rol de Camila" });
 	await expect(dialog.getByRole("button", { name: "Cerrar" })).toBeFocused();
 	await page.keyboard.press("Shift+Tab");
 	expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
@@ -67,13 +73,13 @@ test("keeps keyboard focus inside account dialogs and restores the trigger", asy
 	await expect(trigger).toBeFocused();
 });
 
-test("lets admins add, edit, and remove member bank details", async ({ page }) => {
+test("lets admins add, edit, and remove member bank details", async ({ browser, page }) => {
 	const id = suffix();
 	const displayName = `Cuenta bancaria ${id}`;
 
 	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	await createAccess(page, { displayName, role: "member", username: `bank-${id}` });
+	await inviteAccount(page, browser, { displayName, role: "member", username: `bank-${id}` });
 	const userCard = page
 		.locator("article")
 		.filter({ has: page.getByRole("heading", { exact: true, name: displayName }) });
@@ -113,7 +119,10 @@ test("lets admins add, edit, and remove member bank details", async ({ page }) =
 	await expect(userCard.getByText("Datos bancarios pendientes", { exact: true })).toBeVisible();
 });
 
-test("lets admins update member profiles, roles, and removal", async ({ page }) => {
+test("lets admins change roles and remove members, and owners edit their own profile", async ({
+	browser,
+	page,
+}) => {
 	const id = suffix();
 	const memberUsername = `editable-${id}`;
 	const editedDisplayName = `Miembro renovado ${id}`;
@@ -121,30 +130,23 @@ test("lets admins update member profiles, roles, and removal", async ({ page }) 
 
 	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	await createAccess(page, {
+	await inviteAccount(page, browser, {
 		displayName: `Miembro ${id}`,
 		role: "member",
 		username: memberUsername,
 	});
-	await createAccess(page, { displayName: `Admin ${id}`, role: "admin", username: adminUsername });
+	await inviteAccount(page, browser, {
+		displayName: `Admin ${id}`,
+		role: "admin",
+		username: adminUsername,
+	});
 
-	await page.getByRole("button", { name: `Editar a Miembro ${id}` }).click();
-	const editDialog = page.getByRole("dialog", { name: "Editar acceso" });
-	await editDialog.getByLabel("Nombre visible").fill(editedDisplayName);
-	// Login credentials belong to the account owner, so admins only see profile fields.
-	await expect(editDialog.getByLabel("Usuario", { exact: true })).toHaveCount(0);
-	await expect(editDialog.getByLabel("Nueva contraseña")).toHaveCount(0);
-	await editDialog.getByLabel("Correo", { exact: true }).fill(`edited-${id}@example.com`);
-	await editDialog.getByRole("button", { name: "Guardar cambios" }).click();
-	await expect(editDialog).not.toBeVisible();
-	await expect(page.getByText(editedDisplayName, { exact: true })).toBeVisible();
-
-	await page.getByRole("button", { name: `Cambiar rol de ${editedDisplayName}` }).click();
-	const roleDialog = page.getByRole("dialog", { name: `Rol de ${editedDisplayName}` });
+	await page.getByRole("button", { name: `Cambiar rol de Miembro ${id}` }).click();
+	const roleDialog = page.getByRole("dialog", { name: `Rol de Miembro ${id}` });
 	await roleDialog.getByLabel("Administrador").check();
 	await roleDialog.getByRole("button", { name: "Guardar rol" }).click();
 	await expect(page.getByRole("status").first()).toHaveText(
-		`${editedDisplayName} ahora es administrador.`,
+		`Miembro ${id} ahora es administrador.`,
 	);
 
 	await page.getByRole("button", { name: `Quitar a Admin ${id} de la casa` }).click();
@@ -170,6 +172,12 @@ test("lets admins update member profiles, roles, and removal", async ({ page }) 
 	await page.context().clearCookies();
 	await signIn(page, memberUsername);
 	await expectHouseholdAdmin(page, true);
+	await page.goto("/settings");
+	await page.getByLabel("Nombre visible").fill(editedDisplayName);
+	await page.getByRole("button", { name: "Guardar datos" }).click();
+	await expect(page.getByText("Tus datos fueron actualizados.")).toBeVisible();
+	await page.goto("/settings/users");
+	await expect(page.getByRole("heading", { exact: true, name: editedDisplayName })).toBeVisible();
 });
 
 test("lets one account work in two households with different roles", async ({ browser, page }) => {
@@ -179,7 +187,11 @@ test("lets one account work in two households with different roles", async ({ br
 
 	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	await createAccess(page, { displayName: `Dueña ${id}`, role: "member", username: ownerUsername });
+	await inviteAccount(page, browser, {
+		displayName: `Dueña ${id}`,
+		role: "member",
+		username: ownerUsername,
+	});
 
 	await page.context().clearCookies();
 	await signIn(page, ownerUsername);

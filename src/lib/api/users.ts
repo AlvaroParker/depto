@@ -1,24 +1,11 @@
 import { apiRequest, type ApiResult } from "@/lib/api/client";
 import type { HouseholdRole } from "@/lib/const/roles";
-import type {
-	BootstrapInput,
-	CreateManagedUserInput,
-	ManagedUserResponse,
-	UpdateManagedUserInput,
-	UserListResponse,
-} from "@/lib/types/user";
+import type { BootstrapInput, ProfileInput, UserListResponse } from "@/lib/types/user";
 
 export function bootstrapInstallation(
 	input: BootstrapInput,
 ): Promise<ApiResult<{ householdId: string }>> {
 	return apiRequest("/api/bootstrap", { body: JSON.stringify(input), method: "POST" });
-}
-
-export function createUser(input: CreateManagedUserInput): Promise<ApiResult<ManagedUserResponse>> {
-	return apiRequest<ManagedUserResponse>("/api/admin/users", {
-		body: JSON.stringify(input),
-		method: "POST",
-	});
 }
 
 export function deleteUser(id: string): Promise<ApiResult<null>> {
@@ -29,14 +16,8 @@ export function getUsers(): Promise<ApiResult<UserListResponse>> {
 	return apiRequest<UserListResponse>("/api/admin/users");
 }
 
-export function updateUser(
-	id: string,
-	input: UpdateManagedUserInput,
-): Promise<ApiResult<ManagedUserResponse>> {
-	return apiRequest<ManagedUserResponse>(`/api/admin/users/${encodeURIComponent(id)}`, {
-		body: JSON.stringify(input),
-		method: "PATCH",
-	});
+export function updateProfile(input: ProfileInput): Promise<ApiResult<null>> {
+	return apiRequest<null>("/api/profile", { body: JSON.stringify(input), method: "PATCH" });
 }
 
 export function updateUserRole(

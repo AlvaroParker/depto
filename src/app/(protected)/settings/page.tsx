@@ -5,11 +5,13 @@ import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
 import { HouseholdSettings } from "@/components/settings/household-settings";
 import { PasswordSettings } from "@/components/settings/password-settings";
+import { ProfileSettings } from "@/components/settings/profile-settings";
 import { TelegramAccountSettings } from "@/components/settings/telegram-account-settings";
 import { requireAccountPage } from "@/lib/auth/page";
 import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
 import { listOAuthGrantsForUser } from "@/lib/db/oauth";
 import { findTelegramUserIdForUser } from "@/lib/db/telegram";
+import { findAppUserById } from "@/lib/db/users";
 
 export const metadata: Metadata = { title: "Ajustes" };
 
@@ -42,10 +44,13 @@ export default async function SettingsPage() {
 	const context = await requireAccountPage();
 	const membership = context.kind === "household" ? context.membership : null;
 	const canManage = membership ? canManageHousehold(membership.role) : false;
-	const [grantsResult, telegramResult] = await Promise.all([
+	const [grantsResult, telegramResult, accountResult] = await Promise.all([
 		listOAuthGrantsForUser(context.account.id),
 		findTelegramUserIdForUser(context.account.id),
+		findAppUserById(context.account.id),
 	]);
+	if (accountResult.err || !accountResult.val) throw new Error("Could not load the account.");
+	const account = accountResult.val;
 	if (telegramResult.err || telegramResult.val.kind === "not_found") {
 		throw new Error("Could not load the Telegram profile setting.");
 	}
@@ -95,6 +100,11 @@ export default async function SettingsPage() {
 				{membership && canManage ? (
 					<HouseholdSettings initialName={membership.householdName} />
 				) : null}
+				<ProfileSettings
+					displayName={account.displayName}
+					email={account.email ?? ""}
+					username={account.username}
+				/>
 				<PasswordSettings />
 				<TelegramAccountSettings initialTelegramUserId={telegramResult.val.telegramUserId} />
 				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
