@@ -37,7 +37,10 @@ interface ReimbursementListProps {
 	splitMode: ExpenseSplitMode;
 }
 
-/** People manage only their own share. A household role never lets someone act for another. */
+/**
+ * People manage only their own share; the person owed may only confirm receipt. A household role
+ * never lets someone act for another.
+ */
 function canManageShare(
 	share: ExpenseShare,
 	currentUser: ReimbursementListProps["currentUser"],
@@ -144,6 +147,21 @@ export function ReimbursementList({
 		});
 	}
 
+	function confirmReceived(share: ExpenseShare) {
+		setError("");
+		startTransition(async () => {
+			const result = await apiRequest<ExpenseShare>(`/api/expense-shares/${share.id}/status`, {
+				body: JSON.stringify({ status: "paid" }),
+				method: "PATCH",
+			});
+			if (result.err) {
+				setError(result.val.message);
+				return;
+			}
+			updateLocalShare(result.val);
+		});
+	}
+
 	function markPending(share: ExpenseShare) {
 		setError("");
 		startTransition(async () => {
@@ -191,6 +209,11 @@ export function ReimbursementList({
 				{shares.map((share) => {
 					const ownsShare = canManageShare(share, currentUser);
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
+					const receivable =
+						share.status === "pending" &&
+						share.shareAmountMinor > 0 &&
+						!ownsShare &&
+						share.paidToParticipantId === currentUser.participantId;
 					const amountEditable =
 						splitMode === "open" &&
 						share.status === "pending" &&
@@ -240,6 +263,18 @@ export function ReimbursementList({
 								</p>
 							) : null}
 
+							{receivable ? (
+								<div className="flex flex-wrap justify-end gap-2">
+									<Button
+										aria-label={`Confirmar que recibiste el pago de ${share.participant.name}`}
+										disabled={pending}
+										onClick={() => confirmReceived(share)}
+										variant="secondary"
+									>
+										Confirmar recibido
+									</Button>
+								</div>
+							) : null}
 							{manageable || amountEditable ? (
 								<div className="flex flex-wrap justify-end gap-2">
 									{amountEditable ? (

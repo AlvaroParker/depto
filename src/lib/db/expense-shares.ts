@@ -168,10 +168,15 @@ function canMutateShare(row: ShareRow, actor: ShareMutationActor): boolean {
 	return actor.participantId === row.participant_id;
 }
 
-function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutationAccess {
+function accessFor(
+	row: ShareRow | null,
+	actor: ShareMutationActor,
+	allowCreditor = false,
+): ShareMutationAccess {
 	if (!row) return { kind: "not_found" };
 	if (row.status === "settled") return { kind: "payer_immutable" };
-	if (!canMutateShare(row, actor)) return { kind: "forbidden" };
+	const creditor = allowCreditor && row.paid_to_participant_id === actor.participantId;
+	if (!canMutateShare(row, actor) && !creditor) return { kind: "forbidden" };
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
 	return { kind: "allowed" };
 }
@@ -236,7 +241,9 @@ export async function updateShareStatus(
 ): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
 		const existing = await readShare(database, householdId, id);
-		const access = accessFor(existing, actor);
+		// The person owed the money may confirm they received it, which settles debts of people who
+		// can no longer sign in. Only the debtor reopens a share.
+		const access = accessFor(existing, actor, status === "paid");
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const proof = mapStoredProof(existing);

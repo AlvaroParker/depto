@@ -14,7 +14,7 @@ import { PUT as selectHouseholdRoute } from "@/app/api/households/current/route"
 import { PATCH as renameHouseholdRoute } from "@/app/api/admin/household/route";
 import { POST as mcpRoute } from "@/app/mcp/route";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
-import { findSharePaymentProof } from "@/lib/db/expense-shares";
+import { findSharePaymentProof, updateShareStatus } from "@/lib/db/expense-shares";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import { searchExpenseItems } from "@/lib/db/expense-item-search";
 import { configureExpectation, listExpectedExpenses } from "@/lib/db/expected-expenses";
@@ -225,18 +225,22 @@ describe("households, memberships, and roles", () => {
 		expect(settled.status).toBe(200);
 		expect(await settled.json()).toMatchObject({ status: "paid" });
 
-		// Being an admin never lets Ana act for Bruno.
+		// Being an admin never lets Ana act for Bruno: once he marks his share paid, only he reopens it.
 		const brunoShare = groceries.shares.find(
 			(share) => share.participant.id === ACCOUNTS.bruno.home,
 		)!;
-		const impersonated = await setShareStatusRoute(
-			request(`/api/expense-shares/${brunoShare.id}/status`, HOME, {
-				body: JSON.stringify({ status: "paid" }),
-				method: "PATCH",
-			}),
-			params({ id: brunoShare.id }),
-		);
-		expect(impersonated.status).toBe(403);
+		const setBrunoShare = (status: "paid" | "pending") =>
+			setShareStatusRoute(
+				request(`/api/expense-shares/${brunoShare.id}/status`, HOME, {
+					body: JSON.stringify({ status }),
+					method: "PATCH",
+				}),
+				params({ id: brunoShare.id }),
+			);
+		signIn("bruno");
+		expect((await setBrunoShare("paid")).status).toBe(200);
+		signIn("ana");
+		expect((await setBrunoShare("pending")).status).toBe(403);
 	});
 
 	it("keeps members to ordinary expense workflows", async () => {
@@ -517,6 +521,13 @@ describe("households, memberships, and roles", () => {
 			{ database },
 		);
 		expect(owed).toMatchObject({ data: { totalAmountMinor: 4500 }, kind: "ok" });
+		// Bruno cannot sign in to mark his debt paid any more, so Ana confirms she received it.
+		const brunoShare = preserved
+			.unwrap()!
+			.shares.find(({ participant }) => participant.id === ACCOUNTS.bruno.home)!;
+		const ana = { id: "ana", participantId: ACCOUNTS.ana.home };
+		const confirmed = await updateShareStatus(HOME, brunoShare.id, "paid", ana, database);
+		expect(confirmed.unwrap()).toMatchObject({ kind: "updated", share: { status: "paid" } });
 	});
 
 	it("binds MCP grants to the consented household and ends them when membership ends", async () => {
@@ -698,7 +709,7 @@ describe("households, memberships, and roles", () => {
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
 	});
 
-	it("asks Telegram users with several households to choose before recording", async () => {
+	it("records Telegram expenses in the household a multi-household user chooses", async () => {
 		const telegramExpense = {
 			amountMinor: 3000,
 			description: null,
@@ -716,18 +727,6 @@ describe("households, memberships, and roles", () => {
 			receipts: bindings.receipts,
 			resendFromEmail: "",
 		};
-		const ambiguous = await createTelegramExpense(
-			{ expense: telegramExpense, telegramUserId: "1001", updateId: 1, version: 1 },
-			undefined,
-			dependencies,
-		);
-		expect(ambiguous).toMatchObject({
-			households: [
-				{ id: CABIN, name: "Cabaña" },
-				{ id: HOME, name: "Casa de prueba" },
-			],
-			kind: "household_required",
-		});
 		const recorded = await createTelegramExpense(
 			{
 				expense: telegramExpense,

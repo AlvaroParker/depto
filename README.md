@@ -78,8 +78,9 @@ cada una:
   personas, las invitaciones, los roles, las categorías y los datos de la casa.
 - **Miembro**: registra, paga y debe gastos, y gestiona sus propios reembolsos.
 
-Ningún rol permite actuar en nombre de otra persona: cada quien marca y comprueba solo sus propios
-pagos. Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una
+Ningún rol permite actuar en nombre de otra persona: cada quien marca sus propios pagos, y quien
+recibe un pago puede confirmar que lo recibió. Al registrar un gasto, quien pagó puede anotar quiénes
+ya le devolvieron su parte. Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una
 casa, sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras
 casas no cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
 

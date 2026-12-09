@@ -10,7 +10,7 @@ import {
 	Users,
 } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { HouseholdMembership } from "@/lib/types/household";
 import type { SessionUser } from "@/lib/types/user";
 import { ActiveNavigationLink } from "@/components/layout/active-navigation-link";
@@ -148,7 +148,8 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 						<ArrowLeftRight aria-hidden className="shrink-0" size={16} />
 					) : null}
 				</Link>
-				{children}
+				{/* A new household remounts the page, so no draft or open dialog carries over to it. */}
+				<Fragment key={membership.householdId}>{children}</Fragment>
 			</div>
 			<nav
 				aria-label="Principal"
