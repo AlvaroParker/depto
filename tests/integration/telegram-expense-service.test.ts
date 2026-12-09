@@ -390,9 +390,13 @@ describe("Telegram expense application service", () => {
 			),
 		).toEqual({ kind: "unauthorized", version: 1 });
 
-		await bindings.database
-			.prepare("UPDATE app_users SET disabled_at = NULL WHERE id = 'user_alvaro'")
-			.run();
+		// Re-enabling an account does not restore the memberships that disabling ended.
+		await bindings.database.batch([
+			bindings.database.prepare("UPDATE app_users SET disabled_at = NULL WHERE id = 'user_alvaro'"),
+			bindings.database.prepare(
+				"UPDATE participants SET active = 1, left_at = NULL WHERE id = 'participant_alvaro'",
+			),
+		]);
 		await reserveMcpIdempotencyRecord(
 			{
 				householdId: TEST_HOUSEHOLD_ID,

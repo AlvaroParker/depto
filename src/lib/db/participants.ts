@@ -32,10 +32,8 @@ export async function findActiveParticipants(
 		const result = await database
 			.prepare(
 				`SELECT id, name, slug, sort_order
-				 FROM participants p
-				 WHERE household_id = ? AND active = 1 AND NOT EXISTS (
-				   SELECT 1 FROM app_users u WHERE u.id = p.user_id AND u.disabled_at IS NOT NULL
-				 )
+				 FROM participants
+				 WHERE household_id = ? AND active = 1
 				 ORDER BY sort_order ASC`,
 			)
 			.bind(householdId)

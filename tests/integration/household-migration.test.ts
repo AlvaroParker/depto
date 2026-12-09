@@ -161,13 +161,12 @@ interface Snapshot {
 	allocations: unknown[];
 	expense: unknown;
 	historyCount: number;
-	matrix: unknown[];
 	proofs: unknown[];
 	shares: unknown[];
 }
 
 async function snapshot(database: D1Database): Promise<Snapshot> {
-	const [expense, shares, matrix, allocations, proofs, history] = await database.batch([
+	const [expense, shares, allocations, proofs, history] = await database.batch([
 		database.prepare(
 			`SELECT id, name, amount_minor, paid_by_participant_id, kind_id, itemization, receipt_object_key,
 			 receipt_filename, created_by_user_id, created_at, version FROM expenses ORDER BY id`,
@@ -175,11 +174,6 @@ async function snapshot(database: D1Database): Promise<Snapshot> {
 		database.prepare(
 			`SELECT id, expense_id, participant_id, share_amount_minor, status, paid_to_participant_id,
 			 reimbursed_minor, remaining_minor FROM expense_shares ORDER BY id`,
-		),
-		database.prepare(
-			`SELECT participant_id, paid_to_participant_id, SUM(remaining_minor) AS remaining
-			 FROM expense_shares WHERE status = 'pending' GROUP BY participant_id, paid_to_participant_id
-			 ORDER BY participant_id`,
 		),
 		database.prepare(
 			"SELECT * FROM reimbursement_allocations ORDER BY reimbursement_id, expense_id",
@@ -191,7 +185,6 @@ async function snapshot(database: D1Database): Promise<Snapshot> {
 		allocations: allocations.results,
 		expense: expense.results,
 		historyCount: (history.results[0] as { total: number }).total,
-		matrix: matrix.results,
 		proofs: proofs.results,
 		shares: shares.results,
 	};
@@ -215,9 +208,6 @@ describe("migration 0023: one installation becomes its initial household", () =>
 
 	it("preserves expenses, shares, balances, allocations, files, and audit history", async () => {
 		expect(await snapshot(database)).toEqual(before);
-		expect(before.matrix).toEqual([
-			{ paid_to_participant_id: "p-ana", participant_id: "p-beto", remaining: 2000 },
-		]);
 		// Ana is still owed the 2000 that Beto has not repaid; the disabled account keeps its debt.
 		const anaBalance = await getDashboardSummary({
 			currentParticipantId: "p-ana",

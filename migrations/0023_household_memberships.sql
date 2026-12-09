@@ -273,6 +273,17 @@ BEGIN
   SELECT RAISE(ABORT, 'last_active_admin');
 END;
 
+-- A disabled account stops being a current member everywhere, so it cannot join new splits.
+-- Its participants and history stay; re-enabling the account does not restore memberships.
+CREATE TRIGGER app_users_disable_ends_memberships
+AFTER UPDATE OF disabled_at ON app_users
+FOR EACH ROW
+WHEN OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL
+BEGIN
+  UPDATE participants SET active = 0, left_at = NEW.disabled_at, updated_at = NEW.disabled_at
+  WHERE user_id = NEW.id AND active = 1;
+END;
+
 -- Categories belong to one household. The original globally unique columns are retired.
 ALTER TABLE expense_kinds RENAME COLUMN name TO retired_name_key;
 
@@ -296,8 +307,8 @@ SET
 -- On an empty installation the seeded categories have no household. New households get their own.
 DELETE FROM expense_kinds WHERE household_id IS NULL;
 
--- The prefix keeps the filler distinct from every real category name in the unique column.
-UPDATE expense_kinds SET retired_name_key = 'retired-kind:' || id;
+-- The retired column stays globally unique. A random filler cannot collide with any legacy name.
+UPDATE expense_kinds SET retired_name_key = 'retired-kind:' || lower(hex(randomblob(16)));
 
 CREATE UNIQUE INDEX idx_expense_kinds_household_name
   ON expense_kinds(household_id, name);
