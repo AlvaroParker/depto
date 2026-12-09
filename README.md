@@ -60,8 +60,9 @@ pnpm deploy --secrets-file=.env.deploy
 
 En una instalación nueva, abre `/setup` en tu URL pública apenas termine el despliegue. Ahí creas tu
 cuenta y tu primera casa. Esa cuenta administra la casa y participa en sus gastos como cualquier
-integrante. Desde **Ajustes → Administrar usuarios**, crea una cuenta por integrante con su correo,
-o comparte un enlace de invitación. Las personas nuevas entran como **miembros**.
+integrante. Desde **Ajustes → Administrar usuarios**, comparte un enlace de invitación con cada
+integrante. El enlace define si entra como **miembro** o **administrador**, y cada persona elige su
+propia contraseña.
 
 En despliegues posteriores, vuelve a aplicar las migraciones con `pnpm db:migrate:remote` antes de
 ejecutar `pnpm deploy`. El Worker conserva los secretos ya configurados. Si actualizas una

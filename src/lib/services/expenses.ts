@@ -34,7 +34,7 @@ export interface ExpenseServiceDependencies {
 }
 
 /** The creator of an expense, acting through a membership of the household it is recorded in. */
-export interface ExpenseCreator {
+interface ExpenseCreator {
 	displayName: string;
 	householdId: string;
 	userId: string;

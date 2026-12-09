@@ -20,9 +20,9 @@ pnpm dev
 ```
 
 Abre `http://localhost:3000/setup` para crear tu cuenta y la primera casa, que administrarás. Crea
-otras cuentas desde **Ajustes → Administrar usuarios** para probar los flujos de gastos. Para probar
-varias casas, crea otra desde **Tus casas**. Para probar la compilación en un entorno local de
-Workers, usa `pnpm preview`.
+otras cuentas con enlaces de invitación desde **Ajustes → Administrar usuarios** para probar los
+flujos de gastos. Para probar varias casas, crea otra desde **Tus casas**. Para probar la compilación
+en un entorno local de Workers, usa `pnpm preview`.
 
 ## Comprobaciones
 
