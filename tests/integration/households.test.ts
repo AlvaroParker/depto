@@ -526,7 +526,10 @@ describe("households, memberships, and roles", () => {
 			.unwrap()!
 			.shares.find(({ participant }) => participant.id === ACCOUNTS.bruno.home)!;
 		const ana = { id: "ana", participantId: ACCOUNTS.ana.home };
-		const confirmed = await updateShareStatus(HOME, brunoShare.id, "paid", ana, database);
+		const viaApp = await updateShareStatus(HOME, brunoShare.id, "paid", ana, database);
+		expect(viaApp.unwrap().kind).toBe("forbidden");
+		const signedIn = { ...ana, signedIn: true };
+		const confirmed = await updateShareStatus(HOME, brunoShare.id, "paid", signedIn, database);
 		expect(confirmed.unwrap()).toMatchObject({ kind: "updated", share: { status: "paid" } });
 	});
 
@@ -804,8 +807,13 @@ describe("households, memberships, and roles", () => {
 		expect(refused.unwrap().kind).toBe("not_found");
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("pending");
 
-		// Once the sender stops being an admin, their pending invitations stop working.
+		// Once the sender stops being an admin, their pending invitations stop working, and promoting
+		// them again does not revive the old links.
 		await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database);
+		const demotedLink = (await invite("carla"))!;
+		await setHouseholdMemberRole(CABIN, "ana", "carla", "member", database);
+		await setHouseholdMemberRole(CABIN, "ana", "carla", "admin", database);
+		expect((await previewInvitation(demotedLink.token, database)).unwrap()?.status).toBe("revoked");
 		await removeHouseholdMember(CABIN, "ana", "carla", database);
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
 		const late = await registerWithInvitation(

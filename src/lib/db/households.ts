@@ -339,14 +339,32 @@ export async function setHouseholdMemberRole(
 	now: Date = new Date(),
 ): Promise<Result<MembershipChangeOutcome, DbError>> {
 	return safeDbCall(async () => {
-		try {
-			const result = await database
+		const timestamp = now.toISOString();
+		const statements = [
+			database
 				.prepare(
 					`UPDATE participants SET role = ?4, updated_at = ?5
 					 WHERE household_id = ?1 AND user_id = ?3 AND active = 1 AND ${activeAdminSql("?1", "?2")}`,
 				)
-				.bind(householdId, adminUserId, userId, role, now.toISOString())
-				.run();
+				.bind(householdId, adminUserId, userId, role, timestamp),
+		];
+		// A demoted admin's links are revoked, so promoting them again does not revive old links.
+		if (role === "member") {
+			statements.push(
+				database
+					.prepare(
+						`UPDATE household_invitations SET revoked_at = ?3
+						 WHERE household_id = ?1 AND created_by_user_id = ?2 AND accepted_at IS NULL
+						   AND revoked_at IS NULL AND EXISTS (
+						     SELECT 1 FROM participants WHERE household_id = ?1 AND user_id = ?2
+						       AND role = 'member' AND updated_at = ?3
+						   )`,
+					)
+					.bind(householdId, userId, timestamp),
+			);
+		}
+		try {
+			const [result] = await database.batch(statements);
 			return result.meta.changes === 1 ? { kind: "updated" } : { kind: "not_found" };
 		} catch (cause) {
 			if (isLastAdminViolation(cause)) return { kind: "last_admin" };

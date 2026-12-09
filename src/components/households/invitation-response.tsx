@@ -96,7 +96,7 @@ export function InvitationResponse({ loginHref, signedInAs, token }: InvitationR
 			</Link>
 			<div className="border-line border-t pt-6">
 				<h2 className="font-display text-2xl font-semibold">Crear una cuenta</h2>
-				<form className="mt-5 grid gap-5" onSubmit={register}>
+				<form className="mt-5 grid gap-5" method="post" onSubmit={register}>
 					<Field
 						autoComplete="name"
 						error={fieldErrors.displayName?.[0]}

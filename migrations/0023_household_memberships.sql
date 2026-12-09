@@ -633,6 +633,8 @@ CREATE INDEX idx_household_invitations_household
 
 -- A disabled account stops being a current member everywhere, so it cannot join new splits.
 -- Its participants and history stay; re-enabling the account does not restore memberships.
+-- Bumping the session version ends its browser sessions and, through the trigger below, its
+-- connected apps and pending invitations, so re-enabling it later revives none of them.
 CREATE TRIGGER app_users_disable_ends_memberships
 AFTER UPDATE OF disabled_at ON app_users
 FOR EACH ROW
@@ -640,16 +642,15 @@ WHEN OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL
 BEGIN
   UPDATE participants SET active = 0, left_at = NEW.disabled_at, updated_at = NEW.disabled_at
   WHERE user_id = NEW.id AND active = 1;
-  UPDATE household_invitations SET revoked_at = NEW.disabled_at
-  WHERE created_by_user_id = NEW.id AND accepted_at IS NULL AND revoked_at IS NULL;
+  UPDATE app_users SET session_version = session_version + 1 WHERE id = NEW.id;
 END;
 
--- Disabling an account or changing its password ends every connected app.
-CREATE TRIGGER app_users_credentials_revoke_oauth
-AFTER UPDATE OF disabled_at, session_version ON app_users
+-- A new session version (a password change or a disable) also ends every connected app and every
+-- invitation the account sent but nobody has used yet.
+CREATE TRIGGER app_users_session_version_revokes_access
+AFTER UPDATE OF session_version ON app_users
 FOR EACH ROW
-WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL)
-  OR NEW.session_version <> OLD.session_version
+WHEN NEW.session_version <> OLD.session_version
 BEGIN
   UPDATE oauth_authorization_codes SET revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at)
   WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE user_id = NEW.id);
@@ -662,4 +663,6 @@ BEGIN
     revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at),
     updated_at = COALESCE(NEW.disabled_at, NEW.updated_at)
   WHERE user_id = NEW.id AND revoked_at IS NULL;
+  UPDATE household_invitations SET revoked_at = COALESCE(NEW.disabled_at, NEW.updated_at)
+  WHERE created_by_user_id = NEW.id AND accepted_at IS NULL AND revoked_at IS NULL;
 END;

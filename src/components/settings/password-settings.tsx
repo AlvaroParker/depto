@@ -60,7 +60,7 @@ export function PasswordSettings({ username }: { username: string }) {
 					Tu contraseña
 				</h2>
 			</div>
-			<form className="mt-6 grid gap-5" noValidate onSubmit={submit}>
+			<form className="mt-6 grid gap-5" method="post" noValidate onSubmit={submit}>
 				<Field
 					autoComplete="current-password"
 					disabled={pending}
