@@ -39,7 +39,7 @@ function isCrossOriginWrite(request: Request): boolean {
 	}
 }
 
-export type AccountAuthenticationResult =
+type AccountAuthenticationResult =
 	{ account: SessionUser; kind: "authenticated" } | { kind: "unauthenticated" };
 
 /**

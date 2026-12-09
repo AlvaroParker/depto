@@ -13,8 +13,6 @@ import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { createId } from "@/lib/util/ids";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 
-export type BulkPaymentActor = MemberActor;
-
 export interface BulkPaymentProofFile {
 	bytes: Uint8Array;
 	contentType: PaymentProofContentType;
@@ -34,7 +32,7 @@ async function removeUploadedObject(objectKey: string): Promise<void> {
 export async function payAllActorDebt(
 	paidToParticipantId: string,
 	proofFile: BulkPaymentProofFile | null,
-	actor: BulkPaymentActor,
+	actor: MemberActor,
 ): Promise<Result<BulkPaymentMutation, BulkPaymentServiceError>> {
 	if (actor.participantId === paidToParticipantId) return Ok({ kind: "self_target" });
 	const preview = await previewBulkPayment(

@@ -8,17 +8,14 @@ import {
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import type { MemberActor } from "@/lib/types/actor";
 
-/** Reimbursement services act on the caller's own share, whatever their household role. */
-export type ReimbursementActor = MemberActor;
-
-export async function resolveActorShare(expenseId: string, actor: ReimbursementActor) {
+export async function resolveActorShare(expenseId: string, actor: MemberActor) {
 	return findShareByExpenseAndParticipant(actor.householdId, expenseId, actor.participantId);
 }
 
 export async function setActorPaymentStatus(
 	expenseId: string,
 	status: "paid" | "pending",
-	actor: ReimbursementActor,
+	actor: MemberActor,
 ) {
 	const share = await resolveActorShare(expenseId, actor);
 	if (share.err || !share.val) return share;
@@ -35,7 +32,7 @@ export async function setActorPaymentStatus(
 export async function updateActorOpenShareAmount(
 	expenseId: string,
 	amountMinor: number,
-	actor: ReimbursementActor,
+	actor: MemberActor,
 ) {
 	const share = await resolveActorShare(expenseId, actor);
 	if (share.err || !share.val) return share;

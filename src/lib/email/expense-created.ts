@@ -8,7 +8,7 @@ export interface ExpenseEmailConfig {
 	apiKey?: string;
 	appBaseUrl: string;
 	from: string;
-	householdId?: string;
+	householdId: string;
 }
 
 export type ExpenseEmailResult =
@@ -34,9 +34,7 @@ function buildMessage(
 	const base = config.appBaseUrl.replace(/\/$/, "");
 	const expensePath = `/expenses/${encodeURIComponent(expense.id)}`;
 	// Recipients may be working in another household, so the link selects this one first.
-	const expenseUrl = config.householdId
-		? `${base}/households/open?${new URLSearchParams({ household: config.householdId, next: expensePath })}`
-		: `${base}${expensePath}`;
+	const expenseUrl = `${base}/households/open?${new URLSearchParams({ household: config.householdId, next: expensePath })}`;
 	const total = formatMoney(expense.amountMinor, expense.currency);
 	const share = formatMoney(recipient.shareAmountMinor, expense.currency);
 	const recipientShare = expense.shares.find(

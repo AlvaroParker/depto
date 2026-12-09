@@ -40,6 +40,7 @@ describe("expense-created email delivery", () => {
 				apiKey: "re_test",
 				appBaseUrl: "https://depto.parker.ci/",
 				from: "La cuenta <info@depto.parker.ci>",
+				householdId: "household-1",
 			},
 			fetcher as unknown as typeof fetch,
 		);
@@ -61,7 +62,9 @@ describe("expense-created email delivery", () => {
 		expect(messages.map(({ to }) => to)).toEqual([["alvaro@example.com"], ["camila@example.com"]]);
 		expect(messages[0].from).toBe("La cuenta <info@depto.parker.ci>");
 		expect(messages[0].text).toContain("Tu parte: $15.000");
-		expect(messages[0].text).toContain("https://depto.parker.ci/expenses/expense-1");
+		expect(messages[0].text).toContain(
+			"https://depto.parker.ci/households/open?household=household-1&next=%2Fexpenses%2Fexpense-1",
+		);
 		expect(messages[0].html).toContain("Creador &lt;root&gt;");
 		expect(messages[0].html).toContain("Compra &lt;semanal&gt;");
 	});
@@ -73,7 +76,12 @@ describe("expense-created email delivery", () => {
 				expense,
 				recipients,
 				"Creador",
-				{ apiKey: "", appBaseUrl: "http://localhost:3000", from: "sender@example.com" },
+				{
+					apiKey: "",
+					appBaseUrl: "http://localhost:3000",
+					from: "sender@example.com",
+					householdId: "household-1",
+				},
 				unusedFetcher as unknown as typeof fetch,
 			),
 		).toEqual({ kind: "skipped", reason: "missing_api_key" });
@@ -84,7 +92,12 @@ describe("expense-created email delivery", () => {
 			expense,
 			recipients,
 			"Creador",
-			{ apiKey: "re_test", appBaseUrl: "https://example.com", from: "sender@example.com" },
+			{
+				apiKey: "re_test",
+				appBaseUrl: "https://example.com",
+				from: "sender@example.com",
+				householdId: "household-1",
+			},
 			failingFetcher as unknown as typeof fetch,
 		);
 		expect(failure).toMatchObject({ kind: "failed", status: 429 });
@@ -145,6 +158,7 @@ describe("expense-created email delivery", () => {
 				apiKey: "re_test",
 				appBaseUrl: "https://example.com",
 				from: "sender@example.com",
+				householdId: "household-1",
 			},
 			fetcher as unknown as typeof fetch,
 		);
