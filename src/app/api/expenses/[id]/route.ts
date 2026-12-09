@@ -54,6 +54,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		undefined,
 		{
 			householdRole: authenticated.actor.householdRole,
+			source: authenticated.actor.source,
 			userId: authenticated.actor.userId,
 		},
 	);

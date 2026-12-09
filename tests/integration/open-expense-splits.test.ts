@@ -343,22 +343,28 @@ describe("custom and open expense splits", () => {
 				{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
 			],
 		};
-		const forbidden = await updateExpense(
-			TEST_HOUSEHOLD_ID,
-			created.val.id,
-			changed,
-			bindings.database,
-			NOW,
-			{ householdRole: "member", userId: "user_camila" },
-		);
-		expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
+		// Members never can, and connected applications cannot even for an admin.
+		for (const actor of [
+			{ householdRole: "member", source: "session", userId: "user_camila" },
+			{ householdRole: "admin", source: "oauth", userId: "user_alvaro" },
+		] as const) {
+			const forbidden = await updateExpense(
+				TEST_HOUSEHOLD_ID,
+				created.val.id,
+				changed,
+				bindings.database,
+				NOW,
+				actor,
+			);
+			expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
+		}
 		const allowed = await updateExpense(
 			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			changed,
 			bindings.database,
 			NOW,
-			{ householdRole: "admin", userId: "user_alvaro" },
+			{ householdRole: "admin", source: "session", userId: "user_alvaro" },
 		);
 		expect(allowed.ok && allowed.val.kind).toBe("updated");
 	});
