@@ -903,6 +903,26 @@ export async function updateExpense(
 					),
 			);
 		});
+		// As on creation, someone removed while this edit was being prepared cannot be newly added as
+		// a participant or payer; the invalid amount aborts the batch. Existing participants stay.
+		const existingParticipants = new Set(existing.shares.map((share) => share.participant.id));
+		const newlyCharged = plan.selectedParticipants
+			.map((participant) => participant.id)
+			.filter((participantId) => !existingParticipants.has(participantId));
+		if (input.paidByParticipantId !== existing.payer.id)
+			newlyCharged.push(input.paidByParticipantId);
+		if (newlyCharged.length) {
+			statements.push(
+				database
+					.prepare(
+						`UPDATE expenses SET amount_minor = 0 WHERE id = ? AND EXISTS (
+						   SELECT 1 FROM participants
+						   WHERE active = 0 AND id IN (${newlyCharged.map(() => "?").join(",")})
+						 )`,
+					)
+					.bind(id, ...newlyCharged),
+			);
+		}
 		try {
 			await expenseActorBatch(database, actor?.userId, timestamp, statements);
 		} catch (cause) {

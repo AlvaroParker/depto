@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import type { HouseholdMembership } from "@/lib/types/household";
 import type { SessionUser } from "@/lib/types/user";
 import { ActiveNavigationLink } from "@/components/layout/active-navigation-link";
+import { HouseholdTabSync } from "@/components/layout/household-tab-sync";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { HOUSEHOLD_META_NAME } from "@/lib/api/household-header";
 import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
@@ -46,6 +47,13 @@ function AccountShell({ children, user }: { children: ReactNode; user: SessionUs
 				</Link>
 				<div className="flex min-w-0 items-center gap-3">
 					<p className="text-ink-muted min-w-0 truncate text-sm">@{user.username}</p>
+					<Link
+						aria-label="Ajustes"
+						className="text-ink-muted hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid size-11 shrink-0 place-items-center rounded-full transition duration-200 focus-visible:outline-2 focus-visible:outline-offset-2"
+						href="/settings"
+					>
+						<Settings aria-hidden size={18} />
+					</Link>
 					<SignOutButton />
 				</div>
 			</header>
@@ -68,6 +76,7 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 	return (
 		<div className="mx-auto min-h-dvh max-w-[92rem] lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
 			<meta content={membership.householdId} name={HOUSEHOLD_META_NAME} />
+			<HouseholdTabSync householdId={membership.householdId} />
 			<aside className="border-line bg-paper/72 sticky top-0 hidden h-screen border-r px-5 py-7 backdrop-blur lg:flex lg:flex-col">
 				<Link className="flex items-center gap-3 px-2" href="/">
 					<span className="bg-accent text-accent-foreground grid size-10 place-items-center rounded-2xl">

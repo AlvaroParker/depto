@@ -215,11 +215,14 @@ export async function createHousehold(
 	return safeDbCall(async () => {
 		const timestamp = now.toISOString();
 		const householdId = createId();
+		// An account disabled meanwhile creates nothing: the membership then has no household to join
+		// and the whole batch fails.
 		await database.batch([
 			database
 				.prepare(
 					`INSERT INTO households (id, name, created_by_user_id, created_at, updated_at)
-					 VALUES (?1, ?2, ?3, ?4, ?4)`,
+					 SELECT ?1, ?2, ?3, ?4, ?4
+					 WHERE EXISTS (SELECT 1 FROM app_users WHERE id = ?3 AND disabled_at IS NULL)`,
 				)
 				.bind(householdId, input.name.trim(), input.userId, timestamp),
 			prepareMembershipUpsert(

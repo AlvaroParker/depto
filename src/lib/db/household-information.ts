@@ -237,7 +237,7 @@ export async function updateHouseholdInformation(
 					`UPDATE household_information_items
 					 SET title = ?, icon_key = ?, provider_name = ?, customer_reference = ?,
 					     payment_url = ?, notes = ?, updated_by_user_id = ?, updated_at = ?
-					 WHERE id = ? AND archived_at IS NULL`,
+					 WHERE id = ? AND household_id = ? AND archived_at IS NULL`,
 				)
 				.bind(
 					input.title,
@@ -249,8 +249,14 @@ export async function updateHouseholdInformation(
 					userId,
 					now.toISOString(),
 					id,
+					householdId,
 				),
-			database.prepare("DELETE FROM household_information_fields WHERE item_id = ?").bind(id),
+			database
+				.prepare(
+					`DELETE FROM household_information_fields WHERE item_id = ?1
+					 AND item_id IN (SELECT id FROM household_information_items WHERE household_id = ?2)`,
+				)
+				.bind(id, householdId),
 			...fieldStatements(database, id, input),
 		]);
 		const item = await loadItem(database, householdId, id);
