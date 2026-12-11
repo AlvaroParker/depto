@@ -778,6 +778,23 @@ describe("households, memberships, and roles", () => {
 		expect((await rename({ "x-depto-household": HOME })).status).toBe(200);
 	});
 
+	it("cannot reuse an accepted invitation to undo removal, even at the same timestamp", async () => {
+		const now = new Date();
+		const link = (
+			await createHouseholdInvitation(CABIN, "carla", "admin", database, now)
+		).unwrap()!;
+		const join = () =>
+			acceptInvitation(link.token, { displayName: "Bruno", id: "bruno" }, database, now);
+		expect((await join()).unwrap().kind).toBe("joined");
+		expect((await removeHouseholdMember(CABIN, "carla", "bruno", database)).unwrap().kind).toBe(
+			"updated",
+		);
+		expect((await join()).unwrap().kind).toBe("invalid");
+		expect(
+			(await listActiveMemberships("bruno", database)).unwrap().map((m) => m.householdId),
+		).toEqual([HOME]);
+	});
+
 	it("keeps invitations within their sender's authority and reveals nothing to strangers", async () => {
 		const invite = async (adminUserId: string) =>
 			(await createHouseholdInvitation(CABIN, adminUserId, "admin", database)).unwrap();

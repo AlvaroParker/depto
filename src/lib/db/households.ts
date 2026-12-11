@@ -84,13 +84,12 @@ export async function findActiveMembership(
 	return safeDbCall(() => readMembership(database, userId, householdId));
 }
 
-/** Inserts or revives the account's membership. A rejoining account keeps its old participant. */
+/** Must immediately follow the household insert or invitation claim in the same D1 batch.
+ * Only its successful write can create or revive the membership, even on a same-time retry. */
 function prepareMembershipUpsert(
 	database: D1Database,
 	input: { householdId: string; name: string; role: HouseholdRole; userId: string },
 	timestamp: string,
-	condition = "1 = 1",
-	conditionBindings: unknown[] = [],
 ): D1PreparedStatement {
 	const participantId = createId();
 	return database
@@ -98,9 +97,9 @@ function prepareMembershipUpsert(
 			`INSERT INTO participants
 			 (id, name, slug, sort_order, active, created_at, updated_at, household_id, user_id, role, joined_at)
 			 SELECT ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM participants), 1, ?, ?, ?, ?, ?, ?
-			 WHERE EXISTS (SELECT 1 FROM app_users WHERE id = ? AND disabled_at IS NULL)
+			 WHERE changes() = 1
+			   AND EXISTS (SELECT 1 FROM app_users WHERE id = ? AND disabled_at IS NULL)
 			   AND EXISTS (SELECT 1 FROM households WHERE id = ? AND archived_at IS NULL)
-			   AND ${condition}
 			 ON CONFLICT(household_id, user_id) WHERE user_id IS NOT NULL DO UPDATE SET
 			   active = 1,
 			   left_at = NULL,
@@ -121,7 +120,6 @@ function prepareMembershipUpsert(
 			timestamp,
 			input.userId,
 			input.householdId,
-			...conditionBindings,
 		);
 }
 
@@ -636,11 +634,6 @@ async function claimInvitation(
 				userId: account.id,
 			},
 			timestamp,
-			`EXISTS (
-			   SELECT 1 FROM household_invitations
-			   WHERE token_hash = ? AND accepted_by_user_id = ? AND accepted_at = ?
-			 )`,
-			[tokenHash, account.id, timestamp],
 		),
 		...(account.insert ? [prepareOrphanAccountCleanup(database, account.id)] : []),
 	];

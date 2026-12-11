@@ -322,6 +322,7 @@ export async function updateOpenShareAmount(
 		}
 
 		const shares = await readExpenseShares(database, householdId, existing.expense_id);
+		if (!shares.some((share) => share.id === id)) return { kind: "not_found" };
 		const payerShares = shares.filter(
 			(share) => share.participant_id === existing.expense_payer_id,
 		);
@@ -340,6 +341,8 @@ export async function updateOpenShareAmount(
 		}
 
 		const timestamp = now.toISOString();
+		// An admin edit can replace the shares between reads and this batch. Each changes()
+		// depends on the preceding update, so a stale debtor edit cannot touch the former payer.
 		await expenseActorBatch(database, actor.id, timestamp, [
 			database
 				.prepare(
@@ -349,6 +352,7 @@ export async function updateOpenShareAmount(
 					   AND EXISTS (
 					     SELECT 1 FROM expenses e
 					     WHERE e.id = expense_shares.expense_id
+					       AND e.paid_by_participant_id = ?
 					       AND e.deleted_at IS NULL AND e.split_mode = 'open'
 					   )
 					   AND ? <= (
@@ -361,7 +365,7 @@ export async function updateOpenShareAmount(
 					     WHERE e.id = expense_shares.expense_id
 					   )`,
 				)
-				.bind(shareAmountMinor, timestamp, id, shareAmountMinor),
+				.bind(shareAmountMinor, timestamp, id, existing.expense_payer_id, shareAmountMinor),
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -374,11 +378,11 @@ export async function updateOpenShareAmount(
 					       WHERE e.id = expense_shares.expense_id
 					     ),
 					     updated_at = ?
-					 WHERE expense_id = ? AND participant_id = ?`,
+					 WHERE changes() = 1 AND expense_id = ? AND participant_id = ? AND status = 'settled'`,
 				)
 				.bind(timestamp, existing.expense_id, existing.expense_payer_id),
 			database
-				.prepare("UPDATE expenses SET updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+				.prepare("UPDATE expenses SET updated_at = ? WHERE id = ? AND changes() = 1")
 				.bind(timestamp, existing.expense_id),
 		]);
 

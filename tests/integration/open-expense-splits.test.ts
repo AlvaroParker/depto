@@ -309,32 +309,78 @@ describe("custom and open expense splits", () => {
 		},
 	);
 
+	const openSplit = {
+		amountMinor: 9_000,
+		currency: "CLP" as const,
+		expenseDate: "2026-07-11",
+		kindId: "kind-other",
+		name: "Abierta",
+		paidByParticipantId: "participant_alvaro",
+		participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
+		shareAllocations: [
+			{ participantId: "participant_alvaro", shareAmountMinor: 3_000 },
+			{ participantId: "participant_camila", shareAmountMinor: 3_000 },
+			{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
+		],
+		splitMode: "open" as const,
+	};
+
+	it("preserves a new payer's split when an old share edit arrives mid-request", async () => {
+		const db = bindings.database;
+		const original = (
+			await createExpense(TEST_HOUSEHOLD_ID, openSplit, "user_alvaro", db, NOW)
+		).unwrap();
+		const concurrentEdit = new Proxy(db, {
+			get(target, key) {
+				if (key !== "batch") return Reflect.get(target, key);
+				return async (statements: D1PreparedStatement[]) => {
+					const change = await updateExpense(
+						TEST_HOUSEHOLD_ID,
+						original.id,
+						{
+							...openSplit,
+							paidByParticipantId: "participant_camila",
+							resetPaidReimbursements: false,
+							shareAllocations: [
+								{ participantId: "participant_alvaro", shareAmountMinor: 1_000 },
+								{ participantId: "participant_camila", shareAmountMinor: 5_000 },
+								{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
+							],
+						},
+						db,
+						NOW,
+						{ householdRole: "admin", source: "session", userId: "user_alvaro" },
+					);
+					expect(change.unwrap().kind).toBe("updated");
+					return db.batch(statements);
+				};
+			},
+		});
+		const stale = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
+			original.shares[2].id,
+			4_000,
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
+			concurrentEdit,
+			NOW,
+		);
+		expect(stale.unwrap().kind).toBe("not_found");
+		const stored = (await findExpenseById(TEST_HOUSEHOLD_ID, original.id, db)).unwrap();
+		expect(stored?.payer.id).toBe("participant_camila");
+		expect(stored?.shares.map((s) => s.shareAmountMinor)).toEqual([1_000, 5_000, 3_000]);
+	});
+
 	it("allows only household admins to make structural edits to an existing open expense", async () => {
-		const input = {
-			amountMinor: 9_000,
-			currency: "CLP" as const,
-			expenseDate: "2026-07-11",
-			kindId: "kind-other",
-			name: "Abierta",
-			paidByParticipantId: "participant_alvaro",
-			participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
-			shareAllocations: [
-				{ participantId: "participant_alvaro", shareAmountMinor: 3_000 },
-				{ participantId: "participant_camila", shareAmountMinor: 3_000 },
-				{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
-			],
-			splitMode: "open" as const,
-		};
 		const created = await createExpense(
 			TEST_HOUSEHOLD_ID,
-			input,
+			openSplit,
 			"user_alvaro",
 			bindings.database,
 			NOW,
 		);
 		if (created.err) throw created.val;
 		const changed = {
-			...input,
+			...openSplit,
 			amountMinor: 10_000,
 			resetPaidReimbursements: false,
 			shareAllocations: [
