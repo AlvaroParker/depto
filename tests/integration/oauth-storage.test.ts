@@ -12,11 +12,6 @@ import {
 	rotateRefreshToken,
 } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import {
-	completeMcpIdempotencyRecord,
-	reserveMcpIdempotencyRecord,
-} from "@/lib/db/mcp-idempotency";
-import { createExpense } from "@/lib/db/expenses";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
@@ -296,55 +291,5 @@ describe("OAuth storage lifecycle", () => {
 		const token = await findRefreshToken(await sha256Base64Url(refresh), bindings.database);
 		if (token.err) throw token.val;
 		expect(token.val?.revoked_at).toBe(now.toISOString());
-	});
-
-	it("reserves an idempotency key before the financial write under concurrency", async () => {
-		const input = {
-			householdId: TEST_HOUSEHOLD_ID,
-			idempotencyKey: "concurrent-key",
-			requestHash: "request-hash",
-			toolName: "create_expense",
-			userId: "oauth-user",
-		};
-		const attempts = await Promise.all([
-			reserveMcpIdempotencyRecord(input, bindings.database, now),
-			reserveMcpIdempotencyRecord(input, bindings.database, now),
-		]);
-		expect(attempts.every((result) => result.ok)).toBe(true);
-		expect(attempts.map((result) => result.val)).toEqual(
-			expect.arrayContaining([{ kind: "reserved" }, { expenseId: null, kind: "existing" }]),
-		);
-
-		const expense = await createExpense(
-			TEST_HOUSEHOLD_ID,
-			{
-				amountMinor: 1000,
-				currency: "CLP",
-				description: null,
-				expenseDate: "2026-07-12",
-				kindId: "kind-other",
-				name: "Idempotent expense",
-				paidByParticipantId: "participant_alvaro",
-				participantIds: ["participant_alvaro"],
-				splitMode: "equal",
-			},
-			"oauth-user",
-			bindings.database,
-			now,
-		);
-		if (expense.err) throw expense.val;
-		const completed = await completeMcpIdempotencyRecord(
-			{ ...input, expenseId: expense.val.id },
-			bindings.database,
-		);
-		expect(completed.ok && completed.val).toBe(true);
-		const replay = await reserveMcpIdempotencyRecord(input, bindings.database, now);
-		expect(replay.val).toEqual({ expenseId: expense.val.id, kind: "existing" });
-		const conflict = await reserveMcpIdempotencyRecord(
-			{ ...input, requestHash: "different-hash" },
-			bindings.database,
-			now,
-		);
-		expect(conflict.val).toEqual({ kind: "conflict" });
 	});
 });

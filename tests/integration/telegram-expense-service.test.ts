@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findExpenseReceipt } from "@/lib/db/receipts";
-import { reserveMcpIdempotencyRecord } from "@/lib/db/mcp-idempotency";
 import {
 	attachTelegramExpenseReceipt,
 	createTelegramExpense,
@@ -397,16 +396,15 @@ describe("Telegram expense application service", () => {
 				"UPDATE participants SET active = 1, left_at = NULL WHERE id = 'participant_alvaro'",
 			),
 		]);
-		await reserveMcpIdempotencyRecord(
-			{
-				householdId: TEST_HOUSEHOLD_ID,
-				idempotencyKey: "telegram-update/99",
-				requestHash: "legacy-hash",
-				toolName: "telegram_create_expense",
-				userId: "user_alvaro",
-			},
-			bindings.database,
-		);
+		await bindings.database
+			.prepare(
+				`INSERT INTO mcp_idempotency_records
+				 (id, user_id, tool_name, idempotency_key, request_hash, created_at, expires_at, household_id)
+				 VALUES ('legacy', 'user_alvaro', 'telegram_create_expense', 'telegram-update/99',
+				         'legacy-hash', '2026-08-31', '2026-09-01', ?)`,
+			)
+			.bind(TEST_HOUSEHOLD_ID)
+			.run();
 		expect(
 			await findTelegramExpense(
 				{ telegramUserId: "111111", updateId: 99, version: 1 },

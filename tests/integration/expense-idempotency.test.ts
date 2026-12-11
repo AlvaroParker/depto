@@ -3,7 +3,6 @@ import {
 	createExpenseIdempotently,
 	type IdempotentExpenseCreationOutcome,
 } from "@/lib/db/expenses";
-import { reserveMcpIdempotencyRecord } from "@/lib/db/mcp-idempotency";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
@@ -124,8 +123,20 @@ describe("atomic expense idempotency", () => {
 	});
 
 	it("preserves legacy in-progress reservations and rolls back failed creation batches", async () => {
-		const reserved = await reserveMcpIdempotencyRecord(IDEMPOTENCY, bindings.database, NOW);
-		expect(reserved.ok && reserved.val).toEqual({ kind: "reserved" });
+		await bindings.database
+			.prepare(
+				`INSERT INTO mcp_idempotency_records
+				 (id, user_id, tool_name, idempotency_key, request_hash, created_at, expires_at, household_id)
+				 VALUES ('legacy', ?, ?, ?, ?, '2026-08-31', '2026-09-01', ?)`,
+			)
+			.bind(
+				IDEMPOTENCY.userId,
+				IDEMPOTENCY.toolName,
+				IDEMPOTENCY.idempotencyKey,
+				IDEMPOTENCY.requestHash,
+				TEST_HOUSEHOLD_ID,
+			)
+			.run();
 		const inProgress = await createExpenseIdempotently(
 			EXPENSE,
 			"user_alvaro",
