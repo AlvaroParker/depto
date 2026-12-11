@@ -9,6 +9,7 @@ import { POST as createInformationRoute } from "@/app/api/household-information/
 import { GET as listExpensesRoute, POST as createExpenseRoute } from "@/app/api/expenses/route";
 import { GET as getExpenseRoute } from "@/app/api/expenses/[id]/route";
 import { GET as getReceiptRoute } from "@/app/api/expenses/[id]/receipt/route";
+import { GET as getProofRoute } from "@/app/api/expense-shares/[id]/proof/route";
 import { PATCH as setShareStatusRoute } from "@/app/api/expense-shares/[id]/status/route";
 import { PUT as selectHouseholdRoute } from "@/app/api/households/current/route";
 import { PATCH as renameHouseholdRoute } from "@/app/api/admin/household/route";
@@ -40,10 +41,12 @@ import { changeOwnPassword } from "@/lib/db/users";
 import { hashPassword } from "@/lib/util/password";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
+import { attachPaymentProofToShare } from "@/lib/services/files";
 import { getTelegramBalance, getTelegramDebtBreakdown } from "@/lib/telegram/conversation-service";
 import { createTelegramExpense } from "@/lib/telegram/expense-service";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { PNG_BYTES } from "../fixtures/files";
 import {
 	insertTestHousehold,
 	prepareTestAccount,
@@ -299,6 +302,17 @@ describe("households, memberships, and roles", () => {
 
 	it("isolates expense details, receipts, proofs, reports, searches, and rules", async () => {
 		const cabin = await cabinExpense(database);
+		const share = cabin.shares.find((s) => s.participant.id === ACCOUNTS.ana.cabin)!;
+		await attachPaymentProofToShare(
+			share.id,
+			{ bytes: PNG_BYTES, contentType: "image/png", filename: "pago.png" },
+			{ householdId: CABIN, participantId: ACCOUNTS.ana.cabin, userId: "ana" },
+		);
+		const proof = (householdId: string) =>
+			getProofRoute(
+				request(`/api/expense-shares/${share.id}/proof`, householdId),
+				params({ id: share.id }),
+			);
 		await bindings.receipts.put("receipts/cabin/receipt.png", new Uint8Array([1, 2, 3]));
 		await database
 			.prepare(
@@ -313,8 +327,10 @@ describe("households, memberships, and roles", () => {
 		const fromHome = await Promise.all([
 			getExpenseRoute(request(`/api/expenses/${cabin.id}`, HOME), params({ id: cabin.id })),
 			getReceiptRoute(request(`/api/expenses/${cabin.id}/receipt`, HOME), params({ id: cabin.id })),
+			proof(HOME),
 		]);
-		expect(fromHome.map((response) => response.status)).toEqual([404, 404]);
+		expect(fromHome.map((response) => response.status)).toEqual([404, 404, 404]);
+		expect(new Uint8Array(await (await proof(CABIN)).arrayBuffer())).toEqual(PNG_BYTES);
 		const fromCabin = await getReceiptRoute(
 			request(`/api/expenses/${cabin.id}/receipt`, CABIN),
 			params({ id: cabin.id }),
