@@ -41,6 +41,7 @@ import {
 	type TelegramExpenseContextDto,
 	type TelegramExpenseKindDto,
 	type TelegramExpensePageDto,
+	type TelegramHouseholdReadResult,
 	type TelegramParticipantDto,
 	type TelegramReadFailureKind,
 	type TelegramReadResult,
@@ -56,7 +57,7 @@ function failure<T>(kind: TelegramReadFailureKind): TelegramReadResult<T> {
 
 function actorFailure<T>(
 	resolution: Exclude<TelegramActorResolution, { kind: "found" }>,
-): TelegramReadResult<T> {
+): TelegramHouseholdReadResult<T> {
 	if (resolution.kind === "household_required") {
 		return {
 			households: resolution.households,

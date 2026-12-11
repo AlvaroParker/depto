@@ -203,15 +203,18 @@ export type TelegramReadFailureKind =
 	"invalid_request" | "not_found" | "storage_error" | "unauthorized";
 
 export type TelegramReadResult<T> =
-	| { data: T; kind: "ok"; version: 1 }
-	| { kind: TelegramReadFailureKind; version: 1 }
-	| TelegramHouseholdRequiredResult;
+	{ data: T; kind: "ok"; version: 1 } | { kind: TelegramReadFailureKind; version: 1 };
 
-export type GetTelegramExpenseContextResult = TelegramReadResult<TelegramExpenseContextDto>;
-export type GetTelegramBalanceResult = TelegramReadResult<TelegramBalanceDto>;
-export type GetTelegramDebtBreakdownResult = TelegramReadResult<TelegramDebtBreakdownDto>;
+export type TelegramHouseholdReadResult<T> =
+	TelegramReadResult<T> | TelegramHouseholdRequiredResult;
+
+export type GetTelegramExpenseContextResult =
+	TelegramHouseholdReadResult<TelegramExpenseContextDto>;
+export type GetTelegramBalanceResult = TelegramHouseholdReadResult<TelegramBalanceDto>;
+export type GetTelegramDebtBreakdownResult = TelegramHouseholdReadResult<TelegramDebtBreakdownDto>;
 export type GetTelegramPrivacyNoticeStateResult = TelegramReadResult<TelegramPrivacyNoticeStateDto>;
 export type AcknowledgeTelegramPrivacyNoticeResult =
 	TelegramReadResult<TelegramPrivacyNoticeStateDto>;
-export type ListTelegramExpensesResult = TelegramReadResult<TelegramExpensePageDto>;
-export type GetTelegramExpenseResult = TelegramReadResult<TelegramConversationExpenseDetailDto>;
+export type ListTelegramExpensesResult = TelegramHouseholdReadResult<TelegramExpensePageDto>;
+export type GetTelegramExpenseResult =
+	TelegramHouseholdReadResult<TelegramConversationExpenseDetailDto>;

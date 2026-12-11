@@ -84,5 +84,5 @@ Both methods use the existing read result envelope and return `invalid_request`,
    need no bot change.
 
 The existing `TelegramExpenses` methods keep their names and response shapes for single-household
-accounts. Any method may answer `household_required` for an account with several households. The
-Cloudflare service binding does not need to be regenerated or reconfigured.
+accounts. Only household operations can return `household_required`. The Cloudflare service
+binding does not need to be regenerated or reconfigured.
