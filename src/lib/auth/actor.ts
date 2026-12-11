@@ -1,6 +1,7 @@
 import "server-only";
 
 import { auth } from "@/auth";
+import { ACCOUNT_HEADER } from "@/lib/api/household-header";
 import {
 	readHouseholdCookie,
 	readTabHousehold,
@@ -84,11 +85,10 @@ export async function authenticateRequestActor(
 			kind: "authenticated",
 		};
 	}
-	if (isCrossOriginWrite(request)) return { kind: "unauthenticated" };
-	const session = await auth();
-	if (!session?.user) return { kind: "unauthenticated" };
+	const session = await authenticateRequestAccount(request);
+	if (session.kind !== "authenticated") return session;
 	const household = await resolveSessionHousehold(
-		session.user.id,
+		session.account.id,
 		readHouseholdCookie(request),
 		readTabHousehold(request),
 	);
@@ -105,13 +105,13 @@ export async function authenticateRequestActor(
 	}
 	return {
 		actor: {
-			displayName: session.user.displayName,
+			displayName: session.account.displayName,
 			householdId: household.membership.householdId,
 			householdRole: household.membership.role,
 			participantId: household.membership.participantId,
 			source: "session",
-			userId: session.user.id,
-			username: session.user.username,
+			userId: session.account.id,
+			username: session.account.username,
 		},
 		kind: "authenticated",
 	};
@@ -125,7 +125,10 @@ export async function authenticateRequestAccount(
 		return { kind: "unauthenticated" };
 	}
 	const session = await auth();
-	if (!session?.user) return { kind: "unauthenticated" };
+	const tabAccount = request.headers.get(ACCOUNT_HEADER);
+	if (!session?.user || (tabAccount !== null && tabAccount !== session.user.id)) {
+		return { kind: "unauthenticated" };
+	}
 	return {
 		account: {
 			displayName: session.user.displayName,

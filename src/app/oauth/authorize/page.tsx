@@ -84,7 +84,7 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 	return (
 		<ConsentForm
 			clientName={client.val.name}
-			fields={fields}
+			fields={{ ...fields, account_id: context.account.id }}
 			households={households}
 			scopes={scopes}
 			selectedHouseholdId={selectedHouseholdId}

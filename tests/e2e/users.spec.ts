@@ -209,8 +209,15 @@ test("lets one account work in two households with different roles", async ({ br
 		username: ownerUsername,
 	});
 
+	// Both accounts belong to this house. The old dialog must not remove the new account.
+	const stale = await page.context().newPage();
+	await stale.goto("/households");
+	await stale.getByRole("button", { name: "Salir de Casa E2E" }).click();
 	await page.context().clearCookies();
 	await signIn(page, ownerUsername);
+	await stale.getByRole("dialog").getByRole("button", { name: "Salir de la casa" }).click();
+	await expect(stale.getByRole("alert")).toBeVisible();
+	await stale.close();
 	await expectHouseholdAdmin(page, false);
 	await page.goto("/households");
 	await page.getByLabel("Nombre de la casa").fill(`Cabaña ${id}`);

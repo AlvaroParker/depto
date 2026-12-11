@@ -22,6 +22,13 @@ export async function POST(request: Request) {
 	const form = await request.formData();
 	const value = (name: string) =>
 		typeof form.get(name) === "string" ? String(form.get(name)) : "";
+	if (value("account_id") !== session.user.id) {
+		return oauthErrorResponse(
+			"access_denied",
+			"The signed-in account changed. Restart consent.",
+			403,
+		);
+	}
 	const clientId = value("client_id");
 	const rateLimit = await consumeOAuthRateLimit(
 		"authorization",

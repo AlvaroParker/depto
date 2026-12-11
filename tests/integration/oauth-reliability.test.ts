@@ -233,7 +233,7 @@ describe("OAuth reliability", () => {
 		state.database = bindings.database;
 		expect((await exchange(request())).status).toBe(200);
 	});
-	it("persists registered scope policy and refuses consent outside it", async () => {
+	it("refuses consent outside the registered scopes or from a different signed-in account", async () => {
 		const registration = await register(
 			new Request(`${origin}/oauth/register`, {
 				method: "POST",
@@ -248,12 +248,17 @@ describe("OAuth reliability", () => {
 		const client = (await registration.json()) as { client_id: string; scope: string };
 		expect(registration.status).toBe(201);
 		expect(client.scope).toBe("expenses:read");
-		for (const scope of ["expenses:write", "expenses:read offline_access"]) {
+		for (const [scope, accountId, status] of [
+			["expenses:write", "user", 400],
+			["expenses:read offline_access", "user", 400],
+			["expenses:read", "another-user", 403],
+		] as const) {
 			const result = await decide(
 				new Request(`${origin}/oauth/authorize/decision`, {
 					method: "POST",
 					headers: { origin },
 					body: new URLSearchParams({
+						account_id: accountId,
 						client_id: client.client_id,
 						scope,
 						decision: "approve",
@@ -267,7 +272,7 @@ describe("OAuth reliability", () => {
 					}),
 				}),
 			);
-			expect(result.status).toBe(400);
+			expect(result.status).toBe(status);
 		}
 		const grants = await bindings.database
 			.prepare("SELECT COUNT(*) AS count FROM oauth_grants WHERE client_id = ?")
