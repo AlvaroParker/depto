@@ -117,7 +117,7 @@ describe("bulk payments", () => {
 			database: bindings.database,
 			householdId: TEST_HOUSEHOLD_ID,
 		});
-		if (dashboard.err || dashboard.val.view !== "personal") throw new Error("Missing dashboard");
+		if (dashboard.err) throw new Error("Missing dashboard");
 		expect(
 			dashboard.val.debtsByParticipant.map((debt) => [
 				debt.participant.name,

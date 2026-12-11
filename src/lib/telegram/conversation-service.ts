@@ -222,7 +222,7 @@ export async function getTelegramBalance(
 		database: dependencies.database,
 		householdId: actor.actor.householdId,
 	});
-	if (summary.err || summary.val.view !== "personal") return failure("storage_error");
+	if (summary.err) return failure("storage_error");
 	try {
 		const data: TelegramBalanceDto = {
 			amountDueToMeMinor: summary.val.amountDueToMeMinor,

@@ -27,120 +27,6 @@ describe("dashboard aggregates", () => {
 	});
 	afterEach(async () => bindings.dispose());
 
-	it("calculates totals, net balances, pending matrix, and recent expenses", async () => {
-		const first = await createExpense(
-			TEST_HOUSEHOLD_ID,
-			{
-				amountMinor: 9_000,
-				currency: "CLP",
-				kindId: "kind-other",
-				expenseDate: "2026-07-08",
-				initialPaidParticipantIds: ["participant_camila"],
-				name: "Gas",
-				paidByParticipantId: "participant_alvaro",
-				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
-			},
-			"user_alvaro",
-			bindings.database,
-			NOW,
-		);
-		const second = await createExpense(
-			TEST_HOUSEHOLD_ID,
-			{
-				amountMinor: 6_000,
-				currency: "CLP",
-				kindId: "kind-other",
-				expenseDate: "2026-07-09",
-				name: "Agua",
-				paidByParticipantId: "participant_camila",
-				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
-			},
-			"user_alvaro",
-			bindings.database,
-			new Date(NOW.getTime() + 1000),
-		);
-		if (first.err || second.err) throw new Error("fixture failed");
-		const result = await getDashboardSummary({
-			database: bindings.database,
-			householdId: TEST_HOUSEHOLD_ID,
-		});
-		expect(result.ok).toBe(true);
-		if (result.err) return;
-		if (result.val.view !== "household") throw new Error("expected household dashboard");
-		expect(result.val).toMatchObject({
-			expenseCount: 2,
-			pendingTotalMinor: 7_000,
-			totalAmountMinor: 15_000,
-		});
-		expect(
-			result.val.balances.map((balance) => [
-				balance.participant.name,
-				balance.totalPaidMinor,
-				balance.totalShareMinor,
-				balance.netBalanceMinor,
-			]),
-		).toEqual([
-			["Alvaro", 9_000, 5_000, 1_000],
-			["Camila", 6_000, 5_000, 4_000],
-			["Trinidad", 0, 5_000, -5_000],
-		]);
-		expect(
-			result.val.pendingMatrix.map((transfer) => [
-				transfer.from.name,
-				transfer.to.name,
-				transfer.amountMinor,
-			]),
-		).toEqual([
-			["Alvaro", "Camila", 2_000],
-			["Trinidad", "Alvaro", 3_000],
-			["Trinidad", "Camila", 2_000],
-		]);
-		expect(result.val.recentExpenses.map((expense) => expense.name)).toEqual(["Agua", "Gas"]);
-	});
-
-	it("removes completed reimbursements from each participant's net balance", async () => {
-		const expense = await createExpense(
-			TEST_HOUSEHOLD_ID,
-			{
-				amountMinor: 15_000,
-				currency: "CLP",
-				kindId: "kind-other",
-				expenseDate: "2026-07-09",
-				name: "Compra compartida",
-				paidByParticipantId: "participant_camila",
-				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
-			},
-			"user_alvaro",
-			bindings.database,
-			NOW,
-		);
-		if (expense.err) throw new Error("fixture failed");
-
-		await updateShareStatus(
-			TEST_HOUSEHOLD_ID,
-			expense.val.shares[0].id,
-			"paid",
-			{ id: "user_alvaro", participantId: "participant_alvaro" },
-			bindings.database,
-			NOW,
-		);
-
-		const result = await getDashboardSummary({
-			database: bindings.database,
-			householdId: TEST_HOUSEHOLD_ID,
-		});
-		expect(result.ok).toBe(true);
-		if (result.err) return;
-		if (result.val.view !== "household") throw new Error("expected household dashboard");
-		expect(
-			result.val.balances.map((balance) => [balance.participant.name, balance.netBalanceMinor]),
-		).toEqual([
-			["Alvaro", 0],
-			["Camila", 5_000],
-			["Trinidad", -5_000],
-		]);
-	});
-
 	it("calculates a participant's cash spend, final share, debts, and recent expenses", async () => {
 		const paidByAlvaro = await createExpense(
 			TEST_HOUSEHOLD_ID,
@@ -204,7 +90,7 @@ describe("dashboard aggregates", () => {
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		expect(initial.ok).toBe(true);
-		if (initial.err || initial.val.view !== "personal") return;
+		if (initial.err) return;
 		expect(initial.val).toMatchObject({
 			amountDueToMeMinor: 3_000,
 			amountOwedMinor: 2_000,
@@ -242,7 +128,7 @@ describe("dashboard aggregates", () => {
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		expect(afterPayment.ok).toBe(true);
-		if (afterPayment.err || afterPayment.val.view !== "personal") return;
+		if (afterPayment.err) return;
 		expect(afterPayment.val).toMatchObject({
 			amountOwedMinor: 0,
 			expectedSpendMinor: 5_000,
@@ -263,7 +149,7 @@ describe("dashboard aggregates", () => {
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		expect(afterDeletion.ok).toBe(true);
-		if (afterDeletion.err || afterDeletion.val.view !== "personal") return;
+		if (afterDeletion.err) return;
 		expect(afterDeletion.val).toMatchObject({
 			expectedSpendMinor: 3_000,
 			spentSoFarMinor: 6_000,
@@ -280,7 +166,7 @@ describe("dashboard aggregates", () => {
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		expect(result.ok).toBe(true);
-		if (result.err || result.val.view !== "personal") return;
+		if (result.err) return;
 		expect(result.val).toMatchObject({
 			amountDueToMeMinor: 0,
 			amountOwedMinor: 0,
@@ -329,7 +215,7 @@ describe("dashboard aggregates", () => {
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		expect(summary.ok).toBe(true);
-		if (summary.err || summary.val.view !== "personal") return;
+		if (summary.err) return;
 		expect(summary.val).toMatchObject({
 			amountDueToMeMinor: 10_000,
 			amountOwedMinor: 0,

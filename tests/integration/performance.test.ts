@@ -71,14 +71,16 @@ describe("1,000 expense query performance", () => {
 		const listDuration = performance.now() - listStarted;
 		const dashboardStarted = performance.now();
 		const dashboard = await getDashboardSummary({
+			currentParticipantId: "participant_alvaro",
 			database: bindings.database,
 			householdId: TEST_HOUSEHOLD_ID,
 		});
 		const dashboardDuration = performance.now() - dashboardStarted;
 		expect(list.ok && list.val.total).toBe(1_000);
-		expect(dashboard.ok && dashboard.val.view === "household" && dashboard.val.expenseCount).toBe(
-			1_000,
-		);
+		expect(dashboard.unwrap()).toMatchObject({
+			dueToMeExpenseCount: 1_000,
+			amountDueToMeMinor: 2_000_000,
+		});
 		expect(listDuration).toBeLessThan(1_000);
 		expect(dashboardDuration).toBeLessThan(1_000);
 	});
