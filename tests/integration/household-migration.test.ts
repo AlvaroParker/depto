@@ -5,7 +5,12 @@ import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, createExpenseIdempotently, findExpenseById } from "@/lib/db/expenses";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { findAccessTokenPrincipal } from "@/lib/db/oauth";
-import { bootstrapInstallation, listActiveMemberships } from "@/lib/db/households";
+import {
+	acceptInvitation,
+	bootstrapInstallation,
+	createHouseholdInvitation,
+	listActiveMemberships,
+} from "@/lib/db/households";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { hashPassword } from "@/lib/util/password";
 import {
@@ -378,14 +383,35 @@ describe("migration 0023: one installation becomes its initial household", () =>
 			expense: { id: "legacy-expense" },
 			kind: "replayed",
 		});
-		const paymentReplay = await recordReimbursement(
-			{ amountMinor: 1000, idempotencyKey: "pay-key", paidToParticipantId: "p-ana" },
-			{ householdId: INITIAL, participantId: "p-beto", userId: "beto" },
-			"pay-hash",
-			null,
+		const retryPayment = () =>
+			recordReimbursement(
+				{ amountMinor: 1000, idempotencyKey: "pay-key", paidToParticipantId: "p-ana" },
+				{ householdId: INITIAL, participantId: "p-beto", userId: "beto" },
+				"pay-hash",
+				null,
+				database,
+			);
+		await expect(retryPayment()).rejects.toThrow("active_expense_actor");
+
+		// A disabled account can retry its old payment only after regaining household access.
+		await database.prepare("UPDATE app_users SET disabled_at = NULL WHERE id = 'beto'").run();
+		const invitation = (
+			await createHouseholdInvitation(INITIAL, "ana", "member", database)
+		).unwrap()!;
+		const joined = await acceptInvitation(
+			invitation.token,
+			{ id: "beto", displayName: "Beto" },
 			database,
 		);
-		expect(paymentReplay).toMatchObject({ kind: "recorded", payment: { id: "legacy-payment" } });
+		expect(joined.unwrap()).toMatchObject({
+			kind: "joined",
+			membership: { participantId: "p-beto" },
+		});
+		expect(await retryPayment()).toMatchObject({
+			kind: "recorded",
+			payment: { id: "legacy-payment", remainingMinor: 2000 },
+			replayed: true,
+		});
 		const counts = await database
 			.prepare(
 				"SELECT (SELECT COUNT(*) FROM expenses) AS expenses, (SELECT COUNT(*) FROM reimbursements) AS payments",

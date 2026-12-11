@@ -218,7 +218,7 @@ export async function createTelegramExpense(
 			receipt = "failed";
 			try {
 				const attachment = await attachReceiptStreamIfMissing(
-					actor.actor.householdId,
+					actor.actor,
 					created.expense.id,
 					parsed.data.receipt,
 					receiptStream,
@@ -279,7 +279,7 @@ export async function attachTelegramExpenseReceipt(
 		try {
 			attachment = (
 				await attachReceiptStreamIfMissing(
-					actor.actor.householdId,
+					actor.actor,
 					resolved.expense.id,
 					parsed.data.receipt,
 					receiptStream,

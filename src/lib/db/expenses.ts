@@ -1,6 +1,6 @@
 import "server-only";
 
-import { expenseActorBatch } from "./expense-history";
+import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
@@ -495,7 +495,13 @@ export async function createExpense(
 			database,
 			now,
 		);
-		await expenseActorBatch(database, createdByUserId, now.toISOString(), prepared.statements);
+		await expenseActorBatch(
+			database,
+			householdId,
+			createdByUserId,
+			now.toISOString(),
+			prepared.statements,
+		);
 		const expense = await findExpense(database, householdId, prepared.expenseId);
 		if (!expense) throw new Error("Created expense could not be read.");
 		return expense;
@@ -527,8 +533,15 @@ export async function createExpenseIdempotently(
 			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
 		);
 		try {
-			await expenseActorBatch(database, createdByUserId, now.toISOString(), prepared.statements);
+			await expenseActorBatch(
+				database,
+				idempotency.householdId,
+				createdByUserId,
+				now.toISOString(),
+				prepared.statements,
+			);
 		} catch (cause) {
+			if (isExpenseActorForbidden(cause)) throw cause;
 			const raced = await resolveExistingIdempotentExpense(database, idempotency);
 			if (raced) return raced;
 			throw cause;
@@ -661,13 +674,13 @@ export type ExpenseMutation =
 export interface ExpenseMutationActor {
 	householdRole: HouseholdRole;
 	source: "oauth" | "session";
-	userId?: string;
+	userId: string;
 }
 
 // Recalculating an open split can reset other people's recorded payments. Admins do it in the app;
 // connected applications never could, and a migrated role must not hand them that power.
-function canChangeOpenSplitFinancials(actor: ExpenseMutationActor | undefined): boolean {
-	return actor?.source === "session" && canManageHousehold(actor.householdRole);
+function canChangeOpenSplitFinancials(actor: ExpenseMutationActor): boolean {
+	return actor.source === "session" && canManageHousehold(actor.householdRole);
 }
 
 async function prepareExpenseUpdate(
@@ -799,9 +812,9 @@ export async function updateExpense(
 	householdId: string,
 	id: string,
 	input: ExpensePatch,
+	actor: ExpenseMutationActor,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-	actor?: ExpenseMutationActor,
 	expectedVersion?: number,
 ): Promise<Result<ExpenseMutation, DbError>> {
 	return safeDbCall(async () => {
@@ -817,12 +830,8 @@ export async function updateExpense(
 		});
 		const plan = await prepareExpenseUpdate(database, householdId, existing, input);
 		if (plan.kind !== "ready") return plan;
-		if (
-			plan.financialChange &&
-			existing.splitMode === "open" &&
-			!canChangeOpenSplitFinancials(actor)
-		)
-			return { kind: "forbidden" };
+		const requireAdmin = plan.financialChange && existing.splitMode === "open";
+		if (requireAdmin && !canChangeOpenSplitFinancials(actor)) return { kind: "forbidden" };
 		if (plan.changes.some((change) => change.paymentReset) && !input.resetPaidReimbursements)
 			return { kind: "paid_reset_required" };
 		const timestamp = now.toISOString();
@@ -866,7 +875,7 @@ export async function updateExpense(
 					.prepare(
 						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=? WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
 					)
-					.bind(timestamp, actor?.userId ?? null, ...affectedIds),
+					.bind(timestamp, actor.userId, ...affectedIds),
 			);
 			const keys = await database
 				.prepare(
@@ -924,8 +933,16 @@ export async function updateExpense(
 			);
 		}
 		try {
-			await expenseActorBatch(database, actor?.userId, timestamp, statements);
+			await expenseActorBatch(
+				database,
+				householdId,
+				actor.userId,
+				timestamp,
+				statements,
+				requireAdmin,
+			);
 		} catch (cause) {
+			if (isExpenseActorForbidden(cause)) return { kind: "forbidden" };
 			if (!String(cause).includes("valid_expense_version")) throw cause;
 			// The version check also fails when the expense was deleted concurrently.
 			if (!(await findExpense(database, householdId, id))) return { kind: "not_found" };
@@ -940,19 +957,25 @@ export async function updateExpense(
 export async function softDeleteExpense(
 	householdId: string,
 	id: string,
+	actorUserId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-	actorUserId?: string,
 ): Promise<Result<boolean, DbError>> {
 	return safeDbCall(async () => {
-		const [result] = await expenseActorBatch(database, actorUserId, now.toISOString(), [
-			database
-				.prepare(
-					`UPDATE expenses SET deleted_at = ?, updated_at = ?
+		const [result] = await expenseActorBatch(
+			database,
+			householdId,
+			actorUserId,
+			now.toISOString(),
+			[
+				database
+					.prepare(
+						`UPDATE expenses SET deleted_at = ?, updated_at = ?
 					 WHERE household_id = ? AND id = ? AND deleted_at IS NULL`,
-				)
-				.bind(now.toISOString(), now.toISOString(), householdId, id),
-		]);
+					)
+					.bind(now.toISOString(), now.toISOString(), householdId, id),
+			],
+		);
 		return result.meta.changes > 0;
 	});
 }

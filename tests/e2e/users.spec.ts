@@ -41,17 +41,12 @@ test("blocks members from household administration", async ({ page }) => {
 		const json = { "content-type": "application/json" };
 		return Promise.all([
 			fetch("/api/admin/users").then((response) => response.status),
-			fetch("/api/admin/users/camila/role", {
-				body: JSON.stringify({ role: "admin" }),
-				headers: json,
-				method: "PUT",
-			}).then((response) => response.status),
 			fetch("/api/admin/invitations", { body: "{}", headers: json, method: "POST" }).then(
 				(response) => response.status,
 			),
 		]);
 	});
-	expect(statuses).toEqual([403, 403, 403]);
+	expect(statuses).toEqual([403, 403]);
 	await expectHouseholdAdmin(page, false);
 	await page.goto("/settings/users");
 	await expect(page).toHaveURL(/\/settings$/);

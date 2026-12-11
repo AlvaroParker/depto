@@ -7,7 +7,7 @@ import { PUT as setRoleRoute } from "@/app/api/admin/users/[id]/role/route";
 import { GET as listKindsRoute } from "@/app/api/admin/expense-kinds/route";
 import { POST as createInformationRoute } from "@/app/api/household-information/route";
 import { GET as listExpensesRoute, POST as createExpenseRoute } from "@/app/api/expenses/route";
-import { GET as getExpenseRoute } from "@/app/api/expenses/[id]/route";
+import { GET as getExpenseRoute, PATCH as updateExpenseRoute } from "@/app/api/expenses/[id]/route";
 import { GET as getReceiptRoute } from "@/app/api/expenses/[id]/receipt/route";
 import { GET as getProofRoute } from "@/app/api/expense-shares/[id]/proof/route";
 import { PATCH as setShareStatusRoute } from "@/app/api/expense-shares/[id]/status/route";
@@ -16,7 +16,6 @@ import { PATCH as renameHouseholdRoute } from "@/app/api/admin/household/route";
 import { POST as acceptRoute } from "@/app/api/invitations/accept/route";
 import { POST as mcpRoute } from "@/app/mcp/route";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
-import { updateShareStatus } from "@/lib/db/expense-shares";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import { getExpenseHistory } from "@/lib/db/expense-history";
 import {
@@ -235,7 +234,7 @@ describe("households, memberships, and roles", () => {
 		expect(settled.status).toBe(200);
 		expect(await settled.json()).toMatchObject({ status: "paid" });
 
-		// Being an admin never lets Ana act for Bruno: once he marks his share paid, only he reopens it.
+		// Even the admin who paid for groceries cannot change Bruno's reimbursement.
 		const brunoShare = groceries.shares.find(
 			(share) => share.participant.id === ACCOUNTS.bruno.home,
 		)!;
@@ -247,10 +246,46 @@ describe("households, memberships, and roles", () => {
 				}),
 				params({ id: brunoShare.id }),
 			);
+		expect((await setBrunoShare("paid")).status).toBe(403);
 		signIn("bruno");
 		expect((await setBrunoShare("paid")).status).toBe(200);
 		signIn("ana");
 		expect((await setBrunoShare("pending")).status).toBe(403);
+	});
+
+	it("rejects creation after removal even when the creator has no share", async () => {
+		signIn("bruno");
+		const post = request("/api/expenses", HOME, { method: "POST" });
+		vi.spyOn(post, "json").mockImplementation(async () => {
+			(await removeHouseholdMember(HOME, "ana", "bruno", database)).unwrap();
+			return expenseInput({ participantIds: [ACCOUNTS.ana.home] });
+		});
+		expect((await createExpenseRoute(post)).status).toBe(403);
+		expect((await listExpenses({}, { database, householdId: HOME })).unwrap().total).toBe(0);
+	});
+
+	it("preserves a paid open share when the editor loses admin rights during the request", async () => {
+		await setHouseholdMemberRole(HOME, "ana", "bruno", "admin", database);
+		const input = expenseInput({
+			splitMode: "open",
+			initialPaidParticipantIds: [ACCOUNTS.bruno.home],
+			shareAllocations: [
+				{ participantId: ACCOUNTS.ana.home, shareAmountMinor: 5000 },
+				{ participantId: ACCOUNTS.bruno.home, shareAmountMinor: 4000 },
+			],
+		});
+		const expense = (await createExpense(HOME, input, "ana", database)).unwrap();
+		signIn("ana");
+		const patch = request(`/api/expenses/${expense.id}`, HOME, { method: "PATCH" });
+		vi.spyOn(patch, "json").mockImplementation(async () => {
+			(await setHouseholdMemberRole(HOME, "bruno", "ana", "member", database)).unwrap();
+			return {
+				...expenseInput({ amountMinor: 10000, splitMode: "equal" }),
+				resetPaidReimbursements: true,
+			};
+		});
+		expect((await updateExpenseRoute(patch, params({ id: expense.id }))).status).toBe(403);
+		expect((await findExpenseById(HOME, expense.id, database)).unwrap()).toEqual(expense);
 	});
 
 	it("keeps members to ordinary expense workflows", async () => {
@@ -575,16 +610,6 @@ describe("households, memberships, and roles", () => {
 			{ database },
 		);
 		expect(owed).toMatchObject({ data: { totalAmountMinor: 4500 }, kind: "ok" });
-		// Bruno cannot sign in to mark his debt paid any more, so Ana confirms she received it.
-		const brunoShare = preserved
-			.unwrap()!
-			.shares.find(({ participant }) => participant.id === ACCOUNTS.bruno.home)!;
-		const ana = { id: "ana", participantId: ACCOUNTS.ana.home };
-		const viaApp = await updateShareStatus(HOME, brunoShare.id, "paid", ana, database);
-		expect(viaApp.unwrap().kind).toBe("forbidden");
-		const signedIn = { ...ana, signedIn: true };
-		const confirmed = await updateShareStatus(HOME, brunoShare.id, "paid", signedIn, database);
-		expect(confirmed.unwrap()).toMatchObject({ kind: "updated", share: { status: "paid" } });
 	});
 
 	it("binds MCP grants to the consented household and ends them when membership ends", async () => {

@@ -38,7 +38,6 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 		{
 			id: authenticated.actor.userId,
 			participantId: authenticated.actor.participantId,
-			signedIn: authenticated.actor.source === "session",
 		},
 	);
 	if (result.err) return databaseErrorResponse();

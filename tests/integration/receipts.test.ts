@@ -7,6 +7,12 @@ import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T19:00:00.000Z");
 
+const actor = {
+	householdId: TEST_HOUSEHOLD_ID,
+	userId: "user_alvaro",
+	participantId: "participant_alvaro",
+};
+
 describe("private receipt persistence", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
@@ -41,7 +47,7 @@ describe("private receipt persistence", () => {
 			httpMetadata: { contentType: "application/pdf" },
 		});
 		const attached = await attachExpenseReceipt(
-			TEST_HOUSEHOLD_ID,
+			actor,
 			expense.val.id,
 			{ contentType: "application/pdf", filename: "boleta.pdf", objectKey, sizeBytes: 11 },
 			bindings.database,
@@ -56,7 +62,7 @@ describe("private receipt persistence", () => {
 
 	it("does not associate metadata with an unknown expense", async () => {
 		const result = await attachExpenseReceipt(
-			TEST_HOUSEHOLD_ID,
+			actor,
 			"missing",
 			{ contentType: "image/png", filename: "x.png", objectKey: "receipts/x.png", sizeBytes: 1 },
 			bindings.database,

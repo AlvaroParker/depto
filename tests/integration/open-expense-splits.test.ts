@@ -347,9 +347,9 @@ describe("custom and open expense splits", () => {
 								{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
 							],
 						},
+						{ householdRole: "admin", source: "session", userId: "user_alvaro" },
 						db,
 						NOW,
-						{ householdRole: "admin", source: "session", userId: "user_alvaro" },
 					);
 					expect(change.unwrap().kind).toBe("updated");
 					return db.batch(statements);
@@ -398,9 +398,9 @@ describe("custom and open expense splits", () => {
 				TEST_HOUSEHOLD_ID,
 				created.val.id,
 				changed,
+				actor,
 				bindings.database,
 				NOW,
-				actor,
 			);
 			expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
 		}
@@ -408,9 +408,9 @@ describe("custom and open expense splits", () => {
 			TEST_HOUSEHOLD_ID,
 			created.val.id,
 			changed,
+			{ householdRole: "admin", source: "session", userId: "user_alvaro" },
 			bindings.database,
 			NOW,
-			{ householdRole: "admin", source: "session", userId: "user_alvaro" },
 		);
 		expect(allowed.ok && allowed.val.kind).toBe("updated");
 	});

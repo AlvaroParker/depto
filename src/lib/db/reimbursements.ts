@@ -1,8 +1,9 @@
 import "server-only";
 
-import { expenseActorBatch } from "./expense-history";
+import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
+import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
 import {
 	type RecordReimbursementSchema,
@@ -56,9 +57,11 @@ export async function lookupReimbursement(
 ) {
 	const row = await database
 		.prepare(
-			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached FROM reimbursements WHERE user_id=? AND idempotency_key=?`,
+			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached
+			 FROM reimbursements WHERE user_id=?1 AND idempotency_key=?2
+			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
-		.bind(userId, key)
+		.bind(userId, key, householdId)
 		.first<{ id: string; household_id: string; request_hash: string; proofAttached: number }>();
 	if (!row) return null;
 	if (row.household_id !== householdId || row.request_hash !== hash) {
@@ -161,8 +164,9 @@ export async function recordReimbursement(
 			.bind(...scopedParticipants, id),
 	];
 	try {
-		await expenseActorBatch(database, actor.userId, timestamp, statements);
+		await expenseActorBatch(database, actor.householdId, actor.userId, timestamp, statements);
 	} catch (cause) {
+		if (isExpenseActorForbidden(cause)) throw cause;
 		const existing = await lookupReimbursement(
 			actor.householdId,
 			actor.userId,

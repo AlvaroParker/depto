@@ -37,17 +37,6 @@ interface ReimbursementListProps {
 	splitMode: ExpenseSplitMode;
 }
 
-/**
- * People manage only their own share; the person owed may only confirm receipt. A household role
- * never lets someone act for another.
- */
-function canManageShare(
-	share: ExpenseShare,
-	currentUser: ReimbursementListProps["currentUser"],
-): boolean {
-	return currentUser.participantId === share.participant.id;
-}
-
 export function ReimbursementList({
 	amountMinor,
 	currency,
@@ -147,21 +136,6 @@ export function ReimbursementList({
 		});
 	}
 
-	function confirmReceived(share: ExpenseShare) {
-		setError("");
-		startTransition(async () => {
-			const result = await apiRequest<ExpenseShare>(`/api/expense-shares/${share.id}/status`, {
-				body: JSON.stringify({ status: "paid" }),
-				method: "PATCH",
-			});
-			if (result.err) {
-				setError(result.val.message);
-				return;
-			}
-			updateLocalShare(result.val);
-		});
-	}
-
 	function markPending(share: ExpenseShare) {
 		setError("");
 		startTransition(async () => {
@@ -207,13 +181,8 @@ export function ReimbursementList({
 			</div>
 			<div className="divide-line divide-y">
 				{shares.map((share) => {
-					const ownsShare = canManageShare(share, currentUser);
+					const ownsShare = share.participant.id === currentUser.participantId;
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
-					const receivable =
-						share.status === "pending" &&
-						share.shareAmountMinor > 0 &&
-						!ownsShare &&
-						share.paidToParticipantId === currentUser.participantId;
 					const amountEditable =
 						splitMode === "open" &&
 						share.status === "pending" &&
@@ -263,18 +232,6 @@ export function ReimbursementList({
 								</p>
 							) : null}
 
-							{receivable ? (
-								<div className="flex flex-wrap justify-end gap-2">
-									<Button
-										aria-label={`Confirmar que recibiste el pago de ${share.participant.name}`}
-										disabled={pending}
-										onClick={() => confirmReceived(share)}
-										variant="secondary"
-									>
-										Confirmar recibido
-									</Button>
-								</div>
-							) : null}
 							{manageable || amountEditable ? (
 								<div className="flex flex-wrap justify-end gap-2">
 									{amountEditable ? (

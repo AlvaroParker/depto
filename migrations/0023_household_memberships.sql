@@ -361,6 +361,11 @@ END;
 CREATE INDEX idx_expenses_household_active
   ON expenses(household_id, deleted_at, expense_date DESC, created_at DESC);
 
+-- This table holds the actor only for the duration of a ledger transaction. A missing
+-- membership must abort the entire batch before it can change shares or retry records.
+ALTER TABLE expense_history_actor ADD COLUMN participant_id TEXT REFERENCES participants(id)
+  CONSTRAINT active_expense_actor CHECK (participant_id IS NOT NULL);
+
 CREATE TRIGGER expenses_same_household_insert
 BEFORE INSERT ON expenses
 FOR EACH ROW

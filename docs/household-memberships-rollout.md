@@ -47,6 +47,9 @@ actualizar una instalación existente.
 - Los gastos, las partes, los saldos, los reembolsos y sus asignaciones, el historial, los
   comprobantes, las reglas recurrentes y los datos de la casa no cambian. Las sesiones abiertas
   siguen funcionando.
+- Solo quien debe una parte puede marcarla como pagada después de crear el gasto. Si sale de la
+  casa con una deuda pendiente, el saldo se conserva. Para registrarla como pagada, debe volver
+  a entrar con la misma cuenta mediante una nueva invitación.
 - Cambiar la contraseña cierra las demás sesiones de esa cuenta, desconecta sus aplicaciones y anula
   las invitaciones pendientes que creó. Deshabilitar una cuenta, que solo se hace directamente en la
   base (`disabled_at`), hace lo mismo con todas sus sesiones y además termina sus membresías. Las

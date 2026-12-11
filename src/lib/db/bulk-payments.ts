@@ -153,6 +153,7 @@ export async function payAllPendingShares(
 
 		const results = await expenseActorBatch<BulkPaymentTargetRow>(
 			database,
+			householdId,
 			actorUserId,
 			paidAt,
 			statements,

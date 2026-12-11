@@ -54,7 +54,13 @@ export function restoreExpense(
 			);
 		const [before, owed, inactive] = previewOnly
 			? await db.batch<Record<string, unknown>>(statements)
-			: await expenseActorBatch<Record<string, unknown>>(db, actorUserId, now, statements);
+			: await expenseActorBatch<Record<string, unknown>>(
+					db,
+					householdId,
+					actorUserId,
+					now,
+					statements,
+				);
 		const expense = before.results[0];
 		if (!expense) return null;
 		const status =

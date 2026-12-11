@@ -315,7 +315,7 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 		} else {
 			try {
 				const file = await acquireFile(receipt.data, receiptTypes);
-				if (!(await attachMcpReceipt(actor.householdId, created.expense.id, file, true))) {
+				if (!(await attachMcpReceipt(actor, created.expense.id, file, true))) {
 					warning = "El gasto se creó, pero no pudimos adjuntar el recibo.";
 				} else {
 					const refreshed = await getExpenseForActor(expense.id, actor);
@@ -457,9 +457,9 @@ export async function updateExpenseTool(
 		actor.householdId,
 		expenseId,
 		parsed.data,
-		undefined,
-		undefined,
 		actor,
+		undefined,
+		undefined,
 		existing.val.version,
 	);
 	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
@@ -509,13 +509,7 @@ export async function restoreExpenseTool(
 export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const result = await softDeleteExpense(
-		actor.householdId,
-		expenseId,
-		undefined,
-		undefined,
-		actor.userId,
-	);
+	const result = await softDeleteExpense(actor.householdId, expenseId, actor.userId);
 	if (result.err) return mcpBusinessError("No pudimos eliminar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
 	return mcpSuccess("Gasto eliminado de los saldos; se conserva su historial.", {
@@ -533,13 +527,7 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	try {
-		if (
-			!(await attachMcpReceipt(
-				actor.householdId,
-				expenseId,
-				await acquireFile(file.data, receiptTypes),
-			))
-		)
+		if (!(await attachMcpReceipt(actor, expenseId, await acquireFile(file.data, receiptTypes))))
 			return mcpBusinessError("No pudimos guardar el recibo.");
 	} catch {
 		return mcpBusinessError(
@@ -556,7 +544,7 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 export async function removeReceiptTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const detached = await detachExpenseReceipt(actor.householdId, expenseId);
+	const detached = await detachExpenseReceipt(actor, expenseId);
 	if (detached.err) return mcpBusinessError("No pudimos quitar el recibo.");
 	if (!detached.val.found) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (detached.val.objectKey)

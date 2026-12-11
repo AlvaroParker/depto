@@ -13,11 +13,16 @@ import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T20:00:00.000Z");
+const EDITOR = { householdRole: "member", source: "session", userId: "user_trinidad" } as const;
 
 describe("expense corrections", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
 		bindings = await createTestBindings();
+		await insertTestUser(bindings.database, {
+			id: EDITOR.userId,
+			participantId: "participant_trinidad",
+		});
 		await insertTestUser(bindings.database, {
 			displayName: "Alvaro",
 			id: "user_alvaro",
@@ -73,6 +78,7 @@ describe("expense corrections", () => {
 				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
 				resetPaidReimbursements: false,
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);
@@ -95,6 +101,7 @@ describe("expense corrections", () => {
 				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
 				resetPaidReimbursements: false,
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);
@@ -116,6 +123,7 @@ describe("expense corrections", () => {
 				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
 				resetPaidReimbursements: true,
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);
@@ -155,7 +163,15 @@ describe("expense corrections", () => {
 			.bind("receipts/a.pdf", "a.pdf", "application/pdf", 10, created.val.id)
 			.run();
 		expect(
-			(await softDeleteExpense(TEST_HOUSEHOLD_ID, created.val.id, bindings.database, NOW)).val,
+			(
+				await softDeleteExpense(
+					TEST_HOUSEHOLD_ID,
+					created.val.id,
+					EDITOR.userId,
+					bindings.database,
+					NOW,
+				)
+			).val,
 		).toBe(true);
 		const page = await listExpenses(
 			{},
@@ -209,6 +225,7 @@ describe("expense corrections", () => {
 				resetPaidReimbursements: false,
 				splitMode: "equal",
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);
@@ -283,6 +300,7 @@ describe("expense corrections", () => {
 				resetPaidReimbursements: false,
 				splitMode: "equal",
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);
@@ -302,6 +320,7 @@ describe("expense corrections", () => {
 				resetPaidReimbursements: false,
 				splitMode: "equal",
 			},
+			EDITOR,
 			bindings.database,
 			NOW,
 		);

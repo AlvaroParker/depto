@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { getDatabase } from "./bindings";
+import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
 import { foldSql } from "./text-fold";
 import { createId } from "@/lib/util/ids";
@@ -71,6 +72,7 @@ export function configureExpectation(
 			(id,rule_key,household_id,label,start_month,end_month,interval_months,due_day,expected_amount_minor,kind_id,merchant_name,expense_name,payer_id,enabled,updated_by_user_id,updated_at)
 			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS(SELECT 1 FROM expense_kinds WHERE id=? AND household_id=?))
 			AND (? IS NULL OR EXISTS(SELECT 1 FROM participants WHERE id=? AND household_id=?))
+			AND EXISTS (${activeParticipantIdSql("?3", "?15")})
 			ON CONFLICT(household_id, rule_key) DO UPDATE SET label=excluded.label,start_month=excluded.start_month,end_month=excluded.end_month,
 			interval_months=excluded.interval_months,due_day=excluded.due_day,expected_amount_minor=excluded.expected_amount_minor,
 			kind_id=excluded.kind_id,merchant_name=excluded.merchant_name,expense_name=excluded.expense_name,payer_id=excluded.payer_id,

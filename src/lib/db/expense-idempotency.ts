@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { createId } from "@/lib/util/ids";
 
@@ -29,16 +30,17 @@ interface ExpenseIdempotencyRow {
 }
 
 export async function readExpenseIdempotencyRecord(
-	input: Pick<ExpenseIdempotencyInput, "idempotencyKey" | "toolName" | "userId">,
+	input: Pick<ExpenseIdempotencyInput, "householdId" | "idempotencyKey" | "toolName" | "userId">,
 	database: D1Database,
 ): Promise<ExpenseIdempotencyRecord | null> {
 	const row = await database
 		.prepare(
 			`SELECT request_hash, expense_id, household_id
 			 FROM mcp_idempotency_records
-			 WHERE user_id = ? AND tool_name = ? AND idempotency_key = ?`,
+			 WHERE user_id = ?1 AND tool_name = ?2 AND idempotency_key = ?3
+			   AND EXISTS (${activeParticipantIdSql("?4", "?1")})`,
 		)
-		.bind(input.userId, input.toolName, input.idempotencyKey)
+		.bind(input.userId, input.toolName, input.idempotencyKey, input.householdId)
 		.first<ExpenseIdempotencyRow>();
 	return row
 		? { expenseId: row.expense_id, householdId: row.household_id, requestHash: row.request_hash }

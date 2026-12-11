@@ -88,7 +88,7 @@ describe("MCP private file services", () => {
 			{ base64: PNG_BASE64, filename: "first.png", mimeType: "image/png" },
 			new Set(["image/png"]),
 		);
-		expect(await attachMcpReceipt(TEST_HOUSEHOLD_ID, expenseId, first)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, first)).toBe(true);
 		const firstMetadata = await findExpenseReceipt(TEST_HOUSEHOLD_ID, expenseId, bindings.database);
 		if (firstMetadata.err || !firstMetadata.val) throw new Error("Missing first receipt");
 		expect(await bindings.receipts.get(firstMetadata.val.objectKey)).not.toBeNull();
@@ -97,7 +97,7 @@ describe("MCP private file services", () => {
 			{ base64: PNG_BASE64, filename: "second.png", mimeType: "image/png" },
 			new Set(["image/png"]),
 		);
-		expect(await attachMcpReceipt(TEST_HOUSEHOLD_ID, expenseId, second)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, second)).toBe(true);
 		const secondMetadata = await findExpenseReceipt(
 			TEST_HOUSEHOLD_ID,
 			expenseId,
@@ -107,6 +107,25 @@ describe("MCP private file services", () => {
 		expect(secondMetadata.val.filename).toBe("second.png");
 		expect(secondMetadata.val.objectKey).not.toBe(firstMetadata.val.objectKey);
 		expect(await bindings.receipts.get(firstMetadata.val.objectKey)).toBeNull();
+	});
+
+	it("keeps the original receipt when the uploader loses access before replacement", async () => {
+		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "original.png" };
+		expect(await attachMcpReceipt(actor, expenseId, file)).toBe(true);
+		const original = (
+			await findExpenseReceipt(actor.householdId, expenseId, bindings.database)
+		).unwrap()!;
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+			.bind(actor.participantId)
+			.run();
+		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(false);
+		expect(
+			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
+		).toEqual(original);
+		expect((await bindings.receipts.list()).objects.map(({ key }) => key)).toEqual([
+			original.objectKey,
+		]);
 	});
 
 	it("atomically marks the caller share paid with safe proof metadata", async () => {
@@ -131,7 +150,7 @@ describe("MCP private file services", () => {
 	});
 	it("preserves the new receipt if cleaning the previous object fails", async () => {
 		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "first.png" };
-		expect(await attachMcpReceipt(TEST_HOUSEHOLD_ID, expenseId, file)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, file)).toBe(true);
 		state.receipts = new Proxy(bindings.receipts, {
 			get(target, key) {
 				if (key === "delete")
@@ -143,7 +162,7 @@ describe("MCP private file services", () => {
 			},
 		});
 		expect(
-			await attachMcpReceipt(TEST_HOUSEHOLD_ID, expenseId, {
+			await attachMcpReceipt(actor, expenseId, {
 				...file,
 				filename: "replacement.png",
 			}),

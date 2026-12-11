@@ -69,7 +69,7 @@ describe("spending insight database reports", () => {
 			paidByParticipantId: trinidad,
 		});
 		const deleted = await expense(300_000);
-		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, "report-user", bindings.database);
 		await expense(999, { expenseDate: "2026-07-31" });
 		await expense(999, { expenseDate: "2026-10-01" });
 		await bindings.database
@@ -160,7 +160,7 @@ describe("spending insight database reports", () => {
 			kindId: "kind-water",
 		});
 		const deleted = await expense(999, { expenseDate: "2024-01-01", paidByParticipantId: camila });
-		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, "report-user", bindings.database);
 		const result = await getExpenseTrends(
 			HOUSEHOLD,
 			{ dateFrom: "2023-12-31", dateTo: "2024-02-29", kind: "kind-other", payer: camila },
@@ -232,7 +232,7 @@ describe("spending insight database reports", () => {
 		await expense(12_000, { paidByParticipantId: camila, participantIds: [trinidad] });
 		await expense(999, { expenseDate: "2026-08-31" });
 		const deleted = await expense(999);
-		await softDeleteExpense(HOUSEHOLD, deleted.id, bindings.database);
+		await softDeleteExpense(HOUSEHOLD, deleted.id, "report-user", bindings.database);
 		const result = await getMySpendingReport(HOUSEHOLD, september, alvaro, bindings.database);
 		if (result.err) throw result.val;
 		const report = MySpendingSchema.parse(result.val);

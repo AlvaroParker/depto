@@ -221,6 +221,7 @@ describe("share payment proofs", () => {
 				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
 				resetPaidReimbursements: true,
 			},
+			{ householdRole: "member", source: "session", userId: OWNER.id },
 			bindings.database,
 			NOW,
 		);
@@ -252,7 +253,9 @@ describe("share payment proofs", () => {
 			NOW,
 		);
 		if (retained.err || retained.val.kind !== "updated") throw new Error("fixture failed");
-		expect((await softDeleteExpense(HOUSEHOLD, expenseId, bindings.database, NOW)).val).toBe(true);
+		expect(
+			(await softDeleteExpense(HOUSEHOLD, expenseId, OWNER.id, bindings.database, NOW)).val,
+		).toBe(true);
 		expect(
 			(await findSharePaymentProof(HOUSEHOLD, newCamilaShare.id, bindings.database)).val,
 		).toBeNull();

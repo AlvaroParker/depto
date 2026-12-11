@@ -1,6 +1,7 @@
 import "server-only";
 
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import type { ExpenseIdempotencyInput } from "@/lib/db/expense-idempotency";
 import {
 	createExpense,
@@ -17,6 +18,7 @@ import type { MemberActor } from "@/lib/types/actor";
 
 export type CreateExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
+	| { kind: "forbidden" }
 	| { kind: "invalid_kind" }
 	| { kind: "storage_error" };
 
@@ -86,7 +88,8 @@ export async function createExpenseForActor(
 		actor.userId,
 		dependencies.database,
 	);
-	if (created.err) return { kind: "storage_error" };
+	if (created.err)
+		return { kind: isExpenseActorForbidden(created.val.cause) ? "forbidden" : "storage_error" };
 	return {
 		expense: created.val,
 		kind: "created",

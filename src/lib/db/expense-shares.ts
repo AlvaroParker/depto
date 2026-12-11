@@ -37,8 +37,6 @@ interface ShareRow {
 export interface ShareMutationActor {
 	id: string;
 	participantId: string;
-	/** Confirming receipt as the person owed is offered in the app only, not to connected apps. */
-	signedIn?: boolean;
 }
 
 export type ShareMutation =
@@ -170,15 +168,10 @@ function canMutateShare(row: ShareRow, actor: ShareMutationActor): boolean {
 	return actor.participantId === row.participant_id;
 }
 
-function accessFor(
-	row: ShareRow | null,
-	actor: ShareMutationActor,
-	allowCreditor = false,
-): ShareMutationAccess {
+function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutationAccess {
 	if (!row) return { kind: "not_found" };
 	if (row.status === "settled") return { kind: "payer_immutable" };
-	const creditor = allowCreditor && row.paid_to_participant_id === actor.participantId;
-	if (!canMutateShare(row, actor) && !creditor) return { kind: "forbidden" };
+	if (!canMutateShare(row, actor)) return { kind: "forbidden" };
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
 	return { kind: "allowed" };
 }
@@ -243,9 +236,7 @@ export async function updateShareStatus(
 ): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
 		const existing = await readShare(database, householdId, id);
-		// The person owed the money may confirm they received it, which settles debts of people who
-		// can no longer sign in. Only the debtor reopens a share.
-		const access = accessFor(existing, actor, status === "paid" && actor.signedIn === true);
+		const access = accessFor(existing, actor);
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const proof = mapStoredProof(existing);
@@ -291,7 +282,7 @@ export async function updateShareStatus(
 					existing.status,
 				),
 		);
-		await expenseActorBatch(database, actor.id, timestamp, statements);
+		await expenseActorBatch(database, householdId, actor.id, timestamp, statements);
 		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		return {
@@ -343,7 +334,7 @@ export async function updateOpenShareAmount(
 		const timestamp = now.toISOString();
 		// An admin edit can replace the shares between reads and this batch. Each changes()
 		// depends on the preceding update, so a stale debtor edit cannot touch the former payer.
-		await expenseActorBatch(database, actor.id, timestamp, [
+		await expenseActorBatch(database, householdId, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -413,7 +404,7 @@ export async function attachSharePaymentProof(
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const previousObjectKey = mapStoredProof(existing)?.objectKey ?? null;
 		const timestamp = now.toISOString();
-		await expenseActorBatch(database, actor.id, timestamp, [
+		await expenseActorBatch(database, householdId, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares

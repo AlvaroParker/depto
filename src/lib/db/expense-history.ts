@@ -1,19 +1,30 @@
 import "server-only";
 import { z } from "zod";
 import { getDatabase } from "./bindings";
+import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
 
-// D1 executes the context, financial changes, and audit triggers in one transaction.
+export function isExpenseActorForbidden(cause: unknown) {
+	return String(cause).includes("active_expense_actor");
+}
+
+// The subquery returns NULL if access changed since authentication. The active_expense_actor
+// constraint then aborts the D1 transaction, including all financial and history writes.
 export async function expenseActorBatch<T = unknown>(
 	db: D1Database,
-	userId: string | null | undefined,
+	householdId: string,
+	userId: string,
 	at: string,
 	statements: D1PreparedStatement[],
+	requireAdmin = false,
 ) {
 	const result = await db.batch<T>([
 		db
-			.prepare("INSERT INTO expense_history_actor (singleton,user_id,occurred_at) VALUES (1,?,?)")
-			.bind(userId ?? null, at),
+			.prepare(
+				`INSERT INTO expense_history_actor (singleton,user_id,occurred_at,participant_id)
+				 VALUES (1, ?2, ?3, (${activeParticipantIdSql("?1", "?2", requireAdmin)}))`,
+			)
+			.bind(householdId, userId, at),
 		...statements,
 		db.prepare("DELETE FROM expense_history_actor WHERE singleton=1"),
 	]);

@@ -50,13 +50,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		householdId,
 		(await params).id,
 		parsed.data,
-		undefined,
-		undefined,
-		{
-			householdRole: authenticated.actor.householdRole,
-			source: authenticated.actor.source,
-			userId: authenticated.actor.userId,
-		},
+		authenticated.actor,
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")
@@ -95,8 +89,6 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 	const result = await softDeleteExpense(
 		authenticated.actor.householdId,
 		(await params).id,
-		undefined,
-		undefined,
 		authenticated.actor.userId,
 	);
 	if (result.err) return databaseErrorResponse();

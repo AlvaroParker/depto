@@ -67,13 +67,14 @@ export async function readExactReceiptBytes(
 }
 
 export async function attachReceiptStreamIfMissing(
-	householdId: string,
+	actor: MemberActor,
 	expenseId: string,
 	input: { contentType: string; filename: string; sizeBytes: number },
 	stream: unknown,
 	dependencies: ReceiptStorageDependencies,
 ): Promise<ReceiptStreamAttachmentOutcome> {
 	const metadata = validateReceiptMetadata(input);
+	const { householdId } = actor;
 	const existing = await findExpenseReceipt(householdId, expenseId, dependencies.database);
 	if (existing.err) {
 		await (stream as ReadableStream | undefined)?.cancel?.().catch(() => undefined);
@@ -91,7 +92,7 @@ export async function attachReceiptStreamIfMissing(
 			httpMetadata: { contentType: metadata.contentType },
 		});
 		const result = await attachExpenseReceiptIfMissing(
-			householdId,
+			actor,
 			expenseId,
 			{ ...metadata, objectKey },
 			dependencies.database,
@@ -122,7 +123,7 @@ export async function attachReceiptStreamIfMissing(
 }
 
 export async function attachMcpReceipt(
-	householdId: string,
+	actor: MemberActor,
 	expenseId: string,
 	file: AcquiredMcpFile,
 	onlyIfMissing = false,
@@ -132,7 +133,7 @@ export async function attachMcpReceipt(
 	validateReceiptSignature(file.bytes, metadata.contentType);
 	if (onlyIfMissing) {
 		const outcome = await attachReceiptStreamIfMissing(
-			householdId,
+			actor,
 			expenseId,
 			metadata,
 			new ReadableStream({
@@ -151,7 +152,7 @@ export async function attachMcpReceipt(
 		await bindings.RECEIPTS.put(objectKey, file.bytes, {
 			httpMetadata: { contentType: file.contentType },
 		});
-		const result = await attachExpenseReceipt(householdId, expenseId, {
+		const result = await attachExpenseReceipt(actor, expenseId, {
 			contentType,
 			filename: metadata.filename,
 			objectKey,
@@ -159,7 +160,7 @@ export async function attachMcpReceipt(
 		});
 		if (result.err) {
 			// An unavailable response may follow a committed write. Never delete its referenced object.
-			const stored = await findExpenseReceipt(householdId, expenseId);
+			const stored = await findExpenseReceipt(actor.householdId, expenseId);
 			if (stored.err) return false;
 			if (stored.val?.objectKey === objectKey) return true;
 			await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);

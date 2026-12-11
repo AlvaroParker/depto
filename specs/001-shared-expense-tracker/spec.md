@@ -1,5 +1,9 @@
 # Feature Specification: Shared Expense Tracker
 
+> The [household membership rules](../../README.md) supersede the global roles in this original
+> specification. After expense creation, only a share's owner can change its payment status,
+> proof or individual open amount. Household admins can still recalculate an open split in the app.
+
 **Feature Branch**: `001-shared-expense-tracker`
 
 **Created**: 2026-07-09

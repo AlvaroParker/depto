@@ -152,7 +152,13 @@ describe("expense search and filters", () => {
 		);
 		expect(personalAfterPayment.ok && personalAfterPayment.val.expenses).toEqual([]);
 
-		await softDeleteExpense(TEST_HOUSEHOLD_ID, created[2].id, bindings.database, NOW);
+		await softDeleteExpense(
+			TEST_HOUSEHOLD_ID,
+			created[2].id,
+			"user_alvaro",
+			bindings.database,
+			NOW,
+		);
 		const active = await listExpenses(
 			{},
 			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },

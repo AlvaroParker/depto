@@ -3,6 +3,7 @@ import { authenticateRequestActor } from "@/lib/auth/actor";
 import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
+	forbiddenResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { createExpenseForActor, listExpensesForActor } from "@/lib/services/expenses";
@@ -38,6 +39,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 	const parsed = ExpenseCreateInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await createExpenseForActor(parsed.data, authenticated.actor);
+	if (result.kind === "forbidden") return forbiddenResponse();
 	if (result.kind === "storage_error") return databaseErrorResponse();
 	if (result.kind === "invalid_kind") {
 		return NextResponse.json(

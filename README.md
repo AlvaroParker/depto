@@ -79,9 +79,9 @@ cada una:
 - **Miembro**: registra, paga y debe gastos, y gestiona sus propios reembolsos.
 
 Al crear un gasto, quien lo registra puede indicar qué partes ya se pagaron. El historial identifica
-a quien registró el gasto. Después, cada persona puede marcar sus propios pagos, adjuntar sus
-comprobantes o volver a dejar su parte pendiente. Quien recibe un pago también puede confirmar que
-lo recibió. Ser administrador no permite actuar en nombre de otra persona.
+a quien registró el gasto. Después, solo quien debe una parte puede marcarla como pagada, adjuntar
+su comprobante o volver a dejarla pendiente. Ser administrador no permite actuar en nombre de otra
+persona.
 
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
@@ -97,7 +97,8 @@ cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas
 - Para activar **Telegram**, despliega Depto primero. Configura un binding de servicio en el Worker
   de tu bot que apunte al Worker de Depto y al entrypoint `TelegramExpenses`. Luego publica el bot.
   Cada persona debe guardar su propio ID numérico en **Ajustes → Telegram**. Si participa en varias
-  casas, el bot debe indicar la casa en cada solicitud.
+  casas, el bot debe enviar `householdId` en las operaciones de gastos y saldos. Los métodos del
+  aviso de privacidad corresponden a la cuenta y no aceptan `householdId`.
   [Contrato de integración](docs/telegram-conversation-rpc.md)
 
 ## Contribuciones y licencia

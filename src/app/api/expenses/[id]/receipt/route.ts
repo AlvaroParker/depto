@@ -47,7 +47,7 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	}
 	const { householdId } = authenticated.actor;
 	if (
-		!(await attachMcpReceipt(householdId, expenseId, {
+		!(await attachMcpReceipt(authenticated.actor, expenseId, {
 			bytes,
 			contentType: metadata.contentType,
 			filename: metadata.filename,
@@ -88,7 +88,7 @@ export async function DELETE(request: Request, { params }: ReceiptRouteContext) 
 	});
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const detached = await detachExpenseReceipt(authenticated.actor.householdId, (await params).id);
+	const detached = await detachExpenseReceipt(authenticated.actor, (await params).id);
 	if (detached.err) return databaseErrorResponse();
 	if (!detached.val.found) {
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });

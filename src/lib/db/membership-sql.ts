@@ -9,11 +9,18 @@ export function activeMembershipSql(alias: string): string {
 		AND EXISTS (SELECT 1 FROM app_users mu WHERE mu.id = ${alias}.user_id AND mu.disabled_at IS NULL)`;
 }
 
-/** True when the account bound to the two parameters is an active admin of the household. */
-export function activeAdminSql(householdParam: string, userParam: string): string {
-	return `EXISTS (
-		SELECT 1 FROM participants actor
+/** Resolves a single authorized participant inside a write statement. */
+export function activeParticipantIdSql(
+	householdParam: string,
+	userParam: string,
+	requireAdmin = false,
+): string {
+	return `SELECT actor.id FROM participants actor
 		WHERE actor.household_id = ${householdParam} AND actor.user_id = ${userParam}
-		  AND actor.role = 'admin' AND ${activeMembershipSql("actor")}
-	)`;
+		  AND ${activeMembershipSql("actor")}
+		  ${requireAdmin ? "AND actor.role = 'admin'" : ""}`;
+}
+
+export function activeAdminSql(householdParam: string, userParam: string): string {
+	return `EXISTS (${activeParticipantIdSql(householdParam, userParam, true)})`;
 }
