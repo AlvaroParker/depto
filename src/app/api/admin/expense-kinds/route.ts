@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { createExpenseKind, listExpenseKinds } from "@/lib/db/expense-kinds";
 import {
 	ExpenseKindInputSchema,
@@ -22,8 +26,9 @@ export async function POST(request: Request): Promise<Response> {
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = ExpenseKindInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await createExpenseKind(authorization.actor.householdId, parsed.data);
+	const result = await createExpenseKind(authorization.actor, parsed.data);
 	if (result.err) return databaseErrorResponse();
+	if (result.val.kind === "forbidden") return forbiddenResponse();
 	if (result.val.kind === "name_taken") {
 		return NextResponse.json(
 			{ message: "Ya existe una categoría con ese nombre." },

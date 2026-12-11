@@ -18,6 +18,11 @@ import { POST as mcpRoute } from "@/app/mcp/route";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { getExpenseReport } from "@/lib/db/expense-reports";
+import { getExpenseHistory } from "@/lib/db/expense-history";
+import {
+	createHouseholdInformation,
+	listHouseholdInformation,
+} from "@/lib/db/household-information";
 import { searchExpenseItems } from "@/lib/db/expense-item-search";
 import { configureExpectation, listExpectedExpenses } from "@/lib/db/expected-expenses";
 import {
@@ -37,7 +42,8 @@ import {
 	findAuthorizationCode,
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
-import { changeOwnPassword } from "@/lib/db/users";
+import { changeOwnPassword, updateOwnProfile } from "@/lib/db/users";
+import { HouseholdInformationInputSchema } from "@/lib/types/household-information";
 import { hashPassword } from "@/lib/util/password";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
@@ -501,6 +507,39 @@ describe("households, memberships, and roles", () => {
 		).toEqual([HOME, CABIN].sort());
 	});
 
+	it("keeps later name changes out of a former household's directory and expense history", async () => {
+		const expense = await cabinExpense(database);
+		await createHouseholdInformation(
+			CABIN,
+			HouseholdInformationInputSchema.parse({
+				title: "Wifi",
+				iconKey: "internet",
+				notes: "Red de la casa",
+				fields: [],
+			}),
+			"carla",
+			database,
+		);
+		await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database);
+		expect((await endHouseholdMembership(CABIN, "carla", database)).unwrap().kind).toBe("updated");
+		const profile = await updateOwnProfile(
+			"carla",
+			{
+				displayName: "Nuevo nombre",
+				email: "carla@example.com",
+				username: "carla",
+			},
+			database,
+		);
+		expect(profile.unwrap()).toBe("updated");
+		const directory = (await listHouseholdInformation(CABIN, database)).unwrap();
+		const history = (
+			await getExpenseHistory(CABIN, { expenseId: expense.id, limit: 10 }, database)
+		).unwrap();
+		expect(directory[0].updatedByName).toBe("Carla");
+		expect(history?.events.find((event) => event.actorUserId === "carla")?.actorName).toBe("Carla");
+	});
+
 	it("removing someone ends their access while preserving their history", async () => {
 		const history = await createExpense(HOME, expenseInput(), "ana", database);
 		signIn("ana");
@@ -792,6 +831,22 @@ describe("households, memberships, and roles", () => {
 		// A browser still remembering a household the account has left does not block the others.
 		await endHouseholdMembership(CABIN, "ana", database);
 		expect((await rename({ "x-depto-household": HOME })).status).toBe(200);
+	});
+
+	it("consumes only one invitation when the same account joins twice concurrently", async () => {
+		const links = await Promise.all(
+			(["admin", "member"] as const).map(async (role) =>
+				(await createHouseholdInvitation(CABIN, "carla", role, database)).unwrap()!,
+			),
+		);
+		const claims = await Promise.all(
+			links.map(({ token }) =>
+				acceptInvitation(token, { displayName: "Bruno", id: "bruno" }, database),
+			),
+		);
+		expect(claims.map((claim) => claim.unwrap().kind).sort()).toEqual(["already_member", "joined"]);
+		const other = links[claims.findIndex((claim) => claim.unwrap().kind === "already_member")];
+		expect((await previewInvitation(other.token, database)).unwrap()?.status).toBe("pending");
 	});
 
 	it("cannot reuse an accepted invitation to undo removal, even at the same timestamp", async () => {

@@ -48,12 +48,14 @@ export function getExpenseHistory(
 		if (!owned) return null;
 		const rows = await db
 			.prepare(
-				`SELECT h.id AS eventId,h.action,h.occurred_at AS at,h.actor_user_id AS actorUserId,u.display_name AS actorName,
+				`SELECT h.id AS eventId,h.action,h.occurred_at AS at,h.actor_user_id AS actorUserId,p.name AS actorName,
 			h.before_json AS beforeJson,h.after_json AS afterJson
-			FROM expense_history h LEFT JOIN app_users u ON u.id=h.actor_user_id
+			FROM expense_history h
+			LEFT JOIN participants p ON p.household_id=? AND p.user_id=h.actor_user_id
 			WHERE h.expense_id=? AND (? IS NULL OR h.id<?) ORDER BY h.id DESC LIMIT ?`,
 			)
 			.bind(
+				householdId,
 				input.expenseId,
 				input.beforeEventId ?? null,
 				input.beforeEventId ?? null,

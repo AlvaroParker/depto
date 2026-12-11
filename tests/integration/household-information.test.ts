@@ -54,7 +54,7 @@ describe("household information", () => {
 			sortOrder: 1,
 			updatedByName: "Administradora",
 		});
-		if (created.err) return;
+		if (created.err || !created.val) return;
 
 		const updated = await updateHouseholdInformation(
 			HOUSEHOLD,
@@ -87,6 +87,25 @@ describe("household information", () => {
 		);
 		expect(archived.ok && archived.val.kind).toBe("archived");
 		expect((await listHouseholdInformation(HOUSEHOLD, bindings.database)).val).toEqual([]);
+	});
+
+	it("leaves the entire card intact when a member tries to replace its fields", async () => {
+		const db = bindings.database;
+		const item = (await createHouseholdInformation(HOUSEHOLD, waterInput, ADMIN_ID, db)).unwrap()!;
+		await insertTestUser(db, { id: "member", participantId: "participant_camila" });
+		const edit = await updateHouseholdInformation(
+			HOUSEHOLD,
+			item.id,
+			{
+				...waterInput,
+				title: "Gas",
+				fields: [{ displayType: "text", label: "Nuevo", value: "123" }],
+			},
+			"member",
+			db,
+		);
+		expect(edit.unwrap().kind).toBe("not_found");
+		expect((await listHouseholdInformation(HOUSEHOLD, db)).unwrap()).toEqual([item]);
 	});
 
 	it("allows multiple cards with the same service icon in stable order", async () => {

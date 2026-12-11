@@ -2,8 +2,9 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
-import { activeMembershipSql } from "@/lib/db/membership-sql";
+import { activeAdminSql, activeMembershipSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 import type {
 	BankAccountType,
 	BankTransferDetails,
@@ -66,20 +67,10 @@ function mapTransferDetails(row: BankTransferDetailsRow): BankTransferDetails {
 	};
 }
 
-async function isManageableParticipant(
-	householdId: string,
-	participantId: string,
-	database: D1Database,
-): Promise<boolean> {
-	const row = await database
-		.prepare(
-			`SELECT 1 AS present FROM participants p
-			 WHERE p.household_id = ? AND p.id = ? AND ${activeMembershipSql("p")}`,
-		)
-		.bind(householdId, participantId)
-		.first<{ present: number }>();
-	return row?.present === 1;
-}
+const MANAGEABLE_PARTICIPANT = `
+	SELECT p.id FROM participants p
+	WHERE p.household_id = ?1 AND p.id = ?3
+	  AND ${activeMembershipSql("p")} AND ${activeAdminSql("?1", "?2")}`;
 
 export async function findParticipantBankAccount(
 	householdId: string,
@@ -135,65 +126,60 @@ export async function findBankTransferDetailsByParticipantIds(
 }
 
 export async function upsertParticipantBankAccount(
-	householdId: string,
+	actor: MemberActor,
 	participantId: string,
 	input: ParticipantBankAccountInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<UpsertBankAccountOutcome, DbError>> {
 	return safeDbCall(async () => {
-		if (!(await isManageableParticipant(householdId, participantId, database))) {
-			return { kind: "not_found" };
-		}
-		const timestamp = now.toISOString();
-		await database
+		const saved = await database
 			.prepare(
 				`INSERT INTO participant_bank_accounts
 				 (participant_id, rut, account_type, account_number, bank_name, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 SELECT ?3, ?4, ?5, ?6, ?7, ?8, ?8 WHERE EXISTS (${MANAGEABLE_PARTICIPANT})
 				 ON CONFLICT(participant_id) DO UPDATE SET
 				   rut = excluded.rut,
 				   account_type = excluded.account_type,
 				   account_number = excluded.account_number,
 				   bank_name = excluded.bank_name,
-				   updated_at = excluded.updated_at`,
+				   updated_at = excluded.updated_at
+				 RETURNING *`,
 			)
 			.bind(
+				actor.householdId,
+				actor.userId,
 				participantId,
 				input.rut,
 				input.accountType,
 				input.accountNumber,
 				input.bankName,
-				timestamp,
-				timestamp,
+				now.toISOString(),
 			)
-			.run();
-		const saved = await database
-			.prepare(
-				`SELECT participant_id, rut, account_type, account_number, bank_name,
-				        created_at, updated_at
-				 FROM participant_bank_accounts WHERE participant_id = ?`,
-			)
-			.bind(participantId)
 			.first<BankAccountRow>();
-		if (!saved) throw new Error("Bank account was not saved.");
+		if (!saved) return { kind: "not_found" };
 		return { bankAccount: mapBankAccount(saved), kind: "updated" };
 	});
 }
 
 export async function deleteParticipantBankAccount(
-	householdId: string,
+	actor: MemberActor,
 	participantId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<DeleteBankAccountOutcome, DbError>> {
 	return safeDbCall(async () => {
-		if (!(await isManageableParticipant(householdId, participantId, database))) {
-			return { kind: "not_found" };
-		}
+		const params = [actor.householdId, actor.userId, participantId];
 		const deleted = await database
-			.prepare("DELETE FROM participant_bank_accounts WHERE participant_id = ?")
-			.bind(participantId)
+			.prepare(
+				`DELETE FROM participant_bank_accounts WHERE participant_id IN (${MANAGEABLE_PARTICIPANT})`,
+			)
+			.bind(...params)
 			.run();
-		return deleted.meta.changes ? { kind: "deleted" } : { kind: "no_account" };
+		if (deleted.meta.changes) return { kind: "deleted" };
+		const participant = await database
+			.prepare(MANAGEABLE_PARTICIPANT)
+			.bind(...params)
+			.first();
+		return participant ? { kind: "no_account" } : { kind: "not_found" };
 	});
 }

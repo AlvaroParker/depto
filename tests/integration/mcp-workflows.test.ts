@@ -531,7 +531,7 @@ describe("Authenticated MCP SDK workflows", () => {
 				expect.objectContaining({
 					action: "deleted",
 					actorUserId: "sdk-user",
-					actorName: "SDK User",
+					actorName: "Alvaro",
 					at: expect.any(String),
 				}),
 				expect.objectContaining({

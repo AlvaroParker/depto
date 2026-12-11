@@ -3,7 +3,9 @@ import "server-only";
 import type { Result } from "ts-results";
 import { isExpenseKindIconKey } from "@/lib/const/expense-kinds";
 import { getDatabase } from "@/lib/db/bindings";
+import { activeAdminSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseKind, ExpenseKindInput } from "@/lib/types/expense-kind";
 import { createId } from "@/lib/util/ids";
 
@@ -15,7 +17,7 @@ interface ExpenseKindRow {
 }
 
 export type CreateExpenseKindOutcome =
-	{ kind: "created"; expenseKind: ExpenseKind } | { kind: "name_taken" };
+	{ kind: "created"; expenseKind: ExpenseKind } | { kind: "name_taken" } | { kind: "forbidden" };
 
 export type UpdateExpenseKindOutcome =
 	{ kind: "not_found" } | { kind: "name_taken" } | { kind: "updated"; expenseKind: ExpenseKind };
@@ -86,7 +88,7 @@ export async function findExpenseKindById(
 }
 
 export async function createExpenseKind(
-	householdId: string,
+	{ householdId, userId }: MemberActor,
 	input: ExpenseKindInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
@@ -96,25 +98,26 @@ export async function createExpenseKind(
 		const id = createId();
 		const timestamp = now.toISOString();
 		// The retired columns keep their global UNIQUE constraints, so they receive unique fillers.
-		await database
+		const row = await database
 			.prepare(
 				`INSERT INTO expense_kinds
 				 (id, retired_name_key, retired_sort_key, household_id, name, icon_key, sort_order, created_at, updated_at)
 				 SELECT ?1, ?1, (SELECT COALESCE(MAX(retired_sort_key), 0) + 1 FROM expense_kinds),
 				        ?2, ?3, ?4,
 				        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM expense_kinds WHERE household_id = ?2),
-				        ?5, ?5`,
+				        ?5, ?5
+				 WHERE ${activeAdminSql("?2", "?6")}
+				 RETURNING ${KIND_COLUMNS}`,
 			)
-			.bind(id, householdId, input.name.trim(), input.iconKey, timestamp)
-			.run();
-		const row = await readKind(database, householdId, id);
-		if (!row) throw new Error("Created expense kind could not be read.");
+			.bind(id, householdId, input.name.trim(), input.iconKey, timestamp, userId)
+			.first<ExpenseKindRow>();
+		if (!row) return { kind: "forbidden" };
 		return { expenseKind: mapExpenseKind(row), kind: "created" };
 	});
 }
 
 export async function updateExpenseKind(
-	householdId: string,
+	{ householdId, userId }: MemberActor,
 	id: string,
 	input: ExpenseKindInput,
 	database: D1Database = getDatabase(),
@@ -123,14 +126,14 @@ export async function updateExpenseKind(
 	return safeDbCall(async () => {
 		if (!(await readKind(database, householdId, id))) return { kind: "not_found" };
 		if (await findByName(database, householdId, input.name, id)) return { kind: "name_taken" };
-		await database
+		const row = await database
 			.prepare(
-				`UPDATE expense_kinds SET name = ?, icon_key = ?, updated_at = ?
-				 WHERE household_id = ? AND id = ?`,
+				`UPDATE expense_kinds SET name = ?1, icon_key = ?2, updated_at = ?3
+				 WHERE household_id = ?4 AND id = ?5 AND ${activeAdminSql("?4", "?6")}
+				 RETURNING ${KIND_COLUMNS}`,
 			)
-			.bind(input.name.trim(), input.iconKey, now.toISOString(), householdId, id)
-			.run();
-		const row = await readKind(database, householdId, id);
+			.bind(input.name.trim(), input.iconKey, now.toISOString(), householdId, id, userId)
+			.first<ExpenseKindRow>();
 		if (!row) return { kind: "not_found" };
 		return { expenseKind: mapExpenseKind(row), kind: "updated" };
 	});

@@ -13,11 +13,7 @@ export async function PATCH(
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = ExpenseKindInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await updateExpenseKind(
-		authorization.actor.householdId,
-		(await params).id,
-		parsed.data,
-	);
+	const result = await updateExpenseKind(authorization.actor, (await params).id, parsed.data);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos esa categoría." }, { status: 404 });

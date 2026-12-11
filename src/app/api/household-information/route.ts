@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdAdmin, authorizeHouseholdMember } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import {
 	createHouseholdInformation,
 	listHouseholdInformation,
@@ -31,5 +35,6 @@ export async function POST(request: Request): Promise<Response> {
 		authorization.actor.userId,
 	);
 	if (result.err) return databaseErrorResponse();
+	if (!result.val) return forbiddenResponse();
 	return NextResponse.json<HouseholdInformationResponse>({ item: result.val }, { status: 201 });
 }

@@ -31,6 +31,7 @@ import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-12T15:00:00.000Z");
 const HOUSEHOLD = TEST_HOUSEHOLD_ID;
+const ADMIN = { householdId: HOUSEHOLD, userId: "admin", participantId: "participant_admin" };
 
 describe("participant bank accounts", () => {
 	let bindings: TestBindings;
@@ -64,7 +65,7 @@ describe("participant bank accounts", () => {
 
 	it("creates and replaces the participant's single bank account", async () => {
 		const created = await upsertParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_camila",
 			{
 				accountNumber: "001234",
@@ -79,7 +80,7 @@ describe("participant bank accounts", () => {
 
 		const updatedAt = new Date("2026-07-12T16:00:00.000Z");
 		const replaced = await upsertParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_camila",
 			{
 				accountNumber: "998877",
@@ -113,7 +114,7 @@ describe("participant bank accounts", () => {
 
 	it("resolves complete transfer details in single and batch reads", async () => {
 		await upsertParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_camila",
 			{
 				accountNumber: "001234",
@@ -149,7 +150,7 @@ describe("participant bank accounts", () => {
 
 	it("rejects unmanaged participants and supports explicit removal", async () => {
 		const missing = await upsertParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_alvaro",
 			{
 				accountNumber: "123",
@@ -163,7 +164,7 @@ describe("participant bank accounts", () => {
 		expect(missing.ok && missing.val.kind).toBe("not_found");
 
 		await upsertParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_camila",
 			{
 				accountNumber: "123",
@@ -175,7 +176,7 @@ describe("participant bank accounts", () => {
 			NOW,
 		);
 		const deleted = await deleteParticipantBankAccount(
-			HOUSEHOLD,
+			ADMIN,
 			"participant_camila",
 			bindings.database,
 		);
@@ -222,6 +223,38 @@ describe("participant bank accounts", () => {
 		);
 		expect(invalid.status).toBe(400);
 		expect(await invalid.json()).toMatchObject({ errors: { rut: ["Ingresa un RUT válido."] } });
+	});
+
+	it("refuses to change the transfer destination if the admin is demoted during the request", async () => {
+		await insertTestUser(bindings.database, {
+			id: "other-admin",
+			participantId: "other-admin-participant",
+			role: "admin",
+		});
+		const request = new Request(
+			"https://expenses.example/api/admin/participants/participant_camila/bank-account",
+			{ method: "PUT" },
+		);
+		vi.spyOn(request, "json").mockImplementation(async () => {
+			await bindings.database
+				.prepare("UPDATE participants SET role = 'member' WHERE user_id = 'admin'")
+				.run();
+			return {
+				accountNumber: "123",
+				accountType: "Cuenta Vista",
+				bankName: "Banco",
+				rut: "189726317",
+			};
+		});
+		const response = await putBankAccountRoute(request, {
+			params: Promise.resolve({ participantId: "participant_camila" }),
+		});
+		expect(response.status).toBe(404);
+		expect(
+			(
+				await findParticipantBankAccount(HOUSEHOLD, "participant_camila", bindings.database)
+			).unwrap(),
+		).toBeNull();
 	});
 
 	it("creates and removes bank details through the manager route", async () => {

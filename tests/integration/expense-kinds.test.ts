@@ -11,6 +11,11 @@ import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-10T12:00:00.000Z");
+const ADMIN = {
+	householdId: TEST_HOUSEHOLD_ID,
+	userId: "user_alvaro",
+	participantId: "participant_alvaro",
+};
 
 describe("expense kinds", () => {
 	let bindings: TestBindings;
@@ -21,6 +26,7 @@ describe("expense kinds", () => {
 			displayName: "Alvaro",
 			id: "user_alvaro",
 			participantId: "participant_alvaro",
+			role: "admin",
 			username: "alvaro",
 		});
 	});
@@ -50,7 +56,7 @@ describe("expense kinds", () => {
 		]);
 
 		const created = await createExpenseKind(
-			TEST_HOUSEHOLD_ID,
+			ADMIN,
 			{ iconKey: "travel", name: "Vacaciones" },
 			bindings.database,
 			NOW,
@@ -60,7 +66,7 @@ describe("expense kinds", () => {
 		expect(created.val.expenseKind).toMatchObject({ iconKey: "travel", sortOrder: 18 });
 
 		const duplicate = await createExpenseKind(
-			TEST_HOUSEHOLD_ID,
+			ADMIN,
 			{ iconKey: "gift", name: "vacaciones" },
 			bindings.database,
 			NOW,
@@ -68,7 +74,7 @@ describe("expense kinds", () => {
 		expect(duplicate.ok && duplicate.val.kind).toBe("name_taken");
 
 		const updated = await updateExpenseKind(
-			TEST_HOUSEHOLD_ID,
+			ADMIN,
 			created.val.expenseKind.id,
 			{ iconKey: "gift", name: "Celebraciones" },
 			bindings.database,

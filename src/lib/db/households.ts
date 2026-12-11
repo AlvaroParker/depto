@@ -609,12 +609,8 @@ async function claimInvitation(
 		.bind(tokenHash)
 		.first<{ household_id: string; role: HouseholdRole }>();
 	if (!invitation) return { kind: "invalid" };
-	// A current member keeps their role and leaves the link for whoever it was meant for.
-	const existing = account.insert
-		? null
-		: await readMembership(database, account.id, invitation.household_id);
-	if (existing) return { kind: "already_member", membership: existing };
 	// The claim, the membership, and any new account commit together or not at all.
+	// Check membership inside the claim so concurrent joins leave the second link unused.
 	const statements = [
 		...(account.insert ? [account.insert] : []),
 		database
@@ -622,9 +618,13 @@ async function claimInvitation(
 				`UPDATE household_invitations AS i SET accepted_at = ?, accepted_by_user_id = ?
 				 FROM households h
 				 WHERE h.id = i.household_id AND i.token_hash = ? AND ${INVITATION_USABLE_SQL}
-				   AND EXISTS (SELECT 1 FROM app_users WHERE id = ? AND disabled_at IS NULL)`,
+				   AND EXISTS (SELECT 1 FROM app_users WHERE id = ?2 AND disabled_at IS NULL)
+				   AND NOT EXISTS (
+				     SELECT 1 FROM participants p
+				     WHERE p.household_id = i.household_id AND p.user_id = ?2 AND p.active = 1
+				   )`,
 			)
-			.bind(timestamp, account.id, tokenHash, timestamp, account.id),
+			.bind(timestamp, account.id, tokenHash, timestamp),
 		prepareMembershipUpsert(
 			database,
 			{
@@ -638,10 +638,10 @@ async function claimInvitation(
 		...(account.insert ? [prepareOrphanAccountCleanup(database, account.id)] : []),
 	];
 	const results = await database.batch(statements);
-	if (results[account.insert ? 1 : 0].meta.changes !== 1) return { kind: "invalid" };
 	const membership = await readMembership(database, account.id, invitation.household_id);
-	if (!membership) throw new Error("Accepted membership could not be read.");
-	return { kind: "joined", membership };
+	if (!membership) return { kind: "invalid" };
+	const claimed = results[account.insert ? 1 : 0].meta.changes === 1;
+	return { kind: claimed ? "joined" : "already_member", membership };
 }
 
 export async function acceptInvitation(

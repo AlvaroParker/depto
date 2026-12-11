@@ -23,7 +23,7 @@ export async function PUT(
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 
 	const result = await upsertParticipantBankAccount(
-		authorization.actor.householdId,
+		authorization.actor,
 		(await params).participantId,
 		parsed.data,
 	);
@@ -44,7 +44,7 @@ export async function DELETE(
 	if (!authorization.allowed) return authorization.response;
 
 	const result = await deleteParticipantBankAccount(
-		authorization.actor.householdId,
+		authorization.actor,
 		(await params).participantId,
 	);
 	if (result.err) return databaseErrorResponse();
