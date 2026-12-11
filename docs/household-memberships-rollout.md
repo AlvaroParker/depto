@@ -7,8 +7,9 @@ actualizar una instalación existente.
 ## Orden
 
 Antes de migrar, revisa los saldos de participantes sin cuenta o con una cuenta deshabilitada.
-En la versión anterior, usa una cuenta administradora para registrar solo los pagos que ya se
-hicieron y que aún figuran como pendientes.
+En la versión anterior, usa una cuenta administradora y selecciona **Marcar pagado** solo si
+se pagó todo el saldo pendiente de esa parte. Si hubo un abono parcial y aún queda saldo,
+deja la parte pendiente. Este botón da por pagado todo el saldo restante.
 
 1. **Respalda la base.** Anota un marcador de Time Travel de D1 o exporta la base:
    `pnpm exec wrangler d1 time-travel info expenses-db`. No hay migración inversa; para revertir,
