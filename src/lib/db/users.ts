@@ -1,74 +1,24 @@
 import "server-only";
 
 import type { Result } from "ts-results";
-import { isUserRole, type UserRole } from "@/lib/const/roles";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type { BankAccountType, ParticipantBankAccount } from "@/lib/types/bank-account";
-import type {
-	AppUser,
-	BootstrapRootInput,
-	CreateManagedUserInput,
-	ManagedUser,
-	UpdateManagedUserInput,
-} from "@/lib/types/user";
+import type { AccountInput, AppUser, ProfileInput } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
-import { hashPassword } from "@/lib/util/password";
+import { hashPassword, verifyPassword } from "@/lib/util/password";
 
 interface AppUserRow {
-	created_at: string;
 	disabled_at: string | null;
 	display_name: string;
-	participant_email: string | null;
+	email: string | null;
 	id: string;
-	participant_id: string | null;
 	password_hash: string;
-	role: string;
+	session_version: number;
 	username: string;
 }
 
-interface ManagedUserRow extends AppUserRow {
-	bank_account_number: string | null;
-	bank_account_type: BankAccountType | null;
-	bank_created_at: string | null;
-	bank_name: string | null;
-	bank_rut: string | null;
-	bank_updated_at: string | null;
-}
-
-export type DisableUserOutcome =
-	| { kind: "disabled" }
-	| { kind: "not_found" }
-	| { kind: "root_protected" }
-	| { kind: "self_protected" };
-
-export type UpdateManagedUserOutcome =
-	| { kind: "not_found" }
-	| { kind: "role_protected" }
-	| { kind: "updated"; user: ManagedUser }
-	| { kind: "email_taken" }
-	| { kind: "username_taken" };
-
-const APP_USER_COLUMNS = `
-	id,
-	username,
-	password_hash,
-	display_name,
-	participant_id,
-	role,
-	created_at,
-	disabled_at
-	, (SELECT email FROM participants WHERE id = app_users.participant_id) AS participant_email
-`;
-
-const MANAGED_USER_COLUMNS = `${APP_USER_COLUMNS},
-	(SELECT rut FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_rut,
-	(SELECT account_type FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_account_type,
-	(SELECT account_number FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_account_number,
-	(SELECT bank_name FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_name,
-	(SELECT created_at FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_created_at,
-	(SELECT updated_at FROM participant_bank_accounts WHERE participant_id = app_users.participant_id) AS bank_updated_at
-`;
+const APP_USER_COLUMNS =
+	"id, username, password_hash, display_name, email, disabled_at, session_version";
 
 export function normalizeUsername(username: string): string {
 	return username.trim().toLocaleLowerCase("es-CL");
@@ -78,56 +28,14 @@ export function normalizeEmail(email: string): string {
 	return email.trim().toLowerCase();
 }
 
-function parseRole(role: string): UserRole {
-	if (!isUserRole(role)) throw new Error(`Unknown user role: ${role}`);
-	return role;
-}
-
 function mapAppUser(row: AppUserRow): AppUser {
 	return {
 		disabledAt: row.disabled_at,
 		displayName: row.display_name,
+		email: row.email,
 		id: row.id,
-		participantId: row.participant_id,
 		passwordHash: row.password_hash,
-		role: parseRole(row.role),
-		username: row.username,
-	};
-}
-
-function mapManagedBankAccount(row: ManagedUserRow): ParticipantBankAccount | null {
-	if (
-		!row.participant_id ||
-		!row.bank_rut ||
-		!row.bank_account_type ||
-		!row.bank_account_number ||
-		!row.bank_name ||
-		!row.bank_created_at ||
-		!row.bank_updated_at
-	) {
-		return null;
-	}
-	return {
-		accountNumber: row.bank_account_number,
-		accountType: row.bank_account_type,
-		bankName: row.bank_name,
-		createdAt: row.bank_created_at,
-		participantId: row.participant_id,
-		rut: row.bank_rut,
-		updatedAt: row.bank_updated_at,
-	};
-}
-
-function mapManagedUser(row: ManagedUserRow): ManagedUser {
-	return {
-		bankAccount: mapManagedBankAccount(row),
-		createdAt: row.created_at,
-		disabledAt: row.disabled_at,
-		displayName: row.display_name,
-		email: row.participant_email,
-		id: row.id,
-		participantId: row.participant_id,
-		role: parseRole(row.role),
+		sessionVersion: row.session_version,
 		username: row.username,
 	};
 }
@@ -138,11 +46,7 @@ export async function findAppUserByUsername(
 ): Promise<Result<AppUser | null, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
-			.prepare(
-				`SELECT ${APP_USER_COLUMNS}
-				 FROM app_users
-				 WHERE username = ? COLLATE NOCASE`,
-			)
+			.prepare(`SELECT ${APP_USER_COLUMNS} FROM app_users WHERE username = ? COLLATE NOCASE`)
 			.bind(normalizeUsername(username))
 			.first<AppUserRow>();
 		return row ? mapAppUser(row) : null;
@@ -162,181 +66,154 @@ export async function findAppUserById(
 	});
 }
 
-export async function hasRootUser(
+/** An installation needs setup only while it has no accounts at all. */
+export async function hasAnyAccount(
 	database: D1Database = getDatabase(),
 ): Promise<Result<boolean, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
-			.prepare("SELECT 1 AS present FROM app_users WHERE role = 'root' LIMIT 1")
+			.prepare("SELECT 1 AS present FROM app_users LIMIT 1")
 			.first<{ present: number }>();
 		return row?.present === 1;
 	});
 }
 
-export async function listManagedUsers(
+/** Only the account owner changes its password, proving it with the current one. */
+export async function changeOwnPassword(
+	userId: string,
+	input: { currentPassword: string; newPassword: string },
 	database: D1Database = getDatabase(),
-): Promise<Result<ManagedUser[], DbError>> {
+	now: Date = new Date(),
+): Promise<Result<"changed" | "wrong_password", DbError>> {
 	return safeDbCall(async () => {
-		const result = await database
+		const user = await database
+			.prepare("SELECT password_hash FROM app_users WHERE id = ? AND disabled_at IS NULL")
+			.bind(userId)
+			.first<{ password_hash: string }>();
+		if (!user || !(await verifyPassword(input.currentPassword, user.password_hash))) {
+			return "wrong_password";
+		}
+		const changed = await database
 			.prepare(
-				`SELECT ${MANAGED_USER_COLUMNS}
-				 FROM app_users
-				 WHERE disabled_at IS NULL
-				 ORDER BY CASE role WHEN 'root' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
-				          lower(display_name),
-				          lower(username)`,
+				`UPDATE app_users
+				 SET password_hash = ?, updated_at = ?, session_version = session_version + 1
+				 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL
+				 RETURNING id`,
 			)
-			.all<ManagedUserRow>();
-		return result.results.map(mapManagedUser);
+			.bind(await hashPassword(input.newPassword), now.toISOString(), userId, user.password_hash)
+			.first();
+		// RETURNING, because D1 also counts the rows the revocation trigger changes.
+		return changed ? "changed" : "wrong_password";
 	});
 }
 
-async function insertUser(
-	input: Pick<BootstrapRootInput, "displayName" | "password" | "username"> & { email?: string },
-	role: UserRole,
-	database: D1Database,
-): Promise<ManagedUser> {
-	const id = createId();
-	const now = new Date().toISOString();
-	const passwordHash = await hashPassword(input.password);
-	const username = normalizeUsername(input.username);
-	const participantId = role === "user" ? createId() : null;
-	const statements: D1PreparedStatement[] = [];
-	if (participantId) {
-		statements.push(
-			database
-				.prepare(
-					`INSERT INTO participants
-					 (id, name, slug, email, sort_order, active, created_at, updated_at)
-					 SELECT ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1, 0, ?, ?
-					 FROM participants`,
-				)
-				.bind(
-					participantId,
-					input.displayName.trim(),
-					`user-${participantId}`,
-					input.email ? normalizeEmail(input.email) : null,
-					now,
-					now,
-				),
-		);
-	}
-	statements.push(
-		database
-			.prepare(
-				`INSERT INTO app_users
-			 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at, disabled_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			)
-			.bind(id, username, passwordHash, input.displayName.trim(), participantId, role, now, now),
-	);
-	await database.batch(statements);
-	return {
-		bankAccount: null,
-		createdAt: now,
-		disabledAt: null,
-		displayName: input.displayName.trim(),
-		email: participantId && input.email ? normalizeEmail(input.email) : null,
-		id,
-		participantId,
-		role,
-		username,
-	};
-}
-
-export async function createRootUser(
-	input: BootstrapRootInput,
+/**
+ * Only the account owner edits its profile. Every current membership shows the new name; former
+ * households keep the name they knew.
+ */
+export async function updateOwnProfile(
+	userId: string,
+	input: ProfileInput,
 	database: D1Database = getDatabase(),
-): Promise<Result<ManagedUser, DbError>> {
-	return safeDbCall(() => insertUser(input, "root", database));
-}
-
-export async function createManagedUser(
-	input: CreateManagedUserInput,
-	database: D1Database = getDatabase(),
-): Promise<Result<ManagedUser, DbError>> {
-	return safeDbCall(() => insertUser(input, input.role, database));
-}
-
-export async function updateManagedUser(
-	id: string,
-	input: UpdateManagedUserInput,
-	database: D1Database = getDatabase(),
-): Promise<Result<UpdateManagedUserOutcome, DbError>> {
+	now: Date = new Date(),
+): Promise<Result<"updated" | "not_found" | AccountConflict, DbError>> {
 	return safeDbCall(async () => {
-		const target = await database
-			.prepare(`SELECT ${MANAGED_USER_COLUMNS} FROM app_users WHERE id = ?`)
-			.bind(id)
-			.first<ManagedUserRow>();
-		if (!target || target.disabled_at) return { kind: "not_found" };
-		if (target.role !== "user") return { kind: "role_protected" };
-
+		const conflict = await findAccountConflict(input, database, userId);
+		if (conflict) return conflict;
 		const displayName = input.displayName.trim();
-		const email = normalizeEmail(input.email);
-		const passwordHash = input.password ? await hashPassword(input.password) : target.password_hash;
-		const username = normalizeUsername(input.username);
-		const now = new Date().toISOString();
-		const usernameOwner = await database
-			.prepare("SELECT id FROM app_users WHERE username = ? COLLATE NOCASE AND id <> ?")
-			.bind(username, id)
-			.first<{ id: string }>();
-		if (usernameOwner) return { kind: "username_taken" };
-		const emailOwner = await database
-			.prepare("SELECT id FROM participants WHERE email = ? COLLATE NOCASE AND id <> ?")
-			.bind(email, target.participant_id)
-			.first<{ id: string }>();
-		if (emailOwner) return { kind: "email_taken" };
-
-		const [updated] = await database.batch([
-			database
-				.prepare(
-					`UPDATE app_users
-				 SET username = ?, display_name = ?, password_hash = ?, updated_at = ?
-				 WHERE id = ? AND role = 'user' AND disabled_at IS NULL`,
-				)
-				.bind(username, displayName, passwordHash, now, id),
-			database
-				.prepare("UPDATE participants SET email = ?, updated_at = ? WHERE id = ?")
-				.bind(email, now, target.participant_id),
-		]);
-		if (updated.meta.changes === 0) return { kind: "not_found" };
-
-		return {
-			kind: "updated",
-			user: {
-				bankAccount: mapManagedBankAccount(target),
-				createdAt: target.created_at,
-				disabledAt: null,
-				displayName,
-				email,
-				id,
-				participantId: target.participant_id,
-				role: "user",
-				username,
-			},
-		};
+		const timestamp = now.toISOString();
+		let updated: D1Result;
+		try {
+			[updated] = await database.batch([
+				database
+					.prepare(
+						`UPDATE app_users SET username = ?, display_name = ?, email = ?, updated_at = ?
+						 WHERE id = ? AND disabled_at IS NULL`,
+					)
+					.bind(
+						normalizeUsername(input.username),
+						displayName,
+						normalizeEmail(input.email),
+						timestamp,
+						userId,
+					),
+				database
+					.prepare(
+						`UPDATE participants SET name = ?, updated_at = ?
+						 WHERE user_id = ? AND active = 1
+						   AND EXISTS (SELECT 1 FROM app_users WHERE id = ? AND updated_at = ?)`,
+					)
+					.bind(displayName, timestamp, userId, userId, timestamp),
+			]);
+		} catch (cause) {
+			const raced = await findAccountConflict(input, database, userId);
+			if (raced) return raced;
+			throw cause;
+		}
+		return updated.meta.changes === 1 ? "updated" : "not_found";
 	});
 }
 
-export async function disableManagedUser(
-	id: string,
-	actorId: string,
-	database: D1Database = getDatabase(),
-): Promise<Result<DisableUserOutcome, DbError>> {
-	return safeDbCall(async () => {
-		const target = await database
-			.prepare("SELECT id, role, disabled_at FROM app_users WHERE id = ?")
-			.bind(id)
-			.first<{ disabled_at: string | null; id: string; role: string }>();
-		if (!target || target.disabled_at) return { kind: "not_found" };
-		if (target.role === "root") return { kind: "root_protected" };
-		if (target.id === actorId) return { kind: "self_protected" };
+export type AccountConflict = "email_taken" | "username_taken";
 
-		const now = new Date().toISOString();
-		await database
-			.prepare("UPDATE app_users SET disabled_at = ?, updated_at = ? WHERE id = ?")
-			.bind(now, now, id)
-			.run();
-		return { kind: "disabled" };
-	});
+export async function findAccountConflict(
+	input: { email: string; username: string },
+	database: D1Database,
+	excludeUserId?: string,
+): Promise<AccountConflict | null> {
+	const row = await database
+		.prepare(
+			`SELECT
+			   EXISTS (SELECT 1 FROM app_users WHERE username = ?1 COLLATE NOCASE AND id IS NOT ?3)
+			     AS username_taken,
+			   EXISTS (SELECT 1 FROM app_users WHERE email = ?2 COLLATE NOCASE AND id IS NOT ?3)
+			     AS email_taken`,
+		)
+		.bind(normalizeUsername(input.username), normalizeEmail(input.email), excludeUserId ?? null)
+		.first<{ email_taken: number; username_taken: number }>();
+	if (row?.username_taken) return "username_taken";
+	if (row?.email_taken) return "email_taken";
+	return null;
+}
+
+interface PreparedAccount {
+	displayName: string;
+	id: string;
+	insert: D1PreparedStatement;
+}
+
+/**
+ * Prepares an account insert for a batch that also creates its first membership. With
+ * `onlyIfEmpty`, the insert silently does nothing once any account exists.
+ */
+export async function prepareAccountInsert(
+	input: AccountInput,
+	database: D1Database,
+	now: Date,
+	options: { onlyIfEmpty?: boolean } = {},
+): Promise<PreparedAccount> {
+	const id = createId();
+	const timestamp = now.toISOString();
+	const displayName = input.displayName.trim();
+	const email = normalizeEmail(input.email);
+	const username = normalizeUsername(input.username);
+	const passwordHash = await hashPassword(input.password);
+	const insert = database
+		.prepare(
+			`INSERT INTO app_users
+			 (id, username, password_hash, display_name, email, created_at, updated_at, disabled_at)
+			 SELECT ?, ?, ?, ?, ?, ?, ?, NULL
+			 WHERE ? = 0 OR NOT EXISTS (SELECT 1 FROM app_users)`,
+		)
+		.bind(
+			id,
+			username,
+			passwordHash,
+			displayName,
+			email,
+			timestamp,
+			timestamp,
+			options.onlyIfEmpty ? 1 : 0,
+		);
+	return { displayName, id, insert };
 }

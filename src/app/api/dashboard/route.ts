@@ -9,6 +9,7 @@ export async function GET(request: Request): Promise<NextResponse> {
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const result = await getDashboardSummary({
 		currentParticipantId: authenticated.actor.participantId,
+		householdId: authenticated.actor.householdId,
 	});
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json(result.val);

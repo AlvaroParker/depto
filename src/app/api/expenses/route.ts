@@ -16,9 +16,6 @@ export async function GET(request: Request): Promise<NextResponse> {
 	const url = new URL(request.url);
 	const parsed = ExpenseQuerySchema.safeParse(Object.fromEntries(url.searchParams));
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	if (parsed.data.pending === "mine" && !authenticated.actor.participantId) {
-		return forbiddenResponse();
-	}
 	const result = await listExpensesForActor(parsed.data, authenticated.actor);
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json(result.val);
@@ -42,6 +39,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 	const parsed = ExpenseCreateInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await createExpenseForActor(parsed.data, authenticated.actor);
+	if (result.kind === "forbidden") return forbiddenResponse();
 	if (result.kind === "storage_error") return databaseErrorResponse();
 	if (result.kind === "invalid_kind") {
 		return NextResponse.json(

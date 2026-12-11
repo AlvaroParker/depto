@@ -26,7 +26,7 @@ Add an in-app OAuth 2.1 authorization server backed by existing Auth.js users, a
 
 **Constraints**: OAuth 2.1 authorization code + PKCE-S256, no personal keys, opaque hashed credentials, 128 MB Worker memory, 10 MB files, stateless JSON MCP, Spanish-first consent and settings
 
-**Scale/Scope**: One household, regular participant-linked users, registered interactive OAuth clients, sixteen MCP tools, existing finance API surface
+**Scale/Scope**: Multiple households per deployment (migration `0023`), accounts acting through one household membership per request, registered interactive OAuth clients, sixteen MCP tools, existing finance API surface
 
 ## Constitution Check
 
@@ -47,7 +47,7 @@ _GATE: Passed before research and after design._
 - Add a numbered D1 migration with clients, grants, codes, access tokens, refresh tokens, OAuth rate limits, and MCP idempotency records plus active/lookup indexes and integrity checks.
 - Use Web Crypto for random bytes, SHA-256 credential hashes, and PKCE verification. Credentials are returned once and never logged.
 - Registration supports public clients and `client_secret_post` confidential clients with exact redirect arrays.
-- Authorization uses the existing Auth.js browser session; only enabled `user` accounts with participants may consent.
+- Authorization uses the existing Auth.js browser session; any enabled account may consent for a household where it has an active membership, and the grant stays bound to that household.
 - Code consumption and token issuance use one conditional D1 batch. Refresh rotation is serialized by conditional update, and any rotated-token reuse revokes its family.
 - Grant disconnection and disabled-user checks are evaluated during every bearer request, enabling immediate invalidation.
 
@@ -55,9 +55,9 @@ _GATE: Passed before research and after design._
 
 - `src/lib/auth/actor.ts` resolves either Auth.js session or an OAuth bearer token.
 - The existence of any Authorization header is authoritative: unsupported schemes, malformed tokens, and invalid tokens return 401 and never consult the cookie.
-- Routes declare whether bearer is allowed and the required scope. Session actors retain current role behavior; OAuth actors must be regular users.
+- Routes declare whether bearer is allowed and the required scope. Every actor carries a household, its membership participant, and its household role; sessions use the selected household and bearer tokens use the grant's household.
 - Finance scope mapping follows the spec. Bootstrap, Auth.js, admin, household administration, and OAuth grant management stay session-only.
-- Valid access tokens join user, grant, and client state and validate hash, expiry, revocation, role/participant, resource, and scopes. Usage timestamps update only if older than one hour.
+- Valid access tokens join user, grant, client, and membership state and validate hash, expiry, revocation, active membership in the grant household, resource, and scopes. Usage timestamps update only if older than one hour.
 
 ### Shared application services
 
@@ -117,7 +117,7 @@ src/
 ├── components/settings/connected-applications.tsx
 └── lib/
     ├── auth/actor.ts
-    ├── db/{oauth,mcp-idempotency}.ts
+    ├── db/{oauth,expense-idempotency}.ts
     ├── mcp/{files,results,server,tools}.ts
     ├── oauth/{constants,crypto,errors,metadata,validation}.ts
     ├── services/{expenses,files,reimbursements}.ts

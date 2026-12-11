@@ -22,8 +22,26 @@ const calendarDateSchema = z
 		);
 	});
 
+/**
+ * Selects the household to act in. Accounts with one household may omit it; accounts with several
+ * must send it, and the RPC answers `household_required` with their choices when it is missing.
+ */
+export const TelegramHouseholdIdSchema = z.string().trim().min(1).max(128).optional();
+
+export interface TelegramHouseholdChoiceDto {
+	id: string;
+	name: string;
+}
+
+export interface TelegramHouseholdRequiredResult {
+	households: TelegramHouseholdChoiceDto[];
+	kind: "household_required";
+	version: 1;
+}
+
 const TelegramExpenseIdentitySchema = z
 	.object({
+		householdId: TelegramHouseholdIdSchema,
 		telegramUserId: TelegramRpcUserIdSchema,
 		updateId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 		version: z.literal(TELEGRAM_EXPENSE_RPC_VERSION),
@@ -125,7 +143,8 @@ type RpcFailureKind = "invalid_request" | "storage_error" | "unauthorized";
 
 export type FindTelegramExpenseResult =
 	| { expense: TelegramExpenseSummary; kind: "found"; version: 1 }
-	| { kind: "in_progress" | "not_found" | RpcFailureKind; version: 1 };
+	| { kind: "in_progress" | "not_found" | RpcFailureKind; version: 1 }
+	| TelegramHouseholdRequiredResult;
 
 export type CreateTelegramExpenseResult =
 	| {
@@ -138,7 +157,8 @@ export type CreateTelegramExpenseResult =
 	| {
 			kind: "idempotency_conflict" | "in_progress" | RpcFailureKind;
 			version: 1;
-	  };
+	  }
+	| TelegramHouseholdRequiredResult;
 
 export type AttachTelegramExpenseReceiptResult =
 	| {
@@ -146,4 +166,5 @@ export type AttachTelegramExpenseReceiptResult =
 			kind: "already_attached" | "attached";
 			version: 1;
 	  }
-	| { kind: "in_progress" | "not_found" | RpcFailureKind; version: 1 };
+	| { kind: "in_progress" | "not_found" | RpcFailureKind; version: 1 }
+	| TelegramHouseholdRequiredResult;

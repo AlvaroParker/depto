@@ -34,13 +34,15 @@ export interface FindTelegramDebtBreakdownInput {
 	callerParticipantId: string;
 	counterpartyId: string;
 	direction: TelegramDebtDirection;
+	householdId: string;
 	page: number;
 	pageSize: number;
 }
 
 const TELEGRAM_DEBT_FILTER = `FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
-				 WHERE e.deleted_at IS NULL
+				 WHERE e.household_id = ?
+				   AND e.deleted_at IS NULL
 				   AND s.status = 'pending'
 				   AND s.share_amount_minor > 0
 				   AND s.participant_id = ?
@@ -64,7 +66,7 @@ export async function findTelegramDebtBreakdown(
 					        COUNT(*) AS total_expense_count
 					 ${TELEGRAM_DEBT_FILTER}`,
 				)
-				.bind(debtorId, creditorId),
+				.bind(input.householdId, debtorId, creditorId),
 			database
 				.prepare(
 					`SELECT e.id, e.name, e.expense_date, s.remaining_minor AS share_amount_minor
@@ -72,7 +74,7 @@ export async function findTelegramDebtBreakdown(
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC
 					 LIMIT ? OFFSET ?`,
 				)
-				.bind(debtorId, creditorId, input.pageSize, offset),
+				.bind(input.householdId, debtorId, creditorId, input.pageSize, offset),
 		]);
 		const aggregate = aggregateResult.results[0] as unknown as TelegramDebtAggregateRow | undefined;
 		if (

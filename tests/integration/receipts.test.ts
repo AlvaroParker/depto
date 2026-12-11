@@ -1,33 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import { createExpense } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T19:00:00.000Z");
+
+const actor = {
+	householdId: TEST_HOUSEHOLD_ID,
+	userId: "user_alvaro",
+	participantId: "participant_alvaro",
+};
 
 describe("private receipt persistence", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				"hash",
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+		});
 	});
 	afterEach(async () => bindings.dispose());
 
 	it("stores the body in R2 and associates only opaque metadata in D1", async () => {
 		const expense = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 3000,
 				currency: "CLP",
@@ -47,13 +47,14 @@ describe("private receipt persistence", () => {
 			httpMetadata: { contentType: "application/pdf" },
 		});
 		const attached = await attachExpenseReceipt(
+			actor,
 			expense.val.id,
 			{ contentType: "application/pdf", filename: "boleta.pdf", objectKey, sizeBytes: 11 },
 			bindings.database,
 			NOW,
 		);
 		expect(attached.ok && attached.val.attached).toBe(true);
-		const metadata = await findExpenseReceipt(expense.val.id, bindings.database);
+		const metadata = await findExpenseReceipt(TEST_HOUSEHOLD_ID, expense.val.id, bindings.database);
 		expect(metadata.ok && metadata.val).toMatchObject({ filename: "boleta.pdf", objectKey });
 		const stored = await bindings.receipts.get(objectKey);
 		expect(await stored?.text()).toBe("private-pdf");
@@ -61,6 +62,7 @@ describe("private receipt persistence", () => {
 
 	it("does not associate metadata with an unknown expense", async () => {
 		const result = await attachExpenseReceipt(
+			actor,
 			"missing",
 			{ contentType: "image/png", filename: "x.png", objectKey: "receipts/x.png", sizeBytes: 1 },
 			bindings.database,

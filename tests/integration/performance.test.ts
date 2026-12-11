@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { listExpenses } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 describe("1,000 expense query performance", () => {
@@ -14,10 +16,11 @@ describe("1,000 expense query performance", () => {
 			statements.push(
 				bindings.database
 					.prepare(
-						"INSERT INTO expenses (id, name, amount_minor, currency, expense_date, kind_id, paid_by_participant_id, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, 'CLP', ?, 'kind-other', ?, 'performance-user', ?, ?)",
+						"INSERT INTO expenses (id, household_id, name, amount_minor, currency, expense_date, kind_id, paid_by_participant_id, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'CLP', ?, 'kind-other', ?, 'performance-user', ?, ?)",
 					)
 					.bind(
 						expenseId,
+						TEST_HOUSEHOLD_ID,
 						`Gasto ${index}`,
 						3000,
 						`2026-07-${String((index % 28) + 1).padStart(2, "0")}`,
@@ -48,11 +51,12 @@ describe("1,000 expense query performance", () => {
 				);
 			}
 		}
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, created_at, updated_at) VALUES ('performance-user', 'performance', 'hash', 'Performance', 'participant_alvaro', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Performance",
+			id: "performance-user",
+			participantId: "participant_alvaro",
+			username: "performance",
+		});
 		for (let index = 0; index < statements.length; index += 100)
 			await bindings.database.batch(statements.slice(index, index + 100));
 	}, 120_000);
@@ -60,15 +64,23 @@ describe("1,000 expense query performance", () => {
 
 	it("loads the first list page and complete dashboard under one second each", async () => {
 		const listStarted = performance.now();
-		const list = await listExpenses({ page: 1, pageSize: 25 }, { database: bindings.database });
+		const list = await listExpenses(
+			{ page: 1, pageSize: 25 },
+			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },
+		);
 		const listDuration = performance.now() - listStarted;
 		const dashboardStarted = performance.now();
-		const dashboard = await getDashboardSummary({ database: bindings.database });
+		const dashboard = await getDashboardSummary({
+			currentParticipantId: "participant_alvaro",
+			database: bindings.database,
+			householdId: TEST_HOUSEHOLD_ID,
+		});
 		const dashboardDuration = performance.now() - dashboardStarted;
 		expect(list.ok && list.val.total).toBe(1_000);
-		expect(dashboard.ok && dashboard.val.view === "household" && dashboard.val.expenseCount).toBe(
-			1_000,
-		);
+		expect(dashboard.unwrap()).toMatchObject({
+			dueToMeExpenseCount: 1_000,
+			amountDueToMeMinor: 2_000_000,
+		});
 		expect(listDuration).toBeLessThan(1_000);
 		expect(dashboardDuration).toBeLessThan(1_000);
 	});

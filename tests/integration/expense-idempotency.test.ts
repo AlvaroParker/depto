@@ -3,7 +3,8 @@ import {
 	createExpenseIdempotently,
 	type IdempotentExpenseCreationOutcome,
 } from "@/lib/db/expenses";
-import { reserveMcpIdempotencyRecord } from "@/lib/db/mcp-idempotency";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-08-31T12:00:00.000Z");
@@ -19,6 +20,7 @@ const EXPENSE = {
 	splitMode: "equal" as const,
 };
 const IDEMPOTENCY = {
+	householdId: TEST_HOUSEHOLD_ID,
 	idempotencyKey: "expense-42",
 	requestHash: "request-hash",
 	toolName: "create_expense",
@@ -30,22 +32,12 @@ describe("atomic expense idempotency", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				"test-hash",
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			username: "alvaro",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
@@ -131,8 +123,20 @@ describe("atomic expense idempotency", () => {
 	});
 
 	it("preserves legacy in-progress reservations and rolls back failed creation batches", async () => {
-		const reserved = await reserveMcpIdempotencyRecord(IDEMPOTENCY, bindings.database, NOW);
-		expect(reserved.ok && reserved.val).toEqual({ kind: "reserved" });
+		await bindings.database
+			.prepare(
+				`INSERT INTO mcp_idempotency_records
+				 (id, user_id, tool_name, idempotency_key, request_hash, created_at, expires_at, household_id)
+				 VALUES ('legacy', ?, ?, ?, ?, '2026-08-31', '2026-09-01', ?)`,
+			)
+			.bind(
+				IDEMPOTENCY.userId,
+				IDEMPOTENCY.toolName,
+				IDEMPOTENCY.idempotencyKey,
+				IDEMPOTENCY.requestHash,
+				TEST_HOUSEHOLD_ID,
+			)
+			.run();
 		const inProgress = await createExpenseIdempotently(
 			EXPENSE,
 			"user_alvaro",

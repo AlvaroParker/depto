@@ -1,17 +1,16 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import { ExpenseKindManagement } from "@/components/settings/expense-kind-management";
-import { canManageUsers } from "@/lib/const/roles";
+import { requireHouseholdPage } from "@/lib/auth/page";
+import { canManageHousehold } from "@/lib/const/roles";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 
 export const metadata: Metadata = { title: "Administrar categorías" };
 
 export default async function CategoriesPage() {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
-	if (!canManageUsers(session.user.role)) redirect("/settings");
-	const result = await listExpenseKinds();
+	const { actor } = await requireHouseholdPage();
+	if (!canManageHousehold(actor.householdRole)) redirect("/settings");
+	const result = await listExpenseKinds(actor.householdId);
 	if (result.err) throw new Error("Could not load expense kinds.");
 
 	return (

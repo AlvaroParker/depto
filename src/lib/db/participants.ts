@@ -23,7 +23,9 @@ function mapParticipant(row: ParticipantRow): Participant {
 	return { id: row.id, name: row.name, slug: row.slug, sortOrder: row.sort_order };
 }
 
+/** Current members of the household, who are the only people available for new splits. */
 export async function findActiveParticipants(
+	householdId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<Participant[], DbError>> {
 	return safeDbCall(async () => {
@@ -31,32 +33,38 @@ export async function findActiveParticipants(
 			.prepare(
 				`SELECT id, name, slug, sort_order
 				 FROM participants
-				 WHERE active = 1
+				 WHERE household_id = ? AND active = 1
 				 ORDER BY sort_order ASC`,
 			)
+			.bind(householdId)
 			.all<ParticipantRow>();
 		return result.results.map(mapParticipant);
 	});
 }
 
-export async function findParticipantById(
+/**
+ * Any participant of the household, including former members. Debts owed to someone who left are
+ * still payable, so payment targets use this rather than the current roster.
+ */
+export async function findHouseholdParticipant(
+	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<Participant | null, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
 			.prepare(
-				`SELECT id, name, slug, sort_order
-				 FROM participants
-				 WHERE id = ? AND active = 1`,
+				`SELECT id, name, slug, sort_order FROM participants WHERE household_id = ? AND id = ?`,
 			)
-			.bind(id)
+			.bind(householdId, id)
 			.first<ParticipantRow>();
 		return row ? mapParticipant(row) : null;
 	});
 }
 
+/** Current members plus former members who already hold a share of this expense. */
 export async function findParticipantsForExpense(
+	householdId: string,
 	expenseId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<Participant[], DbError>> {
@@ -65,19 +73,21 @@ export async function findParticipantsForExpense(
 			.prepare(
 				`SELECT id, name, slug, sort_order
 				 FROM participants
-				 WHERE active = 1 OR EXISTS (
-				   SELECT 1 FROM expense_shares
-				   WHERE expense_id = ? AND participant_id = participants.id
-				 )
+				 WHERE household_id = ?1 AND (active = 1 OR EXISTS (
+				   SELECT 1 FROM expense_shares s
+				   JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?1
+				   WHERE s.expense_id = ?2 AND s.participant_id = participants.id
+				 ))
 				 ORDER BY sort_order ASC`,
 			)
-			.bind(expenseId)
+			.bind(householdId, expenseId)
 			.all<ParticipantRow>();
 		return result.results.map(mapParticipant);
 	});
 }
 
 export async function findAvailablePayersForExpense(
+	householdId: string,
 	expenseId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<Participant[], DbError>> {
@@ -86,32 +96,35 @@ export async function findAvailablePayersForExpense(
 			.prepare(
 				`SELECT id, name, slug, sort_order
 				 FROM participants
-				 WHERE active = 1 OR EXISTS (
+				 WHERE household_id = ?1 AND (active = 1 OR EXISTS (
 				   SELECT 1 FROM expenses
-				   WHERE id = ? AND paid_by_participant_id = participants.id
-				 )
+				   WHERE id = ?2 AND household_id = ?1 AND paid_by_participant_id = participants.id
+				 ))
 				 ORDER BY sort_order ASC`,
 			)
-			.bind(expenseId)
+			.bind(householdId, expenseId)
 			.all<ParticipantRow>();
 		return result.results.map(mapParticipant);
 	});
 }
 
 export async function findExpenseNotificationRecipients(
+	householdId: string,
 	expenseId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ExpenseNotificationRecipient[], DbError>> {
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`SELECT p.id AS participant_id, p.name, p.email, s.share_amount_minor
+				`SELECT p.id AS participant_id, p.name, u.email, s.share_amount_minor
 				 FROM expense_shares s
-				 JOIN participants p ON p.id = s.participant_id
-				 WHERE s.expense_id = ? AND p.email IS NOT NULL
+				 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?
+				 JOIN participants p ON p.id = s.participant_id AND p.active = 1
+				 JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
+				 WHERE s.expense_id = ? AND u.email IS NOT NULL
 				 ORDER BY p.sort_order ASC`,
 			)
-			.bind(expenseId)
+			.bind(householdId, expenseId)
 			.all<{
 				email: string;
 				name: string;

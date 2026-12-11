@@ -7,7 +7,7 @@ test("lets managers publish household information that regular users can read", 
 	const title = uniqueName("Agua terraza");
 	const updatedProvider = uniqueName("Aguas actualizadas");
 
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/household");
 	await page.getByRole("button", { name: "Agregar dato", exact: true }).click();
 	const createDialog = page.getByRole("dialog", { name: "Agregar dato de la casa" });
@@ -53,7 +53,7 @@ test("lets managers publish household information that regular users can read", 
 	expect(forbidden).toBe(403);
 
 	await page.context().clearCookies();
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/household");
 	await page.getByRole("button", { name: `Editar ${title}` }).click();
 	const editDialog = page.getByRole("dialog", { name: "Editar dato de la casa" });

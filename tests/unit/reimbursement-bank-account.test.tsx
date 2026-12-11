@@ -19,7 +19,7 @@ describe("reimbursement bank account action", () => {
 			<ReimbursementList
 				amountMinor={10_000}
 				currency="CLP"
-				currentUser={{ participantId: "participant_camila", role: "user" }}
+				currentUser={{ participantId: "participant_camila" }}
 				initialShares={[
 					{
 						id: "share_camila",

@@ -4,14 +4,7 @@ import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { listExpenses } from "@/lib/db/expenses";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type {
-	DashboardSummary,
-	HouseholdDashboardSummary,
-	ParticipantBalance,
-	PendingTransfer,
-	PersonalDebtByParticipant,
-	PersonalDashboardSummary,
-} from "@/lib/types/dashboard";
+import type { PersonalDebtByParticipant, PersonalDashboardSummary } from "@/lib/types/dashboard";
 import type { Participant } from "@/lib/types/participant";
 
 interface ParticipantRow {
@@ -19,19 +12,6 @@ interface ParticipantRow {
 	name: string;
 	slug: string;
 	sort_order: number;
-}
-interface TotalRow {
-	expense_count: number;
-	total_amount_minor: number;
-}
-interface GroupedRow {
-	participant_id: string;
-	amount_minor: number;
-}
-interface MatrixRow {
-	from_id: string;
-	to_id: string;
-	amount_minor: number;
 }
 interface PersonalAggregateRow {
 	amount_due_to_me_minor: number;
@@ -51,8 +31,9 @@ interface PersonalDebtRow extends ParticipantRow {
 }
 
 export interface DashboardContext {
-	currentParticipantId?: string | null;
+	currentParticipantId: string;
 	database?: D1Database;
+	householdId: string;
 }
 
 function mapParticipant(row: ParticipantRow): Participant {
@@ -60,6 +41,7 @@ function mapParticipant(row: ParticipantRow): Participant {
 }
 
 async function getPersonalSummary(
+	householdId: string,
 	participantId: string,
 	database: D1Database,
 ): Promise<PersonalDashboardSummary> {
@@ -91,10 +73,11 @@ async function getPersonalSummary(
 				   (SELECT COALESCE(SUM(paid_expense.amount_minor), 0)
 				    FROM expenses paid_expense
 				    WHERE paid_expense.deleted_at IS NULL
-				      AND paid_expense.paid_by_participant_id = ?) AS paid_by_me_minor
+				      AND paid_expense.paid_by_participant_id = ?
+				      AND paid_expense.household_id = ?) AS paid_by_me_minor
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
-				 WHERE e.deleted_at IS NULL`,
+				 WHERE e.deleted_at IS NULL AND e.household_id = ?`,
 			)
 			.bind(
 				participantId,
@@ -105,6 +88,8 @@ async function getPersonalSummary(
 				participantId,
 				participantId,
 				participantId,
+				householdId,
+				householdId,
 			)
 			.first<PersonalAggregateRow>(),
 		database
@@ -119,7 +104,7 @@ async function getPersonalSummary(
 				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? THEN s.expense_id END)
 				          AS amount_due_to_me_expense_count
 				 FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL
+				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
 				 JOIN participants p ON p.id = CASE
 				   WHEN s.participant_id = ? THEN s.paid_to_participant_id
 				   ELSE s.participant_id
@@ -135,12 +120,16 @@ async function getPersonalSummary(
 				participantId,
 				participantId,
 				participantId,
+				householdId,
 				participantId,
 				participantId,
 				participantId,
 			)
 			.all<PersonalDebtRow>(),
-		listExpenses({ page: 1, pageSize: 5 }, { database, participantScopeId: participantId }),
+		listExpenses(
+			{ page: 1, pageSize: 5 },
+			{ database, householdId, participantScopeId: participantId },
+		),
 	]);
 	if (recentResult.err) throw recentResult.val.cause;
 	const values: PersonalAggregateRow = aggregate ?? {
@@ -174,81 +163,10 @@ async function getPersonalSummary(
 	};
 }
 
-async function getHouseholdSummary(database: D1Database): Promise<HouseholdDashboardSummary> {
-	const [participantResult, total, paidResult, shareResult, matrixResult, recentResult] =
-		await Promise.all([
-			database
-				.prepare(
-					"SELECT id, name, slug, sort_order FROM participants WHERE active = 1 ORDER BY sort_order",
-				)
-				.all<ParticipantRow>(),
-			database
-				.prepare(
-					"SELECT COUNT(*) AS expense_count, COALESCE(SUM(amount_minor), 0) AS total_amount_minor FROM expenses WHERE deleted_at IS NULL",
-				)
-				.first<TotalRow>(),
-			database
-				.prepare(
-					"SELECT paid_by_participant_id AS participant_id, SUM(amount_minor) AS amount_minor FROM expenses WHERE deleted_at IS NULL GROUP BY paid_by_participant_id",
-				)
-				.all<GroupedRow>(),
-			database
-				.prepare(
-					"SELECT s.participant_id, SUM(s.share_amount_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL GROUP BY s.participant_id",
-				)
-				.all<GroupedRow>(),
-			database
-				.prepare(
-					"SELECT s.participant_id AS from_id, s.paid_to_participant_id AS to_id, SUM(s.remaining_minor) AS amount_minor FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.deleted_at IS NULL AND s.status = 'pending' AND s.share_amount_minor > 0 GROUP BY s.participant_id, s.paid_to_participant_id ORDER BY s.participant_id, s.paid_to_participant_id",
-				)
-				.all<MatrixRow>(),
-			listExpenses({ page: 1, pageSize: 5 }, { database }),
-		]);
-	if (recentResult.err) throw recentResult.val.cause;
-	const participants = participantResult.results.map(mapParticipant);
-	const participantById = new Map(participants.map((participant) => [participant.id, participant]));
-	const paid = new Map(paidResult.results.map((row) => [row.participant_id, row.amount_minor]));
-	const shares = new Map(shareResult.results.map((row) => [row.participant_id, row.amount_minor]));
-	const pendingIncoming = new Map<string, number>();
-	const pendingOutgoing = new Map<string, number>();
-	for (const row of matrixResult.results) {
-		pendingIncoming.set(row.to_id, (pendingIncoming.get(row.to_id) ?? 0) + row.amount_minor);
-		pendingOutgoing.set(row.from_id, (pendingOutgoing.get(row.from_id) ?? 0) + row.amount_minor);
-	}
-	const balances: ParticipantBalance[] = participants.map((participant) => {
-		const totalPaidMinor = paid.get(participant.id) ?? 0;
-		const totalShareMinor = shares.get(participant.id) ?? 0;
-		return {
-			participant,
-			totalPaidMinor,
-			totalShareMinor,
-			netBalanceMinor:
-				(pendingIncoming.get(participant.id) ?? 0) - (pendingOutgoing.get(participant.id) ?? 0),
-		};
-	});
-	const pendingMatrix: PendingTransfer[] = matrixResult.results.flatMap((row) => {
-		const from = participantById.get(row.from_id);
-		const to = participantById.get(row.to_id);
-		return from && to ? [{ amountMinor: row.amount_minor, from, to }] : [];
-	});
-	return {
-		balances,
-		expenseCount: total?.expense_count ?? 0,
-		pendingMatrix,
-		pendingTotalMinor: pendingMatrix.reduce((sum, transfer) => sum + transfer.amountMinor, 0),
-		recentExpenses: recentResult.val.expenses,
-		totalAmountMinor: total?.total_amount_minor ?? 0,
-		view: "household",
-	};
-}
-
-export async function getDashboardSummary(
-	context: DashboardContext = {},
-): Promise<Result<DashboardSummary, DbError>> {
-	return safeDbCall<DashboardSummary>(() => {
-		const database = context.database ?? getDatabase();
-		return context.currentParticipantId
-			? getPersonalSummary(context.currentParticipantId, database)
-			: getHouseholdSummary(database);
-	});
+export async function getDashboardSummary({
+	householdId,
+	currentParticipantId,
+	database = getDatabase(),
+}: DashboardContext): Promise<Result<PersonalDashboardSummary, DbError>> {
+	return safeDbCall(() => getPersonalSummary(householdId, currentParticipantId, database));
 }

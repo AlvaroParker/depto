@@ -133,7 +133,7 @@ test("wraps long expense content without horizontal scrolling", async ({ page })
 });
 
 test("wraps a maximum-length account name on the narrow dashboard", async ({ browser, page }) => {
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	const password = process.env.E2E_PASSWORD;
 	if (!password) throw new Error("E2E_PASSWORD was not configured.");
 	const displayName = "NombreExtraordinariamenteLargo".repeat(3).slice(0, 80);
@@ -144,7 +144,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 	};
 	const user = users.find(({ username }) => username === "alvaro");
 	if (!user?.email) throw new Error("The Alvaro E2E user was not found.");
-	const update = await page.request.patch(`/api/admin/users/${user.id}`, {
+	const update = await page.request.patch("/api/profile", {
 		data: {
 			displayName,
 			email: user.email,
@@ -164,7 +164,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 		await expectNoHorizontalOverflow(userPage, "dashboard with an 80-character account name");
 	} finally {
 		await context.close();
-		const restore = await page.request.patch(`/api/admin/users/${user.id}`, {
+		const restore = await page.request.patch("/api/profile", {
 			data: {
 				displayName: user.displayName,
 				email: user.email,
@@ -178,7 +178,7 @@ test("wraps a maximum-length account name on the narrow dashboard", async ({ bro
 test("bounds long dialogs and keeps their controls reachable on narrow phones", async ({
 	page,
 }) => {
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	for (const { height, width } of [
 		{ height: 700, width: 200 },
 		{ height: 640, width: 360 },
@@ -187,8 +187,8 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 		await page.setViewportSize({ height, width });
 		await page.goto("/settings/users");
 		await expectNoHorizontalOverflow(page, `/settings/users at ${width}x${height}`);
-		await page.getByRole("button", { name: "Editar a Alvaro" }).click();
-		const dialog = page.getByRole("dialog", { name: "Editar acceso" });
+		await page.getByRole("button", { name: "Administrar datos bancarios de Alvaro" }).click();
+		const dialog = page.getByRole("dialog", { name: "Datos bancarios" });
 		const sheet = dialog.locator(":scope > div > div");
 		await sheet.evaluate(async (element) => {
 			await Promise.all(element.getAnimations().map((animation) => animation.finished));
@@ -197,12 +197,12 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 		expect(sheetBox).not.toBeNull();
 		expect(sheetBox!.y).toBeGreaterThanOrEqual(0);
 		expect(sheetBox!.y + sheetBox!.height).toBeLessThanOrEqual(height + 1);
-		await expectNoHorizontalOverflowWithin(dialog, `edit-user dialog at ${width}x${height}`);
+		await expectNoHorizontalOverflowWithin(dialog, `bank dialog at ${width}x${height}`);
 
 		const closeButton = dialog.getByRole("button", { name: "Cerrar" });
 		await expect(closeButton).toBeVisible();
 		await expectMinimumTouchTarget(closeButton, `dialog close at ${width}x${height}`);
-		const saveButton = dialog.getByRole("button", { name: "Guardar cambios" });
+		const saveButton = dialog.getByRole("button", { name: "Guardar datos bancarios" });
 		await saveButton.scrollIntoViewIfNeeded();
 		await expect(saveButton).toBeVisible();
 		await expectMinimumTouchTarget(saveButton, `dialog action at ${width}x${height}`);
@@ -212,9 +212,9 @@ test("bounds long dialogs and keeps their controls reachable on narrow phones", 
 
 	await page.setViewportSize({ height: 700, width: 200 });
 	await page.goto("/settings/users");
-	await page.getByRole("button", { name: "Eliminar acceso de Alvaro" }).click();
-	const deleteDialog = page.getByRole("dialog", { name: "Eliminar acceso" });
-	await expectNoHorizontalOverflowWithin(deleteDialog, "delete-user dialog at 200x700");
+	await page.getByRole("button", { name: "Quitar a Camila de la casa" }).click();
+	const deleteDialog = page.getByRole("dialog", { name: "Quitar de la casa" });
+	await expectNoHorizontalOverflowWithin(deleteDialog, "remove-member dialog at 200x700");
 	await page.keyboard.press("Escape");
 
 	await page.goto("/settings/categories");

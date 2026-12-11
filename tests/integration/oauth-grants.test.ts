@@ -20,6 +20,8 @@ import {
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 describe("session-only connected application management", () => {
@@ -35,21 +37,14 @@ describe("session-only connected application management", () => {
 			user: {
 				displayName: "Grant User",
 				id: "grant-user",
-				participantId: "participant_alvaro",
-				role: "user",
 				username: "grant-user",
 			},
 		});
-		const timestamp = "2026-07-12T12:00:00.000Z";
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-				 VALUES ('grant-user', 'grant-user', 'hash', 'Grant User',
-				 'participant_alvaro', 'user', ?, ?)`,
-			)
-			.bind(timestamp, timestamp)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Grant User",
+			id: "grant-user",
+			participantId: "participant_alvaro",
+		});
 		const client = await createOAuthClient(
 			{
 				clientSecretHash: null,
@@ -67,6 +62,7 @@ describe("session-only connected application management", () => {
 				clientId: client.val.id,
 				codeChallenge: "a".repeat(43),
 				codeHash: await sha256Base64Url("grant-code"),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: "https://client.example/callback",
 				resource: "https://expenses.example",
 				scopes: ["expenses:read"],
@@ -75,6 +71,7 @@ describe("session-only connected application management", () => {
 			bindings.database,
 		);
 		if (grant.err) throw grant.val;
+		if (!grant.val) throw new Error("Grant was not created.");
 		grantId = grant.val.grantId;
 		await insertAccessAndRefreshTokens(
 			{
@@ -99,7 +96,11 @@ describe("session-only connected application management", () => {
 		expect(response.status).toBe(200);
 		const body = (await response.json()) as { grants: Record<string, unknown>[] };
 		expect(body.grants).toEqual([
-			expect.objectContaining({ clientName: "Connected Assistant", scopes: ["expenses:read"] }),
+			expect.objectContaining({
+				clientName: "Connected Assistant",
+				householdName: "Casa de prueba",
+				scopes: ["expenses:read"],
+			}),
 		]);
 		expect(JSON.stringify(body)).not.toMatch(/token|secret|hash/i);
 

@@ -7,7 +7,7 @@ export async function GET(request: Request) {
 	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const result = await findActiveParticipants();
+	const result = await findActiveParticipants(authenticated.actor.householdId);
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json({ participants: result.val });
 }

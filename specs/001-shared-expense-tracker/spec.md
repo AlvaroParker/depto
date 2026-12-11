@@ -1,5 +1,11 @@
 # Feature Specification: Shared Expense Tracker
 
+> The [household membership rules](../../README.md) supersede the global roles in this original
+> specification. After creation, only the debtor can directly change a share's payment status,
+> proof or individual open amount. Under FR-007 and FR-025, any member can correct equal or custom
+> splits. A confirmed correction can reverse payments and remove proofs on replaced shares.
+> Recalculating an existing open split requires a household admin using the app.
+
 **Feature Branch**: `001-shared-expense-tracker`
 
 **Created**: 2026-07-09

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { PNG_BASE64 } from "../fixtures/files";
 import { ExpenseSchema, ReportSchema, DebtSchema } from "@/lib/mcp/schemas";
@@ -55,11 +57,12 @@ describe("Authenticated MCP SDK workflows", () => {
 		bindings = await createTestBindings();
 		state.database = bindings.database;
 		state.receipts = bindings.receipts;
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES ('sdk-user', 'sdk-user', 'hash', 'SDK User', 'participant_alvaro', 'user', '2026-01-01', '2026-01-01')",
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "SDK User",
+			id: "sdk-user",
+			participantId: "participant_alvaro",
+			username: "sdk-user",
+		});
 	});
 	afterEach(async () => {
 		await Promise.all(clients.splice(0).map((client) => client.close()));
@@ -83,11 +86,13 @@ describe("Authenticated MCP SDK workflows", () => {
 			userId,
 			codeChallenge: "a".repeat(43),
 			codeHash: await sha256Base64Url(crypto.randomUUID()),
+			householdId: TEST_HOUSEHOLD_ID,
 			redirectUri: registered.val.redirectUris[0],
 			resource: origin,
 			scopes,
 		});
 		if (grant.err) throw grant.val;
+		if (!grant.val) throw new Error("Expected an OAuth grant for an active member.");
 		const token = createOAuthCredential();
 		const issued = await insertAccessAndRefreshTokens({
 			accessTokenHash: await sha256Base64Url(token),
@@ -526,7 +531,7 @@ describe("Authenticated MCP SDK workflows", () => {
 				expect.objectContaining({
 					action: "deleted",
 					actorUserId: "sdk-user",
-					actorName: "SDK User",
+					actorName: "Alvaro",
 					at: expect.any(String),
 				}),
 				expect.objectContaining({
@@ -846,11 +851,12 @@ describe("Authenticated MCP SDK workflows", () => {
 			paidUpfrontAmountMinor: 0,
 			pendingToPayAmountMinor: 15_000,
 		});
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES ('sdk-camila', 'sdk-camila', 'hash', 'Camila', 'participant_camila', 'user', '2026-01-01', '2026-01-01')",
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			id: "sdk-camila",
+			participantId: "participant_camila",
+			username: "sdk-camila",
+		});
 		const otherReader = await connect(["expenses:read"], "sdk-camila");
 		const other = await call(otherReader, "get_my_spending_report", range);
 		expect(

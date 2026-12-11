@@ -31,11 +31,15 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 	}
 	const parsed = ShareStatusInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await updateShareStatus((await params).id, parsed.data.status, {
-		id: authenticated.actor.userId,
-		participantId: authenticated.actor.participantId,
-		role: authenticated.actor.role,
-	});
+	const result = await updateShareStatus(
+		authenticated.actor.householdId,
+		(await params).id,
+		parsed.data.status,
+		{
+			id: authenticated.actor.userId,
+			participantId: authenticated.actor.participantId,
+		},
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });

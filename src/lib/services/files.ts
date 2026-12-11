@@ -12,8 +12,7 @@ import {
 } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import type { AcquiredMcpFile } from "@/lib/mcp/files";
-import type { OAuthActor } from "@/lib/types/actor";
-import type { UserRole } from "@/lib/const/roles";
+import type { MemberActor } from "@/lib/types/actor";
 import {
 	createPaymentProofObjectKey,
 	validatePaymentProofMetadata,
@@ -68,13 +67,15 @@ export async function readExactReceiptBytes(
 }
 
 export async function attachReceiptStreamIfMissing(
+	actor: MemberActor,
 	expenseId: string,
 	input: { contentType: string; filename: string; sizeBytes: number },
 	stream: unknown,
 	dependencies: ReceiptStorageDependencies,
 ): Promise<ReceiptStreamAttachmentOutcome> {
 	const metadata = validateReceiptMetadata(input);
-	const existing = await findExpenseReceipt(expenseId, dependencies.database);
+	const { householdId } = actor;
+	const existing = await findExpenseReceipt(householdId, expenseId, dependencies.database);
 	if (existing.err) {
 		await (stream as ReadableStream | undefined)?.cancel?.().catch(() => undefined);
 		return { kind: "failed" };
@@ -91,12 +92,13 @@ export async function attachReceiptStreamIfMissing(
 			httpMetadata: { contentType: metadata.contentType },
 		});
 		const result = await attachExpenseReceiptIfMissing(
+			actor,
 			expenseId,
 			{ ...metadata, objectKey },
 			dependencies.database,
 		);
 		if (result.err) {
-			const reconciled = await findExpenseReceipt(expenseId, dependencies.database);
+			const reconciled = await findExpenseReceipt(householdId, expenseId, dependencies.database);
 			if (reconciled.err) return { kind: "failed" };
 			if (reconciled.val?.objectKey === objectKey) {
 				return { kind: "attached" };
@@ -121,6 +123,7 @@ export async function attachReceiptStreamIfMissing(
 }
 
 export async function attachMcpReceipt(
+	actor: MemberActor,
 	expenseId: string,
 	file: AcquiredMcpFile,
 	onlyIfMissing = false,
@@ -130,6 +133,7 @@ export async function attachMcpReceipt(
 	validateReceiptSignature(file.bytes, metadata.contentType);
 	if (onlyIfMissing) {
 		const outcome = await attachReceiptStreamIfMissing(
+			actor,
 			expenseId,
 			metadata,
 			new ReadableStream({
@@ -148,7 +152,7 @@ export async function attachMcpReceipt(
 		await bindings.RECEIPTS.put(objectKey, file.bytes, {
 			httpMetadata: { contentType: file.contentType },
 		});
-		const result = await attachExpenseReceipt(expenseId, {
+		const result = await attachExpenseReceipt(actor, expenseId, {
 			contentType,
 			filename: metadata.filename,
 			objectKey,
@@ -156,7 +160,7 @@ export async function attachMcpReceipt(
 		});
 		if (result.err) {
 			// An unavailable response may follow a committed write. Never delete its referenced object.
-			const stored = await findExpenseReceipt(expenseId);
+			const stored = await findExpenseReceipt(actor.householdId, expenseId);
 			if (stored.err) return false;
 			if (stored.val?.objectKey === objectKey) return true;
 			await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
@@ -192,9 +196,13 @@ export async function deletePaymentProofObjectsIfUnreferenced(objectKeys: string
 export async function attachActorPaymentProof(
 	expenseId: string,
 	file: AcquiredMcpFile,
-	actor: OAuthActor,
+	actor: MemberActor,
 ) {
-	const share = await findShareByExpenseAndParticipant(expenseId, actor.participantId);
+	const share = await findShareByExpenseAndParticipant(
+		actor.householdId,
+		expenseId,
+		actor.participantId,
+	);
 	if (share.err || !share.val) return null;
 	return attachPaymentProofToShare(share.val.id, file, actor);
 }
@@ -202,7 +210,7 @@ export async function attachActorPaymentProof(
 export async function attachPaymentProofToShare(
 	shareId: string,
 	file: AcquiredMcpFile,
-	actor: { participantId: string | null; role: UserRole; userId: string },
+	actor: MemberActor,
 ) {
 	const bindings = getBindings();
 	const metadata = validatePaymentProofMetadata({ ...file, sizeBytes: file.bytes.byteLength });
@@ -214,6 +222,7 @@ export async function attachPaymentProofToShare(
 			httpMetadata: { contentType: file.contentType },
 		});
 		const result = await attachSharePaymentProof(
+			actor.householdId,
 			shareId,
 			{
 				contentType,
@@ -221,7 +230,7 @@ export async function attachPaymentProofToShare(
 				objectKey,
 				sizeBytes: file.bytes.byteLength,
 			},
-			{ id: actor.userId, participantId: actor.participantId, role: actor.role },
+			{ id: actor.userId, participantId: actor.participantId },
 		);
 		if (result.err || result.val.kind !== "updated") {
 			await deletePaymentProofObjectIfUnreferenced(objectKey);

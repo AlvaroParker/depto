@@ -1,12 +1,12 @@
 "use client";
 
-import { ShieldCheck } from "lucide-react";
+import { House } from "lucide-react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { bootstrapRoot } from "@/lib/api/users";
+import { bootstrapInstallation } from "@/lib/api/users";
 
 export function BootstrapForm() {
 	const router = useRouter();
@@ -20,8 +20,10 @@ export function BootstrapForm() {
 		const username = String(formData.get("username") ?? "");
 		const password = String(formData.get("password") ?? "");
 		startTransition(async () => {
-			const result = await bootstrapRoot({
+			const result = await bootstrapInstallation({
 				displayName: String(formData.get("displayName") ?? ""),
+				email: String(formData.get("email") ?? ""),
+				householdName: String(formData.get("householdName") ?? ""),
 				password,
 				passwordConfirmation: String(formData.get("passwordConfirmation") ?? ""),
 				username,
@@ -49,6 +51,15 @@ export function BootstrapForm() {
 	return (
 		<form action={submit} className="grid gap-5">
 			<Field
+				autoComplete="off"
+				error={fieldErrors.householdName?.[0]}
+				hint="Por ejemplo, el nombre de la calle o del departamento."
+				id="householdName"
+				label="Nombre de la casa"
+				name="householdName"
+				required
+			/>
+			<Field
 				autoComplete="name"
 				error={fieldErrors.displayName?.[0]}
 				id="displayName"
@@ -56,16 +67,28 @@ export function BootstrapForm() {
 				name="displayName"
 				required
 			/>
-			<Field
-				autoCapitalize="none"
-				autoComplete="username"
-				error={fieldErrors.username?.[0]}
-				hint="Entre 3 y 32 caracteres. Este será tu acceso root."
-				id="username"
-				label="Usuario root"
-				name="username"
-				required
-			/>
+			<div className="grid gap-5 sm:grid-cols-2">
+				<Field
+					autoCapitalize="none"
+					autoComplete="username"
+					error={fieldErrors.username?.[0]}
+					hint="Entre 3 y 32 caracteres."
+					id="username"
+					label="Usuario"
+					name="username"
+					required
+				/>
+				<Field
+					autoCapitalize="none"
+					autoComplete="email"
+					error={fieldErrors.email?.[0]}
+					id="email"
+					label="Correo"
+					name="email"
+					required
+					type="email"
+				/>
+			</div>
 			<div className="grid gap-5 sm:grid-cols-2">
 				<Field
 					autoComplete="new-password"
@@ -98,8 +121,8 @@ export function BootstrapForm() {
 				</p>
 			) : null}
 			<Button className="mt-1 w-full" disabled={pending} type="submit">
-				<ShieldCheck aria-hidden size={18} />
-				{pending ? "Creando acceso root…" : "Crear usuario root"}
+				<House aria-hidden size={18} />
+				{pending ? "Creando la casa…" : "Crear la casa"}
 			</Button>
 		</form>
 	);

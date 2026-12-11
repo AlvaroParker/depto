@@ -1,34 +1,33 @@
 import { z } from "zod";
-import type { UserRole } from "@/lib/const/roles";
+import type { HouseholdRole } from "@/lib/const/roles";
 import type { ParticipantBankAccount } from "@/lib/types/bank-account";
+import { HouseholdNameSchema } from "@/lib/types/household";
 
+/** A login. Household access and roles come from its memberships, never from the account. */
 export interface AppUser {
 	id: string;
 	username: string;
 	passwordHash: string;
 	displayName: string;
-	participantId: string | null;
-	role: UserRole;
+	email: string | null;
 	disabledAt: string | null;
+	sessionVersion: number;
 }
 
 export interface SessionUser {
 	id: string;
 	username: string;
 	displayName: string;
-	participantId: string | null;
-	role: UserRole;
 }
 
 export interface ManagedUser {
 	bankAccount: ParticipantBankAccount | null;
 	createdAt: string;
-	disabledAt: string | null;
 	displayName: string;
 	email: string | null;
 	id: string;
-	participantId: string | null;
-	role: UserRole;
+	participantId: string;
+	role: HouseholdRole;
 	username: string;
 }
 
@@ -57,58 +56,58 @@ export const emailSchema = z
 	.email("Ingresa un correo válido.")
 	.max(254, "El correo no puede superar los 254 caracteres.");
 
-export const BootstrapRootInputSchema = z
+const accountFields = {
+	displayName: displayNameSchema,
+	email: emailSchema,
+	password: passwordSchema,
+	username: usernameSchema,
+};
+
+/** The first login on an empty installation creates its first household and becomes its admin. */
+export const BootstrapInputSchema = z
 	.object({
-		displayName: displayNameSchema,
-		password: passwordSchema,
+		...accountFields,
+		householdName: HouseholdNameSchema,
 		passwordConfirmation: z.string(),
-		username: usernameSchema,
 	})
 	.refine((input) => input.password === input.passwordConfirmation, {
 		message: "Las contraseñas no coinciden.",
 		path: ["passwordConfirmation"],
 	});
 
-export interface BootstrapRootInput {
-	displayName: string;
-	password: string;
-	passwordConfirmation: string;
-	username: string;
-}
+export type BootstrapInput = z.infer<typeof BootstrapInputSchema>;
 
-export const CreateManagedUserInputSchema = z.discriminatedUnion("role", [
-	z.object({
-		displayName: displayNameSchema,
-		email: emailSchema,
-		password: passwordSchema,
-		role: z.literal("user"),
-		username: usernameSchema,
-	}),
-	z.object({
-		displayName: displayNameSchema,
-		email: z.undefined().optional(),
-		password: passwordSchema,
-		role: z.literal("admin"),
-		username: usernameSchema,
-	}),
-]);
+const AccountInputSchema = z.object(accountFields);
 
-export type CreateManagedUserInput = z.infer<typeof CreateManagedUserInputSchema>;
+export type AccountInput = z.infer<typeof AccountInputSchema>;
 
-export const UpdateManagedUserInputSchema = z.object({
+/** Only the account owner edits its profile; it is shared by every household it belongs to. */
+export const ProfileInputSchema = z.object({
 	displayName: displayNameSchema,
 	email: emailSchema,
-	password: passwordSchema.optional(),
 	username: usernameSchema,
 });
 
-export interface UpdateManagedUserInput extends z.infer<typeof UpdateManagedUserInputSchema> {
-	password?: string;
-}
+export type ProfileInput = z.infer<typeof ProfileInputSchema>;
 
-export interface ManagedUserResponse {
-	user: ManagedUser;
-}
+export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
+	passwordConfirmation: z.string(),
+	token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "La invitación no es válida."),
+}).refine((input) => input.password === input.passwordConfirmation, {
+	message: "Las contraseñas no coinciden.",
+	path: ["passwordConfirmation"],
+});
+
+export const PasswordChangeInputSchema = z
+	.object({
+		currentPassword: z.string().min(1, "Ingresa tu contraseña actual.").max(128),
+		newPassword: passwordSchema,
+		newPasswordConfirmation: z.string(),
+	})
+	.refine((input) => input.newPassword === input.newPasswordConfirmation, {
+		message: "Las contraseñas no coinciden.",
+		path: ["newPasswordConfirmation"],
+	});
 
 export interface BootstrapStatus {
 	needsBootstrap: boolean;

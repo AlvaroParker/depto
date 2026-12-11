@@ -24,7 +24,7 @@ One client has many grants, codes, and token families. Revocation blocks new aut
 
 ## `oauth_grants`
 
-Current consent from one participant-linked regular user to one client/resource.
+Current consent from one account to one client/resource, bound to the household chosen at consent (`household_id`, migration `0023`). The grant acts only through the account's active membership in that household.
 
 | Field                                      | Rules                                    |
 | ------------------------------------------ | ---------------------------------------- |
@@ -35,7 +35,7 @@ Current consent from one participant-linked regular user to one client/resource.
 | `created_at`, `updated_at`, `last_used_at` | Audit timestamps                         |
 | `revoked_at`                               | Immediate disconnect marker              |
 
-There is at most one active grant per `(client_id, user_id, resource)`. Re-consent replaces the scope set and revokes prior active credentials before issuing a new code.
+There is at most one active grant per `(client_id, user_id, resource, household_id)`. Re-consent for the same household replaces the scope set and revokes that household's prior active credentials before issuing a new code; grants for other households are unaffected.
 
 ## `oauth_authorization_codes`
 
@@ -109,7 +109,7 @@ Daily maintenance removes codes/access tokens seven days after expiry, stale rat
 
 ## Existing entity invariants
 
-- OAuth-authorized users must have `role = 'user'`, `disabled_at IS NULL`, and a non-null participant.
+- OAuth-authorized accounts must have `disabled_at IS NULL` and an active membership (participant) in the grant's open household. Either household role may connect; removing the membership invalidates codes, access tokens, and refresh rotation.
 - Financial amounts remain integer minor units.
 - Expense/share writes and open-share recalculation remain atomic.
 - Receipt/proof object keys stay internal and are never serialized to OAuth clients or MCP tools.

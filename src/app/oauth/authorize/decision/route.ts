@@ -16,12 +16,19 @@ export async function POST(request: Request) {
 		return oauthErrorResponse("invalid_request", "The consent origin is invalid.", 403);
 	}
 	const session = await auth();
-	if (!session?.user || session.user.role !== "user" || !session.user.participantId) {
-		return oauthErrorResponse("access_denied", "A regular participant account is required.", 403);
+	if (!session?.user) {
+		return oauthErrorResponse("access_denied", "A signed-in household member is required.", 403);
 	}
 	const form = await request.formData();
 	const value = (name: string) =>
 		typeof form.get(name) === "string" ? String(form.get(name)) : "";
+	if (value("account_id") !== session.user.id) {
+		return oauthErrorResponse(
+			"access_denied",
+			"The signed-in account changed. Restart consent.",
+			403,
+		);
+	}
 	const clientId = value("client_id");
 	const rateLimit = await consumeOAuthRateLimit(
 		"authorization",
@@ -63,17 +70,23 @@ export async function POST(request: Request) {
 		destination.searchParams.set("state", state);
 		return Response.redirect(destination, 303);
 	}
+	// The grant is bound to the household chosen on the consent screen; it is only created while the
+	// account is an active member there. Switching households in the browser never moves it.
 	const code = createOAuthCredential();
 	const issued = await createGrantAndAuthorizationCode({
 		clientId,
 		codeChallenge: value("code_challenge"),
 		codeHash: await sha256Base64Url(code),
+		householdId: value("household_id"),
 		redirectUri,
 		resource,
 		scopes,
 		userId: session.user.id,
 	});
 	if (issued.err) return oauthErrorResponse("server_error", "Authorization is unavailable.", 503);
+	if (!issued.val) {
+		return oauthErrorResponse("access_denied", "Choose a household you belong to.", 403);
+	}
 	destination.searchParams.set("code", code);
 	destination.searchParams.set("state", state);
 	return Response.redirect(destination, 303);

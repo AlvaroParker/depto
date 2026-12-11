@@ -3,7 +3,6 @@ import "server-only";
 import { expenseActorBatch } from "./expense-history";
 
 import type { Result } from "ts-results";
-import type { UserRole } from "@/lib/const/roles";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
@@ -34,10 +33,10 @@ interface ShareRow {
 	status: ShareStatus;
 }
 
+/** A household member changing their own share. Roles never extend this to other people. */
 export interface ShareMutationActor {
 	id: string;
-	participantId: string | null;
-	role: UserRole;
+	participantId: string;
 }
 
 export type ShareMutation =
@@ -91,18 +90,26 @@ const SHARE_SELECT = `
 	       e.paid_by_participant_id AS expense_payer_id,
 	       e.split_mode AS expense_split_mode
 	FROM expense_shares s
-	JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL
+	JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
 	JOIN participants p ON p.id = s.participant_id
 	LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id`;
 
-async function readShare(database: D1Database, id: string): Promise<ShareRow | null> {
-	return database.prepare(`${SHARE_SELECT} WHERE s.id = ?`).bind(id).first<ShareRow>();
+async function readShare(
+	database: D1Database,
+	householdId: string,
+	id: string,
+): Promise<ShareRow | null> {
+	return database.prepare(`${SHARE_SELECT} WHERE s.id = ?`).bind(householdId, id).first<ShareRow>();
 }
 
-async function readExpenseShares(database: D1Database, expenseId: string): Promise<ShareRow[]> {
+async function readExpenseShares(
+	database: D1Database,
+	householdId: string,
+	expenseId: string,
+): Promise<ShareRow[]> {
 	const result = await database
 		.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? ORDER BY p.sort_order ASC`)
-		.bind(expenseId)
+		.bind(householdId, expenseId)
 		.all<ShareRow>();
 	return result.results;
 }
@@ -158,9 +165,7 @@ function mapShare(row: ShareRow): ExpenseShare {
 }
 
 function canMutateShare(row: ShareRow, actor: ShareMutationActor): boolean {
-	return (
-		actor.role === "root" || actor.role === "admin" || actor.participantId === row.participant_id
-	);
+	return actor.participantId === row.participant_id;
 }
 
 function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutationAccess {
@@ -172,19 +177,21 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 }
 
 export async function authorizeSharePaymentProofUpload(
+	householdId: string,
 	id: string,
 	actor: ShareMutationActor,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ShareMutationAccess, DbError>> {
-	return safeDbCall(async () => accessFor(await readShare(database, id), actor));
+	return safeDbCall(async () => accessFor(await readShare(database, householdId, id), actor));
 }
 
 export async function findSharePaymentProof(
+	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<StoredPaymentProof | null, DbError>> {
 	return safeDbCall(async () => {
-		const row = await readShare(database, id);
+		const row = await readShare(database, householdId, id);
 		return row ? mapStoredProof(row) : null;
 	});
 }
@@ -205,6 +212,7 @@ export async function countPaymentProofObjectReferences(
 }
 
 export async function findShareByExpenseAndParticipant(
+	householdId: string,
 	expenseId: string,
 	participantId: string,
 	database: D1Database = getDatabase(),
@@ -212,30 +220,14 @@ export async function findShareByExpenseAndParticipant(
 	return safeDbCall(async () => {
 		const row = await database
 			.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? AND s.participant_id = ?`)
-			.bind(expenseId, participantId)
+			.bind(householdId, expenseId, participantId)
 			.first<ShareRow>();
 		return row ? mapShare(row) : null;
 	});
 }
 
-export async function findExpenseIdForShare(
-	shareId: string,
-	database: D1Database = getDatabase(),
-): Promise<Result<string | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await database
-			.prepare(
-				`SELECT s.expense_id FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL
-				 WHERE s.id = ?`,
-			)
-			.bind(shareId)
-			.first<{ expense_id: string }>();
-		return row?.expense_id ?? null;
-	});
-}
-
 export async function updateShareStatus(
+	householdId: string,
 	id: string,
 	status: "pending" | "paid",
 	actor: ShareMutationActor,
@@ -243,7 +235,7 @@ export async function updateShareStatus(
 	now: Date = new Date(),
 ): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await readShare(database, id);
+		const existing = await readShare(database, householdId, id);
 		const access = accessFor(existing, actor);
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
@@ -278,7 +270,7 @@ export async function updateShareStatus(
 					`UPDATE expense_shares
 					 SET partial_paid_minor = CASE WHEN ? = 'pending' AND partial_paid_minor = share_amount_minor THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 					     bulk_payment_id = NULL
-					 WHERE id = ? AND status = ?`,
+					 WHERE id = ? AND status = ? AND share_amount_minor > 0`,
 				)
 				.bind(
 					status,
@@ -290,8 +282,8 @@ export async function updateShareStatus(
 					existing.status,
 				),
 		);
-		await expenseActorBatch(database, actor.id, timestamp, statements);
-		const updated = await readShare(database, id);
+		await expenseActorBatch(database, householdId, actor.id, timestamp, statements);
+		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		return {
 			kind: "updated",
@@ -302,6 +294,7 @@ export async function updateShareStatus(
 }
 
 export async function updateOpenShareAmount(
+	householdId: string,
 	id: string,
 	shareAmountMinor: number,
 	actor: ShareMutationActor,
@@ -309,7 +302,7 @@ export async function updateOpenShareAmount(
 	now: Date = new Date(),
 ): Promise<Result<OpenShareAmountMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await readShare(database, id);
+		const existing = await readShare(database, householdId, id);
 		if (!existing) return { kind: "not_found" };
 		if (existing.expense_split_mode !== "open") return { kind: "not_open" };
 		if (existing.participant_id === existing.expense_payer_id) return { kind: "payer_immutable" };
@@ -319,7 +312,8 @@ export async function updateOpenShareAmount(
 			throw new Error("Open share amounts must be non-negative safe integers.");
 		}
 
-		const shares = await readExpenseShares(database, existing.expense_id);
+		const shares = await readExpenseShares(database, householdId, existing.expense_id);
+		if (!shares.some((share) => share.id === id)) return { kind: "not_found" };
 		const payerShares = shares.filter(
 			(share) => share.participant_id === existing.expense_payer_id,
 		);
@@ -338,7 +332,9 @@ export async function updateOpenShareAmount(
 		}
 
 		const timestamp = now.toISOString();
-		await expenseActorBatch(database, actor.id, timestamp, [
+		// An admin edit can replace the shares between reads and this batch. Each changes()
+		// depends on the preceding update, so a stale debtor edit cannot touch the former payer.
+		await expenseActorBatch(database, householdId, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -347,6 +343,7 @@ export async function updateOpenShareAmount(
 					   AND EXISTS (
 					     SELECT 1 FROM expenses e
 					     WHERE e.id = expense_shares.expense_id
+					       AND e.paid_by_participant_id = ?
 					       AND e.deleted_at IS NULL AND e.split_mode = 'open'
 					   )
 					   AND ? <= (
@@ -359,7 +356,7 @@ export async function updateOpenShareAmount(
 					     WHERE e.id = expense_shares.expense_id
 					   )`,
 				)
-				.bind(shareAmountMinor, timestamp, id, shareAmountMinor),
+				.bind(shareAmountMinor, timestamp, id, existing.expense_payer_id, shareAmountMinor),
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -372,27 +369,28 @@ export async function updateOpenShareAmount(
 					       WHERE e.id = expense_shares.expense_id
 					     ),
 					     updated_at = ?
-					 WHERE expense_id = ? AND participant_id = ?`,
+					 WHERE changes() = 1 AND expense_id = ? AND participant_id = ? AND status = 'settled'`,
 				)
 				.bind(timestamp, existing.expense_id, existing.expense_payer_id),
 			database
-				.prepare("UPDATE expenses SET updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+				.prepare("UPDATE expenses SET updated_at = ? WHERE id = ? AND changes() = 1")
 				.bind(timestamp, existing.expense_id),
 		]);
 
-		const updated = await readShare(database, id);
+		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_split_mode !== "open") return { kind: "not_open" };
 		if (updated.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (updated.share_amount_minor !== shareAmountMinor) return { kind: "amount_exceeds_total" };
 		return {
 			kind: "updated",
-			shares: (await readExpenseShares(database, existing.expense_id)).map(mapShare),
+			shares: (await readExpenseShares(database, householdId, existing.expense_id)).map(mapShare),
 		};
 	});
 }
 
 export async function attachSharePaymentProof(
+	householdId: string,
 	id: string,
 	metadata: PaymentProofStorageMetadata,
 	actor: ShareMutationActor,
@@ -400,13 +398,13 @@ export async function attachSharePaymentProof(
 	now: Date = new Date(),
 ): Promise<Result<PaymentProofMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await readShare(database, id);
+		const existing = await readShare(database, householdId, id);
 		const access = accessFor(existing, actor);
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		const previousObjectKey = mapStoredProof(existing)?.objectKey ?? null;
 		const timestamp = now.toISOString();
-		await expenseActorBatch(database, actor.id, timestamp, [
+		await expenseActorBatch(database, householdId, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -442,7 +440,7 @@ export async function attachSharePaymentProof(
 					timestamp,
 				),
 		]);
-		const updated = await readShare(database, id);
+		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		return { kind: "updated", previousObjectKey, share: mapShare(updated) };
 	});

@@ -1,46 +1,64 @@
-import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { currentHouseholdLink, expectHouseholdAdmin, signIn } from "./helpers";
 
-test("blocks regular users from account administration", async ({ page }) => {
+function suffix(): string {
+	return `${Date.now()}-${Math.round(Math.random() * 10_000)}`;
+}
+
+function password(): string {
+	const value = process.env.E2E_PASSWORD;
+	if (!value) throw new Error("E2E_PASSWORD was not configured.");
+	return value;
+}
+
+/** Admins never choose someone else's password: the new person joins through a link. */
+async function inviteAccount(
+	page: Page,
+	browser: Browser,
+	input: { displayName: string; role: "admin" | "member"; username: string },
+) {
+	await page.getByLabel("Rol de la persona invitada").selectOption(input.role);
+	await page.getByRole("button", { name: "Crear enlace" }).click();
+	const link = await page.locator("code").filter({ hasText: "/invitations/" }).innerText();
+	const context = await browser.newContext();
+	const guest = await context.newPage();
+	await guest.goto(link);
+	await guest.getByLabel("Tu nombre").fill(input.displayName);
+	await guest.getByLabel("Usuario", { exact: true }).fill(input.username);
+	await guest.getByLabel("Correo", { exact: true }).fill(`${input.username}@example.com`);
+	await guest.getByLabel("Contraseña", { exact: true }).fill(password());
+	await guest.getByLabel("Repetir contraseña").fill(password());
+	await guest.getByRole("button", { name: "Crear cuenta y unirme" }).click();
+	await guest.waitForURL("/");
+	await context.close();
+	await page.reload();
+	await expect(page.getByText(`@${input.username}`, { exact: true })).toBeVisible();
+}
+
+test("blocks members from household administration", async ({ page }) => {
 	await signIn(page, "camila");
-	const status = await page.evaluate(async () => (await fetch("/api/admin/users")).status);
-	expect(status).toBe(403);
-	const patchStatus = await page.evaluate(async () => {
-		return (
-			await fetch("/api/admin/users/user_trinidad", {
-				body: JSON.stringify({ displayName: "Sin permiso", username: "sin-permiso" }),
-				headers: { "content-type": "application/json" },
-				method: "PATCH",
-			})
-		).status;
+	const statuses = await page.evaluate(async () => {
+		const json = { "content-type": "application/json" };
+		return Promise.all([
+			fetch("/api/admin/users").then((response) => response.status),
+			fetch("/api/admin/invitations", { body: "{}", headers: json, method: "POST" }).then(
+				(response) => response.status,
+			),
+		]);
 	});
-	expect(patchStatus).toBe(403);
-	const bankAccountStatus = await page.evaluate(async () => {
-		return (
-			await fetch("/api/admin/participants/participant_camila/bank-account", {
-				body: JSON.stringify({
-					accountNumber: "123",
-					accountType: "Cuenta Vista",
-					bankName: "Banco",
-					rut: "18.972.631-7",
-				}),
-				headers: { "content-type": "application/json" },
-				method: "PUT",
-			})
-		).status;
-	});
-	expect(bankAccountStatus).toBe(403);
+	expect(statuses).toEqual([403, 403]);
+	await expectHouseholdAdmin(page, false);
 	await page.goto("/settings/users");
 	await expect(page).toHaveURL(/\/settings$/);
 });
 
 test("keeps keyboard focus inside account dialogs and restores the trigger", async ({ page }) => {
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	const trigger = page.getByRole("button", { name: "Editar a Alvaro" });
+	const trigger = page.getByRole("button", { name: "Cambiar rol de Camila" });
 
 	await trigger.click();
-	const dialog = page.getByRole("dialog", { name: "Editar acceso" });
+	const dialog = page.getByRole("dialog", { name: "Rol de Camila" });
 	await expect(dialog.getByRole("button", { name: "Cerrar" })).toBeFocused();
 	await page.keyboard.press("Shift+Tab");
 	expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
@@ -50,21 +68,13 @@ test("keeps keyboard focus inside account dialogs and restores the trigger", asy
 	await expect(trigger).toBeFocused();
 });
 
-test("lets managers add, edit, and remove participant bank details", async ({ page }) => {
-	const suffix = `${Date.now()}-${Math.round(Math.random() * 10_000)}`;
-	const username = `bank-${suffix}`;
-	const displayName = `Cuenta bancaria ${suffix}`;
-	const password = process.env.E2E_PASSWORD;
-	if (!password) throw new Error("E2E_PASSWORD was not configured.");
+test("lets admins add, edit, and remove member bank details", async ({ browser, page }) => {
+	const id = suffix();
+	const displayName = `Cuenta bancaria ${id}`;
 
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	await page.getByLabel("Nombre").fill(displayName);
-	await page.getByLabel("Usuario", { exact: true }).fill(username);
-	await page.getByLabel("Rol", { exact: true }).selectOption("user");
-	await page.getByLabel("Correo", { exact: true }).fill(`${username}@example.com`);
-	await page.getByLabel("Contraseña inicial").fill(password);
-	await page.getByRole("button", { name: "Crear acceso" }).click();
+	await inviteAccount(page, browser, { displayName, role: "member", username: `bank-${id}` });
 	const userCard = page
 		.locator("article")
 		.filter({ has: page.getByRole("heading", { exact: true, name: displayName }) });
@@ -78,7 +88,7 @@ test("lets managers add, edit, and remove participant bank details", async ({ pa
 	await dialog.getByLabel("Número de cuenta").fill("001234");
 	await dialog.getByLabel("Banco").fill("Banco inicial");
 	await dialog.getByRole("button", { name: "Guardar datos bancarios" }).click();
-	await expect(page.getByRole("status")).toContainText(
+	await expect(page.getByRole("status").first()).toContainText(
 		`Datos bancarios de ${displayName} actualizados`,
 	);
 	await expect(userCard.getByText("Banco inicial · Cuenta Vista", { exact: true })).toBeVisible();
@@ -104,152 +114,157 @@ test("lets managers add, edit, and remove participant bank details", async ({ pa
 	await expect(userCard.getByText("Datos bancarios pendientes", { exact: true })).toBeVisible();
 });
 
-test("lets root and admin update regular-user names, usernames, and passwords", async ({
+test("lets admins change roles and remove members, and owners edit their own profile", async ({
+	browser,
 	page,
 }) => {
-	const suffix = `${Date.now()}-${Math.round(Math.random() * 10_000)}`;
-	const adminUsername = `editor-${suffix}`;
-	const userUsername = `editable-${suffix}`;
-	const rootEditedUsername = `root-edit-${suffix}`;
-	const adminEditedUsername = `admin-edit-${suffix}`;
-	const rootEditedDisplayName = `Usuario renovado por root ${suffix}`;
-	const adminEditedDisplayName = `Usuario renovado por admin ${suffix}`;
-	const originalEmail = `editable-${suffix}@example.com`;
-	const rootEditedEmail = `root-edit-${suffix}@example.com`;
-	const adminEditedEmail = `admin-edit-${suffix}@example.com`;
-	const password = process.env.E2E_PASSWORD;
-	if (!password) throw new Error("E2E_PASSWORD was not configured.");
-	const rootEditedPassword = `${password}-root`;
-	const adminEditedPassword = `${password}-admin`;
+	const id = suffix();
+	const memberUsername = `editable-${id}`;
+	const editedDisplayName = `Miembro renovado ${id}`;
+	const adminUsername = `segunda-${id}`;
 
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	for (const [name, username, role] of [
-		["Administradora editora", adminUsername, "admin"],
-		["Usuario editable", userUsername, "user"],
-	] as const) {
-		await page.getByLabel("Nombre").fill(name);
-		await page.getByLabel("Usuario", { exact: true }).fill(username);
-		await page.getByLabel("Rol", { exact: true }).selectOption(role);
-		if (role === "user") await page.getByLabel("Correo", { exact: true }).fill(originalEmail);
-		await page.getByLabel("Contraseña inicial").fill(password);
-		await page.getByRole("button", { name: "Crear acceso" }).click();
-		await expect(page.getByText(`@${username}`, { exact: true })).toBeVisible();
-	}
-
-	await expect(page.getByRole("button", { name: "Editar a Administradora editora" })).toHaveCount(
-		0,
-	);
-	await page.getByRole("button", { name: "Editar a Usuario editable" }).click();
-	const rootEditDialog = page.getByRole("dialog", { name: "Editar acceso" });
-	await rootEditDialog.getByLabel("Nombre visible").fill(rootEditedDisplayName);
-	await rootEditDialog.getByLabel("Usuario", { exact: true }).fill(rootEditedUsername);
-	await rootEditDialog.getByLabel("Correo", { exact: true }).fill(rootEditedEmail);
-	await rootEditDialog.getByLabel("Nueva contraseña").fill(rootEditedPassword);
-	await rootEditDialog.getByRole("button", { name: "Guardar cambios" }).click();
-	await expect(rootEditDialog).not.toBeVisible();
-	await expect(page.getByText(rootEditedDisplayName, { exact: true })).toBeVisible();
-	await expect(page.getByText(`@${rootEditedUsername}`, { exact: true })).toBeVisible();
-
-	const protectedStatus = await page.evaluate(async () => {
-		const payload = (await (await fetch("/api/admin/users")).json()) as {
-			users: Array<{ id: string; role: string }>;
-		};
-		const root = payload.users.find((user) => user.role === "root");
-		if (!root) throw new Error("Root fixture was not found.");
-		return (
-			await fetch(`/api/admin/users/${root.id}`, {
-				body: JSON.stringify({
-					displayName: "Root editado",
-					email: "root@example.com",
-					username: "root-editado",
-				}),
-				headers: { "content-type": "application/json" },
-				method: "PATCH",
-			})
-		).status;
+	await inviteAccount(page, browser, {
+		displayName: `Miembro ${id}`,
+		role: "member",
+		username: memberUsername,
 	});
-	expect(protectedStatus).toBe(409);
+	await inviteAccount(page, browser, {
+		displayName: `Admin ${id}`,
+		role: "admin",
+		username: adminUsername,
+	});
+
+	await page.getByRole("button", { name: `Cambiar rol de Miembro ${id}` }).click();
+	const roleDialog = page.getByRole("dialog", { name: `Rol de Miembro ${id}` });
+	await roleDialog.getByLabel("Administrador").check();
+	await roleDialog.getByRole("button", { name: "Guardar rol" }).click();
+	await expect(page.getByRole("status").first()).toHaveText(
+		`Miembro ${id} ahora es administrador.`,
+	);
+
+	await page.getByRole("button", { name: `Quitar a Admin ${id} de la casa` }).click();
+	await page
+		.getByRole("dialog", { name: "Quitar de la casa" })
+		.getByRole("button", { name: "Quitar acceso" })
+		.click();
+	const notice = page.getByRole("status").first();
+	await expect(notice).toHaveText(`Admin ${id} ya no tiene acceso a esta casa.`);
+	await expect(notice).toBeFocused();
+
+	// Without another household, the removed account has no ledger access at all.
+	await page.context().clearCookies();
+	await page.goto("/login");
+	await page.getByLabel("Usuario").fill(adminUsername);
+	await page.getByLabel("Contraseña").fill(password());
+	await page.getByRole("button", { name: "Ingresar" }).click();
+	await page.waitForURL(/\/households$/);
+	await expect(
+		page.getByRole("heading", { name: "Todavía no participas en ninguna casa." }),
+	).toBeVisible();
 
 	await page.context().clearCookies();
-	await signIn(page, rootEditedUsername, rootEditedPassword);
-	await page.context().clearCookies();
-	await signIn(page, adminUsername);
+	await signIn(page, memberUsername);
+	await expectHouseholdAdmin(page, true);
+	await page.goto("/settings");
+	await page.getByLabel("Nombre visible").fill(editedDisplayName);
+	await page.getByRole("button", { name: "Guardar datos" }).click();
+	await expect(page.getByText("Tus datos fueron actualizados.")).toBeVisible();
 	await page.goto("/settings/users");
-	await page.getByRole("button", { name: `Editar a ${rootEditedDisplayName}` }).click();
-	const adminEditDialog = page.getByRole("dialog", { name: "Editar acceso" });
-	await adminEditDialog.getByLabel("Nombre visible").fill(adminEditedDisplayName);
-	await adminEditDialog.getByLabel("Usuario", { exact: true }).fill(adminEditedUsername);
-	await adminEditDialog.getByLabel("Correo", { exact: true }).fill(adminEditedEmail);
-	await adminEditDialog.getByLabel("Nueva contraseña").fill(adminEditedPassword);
-	await adminEditDialog.getByRole("button", { name: "Guardar cambios" }).click();
-	await expect(adminEditDialog).not.toBeVisible();
-	await expect(page.getByText(adminEditedDisplayName, { exact: true })).toBeVisible();
-	await expect(page.getByText(`@${adminEditedUsername}`, { exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { exact: true, name: editedDisplayName })).toBeVisible();
 
-	await page.context().clearCookies();
-	await signIn(page, adminEditedUsername, adminEditedPassword);
+	// A password change signs out every other session but keeps this one.
+	const otherContext = await browser.newContext();
+	const otherSession = await otherContext.newPage();
+	await signIn(otherSession, memberUsername);
+	await page.goto("/settings");
+	await page.getByLabel("Contraseña actual").fill(password());
+	await page.getByLabel("Contraseña nueva", { exact: true }).fill(`${password()}-nueva`);
+	await page.getByLabel("Repetir contraseña nueva").fill(`${password()}-nueva`);
+	await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+	await expect(page.getByText("Tu contraseña fue actualizada.", { exact: false })).toBeVisible();
+	await page.reload();
+	await expect(page).toHaveURL(/\/settings$/);
+	await otherSession.reload();
+	await expect(otherSession).toHaveURL(/\/login/);
+	await otherContext.close();
 });
 
-test("lets an admin create users and other admins while protecting root", async ({ page }) => {
-	const suffix = `${Date.now()}-${Math.round(Math.random() * 10_000)}`;
-	const adminUsername = `admin-${suffix}`;
-	const userUsername = `user-${suffix}`;
-	const secondAdminUsername = `other-${suffix}`;
-	const password = process.env.E2E_PASSWORD;
-	if (!password) throw new Error("E2E_PASSWORD was not configured.");
+test("lets one account work in two households with different roles", async ({ browser, page }) => {
+	const id = suffix();
+	const ownerUsername = `duena-${id}`;
+	const guestUsername = `invitada-${id}`;
 
-	await signIn(page, "root-e2e");
+	await signIn(page, "alvaro");
 	await page.goto("/settings/users");
-	await expect(page.getByText("Root", { exact: true })).toBeVisible();
-	await expect(page.getByText("Protegido", { exact: true })).toBeVisible();
-
-	await page.getByLabel("Nombre").fill("Administradora temporal");
-	await page.getByLabel("Usuario", { exact: true }).fill(adminUsername);
-	await page.getByLabel("Rol", { exact: true }).selectOption("admin");
-	await page.getByLabel("Contraseña inicial").fill(password);
-	await page.getByRole("button", { name: "Crear acceso" }).click();
-	await expect(page.getByText(`@${adminUsername}`, { exact: true })).toBeVisible();
-
-	await page.context().clearCookies();
-	await signIn(page, adminUsername);
-	await page.goto("/settings/users");
-	for (const [name, username, role] of [
-		["Usuario temporal", userUsername, "user"],
-		["Otra administradora", secondAdminUsername, "admin"],
-	] as const) {
-		await page.getByLabel("Nombre").fill(name);
-		await page.getByLabel("Usuario", { exact: true }).fill(username);
-		await page.getByLabel("Rol", { exact: true }).selectOption(role);
-		if (role === "user") {
-			await page.getByLabel("Correo", { exact: true }).fill(`${username}@example.com`);
-		}
-		await page.getByLabel("Contraseña inicial").fill(password);
-		await page.getByRole("button", { name: "Crear acceso" }).click();
-		await expect(page.getByText(`@${username}`, { exact: true })).toBeVisible();
-	}
-
-	for (const name of ["Usuario temporal", "Otra administradora"]) {
-		await page.getByRole("button", { name: `Eliminar acceso de ${name}` }).click();
-		await page
-			.getByRole("dialog", { name: "Eliminar acceso" })
-			.getByRole("button", { name: "Eliminar acceso" })
-			.click();
-		const notice = page.getByRole("status");
-		await expect(notice).toHaveText(`El acceso de ${name} fue eliminado.`);
-		await expect(notice).toBeFocused();
-		await expect(page.getByText(name, { exact: true })).not.toBeVisible();
-	}
-
-	const payload = await page.evaluate(async () => {
-		return (await (await fetch("/api/admin/users")).json()) as {
-			users: Array<{ id: string; role: string }>;
-		};
+	await inviteAccount(page, browser, {
+		displayName: `Dueña ${id}`,
+		role: "member",
+		username: ownerUsername,
 	});
-	const root = payload.users.find((user) => user.role === "root");
-	if (!root) throw new Error("Root fixture was not found.");
-	const deleteRootStatus = await page.evaluate(async (rootId) => {
-		return (await fetch(`/api/admin/users/${rootId}`, { method: "DELETE" })).status;
-	}, root.id);
-	expect(deleteRootStatus).toBe(409);
+
+	// Both accounts belong to this house. The old dialog must not remove the new account.
+	const stale = await page.context().newPage();
+	await stale.goto("/households");
+	await stale.getByRole("button", { name: "Salir de Casa E2E" }).click();
+	await page.context().clearCookies();
+	await signIn(page, ownerUsername);
+	await stale.getByRole("dialog").getByRole("button", { name: "Salir de la casa" }).click();
+	await expect(stale.getByRole("alert")).toBeVisible();
+	await stale.close();
+	await expectHouseholdAdmin(page, false);
+	await page.goto("/households");
+	await page.getByLabel("Nombre de la casa").fill(`Cabaña ${id}`);
+	await page.getByRole("button", { name: "Crear casa" }).click();
+	await page.waitForURL("/");
+	await expect(currentHouseholdLink(page, "Cabaña")).toBeVisible();
+
+	// The only admin of the new household cannot demote themselves.
+	const demotion = await page.evaluate(async (username) => {
+		const { users } = (await (await fetch("/api/admin/users")).json()) as {
+			users: Array<{ id: string; username: string }>;
+		};
+		const self = users.find((user) => user.username === username);
+		if (!self) throw new Error("The household creator is not on the roster.");
+		return (
+			await fetch(`/api/admin/users/${self.id}/role`, {
+				body: JSON.stringify({ role: "member" }),
+				headers: { "content-type": "application/json" },
+				method: "PUT",
+			})
+		).status;
+	}, ownerUsername);
+	expect(demotion).toBe(409);
+
+	await page.goto("/settings/users");
+	await page.getByRole("button", { name: "Crear enlace" }).click();
+	const invitationLink = await page
+		.locator("code")
+		.filter({ hasText: "/invitations/" })
+		.innerText();
+
+	const guestContext = await browser.newContext();
+	const guest = await guestContext.newPage();
+	await guest.goto(invitationLink);
+	await expect(guest.getByRole("heading", { name: `Únete a Cabaña ${id}` })).toBeVisible();
+	await guest.getByLabel("Tu nombre").fill(`Invitada ${id}`);
+	await guest.getByLabel("Usuario", { exact: true }).fill(guestUsername);
+	await guest.getByLabel("Correo", { exact: true }).fill(`${guestUsername}@example.com`);
+	await guest.getByLabel("Contraseña", { exact: true }).fill(password());
+	await guest.getByLabel("Repetir contraseña").fill(password());
+	await guest.getByRole("button", { name: "Crear cuenta y unirme" }).click();
+	await guest.waitForURL("/");
+	await expect(currentHouseholdLink(guest, "Cabaña")).toBeVisible();
+	await guestContext.close();
+
+	await page.goto("/households");
+	await page
+		.getByRole("listitem")
+		.filter({ hasText: "Casa E2E" })
+		.getByRole("button", { name: "Abrir" })
+		.click();
+	await page.waitForURL("/");
+	await expect(currentHouseholdLink(page, "Casa E2E")).toBeVisible();
+	await expectHouseholdAdmin(page, false);
 });

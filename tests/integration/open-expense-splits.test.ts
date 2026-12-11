@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { updateOpenShareAmount, updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, findExpenseById, listExpenses, updateExpense } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { prepareTestAccount, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-11T15:00:00.000Z");
@@ -10,50 +12,35 @@ describe("custom and open expense splits", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database.batch([
-			bindings.database
-				.prepare(
-					"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES (?, ?, 'hash', ?, ?, 'user', ?, ?)",
-				)
-				.bind(
-					"user_alvaro",
-					"alvaro",
-					"Alvaro",
-					"participant_alvaro",
-					NOW.toISOString(),
-					NOW.toISOString(),
-				),
-			bindings.database
-				.prepare(
-					"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES (?, ?, 'hash', ?, ?, 'user', ?, ?)",
-				)
-				.bind(
-					"user_camila",
-					"camila",
-					"Camila",
-					"participant_camila",
-					NOW.toISOString(),
-					NOW.toISOString(),
-				),
-			bindings.database
-				.prepare(
-					"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES (?, ?, 'hash', ?, ?, 'user', ?, ?)",
-				)
-				.bind(
-					"user_trinidad",
-					"trinidad",
-					"Trinidad",
-					"participant_trinidad",
-					NOW.toISOString(),
-					NOW.toISOString(),
-				),
-		]);
+		const accounts = [
+			{ name: "Alvaro", role: "admin" },
+			{ name: "Camila", role: "member" },
+			{ name: "Trinidad", role: "member" },
+		] as const;
+		await bindings.database.batch(
+			accounts.flatMap(({ name, role }) => {
+				const key = name.toLowerCase();
+				return [
+					prepareTestAccount(bindings.database, {
+						displayName: name,
+						id: `user_${key}`,
+						username: key,
+					}),
+					prepareTestMembership(bindings.database, {
+						participantId: `participant_${key}`,
+						role,
+						userId: `user_${key}`,
+					}),
+				];
+			}),
+		);
 	});
 
 	afterEach(async () => bindings.dispose());
 
 	it("stores exact custom allocations without redistributing them", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -81,6 +68,7 @@ describe("custom and open expense splits", () => {
 
 	it("stores custom recipient shares for an external payer without synthesizing a payer share", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -115,6 +103,7 @@ describe("custom and open expense splits", () => {
 
 	it("rejects an open split when the payer has no share even if persistence is called directly", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -140,8 +129,9 @@ describe("custom and open expense splits", () => {
 		).toMatchObject({ count: 0 });
 	});
 
-	it("keeps open allocations exact while owners and admins update pending shares", async () => {
+	it("keeps open allocations exact while only owners update their pending shares", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -168,27 +158,30 @@ describe("custom and open expense splits", () => {
 		const camilaShare = created.val.shares[1];
 		const trinidadShare = created.val.shares[2];
 		const locked = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
 			camilaShare.id,
 			4_000,
-			{ id: "user_camila", participantId: "participant_camila", role: "user" },
+			{ id: "user_camila", participantId: "participant_camila" },
 			bindings.database,
 			NOW,
 		);
 		expect(locked.ok && locked.val.kind).toBe("paid_locked");
 
 		const forbidden = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
 			trinidadShare.id,
 			2_000,
-			{ id: "user_camila", participantId: "participant_camila", role: "user" },
+			{ id: "user_camila", participantId: "participant_camila" },
 			bindings.database,
 			NOW,
 		);
 		expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
 
 		const updated = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
 			trinidadShare.id,
 			3_000,
-			{ id: "user_trinidad", participantId: "participant_trinidad", role: "user" },
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
 			bindings.database,
 			NOW,
 		);
@@ -200,18 +193,31 @@ describe("custom and open expense splits", () => {
 		expect(updated.val.shares.reduce((sum, share) => sum + share.shareAmountMinor, 0)).toBe(10_000);
 
 		const excessive = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
 			trinidadShare.id,
 			5_001,
-			{ id: "user_trinidad", participantId: "participant_trinidad", role: "user" },
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
 			bindings.database,
 			NOW,
 		);
 		expect(excessive.ok && excessive.val.kind).toBe("amount_exceeds_total");
 
-		const zeroed = await updateOpenShareAmount(
+		// Household admins no longer act on other members' shares.
+		const adminForbidden = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
 			trinidadShare.id,
 			0,
-			{ id: "admin", participantId: null, role: "admin" },
+			{ id: "user_alvaro", participantId: "participant_alvaro" },
+			bindings.database,
+			NOW,
+		);
+		expect(adminForbidden.ok && adminForbidden.val.kind).toBe("forbidden");
+
+		const zeroed = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
+			trinidadShare.id,
+			0,
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
 			bindings.database,
 			NOW,
 		);
@@ -220,9 +226,10 @@ describe("custom and open expense splits", () => {
 		expect(zeroed.val.shares.map((share) => share.shareAmountMinor)).toEqual([5_000, 5_000, 0]);
 
 		const cannotPayZero = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
 			trinidadShare.id,
 			"paid",
-			{ id: "user_trinidad", participantId: "participant_trinidad", role: "user" },
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
 			bindings.database,
 			NOW,
 		);
@@ -230,7 +237,11 @@ describe("custom and open expense splits", () => {
 
 		const pendingMine = await listExpenses(
 			{ pending: "mine" },
-			{ currentParticipantId: "participant_trinidad", database: bindings.database },
+			{
+				currentParticipantId: "participant_trinidad",
+				database: bindings.database,
+				householdId: TEST_HOUSEHOLD_ID,
+			},
 		);
 		expect(pendingMine.ok && pendingMine.val.total).toBe(0);
 	});
@@ -239,6 +250,7 @@ describe("custom and open expense splits", () => {
 		"does not mutate an open share when its payer share is %s",
 		async (corruption) => {
 			const created = await createExpense(
+				TEST_HOUSEHOLD_ID,
 				{
 					amountMinor: 10_000,
 					currency: "CLP",
@@ -274,9 +286,10 @@ describe("custom and open expense splits", () => {
 			}
 
 			const result = await updateOpenShareAmount(
+				TEST_HOUSEHOLD_ID,
 				camilaShare.id,
 				5_000,
-				{ id: "user_camila", participantId: "participant_camila", role: "user" },
+				{ id: "user_camila", participantId: "participant_camila" },
 				bindings.database,
 				new Date("2026-07-11T16:00:00.000Z"),
 			);
@@ -296,26 +309,78 @@ describe("custom and open expense splits", () => {
 		},
 	);
 
-	it("allows only root or admin to make structural edits to an existing open expense", async () => {
-		const input = {
-			amountMinor: 9_000,
-			currency: "CLP" as const,
-			expenseDate: "2026-07-11",
-			kindId: "kind-other",
-			name: "Abierta",
-			paidByParticipantId: "participant_alvaro",
-			participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
-			shareAllocations: [
-				{ participantId: "participant_alvaro", shareAmountMinor: 3_000 },
-				{ participantId: "participant_camila", shareAmountMinor: 3_000 },
-				{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
-			],
-			splitMode: "open" as const,
-		};
-		const created = await createExpense(input, "user_alvaro", bindings.database, NOW);
+	const openSplit = {
+		amountMinor: 9_000,
+		currency: "CLP" as const,
+		expenseDate: "2026-07-11",
+		kindId: "kind-other",
+		name: "Abierta",
+		paidByParticipantId: "participant_alvaro",
+		participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
+		shareAllocations: [
+			{ participantId: "participant_alvaro", shareAmountMinor: 3_000 },
+			{ participantId: "participant_camila", shareAmountMinor: 3_000 },
+			{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
+		],
+		splitMode: "open" as const,
+	};
+
+	it("preserves a new payer's split when an old share edit arrives mid-request", async () => {
+		const db = bindings.database;
+		const original = (
+			await createExpense(TEST_HOUSEHOLD_ID, openSplit, "user_alvaro", db, NOW)
+		).unwrap();
+		const concurrentEdit = new Proxy(db, {
+			get(target, key) {
+				if (key !== "batch") return Reflect.get(target, key);
+				return async (statements: D1PreparedStatement[]) => {
+					const change = await updateExpense(
+						TEST_HOUSEHOLD_ID,
+						original.id,
+						{
+							...openSplit,
+							paidByParticipantId: "participant_camila",
+							resetPaidReimbursements: false,
+							shareAllocations: [
+								{ participantId: "participant_alvaro", shareAmountMinor: 1_000 },
+								{ participantId: "participant_camila", shareAmountMinor: 5_000 },
+								{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
+							],
+						},
+						{ householdRole: "admin", source: "session", userId: "user_alvaro" },
+						db,
+						NOW,
+					);
+					expect(change.unwrap().kind).toBe("updated");
+					return db.batch(statements);
+				};
+			},
+		});
+		const stale = await updateOpenShareAmount(
+			TEST_HOUSEHOLD_ID,
+			original.shares[2].id,
+			4_000,
+			{ id: "user_trinidad", participantId: "participant_trinidad" },
+			concurrentEdit,
+			NOW,
+		);
+		expect(stale.unwrap().kind).toBe("not_found");
+		const stored = (await findExpenseById(TEST_HOUSEHOLD_ID, original.id, db)).unwrap();
+		expect(stored?.payer.id).toBe("participant_camila");
+		expect(stored?.shares.map((s) => s.shareAmountMinor)).toEqual([1_000, 5_000, 3_000]);
+	});
+
+	it("allows only household admins to make structural edits to an existing open expense", async () => {
+		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
+			openSplit,
+			"user_alvaro",
+			bindings.database,
+			NOW,
+		);
 		if (created.err) throw created.val;
 		const changed = {
-			...input,
+			...openSplit,
 			amountMinor: 10_000,
 			resetPaidReimbursements: false,
 			shareAllocations: [
@@ -324,18 +389,35 @@ describe("custom and open expense splits", () => {
 				{ participantId: "participant_trinidad", shareAmountMinor: 3_000 },
 			],
 		};
-		const forbidden = await updateExpense(created.val.id, changed, bindings.database, NOW, {
-			role: "user",
-		});
-		expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
-		const allowed = await updateExpense(created.val.id, changed, bindings.database, NOW, {
-			role: "admin",
-		});
+		// Members never can, and connected applications cannot even for an admin.
+		for (const actor of [
+			{ householdRole: "member", source: "session", userId: "user_camila" },
+			{ householdRole: "admin", source: "oauth", userId: "user_alvaro" },
+		] as const) {
+			const forbidden = await updateExpense(
+				TEST_HOUSEHOLD_ID,
+				created.val.id,
+				changed,
+				actor,
+				bindings.database,
+				NOW,
+			);
+			expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
+		}
+		const allowed = await updateExpense(
+			TEST_HOUSEHOLD_ID,
+			created.val.id,
+			changed,
+			{ householdRole: "admin", source: "session", userId: "user_alvaro" },
+			bindings.database,
+			NOW,
+		);
 		expect(allowed.ok && allowed.val.kind).toBe("updated");
 	});
 
 	it("serializes concurrent owner updates without drifting from the expense total", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 12_000,
 				currency: "CLP",
@@ -359,22 +441,24 @@ describe("custom and open expense splits", () => {
 		const [, camila, trinidad] = created.val.shares;
 		const results = await Promise.all([
 			updateOpenShareAmount(
+				TEST_HOUSEHOLD_ID,
 				camila.id,
 				5_000,
-				{ id: "user_camila", participantId: "participant_camila", role: "user" },
+				{ id: "user_camila", participantId: "participant_camila" },
 				bindings.database,
 				NOW,
 			),
 			updateOpenShareAmount(
+				TEST_HOUSEHOLD_ID,
 				trinidad.id,
 				3_000,
-				{ id: "user_trinidad", participantId: "participant_trinidad", role: "user" },
+				{ id: "user_trinidad", participantId: "participant_trinidad" },
 				bindings.database,
 				NOW,
 			),
 		]);
 		expect(results.every((result) => result.ok && result.val.kind === "updated")).toBe(true);
-		const stored = await findExpenseById(created.val.id, bindings.database);
+		const stored = await findExpenseById(TEST_HOUSEHOLD_ID, created.val.id, bindings.database);
 		if (stored.err || !stored.val) throw new Error("Concurrent expense could not be read.");
 		expect(stored.val.shares.map((share) => share.shareAmountMinor)).toEqual([4_000, 5_000, 3_000]);
 		expect(stored.val.shares.reduce((sum, share) => sum + share.shareAmountMinor, 0)).toBe(12_000);

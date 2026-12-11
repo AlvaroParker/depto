@@ -37,12 +37,23 @@ describe("security gates", () => {
 		for (const route of sessionOnlyRoutes) {
 			const source = await readFile(path.join(process.cwd(), route), "utf8");
 			if (route.includes("/oauth/grants") || route.includes("/profile/telegram")) {
-				expect(source, route).toMatch(/allowBearer: false/);
-			} else {
-				expect(source, route).toMatch(/await auth\(\)/);
+				expect(source, route).toMatch(/await authenticateRequestAccount\(request\)/);
 				expect(source, route).toMatch(/unauthorizedResponse\(\)/);
+			} else {
+				expect(source, route).toMatch(/await authorizeHouseholdAdmin\(request\)/);
+				expect(source, route).not.toMatch(/authenticateRequestActor/);
 			}
 		}
+		// Both session-only helpers refuse any request that carries an Authorization header.
+		const authorization = await readFile(
+			path.join(process.cwd(), "src/lib/api/authorization.ts"),
+			"utf8",
+		);
+		expect(authorization).toMatch(/authenticateRequestActor\(request, \{ allowBearer: false \}\)/);
+		const actor = await readFile(path.join(process.cwd(), "src/lib/auth/actor.ts"), "utf8");
+		expect(actor).toMatch(
+			/authenticateRequestAccount[\s\S]*?if \(request\.headers\.get\("authorization"\) !== null \|\| isCrossOriginWrite\(request\)\) \{\s*return \{ kind: "unauthenticated" \};/,
+		);
 		const telegramRoute = await readFile(
 			path.join(process.cwd(), "src/app/api/profile/telegram/route.ts"),
 			"utf8",

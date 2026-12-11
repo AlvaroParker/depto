@@ -2,15 +2,15 @@ import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { BootstrapForm } from "@/components/auth/bootstrap-form";
-import { hasRootUser } from "@/lib/db/users";
+import { hasAnyAccount } from "@/lib/db/users";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Configuración inicial" };
 
 export default async function SetupPage() {
-	const root = await hasRootUser();
-	if (root.err) throw new Error("Could not check bootstrap status.");
-	if (root.val) redirect("/login");
+	const configured = await hasAnyAccount();
+	if (configured.err) throw new Error("Could not check bootstrap status.");
+	if (configured.val) redirect("/login");
 
 	return (
 		<div className="grid min-h-screen lg:grid-cols-[minmax(22rem,0.78fr)_minmax(0,1.22fr)]">
@@ -26,12 +26,13 @@ export default async function SetupPage() {
 						La primera llave de la casa.
 					</h1>
 					<p className="text-paper/65 mt-6 text-sm leading-7">
-						Esta cuenta root custodia los accesos. Solo se crea una vez y no puede ser eliminada.
+						Tu cuenta crea la primera casa y la administra. También participas en sus gastos como
+						cualquier otra persona.
 					</p>
 					<ul className="mt-8 grid gap-3 text-sm">
 						{[
-							"Crear administradores",
-							"Crear usuarios regulares",
+							"Registrar y pagar gastos compartidos",
+							"Invitar personas y asignar roles",
 							"Retirar accesos sin perder el historial",
 						].map((item) => (
 							<li className="flex items-center gap-3" key={item}>
@@ -57,10 +58,10 @@ export default async function SetupPage() {
 								Paso único
 							</p>
 							<h2 className="font-display mt-1 text-4xl font-semibold tracking-[-0.03em]">
-								Crea el usuario root
+								Crea tu casa
 							</h2>
 							<p className="text-ink-muted mt-2 text-sm leading-6">
-								Después podrás invitar y administrar al resto desde Ajustes.
+								Después podrás invitar a las demás personas desde Ajustes.
 							</p>
 						</div>
 					</div>

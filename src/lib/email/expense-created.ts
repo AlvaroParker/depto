@@ -25,12 +25,16 @@ function escapeHtml(value: string): string {
 }
 
 function buildMessage(
+	householdId: string,
 	expense: ExpenseDetail,
 	recipient: ExpenseNotificationRecipient,
 	creatorName: string,
 	config: ExpenseEmailConfig,
 ) {
-	const expenseUrl = `${config.appBaseUrl.replace(/\/$/, "")}/expenses/${encodeURIComponent(expense.id)}`;
+	const base = config.appBaseUrl.replace(/\/$/, "");
+	const expensePath = `/expenses/${encodeURIComponent(expense.id)}`;
+	// Recipients may be working in another household, so the link selects this one first.
+	const expenseUrl = `${base}/households/open?${new URLSearchParams({ household: householdId, next: expensePath })}`;
 	const total = formatMoney(expense.amountMinor, expense.currency);
 	const share = formatMoney(recipient.shareAmountMinor, expense.currency);
 	const recipientShare = expense.shares.find(
@@ -84,6 +88,7 @@ function buildMessage(
 }
 
 export async function sendExpenseCreatedEmails(
+	householdId: string,
 	expense: ExpenseDetail,
 	recipients: ExpenseNotificationRecipient[],
 	creatorName: string,
@@ -96,7 +101,9 @@ export async function sendExpenseCreatedEmails(
 	try {
 		const response = await fetcher(RESEND_BATCH_URL, {
 			body: JSON.stringify(
-				recipients.map((recipient) => buildMessage(expense, recipient, creatorName, config)),
+				recipients.map((recipient) =>
+					buildMessage(householdId, expense, recipient, creatorName, config),
+				),
 			),
 			headers: {
 				Authorization: `Bearer ${config.apiKey}`,

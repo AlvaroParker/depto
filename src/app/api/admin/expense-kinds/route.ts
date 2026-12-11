@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
-import { canManageUsers } from "@/lib/const/roles";
+import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
 import {
 	databaseErrorResponse,
 	forbiddenResponse,
-	unauthorizedResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { createExpenseKind, listExpenseKinds } from "@/lib/db/expense-kinds";
@@ -14,29 +12,23 @@ import {
 	type ExpenseKindResponse,
 } from "@/lib/types/expense-kind";
 
-async function authorizeManager(): Promise<Response | null> {
-	const session = await auth();
-	if (!session?.user) return unauthorizedResponse();
-	if (!canManageUsers(session.user.role)) return forbiddenResponse();
-	return null;
-}
-
-export async function GET(): Promise<Response> {
-	const unauthorized = await authorizeManager();
-	if (unauthorized) return unauthorized;
-	const result = await listExpenseKinds();
+export async function GET(request: Request): Promise<Response> {
+	const authorization = await authorizeHouseholdAdmin(request);
+	if (!authorization.allowed) return authorization.response;
+	const result = await listExpenseKinds(authorization.actor.householdId);
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json<ExpenseKindListResponse>({ kinds: result.val });
 }
 
 export async function POST(request: Request): Promise<Response> {
-	const unauthorized = await authorizeManager();
-	if (unauthorized) return unauthorized;
+	const authorization = await authorizeHouseholdAdmin(request);
+	if (!authorization.allowed) return authorization.response;
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = ExpenseKindInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await createExpenseKind(parsed.data);
+	const result = await createExpenseKind(authorization.actor, parsed.data);
 	if (result.err) return databaseErrorResponse();
+	if (result.val.kind === "forbidden") return forbiddenResponse();
 	if (result.val.kind === "name_taken") {
 		return NextResponse.json(
 			{ message: "Ya existe una categoría con ese nombre." },

@@ -19,23 +19,24 @@ pnpm db:migrate:local
 pnpm dev
 ```
 
-Abre `http://localhost:3000/setup` para crear la cuenta `root`. Crea cuentas `user` desde
-**Ajustes → Administrar usuarios** para probar los flujos de gastos. Para probar la compilación en un
-entorno local de Workers, usa `pnpm preview`.
+Abre `http://localhost:3000/setup` para crear tu cuenta y la primera casa, que administrarás. Crea
+otras cuentas con enlaces de invitación desde **Ajustes → Administrar usuarios** para probar los
+flujos de gastos. Para probar varias casas, crea otra desde **Tus casas**. Para probar la compilación
+en un entorno local de Workers, usa `pnpm preview`.
 
 ## Comprobaciones
 
 Antes de abrir un pull request, ejecuta `pnpm format:check`, `pnpm lint` y `pnpm typecheck`.
 Elige las pruebas que cubren el comportamiento que cambiaste.
 
-| Comando                   | Qué comprueba                                        |
-| ------------------------- | ---------------------------------------------------- |
-| `pnpm test`               | Lógica y componentes con Vitest                      |
-| `pnpm test:integration`   | Integraciones con D1 y R2 mediante Miniflare         |
-| `pnpm test:e2e`           | Flujos de navegador en escritorio y móvil            |
-| `pnpm test:e2e:bootstrap` | Configuración inicial y creación de la cuenta `root` |
-| `pnpm build`              | Compilación de producción de Next.js                 |
-| `pnpm cf:build`           | Compilación para Cloudflare Workers                  |
+| Comando                   | Qué comprueba                                       |
+| ------------------------- | --------------------------------------------------- |
+| `pnpm test`               | Lógica y componentes con Vitest                     |
+| `pnpm test:integration`   | Integraciones con D1 y R2 mediante Miniflare        |
+| `pnpm test:e2e`           | Flujos de navegador en escritorio y móvil           |
+| `pnpm test:e2e:bootstrap` | Configuración inicial y creación de la primera casa |
+| `pnpm build`              | Compilación de producción de Next.js                |
+| `pnpm cf:build`           | Compilación para Cloudflare Workers                 |
 
 Para las pruebas de navegador, instala Chromium con `pnpm exec playwright install chromium` y
 detén el servidor local. Las pruebas E2E borran el estado de D1 y R2 en `.wrangler/state`. Usa un

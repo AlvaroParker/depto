@@ -80,6 +80,9 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 							<div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
 								<div className="min-w-0 flex-1">
 									<h3 className="font-bold break-words">{grant.clientName}</h3>
+									<p className="text-ink-muted mt-1 text-sm break-words">
+										Casa: {grant.householdName}
+									</p>
 									<p className="mt-2 text-sm">{connectionStatusLabels[grant.status]}</p>
 									{grant.refreshReuseDetected ? (
 										<p className="text-ink-muted mt-1 text-sm">

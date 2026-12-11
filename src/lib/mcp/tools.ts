@@ -29,7 +29,7 @@ import { payAllActorDebt } from "@/lib/services/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { DebtInputSchema, ReportInputSchema } from "./schemas";
-import { findActiveParticipants } from "@/lib/db/participants";
+import { findActiveParticipants, findHouseholdParticipant } from "@/lib/db/participants";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import {
 	createIdempotentExpenseForActor,
@@ -136,7 +136,7 @@ export async function configureExpenseExpectationTool(input: unknown, actor: OAu
 			"Define al menos una categoría, comercio o nombre de gasto.",
 			"VALIDATION_ERROR",
 		);
-	const result = await configureExpectation(data, actor.userId);
+	const result = await configureExpectation(actor.householdId, data, actor.userId);
 	if (result.err) return mcpBusinessError("No pudimos guardar la regla.");
 	if (!result.val)
 		return mcpBusinessError("Revisa los IDs de categoría y pagador.", "VALIDATION_ERROR");
@@ -148,7 +148,7 @@ export async function listExpectedExpensesTool(input: unknown, actor: OAuthActor
 	if (denied) return denied;
 	const parsed = ExpectedExpenseQuery.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await listExpectedExpenses(parsed.data);
+	const result = await listExpectedExpenses(actor.householdId, parsed.data);
 	return result.err
 		? mcpBusinessError("No pudimos consultar los gastos esperados.")
 		: mcpSuccess(
@@ -161,8 +161,8 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
 	const [participants, categories] = await Promise.all([
-		findActiveParticipants(),
-		listExpenseKinds(),
+		findActiveParticipants(actor.householdId),
+		listExpenseKinds(actor.householdId),
 	]);
 	if (participants.err || categories.err)
 		return mcpBusinessError("No pudimos cargar los datos de referencia.");
@@ -183,7 +183,10 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 export async function getMyBalance(actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
-	const result = await getDashboardSummary({ currentParticipantId: actor.participantId });
+	const result = await getDashboardSummary({
+		currentParticipantId: actor.participantId,
+		householdId: actor.householdId,
+	});
 	if (result.err) return mcpBusinessError("No pudimos calcular tu saldo.");
 	return mcpSuccess("Tu saldo está actualizado.", { balance: result.val });
 }
@@ -203,7 +206,7 @@ export async function getExpenseHistoryTool(input: unknown, actor: OAuthActor) {
 	if (denied) return denied;
 	const parsed = ExpenseHistoryQuery.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await getExpenseHistory(parsed.data);
+	const result = await getExpenseHistory(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos obtener el historial.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess("Historial del gasto, del cambio más reciente al más antiguo.", result.val);
@@ -212,7 +215,7 @@ export async function getExpenseHistoryTool(input: unknown, actor: OAuthActor) {
 export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
-	const result = await getExpenseForActor(expenseId);
+	const result = await getExpenseForActor(expenseId, actor);
 	if (result.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: result.val });
@@ -228,7 +231,7 @@ export async function searchExpenseItemsTool(input: unknown, actor: OAuthActor) 
 			"La fecha final debe ser posterior o igual a la inicial.",
 			"VALIDATION_ERROR",
 		);
-	const result = await searchExpenseItems(parsed.data);
+	const result = await searchExpenseItems(actor.householdId, parsed.data);
 	return result.err
 		? mcpBusinessError("No pudimos buscar las líneas.")
 		: mcpSuccess("Líneas de recibos registradas.", result.val);
@@ -245,7 +248,7 @@ export async function findDuplicateExpensesTool(input: unknown, actor: OAuthActo
 		!(query.expenseDate && query.amountMinor)
 	)
 		return mcpBusinessError("Envía RUT, tipo y folio, o fecha y total.", "VALIDATION_ERROR");
-	const result = await findDuplicateExpenses(query);
+	const result = await findDuplicateExpenses(actor.householdId, query);
 	return result.err
 		? mcpBusinessError("No pudimos buscar coincidencias.")
 		: mcpSuccess("Posibles duplicados, ordenados por evidencia.", result.val);
@@ -258,7 +261,7 @@ export async function previewExpenseSplitTool(input: unknown, actor: OAuthActor)
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	try {
 		const split = allocateReceipt(parsed.data);
-		const participants = await findActiveParticipants();
+		const participants = await findActiveParticipants(actor.householdId);
 		if (participants.err) return mcpBusinessError("No pudimos cargar los participantes.");
 		const available = new Set(participants.val.map((p) => p.id));
 		if (split.shareAllocations.some((a) => !available.has(a.participantId)))
@@ -286,13 +289,11 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 	const parsed = ExpenseCreateInputSchema.safeParse(expenseInput);
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const requestHash = await sha256Base64Url(JSON.stringify(parsed.data));
-	const reservationInput = {
+	const created = await createIdempotentExpenseForActor(parsed.data, actor, {
 		idempotencyKey,
 		requestHash,
 		toolName: "create_expense",
-		userId: actor.userId,
-	};
-	const created = await createIdempotentExpenseForActor(parsed.data, actor, reservationInput);
+	});
 	if (created.kind === "conflict") {
 		return mcpBusinessError("La clave de idempotencia ya se usó con otros datos.", "CONFLICT");
 	}
@@ -314,10 +315,10 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 		} else {
 			try {
 				const file = await acquireFile(receipt.data, receiptTypes);
-				if (!(await attachMcpReceipt(created.expense.id, file, true))) {
+				if (!(await attachMcpReceipt(actor, created.expense.id, file, true))) {
 					warning = "El gasto se creó, pero no pudimos adjuntar el recibo.";
 				} else {
-					const refreshed = await getExpenseForActor(expense.id);
+					const refreshed = await getExpenseForActor(expense.id, actor);
 					if (refreshed.ok && refreshed.val) expense = refreshed.val;
 					else
 						warning =
@@ -347,13 +348,16 @@ export async function markMyPaymentPaidWithProofTool(
 	const parsed = McpFileInputSchema.safeParse(proof);
 	if (!parsed.success)
 		return mcpBusinessError("El descriptor del comprobante no es válido.", "VALIDATION_ERROR");
-	const ownShare = await findShareByExpenseAndParticipant(expenseId, actor.participantId);
+	const ownShare = await findShareByExpenseAndParticipant(
+		actor.householdId,
+		expenseId,
+		actor.participantId,
+	);
 	if (ownShare.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
 	if (!ownShare.val) return reimbursementError("not_found");
-	const access = await authorizeSharePaymentProofUpload(ownShare.val.id, {
+	const access = await authorizeSharePaymentProofUpload(actor.householdId, ownShare.val.id, {
 		id: actor.userId,
 		participantId: actor.participantId,
-		role: actor.role,
 	});
 	if (access.err) return mcpBusinessError("No pudimos validar tu reembolso.");
 	if (access.val.kind !== "allowed") return reimbursementError(access.val.kind);
@@ -411,7 +415,7 @@ export async function updateExpenseTool(
 	if (denied) return denied;
 	const patch = SparseExpensePatchSchema.safeParse(input);
 	if (!patch.success) return mcpValidationError(patch.error);
-	const existing = await getExpenseForActor(expenseId);
+	const existing = await getExpenseForActor(expenseId, actor);
 	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	const conflict = () =>
@@ -434,14 +438,14 @@ export async function updateExpenseTool(
 		);
 	}
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const kind = await findExpenseKindById(parsed.data.kindId);
+	const kind = await findExpenseKindById(actor.householdId, parsed.data.kindId);
 	if (kind.err) return mcpBusinessError("No pudimos validar la categoría.");
 	if (!kind.val)
 		return mcpBusinessError("La categoría no existe.", "VALIDATION_ERROR", {
 			issues: [{ path: "kindId", message: "Consulta las categorías disponibles." }],
 		});
 	if (preview) {
-		const result = await previewExpenseUpdate(existing.val, parsed.data, actor);
+		const result = await previewExpenseUpdate(actor.householdId, existing.val, parsed.data, actor);
 		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
 		if (result.val.kind !== "preview")
 			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
@@ -450,11 +454,12 @@ export async function updateExpenseTool(
 		});
 	}
 	const result = await updateExpense(
+		actor.householdId,
 		expenseId,
 		parsed.data,
-		undefined,
-		undefined,
 		actor,
+		undefined,
+		undefined,
 		existing.val.version,
 	);
 	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
@@ -473,7 +478,7 @@ export async function updateExpenseTool(
 		);
 	if (result.val.kind === "forbidden")
 		return mcpBusinessError(
-			"Solo administración puede recalcular una cuenta abierta. Puedes ajustar tu parte pendiente con update_my_open_share_amount.",
+			"Solo quienes administran la casa pueden recalcular una cuenta abierta. Puedes ajustar tu parte pendiente con update_my_open_share_amount.",
 			"FORBIDDEN",
 		);
 	await deletePaymentProofObjectsIfUnreferenced(result.val.removedPaymentProofObjectKeys);
@@ -487,7 +492,7 @@ export async function restoreExpenseTool(
 ) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const result = await restoreExpense(expenseId, actor.userId, previewOnly);
+	const result = await restoreExpense(actor.householdId, expenseId, actor.userId, previewOnly);
 	if (result.err) return mcpBusinessError("No pudimos restaurar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	const messages = {
@@ -504,7 +509,7 @@ export async function restoreExpenseTool(
 export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const result = await softDeleteExpense(expenseId, undefined, undefined, actor.userId);
+	const result = await softDeleteExpense(actor.householdId, expenseId, actor.userId);
 	if (result.err) return mcpBusinessError("No pudimos eliminar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
 	return mcpSuccess("Gasto eliminado de los saldos; se conserva su historial.", {
@@ -518,11 +523,11 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 	if (denied) return denied;
 	const file = McpFileInputSchema.safeParse(input);
 	if (!file.success) return mcpValidationError(file.error);
-	const existing = await getExpenseForActor(expenseId);
+	const existing = await getExpenseForActor(expenseId, actor);
 	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	try {
-		if (!(await attachMcpReceipt(expenseId, await acquireFile(file.data, receiptTypes))))
+		if (!(await attachMcpReceipt(actor, expenseId, await acquireFile(file.data, receiptTypes))))
 			return mcpBusinessError("No pudimos guardar el recibo.");
 	} catch {
 		return mcpBusinessError(
@@ -530,7 +535,7 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 			"INVALID_FILE",
 		);
 	}
-	const updated = await getExpenseForActor(expenseId);
+	const updated = await getExpenseForActor(expenseId, actor);
 	if (updated.err || !updated.val)
 		return mcpBusinessError("Recibo guardado; consulta nuevamente el gasto.");
 	return mcpSuccess("Recibo adjuntado.", { expense: updated.val });
@@ -539,7 +544,7 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 export async function removeReceiptTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const detached = await detachExpenseReceipt(expenseId);
+	const detached = await detachExpenseReceipt(actor, expenseId);
 	if (detached.err) return mcpBusinessError("No pudimos quitar el recibo.");
 	if (!detached.val.found) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (detached.val.objectKey)
@@ -560,7 +565,7 @@ export async function readExpenseFileTool(
 ) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
-	const expense = await getExpenseForActor(input.expenseId);
+	const expense = await getExpenseForActor(input.expenseId, actor);
 	if (expense.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!expense.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (
@@ -575,10 +580,10 @@ export async function readExpenseFileTool(
 		return mcpBusinessError("Selecciona el ID del reembolso.", "VALIDATION_ERROR");
 	const file =
 		input.kind === "reimbursement_proof"
-			? await findReimbursementProof(input.expenseId, input.reimbursementId!)
+			? await findReimbursementProof(actor.householdId, input.expenseId, input.reimbursementId!)
 			: input.kind === "receipt"
-				? await findExpenseReceipt(input.expenseId)
-				: await findSharePaymentProof(input.shareId!);
+				? await findExpenseReceipt(actor.householdId, input.expenseId)
+				: await findSharePaymentProof(actor.householdId, input.shareId!);
 	if (file.err) return mcpBusinessError("No pudimos cargar el archivo.");
 	if (!file.val) return mcpBusinessError("Este gasto o parte no tiene archivo.", "NOT_FOUND");
 	try {
@@ -631,12 +636,20 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 			proof: descriptor && "file_id" in descriptor ? descriptor.file_id : (descriptor ?? null),
 		}),
 	);
-	const existing = await lookupReimbursement(actor.userId, data.idempotencyKey, hash);
+	const existing = await lookupReimbursement(
+		actor.householdId,
+		actor.userId,
+		data.idempotencyKey,
+		hash,
+	);
 	const conflict = () => mcpBusinessError("La clave ya se usó con otros datos.", "CONFLICT");
 	if (existing)
 		return existing.kind === "conflict"
 			? conflict()
 			: mcpSuccess("Pago ya registrado.", { payment: existing.payment, replayed: true });
+	const target = await findHouseholdParticipant(actor.householdId, data.paidToParticipantId);
+	if (target.err) return mcpBusinessError("No pudimos validar a la persona.");
+	if (!target.val) return mcpBusinessError("Selecciona a otra persona.", "INVALID_TARGET");
 	let metadata: PaymentProofStorageMetadata | null = null;
 	if (descriptor) {
 		try {
@@ -718,6 +731,7 @@ export async function getMyDebtBreakdownTool(input: unknown, actor: OAuthActor) 
 	const result = await findTelegramDebtBreakdown({
 		...parsed.data,
 		callerParticipantId: actor.participantId,
+		householdId: actor.householdId,
 	});
 	if (result.err) return mcpBusinessError("No pudimos cargar los detalles de deuda.");
 	return mcpSuccess("Detalle de los reembolsos pendientes.", {
@@ -730,7 +744,7 @@ export async function getExpenseReportTool(input: unknown, actor: OAuthActor) {
 	if (denied) return denied;
 	const parsed = ReportInputSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const report = await getExpenseReport(parsed.data);
+	const report = await getExpenseReport(actor.householdId, parsed.data);
 	if (report.err) return mcpBusinessError("No pudimos calcular el informe.");
 	return mcpSuccess("Informe de gastos de la casa por categoría y pagador.", {
 		report: report.val,
@@ -742,7 +756,7 @@ export async function getExpenseComparisonTool(input: unknown, actor: OAuthActor
 	if (denied) return denied;
 	const parsed = ExpenseComparisonInputSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await getExpenseComparison(parsed.data);
+	const result = await getExpenseComparison(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos comparar los gastos.");
 	return mcpSuccess("Comparación de gastos registrados entre los períodos indicados.", {
 		comparison: result.val,
@@ -754,7 +768,7 @@ export async function getExpenseTrendsTool(input: unknown, actor: OAuthActor) {
 	if (denied) return denied;
 	const parsed = ExpenseTrendsInputSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await getExpenseTrends(parsed.data);
+	const result = await getExpenseTrends(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos calcular la evolución de gastos.");
 	return mcpSuccess(
 		"Evolución mensual de gastos registrados; los meses sin registros suman cero.",
@@ -769,7 +783,7 @@ export async function getMySpendingReportTool(input: unknown, actor: OAuthActor)
 	if (denied) return denied;
 	const parsed = MySpendingInputSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await getMySpendingReport(parsed.data, actor.participantId);
+	const result = await getMySpendingReport(actor.householdId, parsed.data, actor.participantId);
 	if (result.err) return mcpBusinessError("No pudimos calcular tu informe de gastos.");
 	return mcpSuccess(
 		"Tus partes y pagos para gastos del período. Los reembolsos reflejan su estado actual, aunque se hayan pagado después.",

@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
+import { authorizeHouseholdAdmin, authorizeHouseholdMember } from "@/lib/api/authorization";
 import {
 	databaseErrorResponse,
 	forbiddenResponse,
-	unauthorizedResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
-import { canManageUsers } from "@/lib/const/roles";
 import {
 	createHouseholdInformation,
 	listHouseholdInformation,
@@ -17,22 +15,26 @@ import {
 	type HouseholdInformationResponse,
 } from "@/lib/types/household-information";
 
-export async function GET(): Promise<Response> {
-	const session = await auth();
-	if (!session?.user) return unauthorizedResponse();
-	const result = await listHouseholdInformation();
+export async function GET(request: Request): Promise<Response> {
+	const authorization = await authorizeHouseholdMember(request);
+	if (!authorization.allowed) return authorization.response;
+	const result = await listHouseholdInformation(authorization.actor.householdId);
 	if (result.err) return databaseErrorResponse();
 	return NextResponse.json<HouseholdInformationListResponse>({ items: result.val });
 }
 
 export async function POST(request: Request): Promise<Response> {
-	const session = await auth();
-	if (!session?.user) return unauthorizedResponse();
-	if (!canManageUsers(session.user.role)) return forbiddenResponse();
+	const authorization = await authorizeHouseholdAdmin(request);
+	if (!authorization.allowed) return authorization.response;
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = HouseholdInformationInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await createHouseholdInformation(parsed.data, session.user.id);
+	const result = await createHouseholdInformation(
+		authorization.actor.householdId,
+		parsed.data,
+		authorization.actor.userId,
+	);
 	if (result.err) return databaseErrorResponse();
+	if (!result.val) return forbiddenResponse();
 	return NextResponse.json<HouseholdInformationResponse>({ item: result.val }, { status: 201 });
 }

@@ -6,35 +6,35 @@ import {
 	updateExpenseKind,
 } from "@/lib/db/expense-kinds";
 import { createExpense, listExpenses } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-10T12:00:00.000Z");
+const ADMIN = {
+	householdId: TEST_HOUSEHOLD_ID,
+	userId: "user_alvaro",
+	participantId: "participant_alvaro",
+};
 
 describe("expense kinds", () => {
 	let bindings: TestBindings;
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				"hash",
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			role: "admin",
+			username: "alvaro",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
 
 	it("seeds household categories and lets managers create and edit taxonomy records", async () => {
-		const seeded = await listExpenseKinds(bindings.database);
+		const seeded = await listExpenseKinds(TEST_HOUSEHOLD_ID, bindings.database);
 		expect(seeded.ok && seeded.val.map(({ name }) => name)).toEqual([
 			"Arriendo",
 			"Gastos comunes",
@@ -56,6 +56,7 @@ describe("expense kinds", () => {
 		]);
 
 		const created = await createExpenseKind(
+			ADMIN,
 			{ iconKey: "travel", name: "Vacaciones" },
 			bindings.database,
 			NOW,
@@ -65,6 +66,7 @@ describe("expense kinds", () => {
 		expect(created.val.expenseKind).toMatchObject({ iconKey: "travel", sortOrder: 18 });
 
 		const duplicate = await createExpenseKind(
+			ADMIN,
 			{ iconKey: "gift", name: "vacaciones" },
 			bindings.database,
 			NOW,
@@ -72,6 +74,7 @@ describe("expense kinds", () => {
 		expect(duplicate.ok && duplicate.val.kind).toBe("name_taken");
 
 		const updated = await updateExpenseKind(
+			ADMIN,
 			created.val.expenseKind.id,
 			{ iconKey: "gift", name: "Celebraciones" },
 			bindings.database,
@@ -79,7 +82,8 @@ describe("expense kinds", () => {
 		);
 		expect(updated.ok && updated.val.kind).toBe("updated");
 		expect(
-			(await findExpenseKindById(created.val.expenseKind.id, bindings.database)).val,
+			(await findExpenseKindById(TEST_HOUSEHOLD_ID, created.val.expenseKind.id, bindings.database))
+				.val,
 		).toMatchObject({ iconKey: "gift", name: "Celebraciones" });
 	});
 
@@ -89,6 +93,7 @@ describe("expense kinds", () => {
 			["Compra semanal", "kind-groceries"],
 		] as const) {
 			const result = await createExpense(
+				TEST_HOUSEHOLD_ID,
 				{
 					amountMinor: 12_000,
 					currency: "CLP",
@@ -105,7 +110,10 @@ describe("expense kinds", () => {
 			expect(result.ok && result.val.kind.id).toBe(kindId);
 		}
 
-		const filtered = await listExpenses({ kind: "kind-water" }, { database: bindings.database });
+		const filtered = await listExpenses(
+			{ kind: "kind-water" },
+			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },
+		);
 		expect(filtered.ok && filtered.val.expenses).toHaveLength(1);
 		expect(filtered.ok && filtered.val.expenses[0].kind).toMatchObject({
 			iconKey: "water",

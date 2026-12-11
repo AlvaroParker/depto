@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import {
-	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
-	forbiddenResponse,
+	unauthorizedResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
-import { authenticateRequestActor } from "@/lib/auth/actor";
+import { authenticateRequestAccount } from "@/lib/auth/actor";
 import { clearTelegramUserIdForUser, setTelegramUserIdForUser } from "@/lib/db/telegram";
 import type { ApiError } from "@/lib/types/api";
 import { TelegramUserIdInputSchema, type TelegramUserIdResponse } from "@/lib/types/telegram";
@@ -18,18 +17,15 @@ function notFoundResponse(): NextResponse<ApiError> {
 }
 
 export async function PUT(request: Request): Promise<TelegramPutResponse> {
-	const authenticated = await authenticateRequestActor(request, { allowBearer: false });
-	if (authenticated.kind !== "authenticated") {
-		return actorAuthenticationErrorResponse(authenticated, request);
-	}
-	if (authenticated.actor.role !== "user") return forbiddenResponse();
+	const authenticated = await authenticateRequestAccount(request);
+	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
 
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = TelegramUserIdInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 
 	const saved = await setTelegramUserIdForUser(
-		authenticated.actor.userId,
+		authenticated.account.id,
 		parsed.data.telegramUserId,
 	);
 	if (saved.err) return databaseErrorResponse();
@@ -49,13 +45,10 @@ export async function PUT(request: Request): Promise<TelegramPutResponse> {
 }
 
 export async function DELETE(request: Request): Promise<TelegramDeleteResponse> {
-	const authenticated = await authenticateRequestActor(request, { allowBearer: false });
-	if (authenticated.kind !== "authenticated") {
-		return actorAuthenticationErrorResponse(authenticated, request);
-	}
-	if (authenticated.actor.role !== "user") return forbiddenResponse();
+	const authenticated = await authenticateRequestAccount(request);
+	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
 
-	const cleared = await clearTelegramUserIdForUser(authenticated.actor.userId);
+	const cleared = await clearTelegramUserIdForUser(authenticated.account.id);
 	if (cleared.err) return databaseErrorResponse();
 	if (cleared.val.kind === "not_found") return notFoundResponse();
 	return new Response(null, { status: 204 });

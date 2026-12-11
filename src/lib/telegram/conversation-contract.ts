@@ -2,26 +2,36 @@ import { z } from "zod";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { ReceiptContentType } from "@/lib/const/receipts";
 import type { ShareStatus } from "@/lib/types/expense";
-import { TelegramRpcUserIdSchema } from "./expense-contract";
+import {
+	TelegramHouseholdIdSchema,
+	type TelegramHouseholdChoiceDto,
+	type TelegramHouseholdRequiredResult,
+	TelegramRpcUserIdSchema,
+} from "./expense-contract";
 
 export const TELEGRAM_CONVERSATION_RPC_VERSION = 1 as const;
 export const TELEGRAM_PRIVACY_NOTICE_VERSION = 1 as const;
 
-const TelegramConversationActorRequestSchema = z
+const TelegramConversationAccountRequestSchema = z
 	.object({
 		telegramUserId: TelegramRpcUserIdSchema,
 		version: z.literal(TELEGRAM_CONVERSATION_RPC_VERSION),
 	})
 	.strict();
 
+const TelegramConversationActorRequestSchema = TelegramConversationAccountRequestSchema.extend({
+	householdId: TelegramHouseholdIdSchema,
+}).strict();
+
 export const GetTelegramExpenseContextRequestSchema = TelegramConversationActorRequestSchema;
 
 export const GetTelegramBalanceRequestSchema = TelegramConversationActorRequestSchema;
 
-export const GetTelegramPrivacyNoticeStateRequestSchema = TelegramConversationActorRequestSchema;
+// The privacy notice belongs to the account, so it needs no household.
+export const GetTelegramPrivacyNoticeStateRequestSchema = TelegramConversationAccountRequestSchema;
 
 export const AcknowledgeTelegramPrivacyNoticeRequestSchema =
-	TelegramConversationActorRequestSchema.extend({
+	TelegramConversationAccountRequestSchema.extend({
 		noticeVersion: z.literal(TELEGRAM_PRIVACY_NOTICE_VERSION),
 	}).strict();
 
@@ -118,6 +128,8 @@ export interface TelegramExpenseContextDto {
 		displayName: string;
 		participant: TelegramParticipantDto;
 	};
+	/** The household this context describes. Send its ID back when the account has several. */
+	household: TelegramHouseholdChoiceDto;
 	categories: TelegramExpenseKindDto[];
 	currencies: ["CLP"];
 	fileLimits: {
@@ -193,11 +205,16 @@ export type TelegramReadFailureKind =
 export type TelegramReadResult<T> =
 	{ data: T; kind: "ok"; version: 1 } | { kind: TelegramReadFailureKind; version: 1 };
 
-export type GetTelegramExpenseContextResult = TelegramReadResult<TelegramExpenseContextDto>;
-export type GetTelegramBalanceResult = TelegramReadResult<TelegramBalanceDto>;
-export type GetTelegramDebtBreakdownResult = TelegramReadResult<TelegramDebtBreakdownDto>;
+export type TelegramHouseholdReadResult<T> =
+	TelegramReadResult<T> | TelegramHouseholdRequiredResult;
+
+export type GetTelegramExpenseContextResult =
+	TelegramHouseholdReadResult<TelegramExpenseContextDto>;
+export type GetTelegramBalanceResult = TelegramHouseholdReadResult<TelegramBalanceDto>;
+export type GetTelegramDebtBreakdownResult = TelegramHouseholdReadResult<TelegramDebtBreakdownDto>;
 export type GetTelegramPrivacyNoticeStateResult = TelegramReadResult<TelegramPrivacyNoticeStateDto>;
 export type AcknowledgeTelegramPrivacyNoticeResult =
 	TelegramReadResult<TelegramPrivacyNoticeStateDto>;
-export type ListTelegramExpensesResult = TelegramReadResult<TelegramExpensePageDto>;
-export type GetTelegramExpenseResult = TelegramReadResult<TelegramConversationExpenseDetailDto>;
+export type ListTelegramExpensesResult = TelegramHouseholdReadResult<TelegramExpensePageDto>;
+export type GetTelegramExpenseResult =
+	TelegramHouseholdReadResult<TelegramConversationExpenseDetailDto>;

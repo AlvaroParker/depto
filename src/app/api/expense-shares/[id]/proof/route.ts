@@ -43,12 +43,11 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const shareId = (await params).id;
-	const actor = {
-		id: authenticated.actor.userId,
-		participantId: authenticated.actor.participantId,
-		role: authenticated.actor.role,
-	};
-	const access = await authorizeSharePaymentProofUpload(shareId, actor);
+	const actor = authenticated.actor;
+	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {
+		id: actor.userId,
+		participantId: actor.participantId,
+	});
 	if (access.err) return databaseErrorResponse();
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
 
@@ -80,7 +79,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	const attached = await attachPaymentProofToShare(
 		shareId,
 		{ bytes, contentType: metadata.contentType, filename: metadata.filename },
-		{ participantId: actor.participantId, role: actor.role, userId: actor.id },
+		actor,
 	);
 	if (!attached) {
 		return NextResponse.json(
@@ -95,7 +94,7 @@ export async function GET(request: Request, { params }: ProofRouteContext): Prom
 	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const proof = await findSharePaymentProof((await params).id);
+	const proof = await findSharePaymentProof(authenticated.actor.householdId, (await params).id);
 	if (proof.err) return databaseErrorResponse();
 	if (!proof.val) {
 		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });

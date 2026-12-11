@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	createManagedUser,
-	createRootUser,
-	disableManagedUser,
-	findAppUserByUsername,
-	hasRootUser,
-	listManagedUsers,
-	updateManagedUser,
-} from "@/lib/db/users";
-import { verifyPassword } from "@/lib/util/password";
+	bootstrapInstallation,
+	endHouseholdMembership,
+	setHouseholdMemberRole,
+} from "@/lib/db/households";
+import { findActiveParticipants } from "@/lib/db/participants";
+import { changeOwnPassword, hasAnyAccount, updateOwnProfile } from "@/lib/db/users";
+import { hashPassword } from "@/lib/util/password";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
-describe("bootstrap and managed users", () => {
+const ADMIN_ID = "admin-user";
+
+describe("bootstrap and household members", () => {
 	let bindings: TestBindings;
 
 	beforeEach(async () => {
@@ -22,274 +24,162 @@ describe("bootstrap and managed users", () => {
 		await bindings.dispose();
 	});
 
-	it("creates exactly one root user", async () => {
-		const before = await hasRootUser(bindings.database);
+	async function insertAdmin() {
+		await insertTestUser(bindings.database, {
+			displayName: "Administradora",
+			id: ADMIN_ID,
+			participantId: "participant_alvaro",
+			role: "admin",
+			username: "admin",
+		});
+	}
+
+	async function insertMember(id: string, displayName: string) {
+		await insertTestUser(bindings.database, {
+			displayName,
+			email: `${id}@example.com`,
+			id,
+			participantId: `participant_${id}`,
+			username: id,
+		});
+	}
+
+	it("bootstraps exactly one first account as admin of a new household", async () => {
+		const before = await hasAnyAccount(bindings.database);
 		expect(before.ok && before.val).toBe(false);
 
-		const first = await createRootUser(
+		const first = await bootstrapInstallation(
 			{
 				displayName: "Dueña de la casa",
+				email: "duena@example.com",
+				householdName: "Casa nueva",
 				password: "clave-root-segura",
 				passwordConfirmation: "clave-root-segura",
-				username: "root",
+				username: "duena",
 			},
 			bindings.database,
 		);
-		expect(first.ok).toBe(true);
-		expect(first.ok && first.val.role).toBe("root");
+		if (first.err) throw first.val;
+		if (first.val.kind !== "created") throw new Error("Bootstrap did not create an account.");
+		const membership = await bindings.database
+			.prepare("SELECT role, active FROM participants WHERE household_id = ? AND user_id = ?")
+			.bind(first.val.householdId, first.val.userId)
+			.first<{ active: number; role: string }>();
+		expect(membership).toEqual({ active: 1, role: "admin" });
 
-		const second = await createRootUser(
+		const second = await bootstrapInstallation(
 			{
-				displayName: "Otro root",
+				displayName: "Otra persona",
+				email: "otra@example.com",
+				householdName: "Otra casa",
 				password: "otra-clave-segura",
 				passwordConfirmation: "otra-clave-segura",
-				username: "otro-root",
+				username: "otra",
 			},
 			bindings.database,
 		);
-		expect(second.err).toBe(true);
+		expect(second.ok && second.val).toEqual({ kind: "already_completed" });
 		const count = await bindings.database
-			.prepare("SELECT COUNT(*) AS count FROM app_users WHERE role = 'root'")
+			.prepare("SELECT COUNT(*) AS count FROM app_users")
 			.first<{ count: number }>();
 		expect(count?.count).toBe(1);
 	});
 
-	it("protects root at both the service and database layers", async () => {
-		const root = await createRootUser(
-			{
-				displayName: "Root",
-				password: "clave-root-segura",
-				passwordConfirmation: "clave-root-segura",
-				username: "root",
-			},
-			bindings.database,
-		);
-		if (root.err) throw root.val;
-
-		const disabled = await disableManagedUser(root.val.id, "someone-else", bindings.database);
-		expect(disabled.ok && disabled.val.kind).toBe("root_protected");
-		await expect(
-			bindings.database.prepare("DELETE FROM app_users WHERE id = ?").bind(root.val.id).run(),
-		).rejects.toThrow(/root user cannot be deleted/i);
+	it("keeps an admin through account disabling and ends disabled memberships", async () => {
+		await insertAdmin();
+		await insertMember("segunda", "Segunda");
 		await expect(
 			bindings.database
 				.prepare("UPDATE app_users SET disabled_at = ? WHERE id = ?")
-				.bind(new Date().toISOString(), root.val.id)
+				.bind(new Date().toISOString(), ADMIN_ID)
 				.run(),
-		).rejects.toThrow(/active status are immutable/i);
+		).rejects.toThrow(/last_active_admin/);
+		// A member cannot promote themselves; the admin check runs inside the write.
+		const selfPromotion = await setHouseholdMemberRole(
+			TEST_HOUSEHOLD_ID,
+			"segunda",
+			"segunda",
+			"admin",
+			bindings.database,
+		);
+		expect(selfPromotion.ok && selfPromotion.val.kind).toBe("not_found");
+
+		// Disabling any other account ends its memberships, so it cannot join new splits.
+		await bindings.database
+			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = ?")
+			.bind(new Date().toISOString(), "segunda")
+			.run();
+		const roster = await findActiveParticipants(TEST_HOUSEHOLD_ID, bindings.database);
+		expect(roster.unwrap().map(({ id }) => id)).not.toContain("participant_segunda");
+
+		// Alone in the household, the admin can be disabled; like leaving, that closes the household.
+		await bindings.database
+			.prepare("UPDATE app_users SET disabled_at = ? WHERE id = ?")
+			.bind(new Date().toISOString(), ADMIN_ID)
+			.run();
+		const household = await bindings.database
+			.prepare("SELECT archived_at IS NOT NULL AS closed FROM households WHERE id = ?")
+			.bind(TEST_HOUSEHOLD_ID)
+			.first();
+		expect(household).toEqual({ closed: 1 });
 	});
 
-	it("lets a manager create admins and users and disable other accounts", async () => {
-		const admin = await createManagedUser(
-			{
-				displayName: "Administradora",
-				password: "clave-admin-segura",
-				role: "admin",
-				username: "admin",
-			},
-			bindings.database,
-		);
-		const user = await createManagedUser(
-			{
-				displayName: "Invitada",
-				email: "invitada@example.com",
-				password: "clave-user-segura",
-				role: "user",
-				username: "invitada",
-			},
-			bindings.database,
-		);
-		if (admin.err || user.err) throw new Error("Could not create fixtures.");
-		expect(admin.val.participantId).toBeNull();
-		expect(user.val.participantId).not.toBeNull();
-		const participant = await bindings.database
-			.prepare("SELECT name, email, active FROM participants WHERE id = ?")
-			.bind(user.val.participantId)
-			.first<{ active: number; email: string; name: string }>();
-		expect(participant).toEqual({ active: 1, email: "invitada@example.com", name: "Invitada" });
+	it("lets only the owner change their profile and password", async () => {
+		await insertAdmin();
+		await insertMember("invitada", "Invitada");
+		await insertMember("ocupado", "Ocupado");
+		// The profile is shared by every household, including one the account later left.
+		await insertTestHousehold(bindings.database, "elsewhere", "Otra", "elsewhere-");
+		await prepareTestMembership(bindings.database, {
+			householdId: "elsewhere",
+			name: "Invitada",
+			participantId: "elsewhere_invitada",
+			userId: "invitada",
+		}).run();
+		await endHouseholdMembership("elsewhere", "invitada", bindings.database);
 
-		const listed = await listManagedUsers(bindings.database);
-		expect(listed.ok && listed.val.map(({ role }) => role)).toEqual(["admin", "user"]);
-
-		const disabled = await disableManagedUser(user.val.id, admin.val.id, bindings.database);
-		expect(disabled.ok && disabled.val.kind).toBe("disabled");
-		const disabledParticipant = await bindings.database
-			.prepare("SELECT active FROM participants WHERE id = ?")
-			.bind(user.val.participantId)
-			.first<{ active: number }>();
-		expect(disabledParticipant?.active).toBe(0);
-		const after = await listManagedUsers(bindings.database);
-		expect(after.ok && after.val.map(({ username }) => username)).toEqual(["admin"]);
-
-		const self = await disableManagedUser(admin.val.id, admin.val.id, bindings.database);
-		expect(self.ok && self.val.kind).toBe("self_protected");
-	});
-
-	it("updates only regular users, preserving or replacing their password as requested", async () => {
-		const originalPassword = "clave-user-original";
-		const replacementPassword = "clave-user-renovada";
-		const user = await createManagedUser(
-			{
-				displayName: "Invitada original",
-				email: "original@example.com",
-				password: originalPassword,
-				role: "user",
-				username: "invitada-original",
-			},
+		const renamed = await updateOwnProfile(
+			"invitada",
+			{ displayName: "  Invitada renovada  ", email: "RENOVADA@EXAMPLE.COM", username: "renovada" },
 			bindings.database,
 		);
-		const occupied = await createManagedUser(
-			{
-				displayName: "Usuario ocupado",
-				email: "ocupado@example.com",
-				password: "clave-user-ocupada",
-				role: "user",
-				username: "ocupado",
-			},
-			bindings.database,
-		);
-		if (user.err || occupied.err) throw new Error("Could not create user fixtures.");
-
-		const renamed = await updateManagedUser(
-			user.val.id,
-			{
-				displayName: "  Invitada renovada  ",
-				email: "RENOVADA@EXAMPLE.COM",
-				username: "INVITADA.NUEVA",
-			},
-			bindings.database,
-		);
-		expect(renamed.ok && renamed.val).toMatchObject({
-			kind: "updated",
-			user: { displayName: "Invitada renovada", username: "invitada.nueva" },
-		});
-		const renamedParticipant = await bindings.database
-			.prepare("SELECT name, email FROM participants WHERE id = ?")
-			.bind(user.val.participantId)
-			.first<{ email: string; name: string }>();
-		expect(renamedParticipant?.name).toBe("Invitada renovada");
-		expect(renamedParticipant?.email).toBe("renovada@example.com");
-		const afterRename = await findAppUserByUsername("invitada.nueva", bindings.database);
-		expect(
-			afterRename.ok &&
-				afterRename.val &&
-				(await verifyPassword(originalPassword, afterRename.val.passwordHash)),
-		).toBe(true);
-
-		const passwordChanged = await updateManagedUser(
-			user.val.id,
-			{
-				displayName: "Invitada renovada",
-				email: "renovada@example.com",
-				password: replacementPassword,
-				username: "invitada.nueva",
-			},
-			bindings.database,
-		);
-		expect(passwordChanged.ok && passwordChanged.val.kind).toBe("updated");
-		const afterPasswordChange = await findAppUserByUsername("invitada.nueva", bindings.database);
-		if (afterPasswordChange.err || !afterPasswordChange.val) {
-			throw new Error("Updated user was not found.");
-		}
-		expect(await verifyPassword(originalPassword, afterPasswordChange.val.passwordHash)).toBe(
-			false,
-		);
-		expect(await verifyPassword(replacementPassword, afterPasswordChange.val.passwordHash)).toBe(
-			true,
-		);
-
-		const conflict = await updateManagedUser(
-			user.val.id,
-			{
-				displayName: "Invitada renovada",
-				email: "renovada@example.com",
-				username: occupied.val.username,
-			},
-			bindings.database,
-		);
-		expect(conflict.ok && conflict.val.kind).toBe("username_taken");
-		const emailConflict = await updateManagedUser(
-			user.val.id,
-			{
-				displayName: "Invitada renovada",
-				email: "OCUPADO@EXAMPLE.COM",
-				username: "invitada.nueva",
-			},
-			bindings.database,
-		);
-		expect(emailConflict.ok && emailConflict.val.kind).toBe("email_taken");
-		const afterConflicts = await bindings.database
-			.prepare("SELECT email FROM participants WHERE id = ?")
-			.bind(user.val.participantId)
-			.first<{ email: string }>();
-		expect(afterConflicts?.email).toBe("renovada@example.com");
-	});
-
-	it("protects root, admin, disabled, and missing accounts from profile edits", async () => {
-		const root = await createRootUser(
-			{
-				displayName: "Root",
-				password: "clave-root-segura",
-				passwordConfirmation: "clave-root-segura",
-				username: "root",
-			},
-			bindings.database,
-		);
-		const admin = await createManagedUser(
-			{
-				displayName: "Administradora",
-				password: "clave-admin-segura",
-				role: "admin",
-				username: "admin",
-			},
-			bindings.database,
-		);
-		const user = await createManagedUser(
-			{
-				displayName: "Invitada",
-				email: "invitada-protegida@example.com",
-				password: "clave-user-segura",
-				role: "user",
-				username: "invitada",
-			},
-			bindings.database,
-		);
-		if (root.err || admin.err || user.err) throw new Error("Could not create fixtures.");
-
-		for (const id of [root.val.id, admin.val.id]) {
-			const result = await updateManagedUser(
-				id,
-				{
-					displayName: "No permitido",
-					email: "no-permitido@example.com",
-					username: "no-permitido",
-				},
+		expect(renamed.unwrap()).toBe("updated");
+		const names = await bindings.database
+			.prepare("SELECT id, name FROM participants WHERE user_id = 'invitada' ORDER BY id")
+			.all<{ id: string; name: string }>();
+		// Current households show the new name; the one she left keeps the name it knew.
+		expect(names.results).toEqual([
+			{ id: "elsewhere_invitada", name: "Invitada" },
+			{ id: "participant_invitada", name: "Invitada renovada" },
+		]);
+		for (const [conflict, input] of [
+			["username_taken", { email: "renovada@example.com", username: "OCUPADO" }],
+			["email_taken", { email: "OCUPADO@example.com", username: "renovada" }],
+		] as const) {
+			const result = await updateOwnProfile(
+				"invitada",
+				{ displayName: "Invitada", ...input },
 				bindings.database,
 			);
-			expect(result.ok && result.val.kind).toBe("role_protected");
+			expect(result.unwrap()).toBe(conflict);
 		}
 
-		await disableManagedUser(user.val.id, admin.val.id, bindings.database);
-		const disabled = await updateManagedUser(
-			user.val.id,
-			{
-				displayName: "No permitido",
-				email: "deshabilitada@example.com",
-				username: "deshabilitada",
-			},
+		// The owner changes their own password only by proving the current one.
+		await bindings.database
+			.prepare("UPDATE app_users SET password_hash = ? WHERE id = 'invitada'")
+			.bind(await hashPassword("clave-user-original"))
+			.run();
+		const wrong = await changeOwnPassword(
+			"invitada",
+			{ currentPassword: "incorrecta", newPassword: "clave-nueva-propia" },
 			bindings.database,
 		);
-		expect(disabled.ok && disabled.val.kind).toBe("not_found");
-
-		const missing = await updateManagedUser(
-			"missing-user",
-			{
-				displayName: "No existe",
-				email: "no-existe@example.com",
-				username: "no-existe",
-			},
+		expect(wrong.unwrap()).toBe("wrong_password");
+		const changed = await changeOwnPassword(
+			"invitada",
+			{ currentPassword: "clave-user-original", newPassword: "clave-nueva-propia" },
 			bindings.database,
 		);
-		expect(missing.ok && missing.val.kind).toBe("not_found");
+		expect(changed.unwrap()).toBe("changed");
 	});
 });

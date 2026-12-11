@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createExpense, findExpenseById, listExpenses } from "@/lib/db/expenses";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T15:30:00.000Z");
@@ -9,28 +11,19 @@ describe("expense persistence", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				"user_alvaro",
-				"alvaro",
-				"test-hash",
-				"Alvaro",
-				"participant_alvaro",
-				NOW.toISOString(),
-				NOW.toISOString(),
-			)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+			username: "alvaro",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
 
 	it("atomically creates the expense and exactly ordered shares", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -63,6 +56,7 @@ describe("expense persistence", () => {
 
 	it("creates equal shares only for recipients when an active payer is outside the split", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -105,6 +99,7 @@ describe("expense persistence", () => {
 
 	it("creates selected non-payer shares as already paid with creator audit data", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -148,6 +143,7 @@ describe("expense persistence", () => {
 
 	it("writes nothing for an invalid initial paid selection", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 1_000,
 				currency: "CLP",
@@ -176,6 +172,7 @@ describe("expense persistence", () => {
 
 	it("splits only among selected participants and keeps old shares when a user is added", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_000,
 				currency: "CLP",
@@ -198,16 +195,17 @@ describe("expense persistence", () => {
 
 		await bindings.database
 			.prepare(
-				"INSERT INTO participants (id, name, slug, sort_order, active, created_at, updated_at) VALUES ('participant_new', 'Nueva', 'nueva', 4, 1, ?, ?)",
+				"INSERT INTO participants (id, name, slug, sort_order, active, created_at, updated_at, household_id) VALUES ('participant_new', 'Nueva', 'nueva', 4, 1, ?, ?, ?)",
 			)
-			.bind(NOW.toISOString(), NOW.toISOString())
+			.bind(NOW.toISOString(), NOW.toISOString(), TEST_HOUSEHOLD_ID)
 			.run();
-		const unchanged = await findExpenseById(result.val.id, bindings.database);
+		const unchanged = await findExpenseById(TEST_HOUSEHOLD_ID, result.val.id, bindings.database);
 		expect(unchanged.ok && unchanged.val?.shares).toHaveLength(2);
 	});
 
 	it("lists and reads complete active expense information newest first", async () => {
 		const older = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 30_000,
 				currency: "CLP",
@@ -222,6 +220,7 @@ describe("expense persistence", () => {
 			NOW,
 		);
 		const newer = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 4_500,
 				currency: "CLP",
@@ -238,20 +237,24 @@ describe("expense persistence", () => {
 		expect(older.ok && newer.ok).toBe(true);
 		if (older.err || newer.err) return;
 
-		const page = await listExpenses({}, { database: bindings.database });
+		const page = await listExpenses(
+			{},
+			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },
+		);
 		expect(page.ok).toBe(true);
 		if (page.err) return;
 		expect(page.val.total).toBe(2);
 		expect(page.val.expenses.map((expense) => expense.name)).toEqual(["Pan", "Internet"]);
 		expect(page.val.expenses.every((expense) => expense.shares.length === 3)).toBe(true);
 
-		const detail = await findExpenseById(older.val.id, bindings.database);
+		const detail = await findExpenseById(TEST_HOUSEHOLD_ID, older.val.id, bindings.database);
 		expect(detail.ok && detail.val?.name).toBe("Internet");
 		expect(detail.ok && detail.val?.createdByUserId).toBe("user_alvaro");
 	});
 
 	it("writes nothing when the payer is not an active participant", async () => {
 		const result = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 1_000,
 				currency: "CLP",

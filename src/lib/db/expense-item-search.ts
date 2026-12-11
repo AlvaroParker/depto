@@ -30,15 +30,17 @@ export const ExpenseItemHit = z.object({
 });
 
 export function searchExpenseItems(
+	householdId: string,
 	input: z.infer<typeof ExpenseItemQuery>,
 	database = getDatabase(),
 ) {
 	return safeDbCall(async () => {
 		const where = [
+			"e.household_id = ?",
 			"e.deleted_at IS NULL",
 			`instr(${foldSql("json_extract(i.value,'$.label')")},?) > 0`,
 		];
-		const params: string[] = [foldText(input.q)];
+		const params: string[] = [householdId, foldText(input.q)];
 		if (input.dateFrom) {
 			where.push("e.expense_date >= ?");
 			params.push(input.dateFrom);

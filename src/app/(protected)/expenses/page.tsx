@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import { Plus } from "lucide-react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireHouseholdPage } from "@/lib/auth/page";
 import { ExpenseFilters } from "@/components/expenses/expense-filters";
 import { ExpenseList } from "@/components/expenses/expense-list";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
@@ -37,8 +36,7 @@ function pageHref(
 }
 
 export default async function ExpensesPage({ searchParams }: ExpensesPageProps) {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
+	const { actor } = await requireHouseholdPage();
 	const raw = await searchParams;
 	const flat = Object.fromEntries(
 		Object.entries(raw).flatMap(([key, value]) =>
@@ -48,14 +46,14 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 	const parsed = ExpenseQuerySchema.safeParse(flat);
 	const parsedQuery = parsed.success ? parsed.data : ExpenseQuerySchema.parse({});
 	const query =
-		flat.pending === undefined && session.user.participantId
-			? { ...parsedQuery, pending: "mine" as const }
-			: parsedQuery;
-	if (query.pending === "mine" && !session.user.participantId) redirect("/expenses");
+		flat.pending === undefined ? { ...parsedQuery, pending: "mine" as const } : parsedQuery;
 	const [result, participants, expenseKinds] = await Promise.all([
-		listExpenses(query, { currentParticipantId: session.user.participantId }),
-		findActiveParticipants(),
-		listExpenseKinds(),
+		listExpenses(query, {
+			currentParticipantId: actor.participantId,
+			householdId: actor.householdId,
+		}),
+		findActiveParticipants(actor.householdId),
+		listExpenseKinds(actor.householdId),
 	]);
 	if (result.err || participants.err || expenseKinds.err)
 		throw new Error("Could not load expenses.");
@@ -80,7 +78,7 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 				</Link>
 			</header>
 			<ExpenseFilters
-				canFilterMyPending={Boolean(session.user.participantId)}
+				canFilterMyPending
 				expenseKinds={expenseKinds.val}
 				key={[query.q, query.kind, query.payer, query.pending, query.pageSize].join("|")}
 				participants={participants.val}
@@ -88,7 +86,7 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 			/>
 			<ExpenseList
 				expenses={result.val.expenses}
-				personalParticipantId={query.pending === "mine" ? session.user.participantId : null}
+				personalParticipantId={query.pending === "mine" ? actor.participantId : null}
 			/>
 			{totalPages > 1 ? (
 				<nav aria-label="Paginación de gastos" className="mt-6 flex items-center justify-between">

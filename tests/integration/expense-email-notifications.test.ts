@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createExpense } from "@/lib/db/expenses";
 import { findExpenseNotificationRecipients } from "@/lib/db/participants";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 describe("expense email recipients", () => {
@@ -8,27 +10,35 @@ describe("expense email recipients", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database.batch([
-			bindings.database.prepare(
-				"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES ('user-creator', 'creator', 'hash', 'Creator', NULL, 'admin', '2026-07-11T00:00:00.000Z', '2026-07-11T00:00:00.000Z')",
-			),
-			bindings.database
-				.prepare("UPDATE participants SET email = ? WHERE id = ?")
-				.bind("alvaro@example.com", "participant_alvaro"),
-			bindings.database
-				.prepare("UPDATE participants SET email = ? WHERE id = ?")
-				.bind("camila@example.com", "participant_camila"),
-		]);
+		await insertTestUser(bindings.database, {
+			displayName: "Creator",
+			id: "user-creator",
+			participantId: "participant_creator",
+			role: "admin",
+			username: "creator",
+		});
+		await insertTestUser(bindings.database, {
+			email: "alvaro@example.com",
+			id: "user-alvaro",
+			participantId: "participant_alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			email: "camila@example.com",
+			id: "user-camila",
+			participantId: "participant_camila",
+		});
 	});
 
 	afterEach(async () => bindings.dispose());
 
 	it("returns only share recipients with configured emails, excluding an external payer", async () => {
 		const kind = await bindings.database
-			.prepare("SELECT id FROM expense_kinds ORDER BY sort_order LIMIT 1")
+			.prepare("SELECT id FROM expense_kinds WHERE household_id = ? ORDER BY sort_order LIMIT 1")
+			.bind(TEST_HOUSEHOLD_ID)
 			.first<{ id: string }>();
 		if (!kind) throw new Error("Missing expense kind fixture.");
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 10_001,
 				currency: "CLP",
@@ -44,7 +54,11 @@ describe("expense email recipients", () => {
 		);
 		if (created.err) throw created.val;
 
-		const recipients = await findExpenseNotificationRecipients(created.val.id, bindings.database);
+		const recipients = await findExpenseNotificationRecipients(
+			TEST_HOUSEHOLD_ID,
+			created.val.id,
+			bindings.database,
+		);
 		expect(recipients.ok && recipients.val).toEqual([
 			{
 				email: "camila@example.com",

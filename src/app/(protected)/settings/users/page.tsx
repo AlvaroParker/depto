@@ -1,18 +1,21 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { HouseholdInvitations } from "@/components/settings/household-invitations";
 import { UserManagement } from "@/components/settings/user-management";
-import { canManageUsers } from "@/lib/const/roles";
-import { listManagedUsers } from "@/lib/db/users";
+import { requireHouseholdPage } from "@/lib/auth/page";
+import { canManageHousehold } from "@/lib/const/roles";
+import { listHouseholdMembers, listPendingInvitations } from "@/lib/db/households";
 
 export const metadata: Metadata = { title: "Administrar usuarios" };
 
 export default async function UsersPage() {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
-	if (!canManageUsers(session.user.role)) redirect("/settings");
-	const users = await listManagedUsers();
-	if (users.err) throw new Error("Could not load users.");
+	const { actor, membership } = await requireHouseholdPage();
+	if (!canManageHousehold(actor.householdRole)) redirect("/settings");
+	const [users, invitations] = await Promise.all([
+		listHouseholdMembers(actor.householdId),
+		listPendingInvitations(actor.householdId),
+	]);
+	if (users.err || invitations.err) throw new Error("Could not load users.");
 
 	return (
 		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
@@ -24,10 +27,15 @@ export default async function UsersPage() {
 					Las llaves de la casa.
 				</h1>
 				<p className="text-ink-muted mt-3 max-w-2xl text-sm leading-6">
-					Crea accesos para administradores y usuarios, y actualiza sus datos. Al eliminar un
-					acceso, sus registros financieros permanecen intactos.
+					Administra quién participa en {membership.householdName} y con qué rol. Al quitar a una
+					persona, sus registros financieros permanecen intactos y sus otras casas no cambian.
 				</p>
-				<UserManagement currentUserId={session.user.id} initialUsers={users.val} />
+				<UserManagement
+					currentUserId={actor.userId}
+					householdName={membership.householdName}
+					initialUsers={users.val}
+				/>
+				<HouseholdInvitations initialInvitations={invitations.val} />
 			</div>
 		</main>
 	);

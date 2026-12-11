@@ -13,6 +13,7 @@ vi.mock("@/lib/db/receipts", () => receiptMocks);
 import { attachReceiptStreamIfMissing } from "@/lib/services/files";
 
 const RECEIPT_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+const actor = { householdId: "household-1", participantId: "participant-1", userId: "user-1" };
 
 function receiptStream(): ReadableStream<Uint8Array> {
 	const stream = new Response(RECEIPT_BYTES).body;
@@ -36,7 +37,7 @@ describe("streamed receipt storage reconciliation", () => {
 		let committedReceipt: ReceiptMetadata | null = null;
 		receiptMocks.findExpenseReceipt.mockImplementation(() => Promise.resolve(Ok(committedReceipt)));
 		receiptMocks.attachExpenseReceiptIfMissing.mockImplementation(
-			(_expenseId: string, receipt: ReceiptMetadata) => {
+			(_actor: typeof actor, _expenseId: string, receipt: ReceiptMetadata) => {
 				committedReceipt = receipt;
 				return Promise.resolve(Err({ cause: new Error("response lost"), kind: "database" }));
 			},
@@ -44,6 +45,7 @@ describe("streamed receipt storage reconciliation", () => {
 
 		await expect(
 			attachReceiptStreamIfMissing(
+				actor,
 				"expense-1",
 				{ contentType: "image/jpeg", filename: "boleta.jpg", sizeBytes: 4 },
 				receiptStream(),
@@ -51,7 +53,7 @@ describe("streamed receipt storage reconciliation", () => {
 			),
 		).resolves.toEqual({ kind: "attached" });
 
-		const retainedReceipt = receiptMocks.attachExpenseReceiptIfMissing.mock.calls[0]?.[1] as
+		const retainedReceipt = receiptMocks.attachExpenseReceiptIfMissing.mock.calls[0]?.[2] as
 			ReceiptMetadata | undefined;
 		expect(receiptMocks.findExpenseReceipt).toHaveBeenCalledTimes(2);
 		expect(retainedReceipt?.objectKey).toMatch(/^receipts\/expense-1\/.+\.jpg$/);
@@ -71,6 +73,7 @@ describe("streamed receipt storage reconciliation", () => {
 
 		await expect(
 			attachReceiptStreamIfMissing(
+				actor,
 				"expense-2",
 				{ contentType: "image/jpeg", filename: "boleta.jpg", sizeBytes: 4 },
 				receiptStream(),
@@ -94,6 +97,7 @@ describe("streamed receipt storage reconciliation", () => {
 
 		await expect(
 			attachReceiptStreamIfMissing(
+				actor,
 				"expense-3",
 				{ contentType: "image/jpeg", filename: "boleta.jpg", sizeBytes: 4 },
 				receiptStream(),

@@ -2,15 +2,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ExpenseForm } from "@/components/expenses/expense-form";
+import { requireHouseholdPage } from "@/lib/auth/page";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findActiveParticipants } from "@/lib/db/participants";
 
 export const metadata: Metadata = { title: "Agregar gasto" };
 
 export default async function NewExpensePage() {
+	const { actor } = await requireHouseholdPage();
 	const [participants, expenseKinds] = await Promise.all([
-		findActiveParticipants(),
-		listExpenseKinds(),
+		findActiveParticipants(actor.householdId),
+		listExpenseKinds(actor.householdId),
 	]);
 	if (participants.err || expenseKinds.err || expenseKinds.val.length === 0) notFound();
 	const defaultDate = new Intl.DateTimeFormat("en-CA", {

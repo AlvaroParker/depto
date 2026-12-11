@@ -39,18 +39,3 @@ test("filters and settles the signed-in user's pending expense shares", async ({
 	const recentExpenseCard = page.getByRole("link", { name: new RegExp(expenseName) });
 	await expect(recentExpenseCard.getByText("Tu parte pagada", { exact: true })).toBeVisible();
 });
-
-test("does not offer the personal filter to accounts without participants", async ({ page }) => {
-	await signIn(page, "root-e2e");
-	await page.goto("/expenses");
-	await expect(page.getByLabel("Filtrar por estado").getByText("Mis pagos pendientes")).toHaveCount(
-		0,
-	);
-	const status = await page.evaluate(
-		async () => (await fetch("/api/expenses?pending=mine")).status,
-	);
-	expect(status).toBe(403);
-	await page.goto("/");
-	await expect(page.getByText("Resumen del hogar", { exact: true })).toBeVisible();
-	await expect(page.getByRole("heading", { name: "Gastos recientes" })).toBeVisible();
-});

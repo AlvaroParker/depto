@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { requireHouseholdPage } from "@/lib/auth/page";
+import { canManageHousehold } from "@/lib/const/roles";
 import { DeleteExpenseButton } from "@/components/expenses/delete-expense-button";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
@@ -12,14 +12,13 @@ import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib
 export const metadata: Metadata = { title: "Editar gasto" };
 
 export default async function EditExpensePage({ params }: { params: Promise<{ id: string }> }) {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
+	const { actor } = await requireHouseholdPage();
 	const id = (await params).id;
 	const [expense, participants, payers, expenseKinds] = await Promise.all([
-		findExpenseById(id),
-		findParticipantsForExpense(id),
-		findAvailablePayersForExpense(id),
-		listExpenseKinds(),
+		findExpenseById(actor.householdId, id),
+		findParticipantsForExpense(actor.householdId, id),
+		findAvailablePayersForExpense(actor.householdId, id),
+		listExpenseKinds(actor.householdId),
 	]);
 	if (expense.err || participants.err || payers.err || expenseKinds.err)
 		throw new Error("Could not load expense editor.");
@@ -45,7 +44,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 			</header>
 			<section className="border-line bg-paper min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
 				<ExpenseForm
-					canEditFinancials={session.user.role === "root" || session.user.role === "admin"}
+					canEditFinancials={canManageHousehold(actor.householdRole)}
 					defaultDate={expense.val.expenseDate}
 					expense={expense.val}
 					expenseKinds={expenseKinds.val}

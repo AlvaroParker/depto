@@ -33,6 +33,7 @@ describe("expense-created email delivery", () => {
 			.fn()
 			.mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
 		const result = await sendExpenseCreatedEmails(
+			"household-1",
 			expense,
 			recipients,
 			"Creador <root>",
@@ -61,7 +62,9 @@ describe("expense-created email delivery", () => {
 		expect(messages.map(({ to }) => to)).toEqual([["alvaro@example.com"], ["camila@example.com"]]);
 		expect(messages[0].from).toBe("La cuenta <info@depto.parker.ci>");
 		expect(messages[0].text).toContain("Tu parte: $15.000");
-		expect(messages[0].text).toContain("https://depto.parker.ci/expenses/expense-1");
+		expect(messages[0].text).toContain(
+			"https://depto.parker.ci/households/open?household=household-1&next=%2Fexpenses%2Fexpense-1",
+		);
 		expect(messages[0].html).toContain("Creador &lt;root&gt;");
 		expect(messages[0].html).toContain("Compra &lt;semanal&gt;");
 	});
@@ -70,10 +73,15 @@ describe("expense-created email delivery", () => {
 		const unusedFetcher = vi.fn();
 		expect(
 			await sendExpenseCreatedEmails(
+				"household-1",
 				expense,
 				recipients,
 				"Creador",
-				{ apiKey: "", appBaseUrl: "http://localhost:3000", from: "sender@example.com" },
+				{
+					apiKey: "",
+					appBaseUrl: "http://localhost:3000",
+					from: "sender@example.com",
+				},
 				unusedFetcher as unknown as typeof fetch,
 			),
 		).toEqual({ kind: "skipped", reason: "missing_api_key" });
@@ -81,10 +89,15 @@ describe("expense-created email delivery", () => {
 
 		const failingFetcher = vi.fn().mockResolvedValue(new Response("rate limited", { status: 429 }));
 		const failure = await sendExpenseCreatedEmails(
+			"household-1",
 			expense,
 			recipients,
 			"Creador",
-			{ apiKey: "re_test", appBaseUrl: "https://example.com", from: "sender@example.com" },
+			{
+				apiKey: "re_test",
+				appBaseUrl: "https://example.com",
+				from: "sender@example.com",
+			},
 			failingFetcher as unknown as typeof fetch,
 		);
 		expect(failure).toMatchObject({ kind: "failed", status: 429 });
@@ -95,6 +108,7 @@ describe("expense-created email delivery", () => {
 			.fn()
 			.mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
 		await sendExpenseCreatedEmails(
+			"household-1",
 			{
 				...expense,
 				shares: [

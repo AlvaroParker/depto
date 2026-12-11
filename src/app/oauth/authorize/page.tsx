@@ -1,6 +1,7 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import { ConsentForm } from "@/components/oauth/consent-form";
+import { getPageContext } from "@/lib/auth/page";
 import { findOAuthClient } from "@/lib/db/oauth";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { parseOAuthScopes } from "@/lib/oauth/validation";
@@ -26,16 +27,26 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		state: one(raw.state),
 	};
 	const currentUrl = `/oauth/authorize?${new URLSearchParams(fields).toString()}`;
-	const session = await auth();
-	if (!session?.user) redirect(`/login?callbackUrl=${encodeURIComponent(currentUrl)}`);
-	if (session.user.role !== "user" || !session.user.participantId) {
+	const context = await getPageContext();
+	if (context.kind === "anonymous") {
+		redirect(`/login?callbackUrl=${encodeURIComponent(currentUrl)}`);
+	}
+	if (context.kind === "no_household") {
 		return (
 			<p className="text-ink-muted mx-auto max-w-xl p-8 text-sm leading-6">
-				Esta cuenta no puede conectar aplicaciones. Ingresa con una cuenta vinculada a una persona
-				de la casa.
+				Para conectar una aplicación, primero crea una casa o acepta una invitación desde{" "}
+				<Link className="text-accent-strong font-semibold underline" href="/households">
+					Tus casas
+				</Link>
+				.
 			</p>
 		);
 	}
+	const households = context.memberships.map(({ householdId, householdName }) => ({
+		id: householdId,
+		name: householdName,
+	}));
+	const selectedHouseholdId = context.kind === "household" ? context.membership.householdId : null;
 	const client = await findOAuthClient(fields.client_id);
 	const scopes = parseOAuthScopes(fields.scope);
 	let origin: string;
@@ -70,5 +81,13 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 			</p>
 		);
 	}
-	return <ConsentForm clientName={client.val.name} fields={fields} scopes={scopes} />;
+	return (
+		<ConsentForm
+			clientName={client.val.name}
+			fields={{ ...fields, account_id: context.account.id }}
+			households={households}
+			scopes={scopes}
+			selectedHouseholdId={selectedHouseholdId}
+		/>
+	);
 }

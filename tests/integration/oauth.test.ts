@@ -22,6 +22,8 @@ import { POST as register } from "@/app/oauth/register/route";
 import { POST as exchange } from "@/app/oauth/token/route";
 import { createGrantAndAuthorizationCode } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 describe("OAuth discovery, registration, and token lifecycle", () => {
@@ -30,16 +32,11 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 	beforeEach(async () => {
 		bindings = await createTestBindings();
 		state.database = bindings.database;
-		const timestamp = "2026-07-12T12:00:00.000Z";
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-				 VALUES ('oauth-route-user', 'oauth-route-user', 'hash', 'OAuth User',
-				 'participant_alvaro', 'user', ?, ?)`,
-			)
-			.bind(timestamp, timestamp)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "OAuth User",
+			id: "oauth-route-user",
+			participantId: "participant_alvaro",
+		});
 	});
 
 	afterEach(async () => {
@@ -94,6 +91,7 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 				clientId: client.client_id,
 				codeChallenge: await sha256Base64Url(verifier),
 				codeHash: await sha256Base64Url(rawCode),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: "https://client.example/callback",
 				resource: "https://expenses.example",
 				scopes: ["expenses:read", "offline_access"],
@@ -101,7 +99,7 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 			},
 			bindings.database,
 		);
-		expect(issued.ok).toBe(true);
+		expect(issued.ok && issued.val).toBeTruthy();
 
 		const token = await exchange(
 			new Request("https://expenses.example/oauth/token", {
@@ -167,6 +165,7 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 				clientId: client.client_id,
 				codeChallenge: await sha256Base64Url(verifier),
 				codeHash: await sha256Base64Url("code"),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: "https://client.example/callback",
 				resource: "https://expenses.example",
 				scopes: ["expenses:read"],

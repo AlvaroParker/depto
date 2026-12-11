@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createExpense } from "@/lib/db/expenses";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-09T18:00:00.000Z");
@@ -9,23 +11,22 @@ describe("reimbursement status", () => {
 	let bindings: TestBindings;
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database.batch(
-			[
-				["user_alvaro", "alvaro", "Alvaro", "participant_alvaro"],
-				["user_camila", "camila", "Camila", "participant_camila"],
-			].map(([id, username, displayName, participantId]) =>
-				bindings.database
-					.prepare(
-						"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, created_at, updated_at) VALUES (?, ?, 'hash', ?, ?, ?, ?)",
-					)
-					.bind(id, username, displayName, participantId, NOW.toISOString(), NOW.toISOString()),
-			),
-		);
+		await insertTestUser(bindings.database, {
+			displayName: "Alvaro",
+			id: "user_alvaro",
+			participantId: "participant_alvaro",
+		});
+		await insertTestUser(bindings.database, {
+			displayName: "Camila",
+			id: "user_camila",
+			participantId: "participant_camila",
+		});
 	});
 	afterEach(async () => bindings.dispose());
 
 	it("records and clears paid audit fields while keeping the payer immutable", async () => {
 		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
 			{
 				amountMinor: 9_000,
 				currency: "CLP",
@@ -44,18 +45,20 @@ describe("reimbursement status", () => {
 		const debtorShare = created.val.shares[1];
 
 		const immutable = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
 			payerShare.id,
 			"paid",
-			{ id: "user_alvaro", participantId: "participant_alvaro", role: "user" },
+			{ id: "user_alvaro", participantId: "participant_alvaro" },
 			bindings.database,
 			NOW,
 		);
 		expect(immutable.ok && immutable.val.kind).toBe("payer_immutable");
 
 		const paid = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
 			debtorShare.id,
 			"paid",
-			{ id: "user_camila", participantId: "participant_camila", role: "user" },
+			{ id: "user_camila", participantId: "participant_camila" },
 			bindings.database,
 			NOW,
 		);
@@ -68,9 +71,10 @@ describe("reimbursement status", () => {
 		});
 
 		const pending = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
 			debtorShare.id,
 			"pending",
-			{ id: "user_camila", participantId: "participant_camila", role: "user" },
+			{ id: "user_camila", participantId: "participant_camila" },
 			bindings.database,
 			new Date(NOW.getTime() + 1000),
 		);

@@ -1,12 +1,6 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
-import {
-	databaseErrorResponse,
-	forbiddenResponse,
-	unauthorizedResponse,
-	validationErrorResponse,
-} from "@/lib/api/server";
-import { canManageUsers } from "@/lib/const/roles";
+import { authorizeHouseholdAdmin } from "@/lib/api/authorization";
+import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
 import { deleteParticipantBankAccount, upsertParticipantBankAccount } from "@/lib/db/bank-accounts";
 import {
 	ParticipantBankAccountInputSchema,
@@ -17,25 +11,22 @@ interface BankAccountRouteContext {
 	params: Promise<{ participantId: string }>;
 }
 
-async function authorizeManager(): Promise<Response | null> {
-	const session = await auth();
-	if (!session?.user) return unauthorizedResponse();
-	if (!canManageUsers(session.user.role)) return forbiddenResponse();
-	return null;
-}
-
 export async function PUT(
 	request: Request,
 	{ params }: BankAccountRouteContext,
 ): Promise<Response> {
-	const denied = await authorizeManager();
-	if (denied) return denied;
+	const authorization = await authorizeHouseholdAdmin(request);
+	if (!authorization.allowed) return authorization.response;
 
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = ParticipantBankAccountInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 
-	const result = await upsertParticipantBankAccount((await params).participantId, parsed.data);
+	const result = await upsertParticipantBankAccount(
+		authorization.actor,
+		(await params).participantId,
+		parsed.data,
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos ese participante." }, { status: 404 });
@@ -46,13 +37,16 @@ export async function PUT(
 }
 
 export async function DELETE(
-	_request: Request,
+	request: Request,
 	{ params }: BankAccountRouteContext,
 ): Promise<Response> {
-	const denied = await authorizeManager();
-	if (denied) return denied;
+	const authorization = await authorizeHouseholdAdmin(request);
+	if (!authorization.allowed) return authorization.response;
 
-	const result = await deleteParticipantBankAccount((await params).participantId);
+	const result = await deleteParticipantBankAccount(
+		authorization.actor,
+		(await params).participantId,
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos ese participante." }, { status: 404 });

@@ -24,19 +24,25 @@ interface CategoryTotal {
 	expenseCount: number;
 }
 
-function householdQuery(database: D1Database, input: ExpenseTrendsInput, monthly = false) {
+function householdQuery(
+	database: D1Database,
+	householdId: string,
+	input: ExpenseTrendsInput,
+	monthly = false,
+) {
 	return database
 		.prepare(
 			`SELECT ${monthly ? "substr(e.expense_date, 1, 7) AS month," : ""}
 			 e.kind_id AS kindId, k.name AS kindName,
 			 SUM(e.amount_minor) AS amountMinor, COUNT(*) AS expenseCount
 			 FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id
-			 WHERE e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
+			 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
 			 AND (? IS NULL OR e.kind_id = ?) AND (? IS NULL OR e.paid_by_participant_id = ?)
 			 GROUP BY ${monthly ? "substr(e.expense_date, 1, 7)," : ""} e.kind_id
 			 ORDER BY ${monthly ? "month," : ""} amountMinor DESC, kindId`,
 		)
 		.bind(
+			householdId,
 			input.dateFrom,
 			input.dateTo,
 			input.kind ?? null,
@@ -54,13 +60,22 @@ function totals(rows: CategoryTotal[]) {
 }
 
 export function getExpenseComparison(
+	householdId: string,
 	input: ExpenseComparisonInput,
 	database: D1Database = getDatabase(),
 ) {
 	return safeDbCall<ExpenseComparison>(async () => {
 		const [current, previous] = await database.batch<CategoryTotal>([
-			householdQuery(database, { ...input.period, kind: input.kind, payer: input.payer }),
-			householdQuery(database, { ...input.baseline, kind: input.kind, payer: input.payer }),
+			householdQuery(database, householdId, {
+				...input.period,
+				kind: input.kind,
+				payer: input.payer,
+			}),
+			householdQuery(database, householdId, {
+				...input.baseline,
+				kind: input.kind,
+				payer: input.payer,
+			}),
 		]);
 		const period = { ...describeSpendingPeriod(input.period), ...totals(current.results) };
 		const baseline = { ...describeSpendingPeriod(input.baseline), ...totals(previous.results) };
@@ -98,9 +113,13 @@ export function getExpenseComparison(
 	});
 }
 
-export function getExpenseTrends(input: ExpenseTrendsInput, database: D1Database = getDatabase()) {
+export function getExpenseTrends(
+	householdId: string,
+	input: ExpenseTrendsInput,
+	database: D1Database = getDatabase(),
+) {
 	return safeDbCall<ExpenseTrends>(async () => {
-		const { results } = await householdQuery(database, input, true).all<
+		const { results } = await householdQuery(database, householdId, input, true).all<
 			CategoryTotal & { month: string }
 		>();
 		const categoriesByMonth = new Map<string, CategoryTotal[]>();
@@ -139,6 +158,7 @@ export function getExpenseTrends(input: ExpenseTrendsInput, database: D1Database
 }
 
 export function getMySpendingReport(
+	householdId: string,
 	input: MySpendingInput,
 	participantId: string,
 	database: D1Database = getDatabase(),
@@ -163,7 +183,7 @@ export function getMySpendingReport(
 				     SUM(remaining_minor) AS pending
 				   FROM expense_shares WHERE paid_to_participant_id = ? GROUP BY expense_id
 				 ) incoming ON incoming.expense_id = e.id
-				 WHERE e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
+				 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
 				 AND (? IS NULL OR e.kind_id = ?)
 				 AND (e.paid_by_participant_id = ? OR own.id IS NOT NULL)
 				 GROUP BY e.kind_id ORDER BY allocatedAmountMinor DESC, kindId`,
@@ -172,6 +192,7 @@ export function getMySpendingReport(
 				participantId,
 				participantId,
 				participantId,
+				householdId,
 				input.dateFrom,
 				input.dateTo,
 				input.kind ?? null,

@@ -33,7 +33,13 @@ import {
 } from "@/lib/db/oauth";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { OAuthScope } from "@/lib/types/oauth";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+
+const FINANCE_SESSION = {
+	user: { displayName: "Finance User", id: "finance-user", username: "finance-user" },
+};
 
 describe("finance API OAuth scope integration", () => {
 	let bindings: TestBindings;
@@ -45,16 +51,12 @@ describe("finance API OAuth scope integration", () => {
 		state.database = bindings.database;
 		state.receipts = bindings.receipts;
 		state.auth.mockReset();
-		const timestamp = "2026-07-12T12:00:00.000Z";
-		await bindings.database
-			.prepare(
-				`INSERT INTO app_users
-				 (id, username, password_hash, display_name, participant_id, role, created_at, updated_at)
-				 VALUES ('finance-user', 'finance-user', 'hash', 'Finance User',
-				 'participant_alvaro', 'user', ?, ?)`,
-			)
-			.bind(timestamp, timestamp)
-			.run();
+		await insertTestUser(bindings.database, {
+			displayName: "Finance User",
+			id: "finance-user",
+			participantId: "participant_alvaro",
+			username: "finance-user",
+		});
 		const client = await createOAuthClient(
 			{
 				clientSecretHash: null,
@@ -73,6 +75,7 @@ describe("finance API OAuth scope integration", () => {
 				clientId,
 				codeChallenge: "a".repeat(43),
 				codeHash: await sha256Base64Url("unused-code"),
+				householdId: TEST_HOUSEHOLD_ID,
 				redirectUri: "https://client.example/callback",
 				resource: "https://expenses.example",
 				scopes: ["expenses:read", "expenses:write", "reimbursements:write"],
@@ -81,6 +84,7 @@ describe("finance API OAuth scope integration", () => {
 			bindings.database,
 		);
 		if (grant.err) throw grant.val;
+		if (!grant.val) throw new Error("Expected an OAuth grant for an active member.");
 		grantId = grant.val.grantId;
 	});
 
@@ -122,15 +126,7 @@ describe("finance API OAuth scope integration", () => {
 		expect(insufficient.status).toBe(403);
 		expect(insufficient.headers.get("www-authenticate")).toContain("insufficient_scope");
 
-		state.auth.mockResolvedValue({
-			user: {
-				displayName: "Finance User",
-				id: "finance-user",
-				participantId: "participant_alvaro",
-				role: "user",
-				username: "finance-user",
-			},
-		});
+		state.auth.mockResolvedValue(FINANCE_SESSION);
 		const malformed = await dashboard(
 			new Request("https://expenses.example/api/dashboard", {
 				headers: { authorization: "Bearer invalid" },
@@ -138,18 +134,16 @@ describe("finance API OAuth scope integration", () => {
 		);
 		expect(malformed.status).toBe(401);
 		expect(state.auth).not.toHaveBeenCalled();
+
+		// Removing the account from the grant's household ends bearer access immediately.
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_alvaro'")
+			.run();
+		expect((await dashboard(bearerRequest("/api/dashboard", readToken))).status).toBe(401);
 	});
 
 	it("preserves session access and limits expense creation to write scope", async () => {
-		state.auth.mockResolvedValue({
-			user: {
-				displayName: "Finance User",
-				id: "finance-user",
-				participantId: "participant_alvaro",
-				role: "user",
-				username: "finance-user",
-			},
-		});
+		state.auth.mockResolvedValue(FINANCE_SESSION);
 		expect((await dashboard(new Request("https://expenses.example/api/dashboard"))).status).toBe(
 			200,
 		);

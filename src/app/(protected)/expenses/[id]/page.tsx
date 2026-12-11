@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import { Pencil, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { getPageContext, requireHouseholdPage } from "@/lib/auth/page";
 import { ReimbursementList } from "@/components/expenses/reimbursement-list";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import { ReceiptField } from "@/components/expenses/receipt-field";
@@ -17,18 +16,19 @@ interface ExpenseDetailPageProps {
 }
 
 export async function generateMetadata({ params }: ExpenseDetailPageProps): Promise<Metadata> {
-	const result = await findExpenseById((await params).id);
+	const context = await getPageContext();
+	if (context.kind !== "household") return { title: "Gasto" };
+	const result = await findExpenseById(context.actor.householdId, (await params).id);
 	return { title: result.ok && result.val ? result.val.name : "Gasto" };
 }
 
 export default async function ExpenseDetailPage({ params }: ExpenseDetailPageProps) {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
-	const result = await findExpenseById((await params).id);
+	const { actor } = await requireHouseholdPage();
+	const result = await findExpenseById(actor.householdId, (await params).id);
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;
-	const bankTransferDetails = await findBankTransferDetails(expense.payer.id);
+	const bankTransferDetails = await findBankTransferDetails(actor.householdId, expense.payer.id);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
@@ -72,10 +72,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 			<ReimbursementList
 				amountMinor={expense.amountMinor}
 				currency={expense.currency}
-				currentUser={{
-					participantId: session.user.participantId,
-					role: session.user.role,
-				}}
+				currentUser={{ participantId: actor.participantId }}
 				initialShares={expense.shares}
 				payeeBankTransferDetails={bankTransferDetails.val}
 				payeeName={expense.payer.name}

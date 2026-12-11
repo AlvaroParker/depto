@@ -8,5 +8,7 @@ export function formatBankTransferDetails(details: BankTransferDetails): string 
 		details.accountNumber,
 		details.bankName,
 		details.email,
-	].join("\n");
+	]
+		.filter((line) => line !== null)
+		.join("\n");
 }

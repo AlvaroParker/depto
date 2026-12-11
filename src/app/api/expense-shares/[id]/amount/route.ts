@@ -33,11 +33,12 @@ export async function PATCH(
 	}
 	const parsed = OpenShareAmountInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await updateOpenShareAmount((await params).id, parsed.data.shareAmountMinor, {
-		id: authenticated.actor.userId,
-		participantId: authenticated.actor.participantId,
-		role: authenticated.actor.role,
-	});
+	const result = await updateOpenShareAmount(
+		authenticated.actor.householdId,
+		(await params).id,
+		parsed.data.shareAmountMinor,
+		{ id: authenticated.actor.userId, participantId: authenticated.actor.participantId },
+	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });

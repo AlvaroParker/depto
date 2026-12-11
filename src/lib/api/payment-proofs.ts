@@ -1,4 +1,5 @@
 import { Err, Ok, type Result } from "ts-results";
+import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseShare } from "@/lib/types/expense";
 
@@ -11,6 +12,9 @@ export function uploadPaymentProof(
 		const request = new XMLHttpRequest();
 		request.open("PUT", `/api/expense-shares/${shareId}/proof`);
 		request.setRequestHeader("content-type", file.type);
+		for (const [name, value] of Object.entries(householdRequestHeaders())) {
+			request.setRequestHeader(name, value);
+		}
 		request.setRequestHeader("x-receipt-filename", encodeURIComponent(file.name));
 		request.setRequestHeader("x-receipt-size", String(file.size));
 		request.upload.addEventListener("progress", (event) => {

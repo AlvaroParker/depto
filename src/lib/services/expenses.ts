@@ -1,6 +1,7 @@
 import "server-only";
 
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import type { ExpenseIdempotencyInput } from "@/lib/db/expense-idempotency";
 import {
 	createExpense,
@@ -13,9 +14,11 @@ import { findExpenseNotificationRecipients } from "@/lib/db/participants";
 import { type ExpenseEmailConfig, sendExpenseCreatedEmails } from "@/lib/email/expense-created";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import type { ExpenseQuery } from "@/lib/types/expense";
+import type { MemberActor } from "@/lib/types/actor";
 
 export type CreateExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
+	| { kind: "forbidden" }
 	| { kind: "invalid_kind" }
 	| { kind: "storage_error" };
 
@@ -32,14 +35,25 @@ export interface ExpenseServiceDependencies {
 	email?: ExpenseEmailConfig & { fetcher?: typeof fetch };
 }
 
+/** The creator of an expense, acting through a membership of the household it is recorded in. */
+interface ExpenseCreator {
+	displayName: string;
+	householdId: string;
+	userId: string;
+}
+
 async function sendCreationNotification(
 	expense: ExpenseDetail,
-	actor: { displayName: string },
+	actor: ExpenseCreator,
 	input: ExpenseCreateInput,
 	dependencies: ExpenseServiceDependencies,
 ): Promise<"sent" | "skipped" | "failed"> {
 	if (input.sendEmailNotifications === false) return "skipped";
-	const recipients = await findExpenseNotificationRecipients(expense.id, dependencies.database);
+	const recipients = await findExpenseNotificationRecipients(
+		actor.householdId,
+		expense.id,
+		dependencies.database,
+	);
 	if (recipients.err) return "failed";
 	const defaultBindings = dependencies.email ? null : getBindings();
 	const email =
@@ -50,6 +64,7 @@ async function sendCreationNotification(
 			from: defaultBindings?.RESEND_FROM_EMAIL || "La cuenta <info@depto.parker.ci>",
 		} satisfies ExpenseEmailConfig);
 	const delivery = await sendExpenseCreatedEmails(
+		actor.householdId,
 		expense,
 		recipients.val,
 		actor.displayName,
@@ -61,14 +76,20 @@ async function sendCreationNotification(
 
 export async function createExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: { displayName: string; userId: string },
+	actor: ExpenseCreator,
 	dependencies: ExpenseServiceDependencies = {},
 ): Promise<CreateExpenseServiceResult> {
-	const kind = await findExpenseKindById(input.kindId, dependencies.database);
+	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
 	if (!kind.val) return { kind: "invalid_kind" };
-	const created = await createExpense(input, actor.userId, dependencies.database);
-	if (created.err) return { kind: "storage_error" };
+	const created = await createExpense(
+		actor.householdId,
+		input,
+		actor.userId,
+		dependencies.database,
+	);
+	if (created.err)
+		return { kind: isExpenseActorForbidden(created.val.cause) ? "forbidden" : "storage_error" };
 	return {
 		expense: created.val,
 		kind: "created",
@@ -78,17 +99,17 @@ export async function createExpenseForActor(
 
 export async function createIdempotentExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: { displayName: string; userId: string },
-	idempotency: ExpenseIdempotencyInput,
+	actor: ExpenseCreator,
+	idempotency: Omit<ExpenseIdempotencyInput, "householdId" | "userId">,
 	dependencies: ExpenseServiceDependencies = {},
 ): Promise<CreateIdempotentExpenseServiceResult> {
-	const kind = await findExpenseKindById(input.kindId, dependencies.database);
+	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
 	if (!kind.val) return { kind: "invalid_kind" };
 	const created = await createExpenseIdempotently(
 		input,
 		actor.userId,
-		idempotency,
+		{ ...idempotency, householdId: actor.householdId, userId: actor.userId },
 		dependencies.database,
 	);
 	if (created.err) return { kind: "storage_error" };
@@ -100,13 +121,13 @@ export async function createIdempotentExpenseForActor(
 	};
 }
 
-export function listExpensesForActor(
-	query: Partial<ExpenseQuery>,
-	actor: { participantId: string | null },
-) {
-	return listExpenses(query, { currentParticipantId: actor.participantId });
+export function listExpensesForActor(query: Partial<ExpenseQuery>, actor: MemberActor) {
+	return listExpenses(query, {
+		currentParticipantId: actor.participantId,
+		householdId: actor.householdId,
+	});
 }
 
-export function getExpenseForActor(id: string) {
-	return findExpenseById(id);
+export function getExpenseForActor(id: string, actor: Pick<MemberActor, "householdId">) {
+	return findExpenseById(actor.householdId, id);
 }

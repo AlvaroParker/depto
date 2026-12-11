@@ -1,11 +1,11 @@
 import type { DefaultSession } from "next-auth";
-import type { UserRole } from "@/lib/const/roles";
 
+// Sessions identify the account only. Household access is resolved from current memberships on
+// every request, so removing a member takes effect without waiting for the session to expire.
 declare module "next-auth" {
 	interface User {
 		displayName: string;
-		participantId: string | null;
-		role: UserRole;
+		sessionVersion: number;
 		username: string;
 	}
 
@@ -13,8 +13,6 @@ declare module "next-auth" {
 		user: {
 			displayName: string;
 			id: string;
-			participantId: string | null;
-			role: UserRole;
 			username: string;
 		} & DefaultSession["user"];
 	}
@@ -23,8 +21,7 @@ declare module "next-auth" {
 declare module "next-auth/jwt" {
 	interface JWT {
 		displayName: string;
-		participantId: string | null;
-		role: UserRole;
+		sessionVersion?: number;
 		username: string;
 	}
 }

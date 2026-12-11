@@ -1,16 +1,14 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import { HouseholdInformationDirectory } from "@/components/household/household-information-directory";
-import { canManageUsers } from "@/lib/const/roles";
+import { requireHouseholdPage } from "@/lib/auth/page";
+import { canManageHousehold } from "@/lib/const/roles";
 import { listHouseholdInformation } from "@/lib/db/household-information";
 
 export const metadata: Metadata = { title: "Casa" };
 
 export default async function HouseholdPage() {
-	const session = await auth();
-	if (!session?.user) redirect("/login");
-	const result = await listHouseholdInformation();
+	const { actor } = await requireHouseholdPage();
+	const result = await listHouseholdInformation(actor.householdId);
 	if (result.err) throw new Error("Could not load household information.");
 
 	return (
@@ -27,7 +25,7 @@ export default async function HouseholdPage() {
 					día.
 				</p>
 				<HouseholdInformationDirectory
-					canManage={canManageUsers(session.user.role)}
+					canManage={canManageHousehold(actor.householdRole)}
 					initialItems={result.val}
 				/>
 			</div>

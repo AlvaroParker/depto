@@ -6,20 +6,18 @@ import {
 	type ShareMutationActor,
 	updateShareStatus,
 } from "@/lib/db/expense-shares";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { prepareTestAccount, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-11T14:00:00.000Z");
-const OWNER: ShareMutationActor = {
-	id: "user_camila",
-	participantId: "participant_camila",
-	role: "user",
-};
+const HOUSEHOLD = TEST_HOUSEHOLD_ID;
+const OWNER: ShareMutationActor = { id: "user_camila", participantId: "participant_camila" };
 const OTHER_USER: ShareMutationActor = {
 	id: "user_trinidad",
 	participantId: "participant_trinidad",
-	role: "user",
 };
-const ADMIN: ShareMutationActor = { id: "user_admin", participantId: null, role: "admin" };
+const ADMIN: ShareMutationActor = { id: "user_admin", participantId: "participant_admin" };
 
 describe("share payment proofs", () => {
 	let bindings: TestBindings;
@@ -28,29 +26,22 @@ describe("share payment proofs", () => {
 
 	beforeEach(async () => {
 		bindings = await createTestBindings();
-		await bindings.database.batch(
-			[
-				["user_alvaro", "alvaro", "Alvaro", "participant_alvaro", "user"],
-				["user_camila", "camila", "Camila", "participant_camila", "user"],
-				["user_trinidad", "trinidad", "Trinidad", "participant_trinidad", "user"],
-				["user_admin", "admin", "Admin", null, "admin"],
-			].map(([id, username, displayName, participantId, role]) =>
-				bindings.database
-					.prepare(
-						"INSERT INTO app_users (id, username, password_hash, display_name, participant_id, role, created_at, updated_at) VALUES (?, ?, 'hash', ?, ?, ?, ?, ?)",
-					)
-					.bind(
-						id,
-						username,
-						displayName,
-						participantId,
-						role,
-						NOW.toISOString(),
-						NOW.toISOString(),
-					),
+		const members = [
+			["user_alvaro", "Alvaro", "participant_alvaro", "member"],
+			["user_camila", "Camila", "participant_camila", "member"],
+			["user_trinidad", "Trinidad", "participant_trinidad", "member"],
+			["user_admin", "Admin", "participant_admin", "admin"],
+		] as const;
+		await bindings.database.batch([
+			...members.map(([id, displayName]) =>
+				prepareTestAccount(bindings.database, { displayName, id }),
 			),
-		);
+			...members.map(([userId, name, participantId, role]) =>
+				prepareTestMembership(bindings.database, { name, participantId, role, userId }),
+			),
+		]);
 		const created = await createExpense(
+			HOUSEHOLD,
 			{
 				amountMinor: 9_000,
 				currency: "CLP",
@@ -75,6 +66,7 @@ describe("share payment proofs", () => {
 
 	it("allows the owner to mark paid with proof and replace it without changing payment audit", async () => {
 		const first = await attachSharePaymentProof(
+			HOUSEHOLD,
 			debtorShareId,
 			{
 				contentType: "image/png",
@@ -102,6 +94,7 @@ describe("share payment proofs", () => {
 
 		const replacedAt = new Date(NOW.getTime() + 1_000);
 		const replacement = await attachSharePaymentProof(
+			HOUSEHOLD,
 			debtorShareId,
 			{
 				contentType: "image/jpeg",
@@ -121,25 +114,50 @@ describe("share payment proofs", () => {
 		expect(replacement.val.share.paymentProof?.filename).toBe("segunda.jpg");
 	});
 
-	it("enforces owner or admin mutation rights and supports optional proofless payment", async () => {
-		const forbidden = await updateShareStatus(
+	it("restricts mutation to the share owner, even for admins, and supports optional proofless payment", async () => {
+		for (const actor of [OTHER_USER, ADMIN]) {
+			const forbidden = await updateShareStatus(
+				HOUSEHOLD,
+				debtorShareId,
+				"paid",
+				actor,
+				bindings.database,
+				NOW,
+			);
+			expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
+		}
+		const adminProof = await attachSharePaymentProof(
+			HOUSEHOLD,
 			debtorShareId,
-			"paid",
-			OTHER_USER,
+			{
+				contentType: "image/png",
+				filename: "admin.png",
+				objectKey: "payment-proofs/admin.png",
+				sizeBytes: 10,
+			},
+			ADMIN,
 			bindings.database,
 			NOW,
 		);
-		expect(forbidden.ok && forbidden.val.kind).toBe("forbidden");
+		expect(adminProof.ok && adminProof.val.kind).toBe("forbidden");
 
-		const paid = await updateShareStatus(debtorShareId, "paid", ADMIN, bindings.database, NOW);
+		const paid = await updateShareStatus(
+			HOUSEHOLD,
+			debtorShareId,
+			"paid",
+			OWNER,
+			bindings.database,
+			NOW,
+		);
 		expect(paid.ok && paid.val.kind).toBe("updated");
 		if (paid.err || paid.val.kind !== "updated") return;
 		expect(paid.val.share.paymentProof).toBeNull();
-		expect(paid.val.share.markedByUserId).toBe(ADMIN.id);
+		expect(paid.val.share.markedByUserId).toBe(OWNER.id);
 	});
 
 	it("removes proof metadata on reversion and returns the displaced object key", async () => {
 		const attached = await attachSharePaymentProof(
+			HOUSEHOLD,
 			debtorShareId,
 			{
 				contentType: "image/webp",
@@ -154,6 +172,7 @@ describe("share payment proofs", () => {
 		if (attached.err || attached.val.kind !== "updated") throw new Error("fixture failed");
 
 		const pending = await updateShareStatus(
+			HOUSEHOLD,
 			debtorShareId,
 			"pending",
 			OWNER,
@@ -169,12 +188,13 @@ describe("share payment proofs", () => {
 			paymentProof: null,
 			status: "pending",
 		});
-		const proof = await findSharePaymentProof(debtorShareId, bindings.database);
+		const proof = await findSharePaymentProof(HOUSEHOLD, debtorShareId, bindings.database);
 		expect(proof.ok && proof.val).toBeNull();
 	});
 
 	it("returns displaced proof keys on recalculation and retains proof on soft delete", async () => {
 		const attached = await attachSharePaymentProof(
+			HOUSEHOLD,
 			debtorShareId,
 			{
 				contentType: "image/png",
@@ -189,6 +209,7 @@ describe("share payment proofs", () => {
 		if (attached.err || attached.val.kind !== "updated") throw new Error("fixture failed");
 
 		const recalculated = await updateExpense(
+			HOUSEHOLD,
 			expenseId,
 			{
 				amountMinor: 12_000,
@@ -200,6 +221,7 @@ describe("share payment proofs", () => {
 				participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
 				resetPaidReimbursements: true,
 			},
+			{ householdRole: "member", source: "session", userId: OWNER.id },
 			bindings.database,
 			NOW,
 		);
@@ -218,6 +240,7 @@ describe("share payment proofs", () => {
 			(share) => share.participant.id === "participant_camila",
 		)!;
 		const retained = await attachSharePaymentProof(
+			HOUSEHOLD,
 			newCamilaShare.id,
 			{
 				contentType: "image/webp",
@@ -230,8 +253,12 @@ describe("share payment proofs", () => {
 			NOW,
 		);
 		if (retained.err || retained.val.kind !== "updated") throw new Error("fixture failed");
-		expect((await softDeleteExpense(expenseId, bindings.database, NOW)).val).toBe(true);
-		expect((await findSharePaymentProof(newCamilaShare.id, bindings.database)).val).toBeNull();
+		expect(
+			(await softDeleteExpense(HOUSEHOLD, expenseId, OWNER.id, bindings.database, NOW)).val,
+		).toBe(true);
+		expect(
+			(await findSharePaymentProof(HOUSEHOLD, newCamilaShare.id, bindings.database)).val,
+		).toBeNull();
 		expect(
 			await bindings.database
 				.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id = ?")

@@ -23,7 +23,6 @@ import {
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
-import type { UserRole } from "@/lib/const/roles";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { ExpenseShare, ExpenseSplitMode, OpenShareAmountResponse } from "@/lib/types/expense";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
@@ -31,22 +30,11 @@ import { formatDateTime, formatMoney } from "@/lib/util/format";
 interface ReimbursementListProps {
 	amountMinor: number;
 	currency: string;
-	currentUser: { participantId: string | null; role: UserRole };
+	currentUser: { participantId: string };
 	initialShares: ExpenseShare[];
 	payeeBankTransferDetails: BankTransferDetails | null;
 	payeeName: string;
 	splitMode: ExpenseSplitMode;
-}
-
-function canManageShare(
-	share: ExpenseShare,
-	currentUser: ReimbursementListProps["currentUser"],
-): boolean {
-	return (
-		currentUser.role === "root" ||
-		currentUser.role === "admin" ||
-		currentUser.participantId === share.participant.id
-	);
 }
 
 export function ReimbursementList({
@@ -193,7 +181,7 @@ export function ReimbursementList({
 			</div>
 			<div className="divide-line divide-y">
 				{shares.map((share) => {
-					const ownsShare = canManageShare(share, currentUser);
+					const ownsShare = share.participant.id === currentUser.participantId;
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
 					const amountEditable =
 						splitMode === "open" &&
