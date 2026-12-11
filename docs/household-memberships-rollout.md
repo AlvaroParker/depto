@@ -6,6 +6,10 @@ actualizar una instalación existente.
 
 ## Orden
 
+Antes de migrar, revisa los saldos de participantes sin cuenta o con una cuenta deshabilitada.
+En la versión anterior, usa una cuenta administradora para registrar solo los pagos que ya se
+hicieron y que aún figuran como pendientes.
+
 1. **Respalda la base.** Anota un marcador de Time Travel de D1 o exporta la base:
    `pnpm exec wrangler d1 time-travel info expenses-db`. No hay migración inversa; para revertir,
    restaura ese marcador y vuelve a publicar la versión anterior.
@@ -35,9 +39,9 @@ actualizar una instalación existente.
   reciben un participante nuevo, sin historial, para poder pagar y deber gastos. Nunca se fusionan
   personas por nombre ni por correo. Como todo miembro activo, aparecen marcadas por defecto al
   dividir un gasto nuevo.
-- Los participantes históricos sin cuenta se conservan, con su correo, para que los gastos antiguos
-  y sus saldos sigan legibles, pero dejan de aparecer en gastos nuevos. Si esa persona sigue
-  compartiendo gastos, invítala a la casa.
+- Los participantes históricos sin cuenta conservan su correo y sus saldos y dejan de aparecer
+  en gastos nuevos. Nadie podrá marcar sus partes pendientes como pagadas. Si la persona acepta
+  una invitación con una cuenta nueva, sus deudas anteriores se quedan en el registro histórico.
 - El correo de cada cuenta pasa del participante a la cuenta. Las antiguas `root` y `admin` no
   tenían correo: cada una lo agrega en **Ajustes → Tus datos** para recibir avisos.
 - Los administradores ya no crean cuentas ni editan datos ajenos. Las personas nuevas entran con un
@@ -49,7 +53,8 @@ actualizar una instalación existente.
   siguen funcionando.
 - Solo quien debe una parte puede marcarla como pagada después de crear el gasto. Si sale de la
   casa con una deuda pendiente, el saldo se conserva. Para registrarla como pagada, debe volver
-  a entrar con la misma cuenta mediante una nueva invitación.
+  a entrar con la misma cuenta mediante una nueva invitación. Si la cuenta está deshabilitada,
+  primero hay que habilitarla en la base de datos.
 - Cambiar la contraseña cierra las demás sesiones de esa cuenta, desconecta sus aplicaciones y anula
   las invitaciones pendientes que creó. Deshabilitar una cuenta, que solo se hace directamente en la
   base (`disabled_at`), hace lo mismo con todas sus sesiones y además termina sus membresías. Las

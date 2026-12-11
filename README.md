@@ -83,6 +83,11 @@ a quien registró el gasto. Después, solo quien debe una parte puede marcarla c
 su comprobante o volver a dejarla pendiente. Ser administrador no permite actuar en nombre de otra
 persona.
 
+Cualquier integrante puede corregir un gasto dividido en partes iguales o con montos específicos.
+Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Si la corrección
+afecta partes con pagos registrados, Depto pide confirmación antes de revertir los pagos aplicados
+a esas partes y retirar sus comprobantes. Los demás pagos se conservan.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
