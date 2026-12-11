@@ -80,8 +80,7 @@ export function HouseholdInvitations({ initialInvitations }: HouseholdInvitation
 						Invitar con enlace
 					</h2>
 					<p className="text-ink-muted mt-1 text-sm leading-6">
-						Úsalo para personas que ya tienen cuenta en otra casa o que prefieren crear su propia
-						contraseña.
+						Al abrir el enlace, la persona invitada puede usar su cuenta o crear una.
 					</p>
 				</div>
 			</div>

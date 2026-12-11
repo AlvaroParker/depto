@@ -117,7 +117,7 @@ src/
 ├── components/settings/connected-applications.tsx
 └── lib/
     ├── auth/actor.ts
-    ├── db/{oauth,mcp-idempotency}.ts
+    ├── db/{oauth,expense-idempotency}.ts
     ├── mcp/{files,results,server,tools}.ts
     ├── oauth/{constants,crypto,errors,metadata,validation}.ts
     ├── services/{expenses,files,reimbursements}.ts
