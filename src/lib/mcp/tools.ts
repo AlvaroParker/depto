@@ -31,7 +31,10 @@ import {
 } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
-import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import {
+	UNSUPPORTED_PAYMENT_CURRENCY,
+	UNSUPPORTED_RESTORATION_CURRENCY,
+} from "@/lib/const/currencies";
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
@@ -527,6 +530,11 @@ export async function restoreExpenseTool(
 	const result = await restoreExpense(actor.householdId, expenseId, actor.userId, previewOnly);
 	if (result.err) return mcpBusinessError("No pudimos restaurar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
+	if (result.val.status === "unsupported_currency")
+		return mcpBusinessError(
+			UNSUPPORTED_RESTORATION_CURRENCY.message,
+			UNSUPPORTED_RESTORATION_CURRENCY.code,
+		);
 	const messages = {
 		already_active: "El gasto ya estaba activo.",
 		preview: "Impacto previsto al restaurar.",

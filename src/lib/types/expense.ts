@@ -217,8 +217,8 @@ function withValidDateRange<T extends typeof ExpenseQueryFields>(schema: T) {
 
 export const ExpenseQuerySchema = withValidDateRange(ExpenseQueryFields);
 
-// Deleted expenses are listed only through MCP, where restore_expense can act on them. The web
-// list and REST API keep ExpenseQuerySchema, so their detail and edit links never 404.
+// Only MCP accepts a state. The web list and REST API keep ExpenseQuerySchema, so their detail and
+// edit links never 404. Deleted expenses have their own page, which links to their history.
 export const ExpenseListQueryWithStateSchema = withValidDateRange(
 	ExpenseQueryFields.extend({ state: z.enum(["active", "deleted"]).optional() }),
 );

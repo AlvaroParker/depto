@@ -1,5 +1,11 @@
 export const DEFAULT_CURRENCY = "CLP";
 
+export const UNSUPPORTED_RESTORATION_CURRENCY = {
+	code: "UNSUPPORTED_CURRENCY",
+	message:
+		"Solo puedes restaurar gastos en pesos chilenos (CLP). Para revisar esta moneda, pide ayuda a quien administra la instalación.",
+} as const;
+
 export const UNSUPPORTED_PAYMENT_CURRENCY = {
 	code: "UNSUPPORTED_CURRENCY",
 	message:

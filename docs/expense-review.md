@@ -136,6 +136,8 @@ Both review actions require a browser session.
 - A form calls `useCorrectionReview(expense, names).submit(input, file, selection)` and renders
   `CorrectionDialog`. Send a complete `ExpenseInput` with `itemization` only when receipt lines
   changed. The local `selection` keeps blank rows so review labels match the editor.
+- A review that uses `ReviewActions` shares its opener's `useReviewTrigger` through `ReviewTaps`.
+  Remember the opening click so a second tap in the same spot cannot confirm the action.
 - Any screen that attaches a file to an expense uses `useReceiptUpload` and
   `ReceiptReplacementDialog`.
 - Any screen that creates a purchase uses `useDuplicateReview` and `DuplicateDialog`.

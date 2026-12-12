@@ -39,10 +39,12 @@ export function formatExpenseDate(value: string): string {
 	}).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-export function formatDateTime(value: string): string {
+export function formatDateTime(value: string, timeStyle: "short" | "medium" = "short"): string {
 	return new Intl.DateTimeFormat("es-CL", {
 		dateStyle: "medium",
-		timeStyle: "short",
+		timeStyle,
+		// Workers run in UTC, so without a zone every hour shown to the household would be wrong.
+		timeZone: "America/Santiago",
 	}).format(new Date(value));
 }
 

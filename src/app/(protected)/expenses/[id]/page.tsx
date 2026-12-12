@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Pencil, Paperclip } from "lucide-react";
+import { History, Pencil, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPageContext, requireHouseholdPage } from "@/lib/auth/page";
@@ -58,12 +58,20 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				>
 					← Todos los gastos
 				</Link>
-				<Link
-					className="border-line-strong bg-paper inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
-					href={`/expenses/${expense.id}/edit`}
-				>
-					<Pencil aria-hidden size={16} /> Editar
-				</Link>
+				<div className="flex shrink-0 gap-1 sm:gap-2">
+					<Link
+						className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold"
+						href={`/expenses/${expense.id}/history`}
+					>
+						<History aria-hidden className="hidden sm:block" size={16} /> Historial
+					</Link>
+					<Link
+						className="border-line-strong bg-paper inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
+						href={`/expenses/${expense.id}/edit`}
+					>
+						<Pencil aria-hidden size={16} /> Editar
+					</Link>
+				</div>
 			</div>
 			<header className="mt-8 grid min-w-0 gap-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
 				<div className="grid min-w-0 grid-cols-[3rem_minmax(0,1fr)] gap-4 max-[299px]:grid-cols-1">

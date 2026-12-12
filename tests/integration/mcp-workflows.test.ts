@@ -802,6 +802,22 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(deleted.structuredContent).toMatchObject({
 			page: { expenses: [{ id: expense.id, deletedAt: expect.any(String) }] },
 		});
+		// An old purchase recorded in another currency must not become a peso debt.
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+			.bind(expense.id)
+			.run();
+		for (const previewOnly of [true, false]) {
+			const refused = await client.callTool({
+				name: "restore_expense",
+				arguments: { ...args, previewOnly },
+			});
+			expect(refused.structuredContent).toMatchObject({ code: "UNSUPPORTED_CURRENCY" });
+		}
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='CLP' WHERE id=?")
+			.bind(expense.id)
+			.run();
 		const impact = {
 			expenseTotalMinor: 3000,
 			obligations: [

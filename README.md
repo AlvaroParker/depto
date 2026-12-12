@@ -117,6 +117,16 @@ Al agregar un gasto o publicar un borrador, Depto avisa si se parece a uno ya re
 por qué. Puedes registrarlo igual si la compra se repitió a propósito.
 [Detalles técnicos](docs/expense-review.md)
 
+Cada gasto tiene un **Historial** con quién lo cambió, cuándo y los valores anteriores y nuevos. En
+**Gastos eliminados**, cualquier integrante puede revisar qué deudas y pagos volverían a contar al
+restaurar un gasto en pesos. Si alguien que figura en el gasto sale de la casa o vuelve a entrar
+antes de confirmar, Depto pide otra revisión. Los pagos revertidos siguen anulados.
+
+Los demás pagos vuelven a contar tal como se registraron. Si se devolvió dinero o un monto no
+coincide, resuélvanlo antes de restaurar el gasto. Después, solo quien pagó su parte completa y
+sigue en la casa puede marcarla como pendiente. Un pago parcial o de alguien que ya salió de la casa
+podría no tener corrección en Depto.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.

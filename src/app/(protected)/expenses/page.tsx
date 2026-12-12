@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { FilePenLine, Plus } from "lucide-react";
+import { FilePenLine, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { ExpenseFilters } from "@/components/expenses/expense-filters";
@@ -62,7 +62,7 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 	const totalPages = Math.max(1, Math.ceil(result.val.total / result.val.pageSize));
 	return (
 		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
-			<header className="mb-8 flex items-end justify-between gap-4">
+			<header className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-8">
 				<div>
 					<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 						Historial compartido
@@ -72,7 +72,7 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 						{result.val.total} registro{result.val.total === 1 ? "" : "s"}
 					</p>
 				</div>
-				<div className="flex shrink-0 items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					<Link
 						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
 						href="/expenses/drafts"
@@ -83,6 +83,13 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 								{draftCount.val}
 							</span>
 						) : null}
+					</Link>
+					<Link
+						aria-label="Gastos eliminados"
+						className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold"
+						href="/expenses/deleted"
+					>
+						<Trash2 aria-hidden size={16} /> Eliminados
 					</Link>
 					<Link
 						className="bg-accent text-accent-foreground hidden min-h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold sm:flex"
