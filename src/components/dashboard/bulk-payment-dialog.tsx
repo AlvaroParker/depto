@@ -128,7 +128,9 @@ export function BulkPaymentDialog({
 				return;
 			}
 			if (!result.val.preview) {
-				setError(result.val.message);
+				setError(
+					file ? result.val.message : `${result.val.message} Reintentar no duplicará el pago.`,
+				);
 				return;
 			}
 			setRejected({ message: result.val.message, previous: preview });

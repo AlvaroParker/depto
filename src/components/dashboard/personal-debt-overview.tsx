@@ -70,7 +70,7 @@ export function PersonalDebtOverview({
 					className="border-positive/15 bg-positive/8 text-positive-strong flex min-w-0 items-center gap-2 border-b px-5 py-3 text-sm [overflow-wrap:anywhere] sm:px-6"
 					role="status"
 				>
-					<CheckCircle2 aria-hidden size={16} /> {success}
+					<CheckCircle2 aria-hidden className="shrink-0" size={16} /> {success}
 				</p>
 			) : null}
 			{debts.length ? (
