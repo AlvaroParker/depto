@@ -1124,6 +1124,15 @@ describe("editing a stored draft", () => {
 		expect(screen.getByRole("checkbox", { name: /Camila \(2\).*7\.000/ })).toBeChecked();
 	});
 
+	it("discards the recovered amounts without restoring outdated payer eligibility", async () => {
+		const { user, page, editor, beforeDeparture } = await applyAfterDeparture("catalog refresh");
+		page.unmount();
+		render(editor(beforeDeparture));
+		await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+		const payers = within(screen.getByLabelText("¿Quién pagó?"));
+		expect(payers.getByRole("option", { name: "Camila (1)" })).toHaveValue(CAMILA);
+	});
+
 	it("distinguishes a returning namesake with the same paid amount and keeps her eligible after an interrupted merge", async () => {
 		const { user, paid, former, other } = await applyAfterDeparture("catalog refresh");
 		await user.click(paid);

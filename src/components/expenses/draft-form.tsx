@@ -3,7 +3,7 @@
 import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
@@ -130,14 +130,6 @@ function draftRoster(
 	return { page, members, referenced, people };
 }
 
-/** A saved version can confirm that someone left or rejoined after Apply.
- * It only knows about the people named on that draft. */
-function rosterAfterMerge(roster: DraftRoster, latest: ExpenseDraft): DraftRoster {
-	const members = new Map(roster.members.map((person) => [person.id, person]));
-	for (const person of latest.participants) members.set(person.id, person);
-	return { ...roster, members: [...members.values()] };
-}
-
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
 function isClosed({ code }: ExpenseDraftApiError): boolean {
 	return ["DRAFT_ALREADY_PUBLISHED", "DRAFT_DISCARDED", "DRAFT_NOT_FOUND"].includes(code ?? "");
@@ -178,6 +170,25 @@ function DraftForm({
 		),
 	);
 	const { people } = roster;
+	// Keep the comparison visible while its save is pending. Remember which
+	// roster it arrived against, since Apply can refresh membership afterwards.
+	const [comparison, setComparison] = useState(() =>
+		loaded.conflict
+			? { latest: loaded.conflict, edit: loaded.unanswered, members: participants }
+			: null,
+	);
+	const conflict = comparison?.latest ?? null;
+	const rosterAfterMerge = useCallback(
+		(next: ExpenseDraft): DraftRoster => {
+			// Keep the most recently reviewed membership when discarding edits.
+			if (next === base || (next === comparison?.latest && comparison.members !== roster.members))
+				return roster;
+			const members = new Map(roster.members.map((person) => [person.id, person]));
+			for (const person of next.participants) members.set(person.id, person);
+			return { ...roster, members: [...members.values()] };
+		},
+		[base, comparison, roster],
+	);
 	/** What is never sent survives any choice about the stored draft: neither version has it. */
 	function onReload(next: LoadedDraft) {
 		const extras = carryExtras(
@@ -185,7 +196,7 @@ function DraftForm({
 			latestContent.current,
 			next.content ?? storedContent(next.base),
 		);
-		reload({ extras, ...next, roster: rosterAfterMerge(roster, next.base) });
+		reload({ extras, ...next, roster: rosterAfterMerge(next.base) });
 	}
 	const fields = useExpenseFields(
 		{
@@ -225,12 +236,6 @@ function DraftForm({
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
-	// The request in flight is based on the newer version. It must not replace
-	// the comparison the person is looking at while their choice is being saved.
-	const [comparison, setComparison] = useState(() =>
-		loaded.conflict ? { latest: loaded.conflict, edit: loaded.unanswered } : null,
-	);
-	const conflict = comparison?.latest ?? null;
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
@@ -286,10 +291,10 @@ function DraftForm({
 		keepUnsaved({
 			...kept,
 			editor,
-			roster: merging ? rosterAfterMerge(roster, merging.base) : roster,
+			roster: merging ? rosterAfterMerge(merging.base) : roster,
 			unanswered,
 		});
-	}, [base, dirty, editor, hasUnsent, roster, merging, snapshot, unanswered]);
+	}, [base, dirty, editor, hasUnsent, roster, rosterAfterMerge, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -397,7 +402,7 @@ function DraftForm({
 			return;
 		}
 		setConflictNote("");
-		setComparison({ latest: error.draft, edit: unresolved });
+		setComparison({ latest: error.draft, edit: unresolved, members: participants });
 	}
 
 	function save(next: "review" | "save") {
@@ -573,7 +578,7 @@ function DraftForm({
 				router.refresh();
 				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
 			}
-			setComparison({ latest: error.draft, edit: unanswered });
+			setComparison({ latest: error.draft, edit: unanswered, members: participants });
 			// It may be this same change, from an attempt that landed without an answer. A name and a
 			// size cannot prove it, so the person looks at the stored file before deciding.
 			if (!sameReceipt(error.draft, confirmed)) {
