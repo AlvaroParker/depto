@@ -4,6 +4,7 @@ import { attachSharePaymentProof, updateShareStatus } from "@/lib/db/expense-sha
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
+import { changeSplitPreset } from "@/lib/db/split-presets";
 import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
@@ -395,6 +396,24 @@ describe("financial export snapshot", () => {
 	});
 
 	it("checks the active role inside the snapshot and keeps other homes and unrelated purchases out", async () => {
+		const division = (
+			await changeSplitPreset(
+				admin,
+				{
+					action: "create",
+					input: {
+						name: "La feria",
+						method: "fixed",
+						members: [
+							{ participantId: member.participantId, value: 5000 },
+							{ participantId: admin.participantId, value: null },
+						],
+						defaults: { merchantName: "Verdulería" },
+					},
+				},
+				db,
+			)
+		).unwrap()!;
 		await insertTestHousehold(db, "other", "Otra casa", "other-");
 		await prepareTestMembership(db, {
 			userId: admin.userId,
@@ -420,12 +439,23 @@ describe("financial export snapshot", () => {
 		).unwrap();
 		const personal = await read(member, "personal");
 		expect(personal?.data.gastos).toEqual([]);
+		expect(personal?.data.divisiones).toEqual([]);
 		expect(personal?.data.participantes).toStrictEqual([
 			{ id: member.participantId, nombre: expect.any(String) },
 		]);
 		expect(await read(member, "household")).toBeNull();
 		const full = await read(admin, "household");
 		expect(full?.data.gastos).toMatchObject([{ nombre: "Solo Álvaro" }]);
+		expect(full?.data.divisiones).toMatchObject([
+			{
+				id: division.id,
+				metodo: "fixed",
+				participante_id: member.participantId,
+				valor: 5000,
+				comercio: "Verdulería",
+			},
+			{ id: division.id, participante_id: admin.participantId, valor: null },
+		]);
 		expect(full?.data.participantes).toHaveLength(3);
 		expect(
 			await read({ ...admin, householdId: "other", participantId: "other-admin" }, "household"),

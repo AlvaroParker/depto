@@ -98,6 +98,11 @@ relacionar cuotas dentro de esta copia. Los montos de cada cuota explican la div
 En tu copia personal, los datos de pago entre otras personas quedan en blanco.
 No se incluyen adjuntos de gastos eliminados.
 
+En la copia de la casa, divisiones.csv describe las divisiones guardadas actualmente.
+Cada fila representa una persona. En percentage, 100 puntos equivalen a 1 %. En weight,
+el valor indica el peso relativo. En fixed, cada monto está en CLP y las personas sin
+monto se reparten el resto. En equal, todos reciben partes iguales. Para consultar
+lo que le correspondió a cada persona en un gasto, usa cuotas.csv.
 
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el

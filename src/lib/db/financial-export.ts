@@ -166,6 +166,16 @@ const tables = {
 		r.enabled AS activa
 		FROM actor a JOIN expense_expectations r ON r.household_id = a.household_id
 		WHERE ?4 OR r.payer_id IS NULL OR r.payer_id = a.id ORDER BY r.rule_key`,
+	divisiones: `SELECT d.id, d.version, json_extract(d.definition, '$.name') AS nombre,
+		json_extract(d.definition, '$.method') AS metodo,
+		json_extract(m.value, '$.participantId') AS participante_id,
+		json_extract(m.value, '$.value') AS valor,
+		coalesce(json_extract(d.definition, '$.defaults.household'), 0) AS para_la_casa,
+		json_extract(d.definition, '$.defaults.kindId') AS categoria_id,
+		json_extract(d.definition, '$.defaults.merchantName') AS comercio,
+		json_extract(d.definition, '$.defaults.ruleKey') AS regla_id
+		FROM actor a JOIN split_presets d ON d.household_id = a.household_id
+		JOIN json_each(d.definition, '$.members') m WHERE ?4 ORDER BY d.id, m.key`,
 	servicios: `SELECT i.id, i.title AS nombre, i.provider_name AS proveedor,
 		i.customer_reference AS cliente, i.payment_url AS enlace_pago, i.notes AS notas,
 		i.archived_at AS archivado

@@ -15,6 +15,14 @@ vuelve a marcar los reembolsos iniciales que correspondan. Se conservan las conf
 habituales para corregir gastos con pagos. Los gastos con reparto por producto y las cuentas
 abiertas que el usuario no puede recalcular quedan fuera de este flujo.
 
+Si aplicas una división a una cuenta abierta, el reparto pasa a montos manuales y cada
+persona deja de poder ajustar su propia parte. Si desactivas una regla recurrente, puedes
+seguir usando la división. Al editarla, selecciona otra regla o **Ninguna**.
+
+La exportación de la casa incluye las divisiones actuales en `divisiones.csv` y en
+`datos.json`. La copia personal conserva el reparto de los gastos sin incluir estas
+preferencias de la casa.
+
 ## Integración
 
 - Aplica `0028_split_presets.sql` antes de publicar. Solo añade una tabla y sus índices.
