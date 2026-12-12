@@ -1,0 +1,428 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getDashboardSummary } from "@/lib/db/dashboard";
+import { attachSharePaymentProof, updateShareStatus } from "@/lib/db/expense-shares";
+import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
+import { recordReimbursement } from "@/lib/db/reimbursements";
+import { financialExportFiles } from "@/lib/services/financial-export";
+import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
+import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+
+const member = { householdId, userId: "camila", participantId: "participant_camila" };
+const admin = { householdId, userId: "alvaro", participantId: "participant_alvaro" };
+
+describe("financial export snapshot", () => {
+	let bindings: TestBindings;
+	let db: D1Database;
+	beforeEach(async () => {
+		bindings = await createTestBindings();
+		db = bindings.database;
+		await insertTestUser(db, {
+			id: admin.userId,
+			displayName: "Álvaro",
+			participantId: admin.participantId,
+			role: "admin",
+		});
+		await insertTestUser(db, {
+			id: member.userId,
+			displayName: "Camila",
+			participantId: member.participantId,
+		});
+	});
+	afterEach(async () => bindings.dispose());
+
+	async function read(actor: typeof member, scope: ExportScope) {
+		const result = await readFinancialExport(actor, scope, db);
+		if (result.err) throw result.val.cause;
+		return result.val;
+	}
+
+	it("reconciles partial payments with the dashboard and separates current totals from history", async () => {
+		const purchase = {
+			amountMinor: 4500,
+			currency: "CLP" as const,
+			kindId: "kind-groceries",
+			expenseDate: "2026-11-29",
+			name: "Feria",
+			paidByParticipantId: admin.participantId,
+			participantIds: [admin.participantId, member.participantId],
+			itemization: { items: [{ label: "Paltas", netAmountMinor: 5000 }], discountMinor: 500 },
+		};
+		const current = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
+		const removed = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
+		(await softDeleteExpense(householdId, removed.id, admin.userId, db)).unwrap();
+		// Older reopened shares can retain a bulk amount after the payment ID was cleared.
+		await db
+			.prepare(
+				"UPDATE expense_shares SET bulk_paid_minor = 2250 WHERE expense_id = ? AND participant_id = ?",
+			)
+			.bind(current.id, member.participantId)
+			.run();
+		await recordReimbursement(
+			{ paidToParticipantId: admin.participantId, amountMinor: 500, idempotencyKey: "partial" },
+			member,
+			"private-hash",
+			null,
+			db,
+		);
+		const dashboard = (
+			await getDashboardSummary({
+				currentParticipantId: member.participantId,
+				database: db,
+				householdId,
+			})
+		).unwrap();
+		const personal = await read(member, "personal");
+		expect(personal?.data.resumen).toMatchObject([
+			{
+				participante_id: member.participantId,
+				consumo_clp: dashboard.expectedSpendMinor,
+				enviado_clp: 500,
+				por_pagar_clp: dashboard.amountOwedMinor,
+				por_cobrar_clp: 0,
+			},
+		]);
+		expect(personal?.data.aplicaciones).toMatchObject([{ gasto_id: current.id, monto_clp: 500 }]);
+		expect(personal?.data.cuotas).toContainEqual(
+			expect.objectContaining({
+				gasto_id: current.id,
+				gasto_eliminado: null,
+				participante_id: member.participantId,
+				reembolsado_clp: 500,
+				pago_grupal_clp: null,
+			}),
+		);
+		expect(personal?.data.cuotas).toContainEqual(
+			expect.objectContaining({ gasto_id: removed.id, gasto_eliminado: expect.any(String) }),
+		);
+		expect(personal?.data.historial).toContainEqual(
+			expect.objectContaining({
+				gasto_id: removed.id,
+				accion: "deleted",
+			}),
+		);
+		const full = await read(admin, "household");
+		expect(full?.data.resumen).toContainEqual(
+			expect.objectContaining({
+				participante_id: admin.participantId,
+				pagado_clp: 4500,
+				recibido_clp: 500,
+				por_cobrar_clp: 1750,
+			}),
+		);
+		expect(JSON.stringify(full?.data)).not.toContain("private-hash");
+	});
+
+	it("refuses to label legacy amounts in another currency as Chilean pesos", async () => {
+		const expense = (
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 9000,
+					currency: "CLP",
+					kindId: "kind-other",
+					expenseDate: "2026-12-01",
+					name: "Compra anterior",
+					paidByParticipantId: admin.participantId,
+					participantIds: [admin.participantId, member.participantId],
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		await db.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?").bind(expense.id).run();
+		await expect(read(admin, "household")).rejects.toThrow("Only CLP");
+	});
+
+	it("keeps reversed payments interpretable and excludes files once the expense is deleted", async () => {
+		const purchase = {
+			amountMinor: 4500,
+			currency: "CLP" as const,
+			kindId: "kind-other",
+			expenseDate: "2026-11-29",
+			name: "Feria",
+			paidByParticipantId: admin.participantId,
+			participantIds: [admin.participantId, member.participantId],
+		};
+		const expense = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
+		await recordReimbursement(
+			{ paidToParticipantId: admin.participantId, amountMinor: 2250, idempotencyKey: "transfer" },
+			member,
+			"private-hash",
+			{ contentType: "image/png", filename: "pago.png", objectKey: "private-proof", sizeBytes: 3 },
+			db,
+		);
+		expect((await read(member, "personal"))?.files).toHaveLength(1);
+		const updated = await updateExpense(
+			householdId,
+			expense.id,
+			{ ...purchase, participantIds: [admin.participantId], resetPaidReimbursements: true },
+			{ userId: admin.userId, householdRole: "admin", source: "session" },
+			db,
+		);
+		expect(updated.unwrap().kind).toBe("updated");
+		const history = (await read(member, "personal"))!.data;
+		expect(history.aplicaciones).toMatchObject([
+			{ gasto_id: expense.id, revertida: expect.any(String) },
+		]);
+		expect(history.gastos).toMatchObject([{ id: expense.id, nombre: "Feria" }]);
+		expect(
+			history.historial.some(
+				(row) =>
+					row.accion === "participant_removed" &&
+					JSON.parse(String(row.antes)).shareId === history.aplicaciones[0].cuota_id,
+			),
+		).toBe(true);
+		expect(history.resumen).toMatchObject([{ consumo_clp: 0, enviado_clp: 0, por_pagar_clp: 0 }]);
+		(await softDeleteExpense(householdId, expense.id, admin.userId, db)).unwrap();
+		expect((await read(member, "personal"))?.files).toEqual([]);
+		expect((await read(admin, "household"))?.files).toEqual([]);
+	});
+
+	it("shares the allocation but only exports payments to their parties and the household", async () => {
+		const other = "participant_trinidad";
+		await insertTestUser(db, { id: "trinidad", participantId: other });
+		const third = { householdId, participantId: other, userId: "trinidad" };
+		const purchase = {
+			amountMinor: 9000,
+			currency: "CLP" as const,
+			kindId: "kind-other",
+			expenseDate: "2026-12-01",
+			name: "Almacén",
+			paidByParticipantId: admin.participantId,
+			participantIds: [admin.participantId, member.participantId, other],
+		};
+		const expense = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
+		const privateId = "v1.2.9900.opaque";
+		await db
+			.prepare(
+				`UPDATE expense_shares SET status = 'paid', paid_at=created_at,
+			marked_by_user_id='trinidad', bulk_payment_id = ?
+			WHERE expense_id = ? AND participant_id = ?`,
+			)
+			.bind(privateId, expense.id, other)
+			.run();
+		const otherShare = expense.shares.find((share) => share.participant.id === other)!;
+		(
+			await attachSharePaymentProof(
+				householdId,
+				otherShare.id,
+				{
+					objectKey: "private-proof",
+					contentType: "image/png",
+					filename: "trini-banco.png",
+					sizeBytes: 3,
+				},
+				{ id: "trinidad", participantId: other },
+				db,
+			)
+		).unwrap();
+		await recordReimbursement(
+			{ paidToParticipantId: admin.participantId, amountMinor: 500, idempotencyKey: "transfer" },
+			member,
+			"private-hash",
+			null,
+			db,
+		);
+		const share = expense.shares.find((part) => part.participant.id === member.participantId)!;
+		for (const status of ["paid", "pending"] as const) {
+			(
+				await updateShareStatus(
+					householdId,
+					share.id,
+					status,
+					{ id: member.userId, participantId: member.participantId },
+					db,
+				)
+			).unwrap();
+		}
+		function paymentChanges(history: ExportRow[]) {
+			return history
+				.filter((event) => event.accion === "share_updated")
+				.map((event) => JSON.parse(String(event.despues)))
+				.filter((detail) => detail.shareId === share.id)
+				.map((detail) => detail.reimbursedMinor);
+		}
+		const household = (await read(admin, "household"))!.data;
+		const personal = (await read(member, "personal"))!.data;
+		const otherData = (await read(third, "personal"))!.data;
+		const creditor = (await read(admin, "personal"))!.data;
+		for (const data of [household, personal, creditor]) {
+			expect(paymentChanges(data.historial)).toEqual([500, 3000, 500]);
+		}
+		expect(paymentChanges(otherData.historial)).toEqual([]);
+		expect(otherData.cuotas.find((row) => row.id === share.id)).toMatchObject({
+			monto_clp: 3000,
+			estado: null,
+			pagado: null,
+			reembolsado_clp: null,
+			pendiente_clp: null,
+		});
+		expect(JSON.stringify(household.historial)).toContain("trini-banco.png");
+		expect(JSON.stringify(otherData.historial)).toContain("trini-banco.png");
+		expect(JSON.stringify(personal)).not.toContain("trini-banco.png");
+		const transferId = household.transferencias[0].id;
+		expect(JSON.stringify(personal.historial)).toContain(transferId);
+		expect(JSON.stringify(otherData)).not.toContain(transferId);
+		expect(JSON.stringify([personal, household])).not.toContain(privateId);
+		expect(household.cuotas.find((row) => row.participante_id === other)).toMatchObject({
+			marcada_por: other,
+			pago_grupal_id: expect.any(Number),
+			pago_grupal_clp: 3000,
+		});
+		expect(personal.cuotas.find((row) => row.participante_id === other)).toMatchObject({
+			marcada_por: null,
+			pago_grupal_id: null,
+			pago_grupal_clp: null,
+		});
+
+		// Only the old share, not a transfer, connects Trinidad to this corrected purchase.
+		const updated = await updateExpense(
+			householdId,
+			expense.id,
+			{
+				...purchase,
+				participantIds: [admin.participantId, member.participantId],
+				resetPaidReimbursements: true,
+			},
+			{ userId: admin.userId, householdRole: "admin", source: "session" },
+			db,
+		);
+		expect(updated.unwrap().kind).toBe("updated");
+		const after = (await read(third, "personal"))!;
+		expect(after.data.gastos).toMatchObject([{ id: expense.id }]);
+		const replaced = after.data.historial.find(
+			(row) =>
+				row.accion === "participant_removed" && JSON.parse(String(row.antes)).shareId === share.id,
+		);
+		expect(JSON.parse(String(replaced?.antes))).toEqual({
+			shareId: share.id,
+			participantId: member.participantId,
+			shareAmountMinor: 3000,
+			paidToParticipantId: admin.participantId,
+		});
+		expect(JSON.stringify(after.data.historial)).toContain("trini-banco.png");
+		expect(after.files).toEqual([]);
+		expect(JSON.stringify((await read(member, "personal"))!.data)).not.toContain("trini-banco.png");
+	});
+
+	it("keeps original values in JSON, escapes spreadsheet cells and streams a shared proof only once", async () => {
+		const original = '=1+1;"Prueba"';
+		const key = "proofs/private-key";
+		await bindings.receipts.put(key, "png");
+		const bucket = {
+			async get(id: string) {
+				if (id === "unavailable") throw new Error("Temporary storage error");
+				return bindings.receipts.get(id);
+			},
+		};
+		const proof = {
+			object_key: key,
+			nombre: "../foto.png",
+			formato: "image/png",
+			tipo: "cuota",
+			bytes: 3,
+		};
+		const files = financialExportFiles(
+			{
+				scope: "personal",
+				data: {
+					gastos: [
+						{
+							id: "g1",
+							nombre: original,
+							detalle: JSON.stringify({
+								discountMinor: 50,
+								items: [
+									{
+										id: "a",
+										label: "Pan",
+										netAmountMinor: 200,
+										discountMinor: 50,
+										finalAmountMinor: 150,
+										shareAllocations: [{ participantId: "p1", shareAmountMinor: 150 }],
+									},
+								],
+							}),
+						},
+					],
+				},
+				files: [
+					{ ...proof, referencia_id: "s1" },
+					{ ...proof, referencia_id: "s2" },
+					{ ...proof, referencia_id: "s3", object_key: "missing" },
+					{ ...proof, referencia_id: "s4", object_key: "unavailable" },
+				],
+			},
+			bucket,
+		);
+		const contents = new Map<string, string>();
+		for await (const { name, input } of files) {
+			if (typeof input === "string") contents.set(name, input);
+			else if (input instanceof ReadableStream)
+				contents.set(name, await new Response(input).text());
+			else contents.set(name, (await Array.fromAsync(input)).join(""));
+		}
+		const json = contents.get("datos.json")!;
+		expect(json).not.toContain(key);
+		expect(JSON.parse(json)).toMatchObject({
+			gastos: [{ nombre: original, detalle: { discountMinor: 50 } }],
+			adjuntos: [
+				{ ruta: "adjuntos/1.png" },
+				{ ruta: "adjuntos/1.png" },
+				{ estado: "no disponible" },
+				{ estado: "no disponible" },
+			],
+		});
+		expect(contents.get("adjuntos/1.png")).toBe("png");
+		expect(contents.has("ADJUNTOS_FALTANTES.txt")).toBe(true);
+		expect(contents.get("gastos.csv")).toContain(`"'=1+1;""Prueba"""`);
+		expect(contents.get("productos.csv")).toContain('"Pan";200;50;150');
+		expect(contents.get("repartos.csv")).toContain('"g1";"a";"p1";150');
+	});
+
+	it("checks the active role inside the snapshot and keeps other homes and unrelated purchases out", async () => {
+		await insertTestHousehold(db, "other", "Otra casa", "other-");
+		await prepareTestMembership(db, {
+			userId: admin.userId,
+			participantId: "other-admin",
+			householdId: "other",
+			role: "member",
+		}).run();
+		(
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 990,
+					currency: "CLP",
+					kindId: "kind-other",
+					name: "Solo Álvaro",
+					expenseDate: "2026-12-01",
+					paidByParticipantId: admin.participantId,
+					participantIds: [admin.participantId],
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		const personal = await read(member, "personal");
+		expect(personal?.data.gastos).toEqual([]);
+		expect(personal?.data.participantes).toStrictEqual([
+			{ id: member.participantId, nombre: expect.any(String) },
+		]);
+		expect(await read(member, "household")).toBeNull();
+		const full = await read(admin, "household");
+		expect(full?.data.gastos).toMatchObject([{ nombre: "Solo Álvaro" }]);
+		expect(full?.data.participantes).toHaveLength(3);
+		expect(
+			await read({ ...admin, householdId: "other", participantId: "other-admin" }, "household"),
+		).toBeNull();
+		expect(await read({ ...admin, participantId: member.participantId }, "personal")).toBeNull();
+		await db
+			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+			.bind(member.participantId)
+			.run();
+		expect(await read(member, "personal")).toBeNull();
+	});
+});

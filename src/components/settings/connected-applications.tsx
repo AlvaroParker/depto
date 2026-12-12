@@ -20,8 +20,13 @@ const connectionStatusLabels: Record<OAuthGrantSummary["status"], string> = {
 	expired: "Conexión vencida: vuelve a conectar desde la aplicación",
 };
 
-export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthGrantSummary[] }) {
-	const [grants, setGrants] = useState(initialGrants);
+export function ConnectedApplications({
+	initialGrants,
+}: {
+	initialGrants: OAuthGrantSummary[] | null;
+}) {
+	const [disconnected, setDisconnected] = useState<string[]>([]);
+	const grants = initialGrants?.filter((grant) => !disconnected.includes(grant.id));
 	const [disconnectingGrant, setDisconnectingGrant] = useState<OAuthGrantSummary | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -41,7 +46,7 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 					setError(`No pudimos desconectar ${grant.clientName}. Inténtalo nuevamente.`);
 					return;
 				}
-				setGrants((current) => current.filter(({ id }) => id !== grant.id));
+				setDisconnected((current) => [...current, grant.id]);
 				setDisconnectingGrant(null);
 				setNotice(`La aplicación ${grant.clientName} fue desconectada.`);
 			} catch {
@@ -76,7 +81,14 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 					{notice}
 				</p>
 			) : null}
-			{grants.length === 0 ? (
+			{!grants ? (
+				<p className="text-danger mt-5 text-sm" role="alert">
+					No pudimos cargar tus aplicaciones conectadas.{" "}
+					<a className="underline underline-offset-2" href="">
+						Volver a intentar
+					</a>
+				</p>
+			) : grants.length === 0 ? (
 				<p className="border-line bg-paper text-ink-muted mt-5 rounded-2xl border p-5 text-sm">
 					No hay aplicaciones conectadas. Las aplicaciones que autorices aparecerán aquí.
 				</p>

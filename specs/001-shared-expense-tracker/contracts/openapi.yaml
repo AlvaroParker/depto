@@ -613,6 +613,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Dashboard" }
         "401": { description: Unauthenticated }
+  /exports:
+    get:
+      operationId: exportFinancialRecords
+      summary: Download personal or household records for the selected household
+      description: >-
+        Requires a browser session. Members can export their own purchases, shares, transfers and
+        related records. Shared allocations are retained, but other parties' payment details and
+        payment events are omitted. Administrators can also export the household's full financial history and
+        provider information. Totals exclude deleted expenses. Optional attachments are included
+        once per stored object, with a manifest of references and unavailable files.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema: { type: string, enum: [personal, household] }
+        - name: attachments
+          in: query
+          schema: { type: string, enum: ["0", "1"], default: "0" }
+        - name: x-depto-household
+          in: header
+          description: Household displayed when starting the download
+          schema: { type: string }
+        - name: x-depto-account
+          in: header
+          description: Account displayed when starting the download
+          schema: { type: string }
+      responses:
+        "200":
+          description: Private ZIP containing JSON, semicolon-delimited CSV tables and any requested files
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "400": { description: Invalid export options }
+        "401": { description: Browser session missing or account changed }
+        "403": { description: Membership or household export permission required }
+        "409": { description: Selected household changed or must be chosen }
+        "422": { description: The selected records contain an unsupported currency other than CLP }
   /expenses:
     get:
       operationId: listExpenses

@@ -6,6 +6,8 @@ import { parseRegistrationMode, type RegistrationMode } from "@/lib/const/regist
 export interface AppBindings {
 	APP_BASE_URL: string;
 	DB: D1Database;
+	/** Request-local delivery of authorized archives in the compiled Worker. */
+	deliverExport?: (response: Response) => void;
 	MCP_FILE_ALLOWED_HOSTS?: string;
 	RECEIPTS: R2Bucket;
 	REGISTRATION_MODE?: string;
@@ -18,6 +20,7 @@ export function getBindings(): AppBindings {
 	return {
 		APP_BASE_URL: env.APP_BASE_URL,
 		DB: env.DB,
+		deliverExport: (env as AppBindings).deliverExport,
 		MCP_FILE_ALLOWED_HOSTS:
 			"MCP_FILE_ALLOWED_HOSTS" in env ? String(env.MCP_FILE_ALLOWED_HOSTS) : undefined,
 		RECEIPTS: env.RECEIPTS,

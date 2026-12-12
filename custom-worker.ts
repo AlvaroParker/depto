@@ -5,7 +5,29 @@ import { cleanupAccountAccessRecords } from "@/lib/db/account-rate-limits";
 import { cleanupOAuthRecords } from "@/lib/db/oauth";
 
 export default {
-	fetch: generatedWorker.fetch,
+	async fetch(request, env, ctx) {
+		if (request.method !== "GET" || new URL(request.url).pathname !== "/api/exports") {
+			return generatedWorker.fetch(request, env, ctx);
+		}
+		// OpenNext's Node response adapter drains streams even when the client stops reading.
+		// Let the authorized route hand this one response directly to workerd. Never put
+		// the callback on the shared bindings or carry private file references over HTTP.
+		let archive: Response | undefined;
+		const result = await generatedWorker.fetch(
+			request,
+			{
+				...env,
+				deliverExport(response: Response) {
+					archive = response;
+				},
+			},
+			ctx,
+		);
+		if (archive && result.status === 204) return archive;
+		// client-zip may reject cancellation with the cancellation reason itself.
+		await archive?.body?.cancel().catch(() => undefined);
+		return result;
+	},
 	async scheduled(_controller, env) {
 		const access = await cleanupAccountAccessRecords(env.DB);
 		if (access.err) console.error(JSON.stringify({ event: "account_access_cleanup_failed" }));

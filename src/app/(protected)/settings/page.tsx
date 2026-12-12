@@ -1,9 +1,10 @@
-import { Building2, KeyRound, type LucideIcon, Tags } from "lucide-react";
+import { Building2, Download, KeyRound, type LucideIcon, Tags } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
 import { EmailSettings } from "@/components/settings/email-settings";
+import { ExportSettings } from "@/components/settings/export-settings";
 import { HouseholdSettings } from "@/components/settings/household-settings";
 import { PasswordSettings } from "@/components/settings/password-settings";
 import { ProfileSettings } from "@/components/settings/profile-settings";
@@ -27,8 +28,10 @@ interface SettingsLinkProps {
 }
 
 function SettingsLink({ description, href, icon: Icon, iconClassName, title }: SettingsLinkProps) {
+	// Native fragment navigation also moves keyboard focus on repeated visits.
+	const Destination = href.startsWith("#") ? "a" : Link;
 	return (
-		<Link
+		<Destination
 			className="border-line bg-paper hover:border-accent/35 flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border p-4 transition sm:flex-nowrap sm:gap-4 sm:p-5"
 			href={href}
 		>
@@ -39,7 +42,7 @@ function SettingsLink({ description, href, icon: Icon, iconClassName, title }: S
 				<strong className="block text-sm">{title}</strong>
 				<span className="text-ink-muted mt-1 block text-xs">{description}</span>
 			</span>
-		</Link>
+		</Destination>
 	);
 }
 
@@ -97,6 +100,19 @@ export default async function SettingsPage() {
 						iconClassName="bg-ink/6 text-ink"
 						title="Tus casas"
 					/>
+					{membership ? (
+						<SettingsLink
+							description={
+								canManage
+									? "Descarga tus movimientos o los de toda la casa, con o sin adjuntos."
+									: "Descarga tus gastos y reembolsos. Puedes incluir boletas y comprobantes."
+							}
+							href="#exportar"
+							icon={Download}
+							iconClassName="bg-accent/10 text-accent-strong"
+							title="Exportar datos"
+						/>
+					) : null}
 				</div>
 				{membership && canManage ? (
 					<HouseholdSettings initialName={membership.householdName} />
@@ -111,8 +127,15 @@ export default async function SettingsPage() {
 				<SessionSettings policy={getSessionPolicy()} sessions={sessions} />
 				<ConnectedApplications
 					key={context.sessionId}
-					initialGrants={grantsResult.ok ? grantsResult.val : []}
+					initialGrants={grantsResult.ok ? grantsResult.val : null}
 				/>
+				{membership ? (
+					<ExportSettings
+						canManage={canManage}
+						householdName={membership.householdName}
+						key={membership.participantId + membership.role}
+					/>
+				) : null}
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">
 					<SignOutButton showLabel />
 				</div>

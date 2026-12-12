@@ -4,7 +4,7 @@ import type { ApiError } from "@/lib/types/api";
 
 export type ApiResult<T> = Result<T, ApiError>;
 
-function isApiError(value: unknown): value is ApiError {
+export function isApiError(value: unknown): value is ApiError {
 	return (
 		typeof value === "object" &&
 		value !== null &&
