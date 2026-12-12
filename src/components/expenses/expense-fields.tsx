@@ -1070,21 +1070,24 @@ export function ExpenseFields({
 									);
 								})}
 							</div>
-							<div
-								className={fields.reopenedNotices.length ? "grid gap-2" : "sr-only"}
-								role="status"
-							>
-								{fields.reopenedNotices.map(({ id, message }) => (
-									<p
-										className="text-pending-strong flex items-start gap-2 text-xs leading-5 [overflow-wrap:anywhere]"
-										id={paidNoticeId(id)}
-										key={id}
-									>
-										<CircleAlert aria-hidden className="mt-0.5 shrink-0" size={16} />
-										<span className="min-w-0">{message}</span>
-									</p>
-								))}
-							</div>
+							{/* With receipt lines it is there before any notice, so screen readers announce them. */}
+							{itemization || fields.reopenedNotices.length > 0 ? (
+								<div
+									className={fields.reopenedNotices.length ? "grid gap-2" : "sr-only"}
+									role="status"
+								>
+									{fields.reopenedNotices.map(({ id, message }) => (
+										<p
+											className="text-pending-strong flex items-start gap-2 text-xs leading-5 [overflow-wrap:anywhere]"
+											id={paidNoticeId(id)}
+											key={id}
+										>
+											<CircleAlert aria-hidden className="mt-0.5 shrink-0" size={16} />
+											<span className="min-w-0">{message}</span>
+										</p>
+									))}
+								</div>
+							) : null}
 							{paidWithoutAmount.map(({ id, name }) => (
 								<p
 									className="text-danger text-xs leading-5 [overflow-wrap:anywhere]"
