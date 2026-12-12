@@ -36,7 +36,7 @@ export default defineConfig({
 		trace: "retain-on-failure",
 	},
 	webServer: {
-		command: `pnpm db:reset:local && pnpm dev --port ${e2ePort}`,
+		command: `pnpm db:reset:local && pnpm dev --hostname 127.0.0.1 --port ${e2ePort}`,
 		env: {
 			APP_BASE_URL: e2eBaseUrl,
 			AUTH_SECRET: randomBytes(32).toString("base64url"),

@@ -1,5 +1,10 @@
 # Crear casas sin tener una cuenta
 
+La instalación de `depto.parker.ci` se mantiene en `private`. Para incorporar a una persona,
+quien administra la casa debe invitarla desde **Ajustes → Administrar usuarios**. Al aceptar
+la invitación, se comprueba que quien la envió siga administrando esa casa. Los enlaces para
+crear casas que se emiten desde la terminal no habilitan el registro en este modo.
+
 `REGISTRATION_MODE` define quién puede crear una cuenta junto con una casa propia en una instalación
 que ya está configurada.
 
@@ -24,7 +29,7 @@ Estas formas de entrar no dependen del modo:
 La persona que crea una casa la administra, participa en sus gastos y recibe las categorías
 iniciales. Quien opera el sitio no necesita una cuenta en Depto y no obtiene acceso a esas casas.
 
-## Activar
+## Activar el registro en una instalación propia
 
 1. Sigue primero la [guía de actualización](../README.md#3-aplica-las-migraciones-y-publica) si
    tu instalación aún usa la vinculación de Telegram. Aplica `pnpm db:migrate:remote` antes de
