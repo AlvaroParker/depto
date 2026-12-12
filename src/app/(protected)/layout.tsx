@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
+import { TransferDraftScope } from "@/components/transfers/transfer-draft";
 import { ACCOUNT_META_NAME } from "@/lib/api/household-header";
 import { getPageContext } from "@/lib/auth/page";
 
@@ -16,6 +17,7 @@ export default async function ProtectedLayout({ children }: { children: React.Re
 			user={context.account}
 		>
 			<meta content={context.account.id} name={ACCOUNT_META_NAME} />
+			<TransferDraftScope />
 			{children}
 		</AppShell>
 	);

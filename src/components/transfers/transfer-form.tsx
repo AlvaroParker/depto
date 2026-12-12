@@ -11,6 +11,12 @@ import {
 	UnappliedMoneyNotice,
 	UnsupportedCurrencyNotice,
 } from "@/components/transfers/notice";
+import {
+	forgetTransferDraft,
+	keepTransferDraft,
+	readTransferDraft,
+	type TransferDraft,
+} from "@/components/transfers/transfer-draft";
 import { TransferReviewPanel } from "@/components/transfers/transfer-review-panel";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
@@ -20,6 +26,7 @@ import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { PAYMENT_PROOF_CONTENT_TYPES } from "@/lib/const/payment-proofs";
 import {
 	INSUFFICIENT_BALANCE_CODE,
+	MAX_SELECTED_EXPENSES,
 	SELECTION_UNAVAILABLE_CODE,
 	TRANSFER_CONFLICT_CODE,
 } from "@/lib/const/transfers";
@@ -64,6 +71,15 @@ const FIELD_IDS: [keyof FieldErrors, string][] = [
 const isUnpayable = ({ code }: TransferError) =>
 	code === INSUFFICIENT_BALANCE_CODE || code === SELECTION_UNAVAILABLE_CODE;
 
+const EMPTY_DRAFT: TransferDraft = {
+	amount: "",
+	choice: { mode: "oldest", order: [] },
+	file: null,
+	idempotencyKey: null,
+	paidOn: "",
+	unanswered: false,
+};
+
 const total = (expenses: PayableExpense[]) =>
 	expenses.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 
@@ -76,11 +92,20 @@ export function TransferForm({
 	unapplied,
 }: TransferFormProps) {
 	const router = useRouter();
-	const [amount, setAmount] = useState("");
-	const [paidOn, setPaidOn] = useState("");
-	const [choice, setChoice] = useState<ExpenseChoice>({ mode: "oldest", order: [] });
-	const [file, setFile] = useState<File | null>(null);
-	const [errors, setErrors] = useState<FieldErrors>({});
+	const [draft] = useState(() => readTransferDraft(recipient.id));
+	/** What the form opened with, until the person discards it. */
+	const [recovered, setRecovered] = useState(draft);
+	const initial = draft ?? EMPTY_DRAFT;
+	const [amount, setAmount] = useState(initial.amount);
+	const [paidOn, setPaidOn] = useState(initial.paidOn);
+	const [choice, setChoice] = useState<ExpenseChoice>(initial.choice);
+	const [file, setFile] = useState<File | null>(initial.file);
+	/** The fields whose problem is on screen. The problem itself is always the current one. */
+	const [checked, setChecked] = useState<(keyof FieldErrors)[]>([]);
+	/** Why the server refused the amount or the selection. */
+	const [refusal, setRefusal] = useState<{ field: keyof FieldErrors; message: string } | null>(
+		null,
+	);
 	const [error, setError] = useState("");
 	const [unsupported, setUnsupported] = useState(false);
 	const [review, setReview] = useState<TransferReview | null>(null);
@@ -89,46 +114,28 @@ export function TransferForm({
 	/** The transfer this form had already recorded with other data. */
 	const [conflict, setConflict] = useState<{ message: string; transferId?: string } | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
-	const [pending, startTransition] = useTransition();
+	const [requesting, startTransition] = useTransition();
+	const [refreshing, startRefresh] = useTransition();
+	const pending = requesting || refreshing;
 	const busy = useRef(false);
+	const mounted = useRef(true);
 	// One key for the whole form, even after going back to correct something. If the first attempt was
 	// recorded but its answer got lost, the next one finds it instead of recording another.
-	const idempotencyKey = useRef<string | null>(null);
+	const idempotencyKey = useRef(initial.idempotencyKey);
+	const unanswered = useRef(initial.unanswered);
 	const heading = useRef<HTMLHeadingElement>(null);
-	const moveFocus = useRef<"heading" | keyof FieldErrors | null>(null);
+	const moveFocus = useRef<"heading" | "problem" | null>(null);
 
 	const amountMinor = parseClpAmount(amount) || null;
 	const owed = new Map(expenses.map((expense) => [expense.expenseId, expense]));
 	const chosen = choice.order.flatMap((id) => owed.get(id) ?? []);
 	const selectedIds =
 		choice.mode === "chosen" ? chosen.map(({ expenseId }) => expenseId) : undefined;
-	const payable = total(choice.mode === "chosen" ? chosen : expenses);
+	const totalOwed = total(expenses);
+	const payable = choice.mode === "chosen" ? total(chosen) : totalOwed;
+	const exceedsDebt = amountMinor !== null && amountMinor > totalOwed;
 	// Always something to offer, so choosing the first expense does not add a button above the list.
-	const suggestedAmount = payable || total(expenses);
-
-	useEffect(() => {
-		const target = moveFocus.current;
-		if (!target) return;
-		moveFocus.current = null;
-		if (target === "heading") {
-			heading.current?.focus({ preventScroll: true });
-			heading.current?.scrollIntoView({ block: "start" });
-			return;
-		}
-		const id = FIELD_IDS.find(([field]) => field === target)![1];
-		document.getElementById(id)?.focus();
-	}, [errors, review]);
-
-	function edit(change: () => void, field: keyof FieldErrors) {
-		change();
-		setError("");
-		setErrors((current) => ({ ...current, [field]: undefined }));
-	}
-
-	function showErrors(next: FieldErrors) {
-		moveFocus.current = FIELD_IDS.find(([field]) => next[field])?.[0] ?? null;
-		setErrors(next);
-	}
+	const suggestedAmount = payable || totalOwed;
 
 	function validate(): FieldErrors {
 		const next: FieldErrors = {};
@@ -136,18 +143,83 @@ export function TransferForm({
 		else if (amountMinor === null)
 			next.amount =
 				"Escribe un monto mayor que cero, en pesos y sin decimales. Por ejemplo, 25.000.";
-		else if (choice.mode === "oldest" && amountMinor > payable)
-			next.amount = `No puede superar lo que le debes: ${formatMoney(payable)}.`;
+		// No selection can cover it, so this comes before asking for more expenses. The amount is what
+		// the bank says: never suggest writing a smaller one just to get through.
+		else if (exceedsDebt)
+			next.amount = `Le debes ${formatMoney(totalOwed)} y este monto lo supera en ${formatMoney(amountMinor - totalOwed)}. Revisa en tu banco cuánto transferiste. Si es correcto, puede faltar un gasto por registrar.`;
 		if (!paidOn) next.paidOn = "Indica qué día hiciste la transferencia.";
 		else if (paidOn > santiagoDate()) next.paidOn = "La fecha no puede ser futura.";
 		if (choice.mode === "chosen") {
 			if (!chosen.length) next.expenses = "Elige al menos un gasto.";
-			else if (amountMinor !== null && amountMinor > payable)
-				next.expenses = `Los gastos elegidos suman ${formatMoney(payable)}, menos de lo que transferiste. Elige más gastos.`;
+			else if (amountMinor !== null && !exceedsDebt && amountMinor > payable)
+				next.expenses = `Los gastos elegidos suman ${formatMoney(payable)} y faltan ${formatMoney(amountMinor - payable)} por asignar. ${
+					chosen.length < MAX_SELECTED_EXPENSES
+						? "Elige otro gasto o revisa el monto."
+						: "Ya elegiste el máximo: usa «Los más antiguos primero» o revisa el monto."
+				}`;
 		}
 		const fileError = file && paymentProofFileError(file);
 		if (fileError) next.proof = fileError;
 		return next;
+	}
+
+	// The amount and the selection depend on each other, so a message is worked out again on every
+	// change instead of being stored.
+	const problems = validate();
+	const errors: FieldErrors = {};
+	for (const field of checked) errors[field] = problems[field];
+	if (refusal && !problems.amount && !problems.expenses) errors[refusal.field] = refusal.message;
+
+	useEffect(() => {
+		mounted.current = true;
+		// Going back can show an older copy of the page than the debt these entries are for.
+		if (draft) router.refresh();
+		return () => {
+			mounted.current = false;
+		};
+	}, [draft, router]);
+
+	useEffect(() => {
+		keepTransferDraft(recipient.id, {
+			amount,
+			choice,
+			file,
+			idempotencyKey: idempotencyKey.current,
+			paidOn,
+			unanswered: unanswered.current,
+		});
+	}, [amount, choice, file, paidOn, recipient.id]);
+
+	// After every render: a disabled field cannot take the focus until the request is over.
+	useEffect(() => {
+		const target = moveFocus.current;
+		if (!target || (target === "problem" && pending)) return;
+		moveFocus.current = null;
+		if (target === "heading") {
+			heading.current?.focus({ preventScroll: true });
+			heading.current?.scrollIntoView({ block: "start" });
+			return;
+		}
+		const invalid = FIELD_IDS.find(([field]) => errors[field]);
+		if (!invalid) return;
+		document.getElementById(invalid[1])?.focus();
+		// The list can be taller than the screen, and its message comes last.
+		if (invalid[0] === "expenses")
+			document.getElementById(`${invalid[1]}-error`)?.scrollIntoView({ block: "nearest" });
+	});
+
+	/** Hides the message of the field being changed, unless it is about how two of them combine. */
+	function edit(change: () => void, field: keyof FieldErrors) {
+		change();
+		setError("");
+		if (field === "amount" || field === "expenses") setRefusal(null);
+		if (field !== "expenses") setChecked((current) => current.filter((shown) => shown !== field));
+	}
+
+	function choose(next: ExpenseChoice) {
+		edit(() => setChoice(next), "expenses");
+		if (next.mode !== choice.mode)
+			setChecked((current) => current.filter((shown) => shown !== "expenses"));
 	}
 
 	/** Runs one request at a time, even if two taps arrive before the button is disabled. */
@@ -164,15 +236,18 @@ export function TransferForm({
 		});
 	}
 
+	/** Loads the current debt before pointing at a field, so its message names amounts that exist. */
 	function backToFields(failure: TransferError) {
 		const field =
 			failure.code === SELECTION_UNAVAILABLE_CODE || choice.mode === "chosen"
 				? "expenses"
 				: "amount";
+		moveFocus.current = "problem";
 		setReview(null);
 		setRejected(null);
-		showErrors({ [field]: failure.message });
-		router.refresh();
+		setChecked(["amount", "expenses"]);
+		setRefusal({ field, message: failure.message });
+		startRefresh(() => router.refresh());
 	}
 
 	function showFailure(failure: TransferError) {
@@ -183,9 +258,13 @@ export function TransferForm({
 
 	function submitFields(event: FormEvent) {
 		event.preventDefault();
-		const invalid = validate();
-		showErrors(invalid);
-		if (amountMinor === null || Object.values(invalid).some(Boolean)) return;
+		const invalid = FIELD_IDS.flatMap(([field]) => (problems[field] ? field : []));
+		setRefusal(null);
+		setChecked(invalid);
+		if (amountMinor === null || invalid.length) {
+			moveFocus.current = "problem";
+			return;
+		}
 		run(async () => {
 			const result = await previewTransfer({
 				amountMinor,
@@ -195,14 +274,29 @@ export function TransferForm({
 			});
 			if (result.ok) {
 				moveFocus.current = "heading";
+				setRecovered(undefined);
 				setReview(result.val);
 			} else showFailure(result.val);
+		});
+	}
+
+	/** Leaving while the request runs must not lose the key that keeps it from being repeated. */
+	function keepAttempt(noAnswerYet: boolean) {
+		unanswered.current = noAnswerYet;
+		keepTransferDraft(recipient.id, {
+			amount,
+			choice,
+			file,
+			idempotencyKey: idempotencyKey.current,
+			paidOn,
+			unanswered: noAnswerYet,
 		});
 	}
 
 	function record(reviewed: TransferReview) {
 		run(async () => {
 			idempotencyKey.current ??= crypto.randomUUID();
+			keepAttempt(true);
 			const result = await recordTransfer(
 				{
 					amountMinor: reviewed.amountMinor,
@@ -218,13 +312,18 @@ export function TransferForm({
 			setProgress(null);
 			if (result.ok) {
 				const { payment, replayed } = result.val;
-				router.replace(
-					`/transfers/${encodeURIComponent(payment.id)}?aviso=${replayed ? "ya-registrada" : "registrada"}`,
-				);
+				forgetTransferDraft(recipient.id);
+				// Whoever went back while it was being saved is already somewhere else.
+				if (mounted.current)
+					router.replace(
+						`/transfers/${encodeURIComponent(payment.id)}?aviso=${replayed ? "ya-registrada" : "registrada"}`,
+					);
 				router.refresh();
 				return;
 			}
 			const failure = result.val;
+			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
+			if (failure.review || isUnpayable(failure)) keepAttempt(false);
 			if (failure.review) {
 				setRejected({ lines: reviewed.lines, message: failure.message });
 				setReview(failure.review);
@@ -243,10 +342,15 @@ export function TransferForm({
 
 	function startOver() {
 		idempotencyKey.current = null;
+		unanswered.current = false;
+		forgetTransferDraft(recipient.id);
+		setRecovered(undefined);
 		setAmount("");
 		setPaidOn("");
-		setChoice({ mode: "oldest", order: [] });
+		setChoice(EMPTY_DRAFT.choice);
 		setFile(null);
+		setChecked([]);
+		setRefusal(null);
 		editAgain();
 		router.refresh();
 	}
@@ -321,10 +425,22 @@ export function TransferForm({
 					¿Cuánto le transferiste a {recipient.name}?
 				</h2>
 				<p className="text-ink-muted mt-1 text-sm leading-6 tabular-nums">
-					Le debes {formatMoney(total(expenses))} en {expenseCountLabel(expenses.length)}.
+					Le debes {formatMoney(totalOwed)} en {expenseCountLabel(expenses.length)}.
 				</p>
 			</div>
-			{unapplied ? <UnappliedMoneyNotice money={unapplied} recipientName={recipient.name} /> : null}
+			{recovered ? (
+				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-5 sm:flex-row sm:items-center sm:justify-between">
+					<p role="status">
+						{recovered.unanswered
+							? "Recuperamos lo que escribiste. No supimos si tu último intento quedó registrado: repítelo con los mismos datos y no se registrará dos veces."
+							: "Recuperamos lo que habías escrito. Todavía no está registrado."}
+					</p>
+					<Button className="shrink-0" disabled={pending} onClick={startOver} variant="secondary">
+						Empezar de nuevo
+					</Button>
+				</div>
+			) : null}
+			{unapplied ? <UnappliedMoneyNotice money={unapplied} /> : null}
 			<BankAccountCopyAction details={bankTransferDetails} disabled={pending} />
 			<div className="grid gap-x-5 gap-y-6 sm:grid-cols-2">
 				<div className="min-w-0">
@@ -343,7 +459,8 @@ export function TransferForm({
 					/>
 					<Button
 						className="mt-2 px-4"
-						disabled={pending}
+						// Not a way out of an amount that is too big: that one has to be checked first.
+						disabled={pending || exceedsDebt}
 						onClick={() =>
 							edit(
 								() => setAmount(new Intl.NumberFormat("es-CL").format(suggestedAmount)),
@@ -391,7 +508,7 @@ export function TransferForm({
 				disabled={pending}
 				error={errors.expenses}
 				expenses={expenses}
-				onChange={(next) => edit(() => setChoice(next), "expenses")}
+				onChange={choose}
 			/>
 			<div className="outline-none" id="transfer-proof-section" tabIndex={-1}>
 				<AttachmentInput

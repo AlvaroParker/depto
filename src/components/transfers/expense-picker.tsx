@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { MAX_SELECTED_EXPENSES } from "@/lib/const/transfers";
 import type { PayableExpense } from "@/lib/util/allocate-transfer";
 import { allocateTransfer } from "@/lib/util/allocate-transfer";
@@ -48,9 +48,13 @@ export function ExpensePicker({
 	onChange,
 }: ExpensePickerProps) {
 	const [announcement, setAnnouncement] = useState("");
-	const { mode, order } = choice;
+	const moved = useRef<Element | null>(null);
+	const { mode } = choice;
 	const byId = new Map(expenses.map((expense) => [expense.expenseId, expense]));
-	const chosen = order.flatMap((id) => byId.get(id) ?? []);
+	const chosen = choice.order.flatMap((id) => byId.get(id) ?? []);
+	/** Without the ones that are no longer owed, which cannot be seen or removed from the list. */
+	const order = chosen.map(({ expenseId }) => expenseId);
+	const missing = mode === "chosen" ? choice.order.length - order.length : 0;
 	const chosenTotal = chosen.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 	const paid = new Map(
 		(amountMinor === null
@@ -59,6 +63,12 @@ export function ExpensePicker({
 		).map((line) => [line.expenseId, line]),
 	);
 
+	// The focus follows an expense to its new place, but the page does not scroll with it.
+	useEffect(() => {
+		moved.current?.scrollIntoView({ block: "nearest" });
+		moved.current = null;
+	}, [choice]);
+
 	function toggle(id: string) {
 		onChange({
 			mode,
@@ -66,11 +76,13 @@ export function ExpensePicker({
 		});
 	}
 
-	function move(index: number, step: -1 | 1) {
+	function move(event: MouseEvent<HTMLButtonElement>, index: number, step: -1 | 1) {
 		const target = index + step;
 		if (disabled || target < 0 || target >= chosen.length) return;
-		const next = chosen.map(({ expenseId }) => expenseId);
+		const next = [...order];
 		[next[index], next[target]] = [next[target], next[index]];
+		// A key press has no click count. After a tap, scrolling would move the list under the finger.
+		if (event.detail === 0) moved.current = event.currentTarget.closest("li");
 		onChange({ mode, order: next });
 		setAnnouncement(`${chosen[index].name}, ahora ${target + 1} de ${chosen.length}.`);
 	}
@@ -169,7 +181,8 @@ export function ExpensePicker({
 							const line = paid.get(expenseId);
 							return (
 								<li
-									className="grid min-h-14 grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-2 py-1.5"
+									// The margin keeps the neighbors in view when the keyboard moves this one.
+									className="grid min-h-14 scroll-my-16 grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-2 py-1.5"
 									key={expenseId}
 								>
 									<span aria-hidden className="text-ink-muted text-sm font-semibold tabular-nums">
@@ -201,7 +214,7 @@ export function ExpensePicker({
 														aria-label={`${step < 0 ? "Subir" : "Bajar"} ${name}`}
 														className="text-ink-muted hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid size-11 place-items-center rounded-full transition focus-visible:outline-2 focus-visible:-outline-offset-2 aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-transparent"
 														key={step}
-														onClick={() => move(index, step)}
+														onClick={(event) => move(event, index, step)}
 														type="button"
 													>
 														<Icon aria-hidden size={18} />
@@ -222,6 +235,12 @@ export function ExpensePicker({
 			{error ? (
 				<p className="text-danger text-sm" id="transfer-expenses-error" role="alert">
 					{error}
+				</p>
+			) : missing ? (
+				<p className="text-pending-strong text-sm" role="status">
+					{missing === 1
+						? "Uno de los gastos que habías elegido ya no está pendiente. Revisa los que quedan."
+						: `${missing} de los gastos que habías elegido ya no están pendientes. Revisa los que quedan.`}
 				</p>
 			) : null}
 		</fieldset>

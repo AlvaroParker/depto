@@ -85,14 +85,16 @@ export function UnappliedMoneyNotice({
 }: {
 	className?: string;
 	money: UnappliedMoney;
-	recipientName: string;
+	/** Leave it out where the recipient is already named right above. */
+	recipientName?: string;
 }) {
 	return (
 		<Notice className={className}>
 			<p>
-				Ya hay <strong className="tabular-nums">{formatMoney(money.amountMinor)}</strong>{" "}
-				transferidos a {recipientName} que no pagan ningún gasto. Aplícalos antes de registrar otra
-				transferencia.
+				{recipientName ? "Ya hay" : "Ya le transferiste"}{" "}
+				<strong className="tabular-nums">{formatMoney(money.amountMinor)}</strong>{" "}
+				{recipientName ? `transferidos a ${recipientName} ` : ""}que no pagan ningún gasto.
+				Aplícalos antes de registrar otra transferencia.
 			</p>
 			<Link
 				className="text-warning-strong mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
