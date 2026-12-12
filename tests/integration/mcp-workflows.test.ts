@@ -387,6 +387,43 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ total: 0, results: [] });
 	});
 
+	it("keeps reciprocal debts separate and totals independent of the requested page", async () => {
+		const client = await connect();
+		await call(client, "create_expense", { ...expenseInput(), amountMinor: 2000 });
+		await call(client, "create_expense", {
+			...expenseInput(),
+			expenseDate: "2026-09-01",
+			name: "Agua",
+		});
+		await call(client, "create_expense", {
+			...expenseInput(),
+			amountMinor: 800,
+			paidByParticipantId: "participant_alvaro",
+		});
+
+		const counterpartyId = "participant_camila";
+		const outgoing = await call(client, "get_my_debt_breakdown", {
+			counterpartyId,
+			direction: "owed_by_caller",
+			page: 2,
+			pageSize: 1,
+		});
+		expect(outgoing.structuredContent).toMatchObject({
+			debt: {
+				expenses: [{ name: "Agua", shareAmountMinor: 1500 }],
+				totalAmountMinor: 2500,
+				totalExpenseCount: 2,
+			},
+		});
+		const incoming = await call(client, "get_my_debt_breakdown", {
+			counterpartyId,
+			direction: "due_to_caller",
+		});
+		expect(incoming.structuredContent).toMatchObject({
+			debt: { totalAmountMinor: 400, totalExpenseCount: 1 },
+		});
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {

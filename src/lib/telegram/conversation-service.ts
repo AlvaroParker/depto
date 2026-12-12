@@ -14,7 +14,7 @@ import {
 	findTelegramPrivacyNoticeVersionByTelegramUserId,
 } from "@/lib/db/telegram";
 import { resolveTelegramActor, type TelegramActorResolution } from "./actor";
-import { findTelegramDebtBreakdown } from "@/lib/db/telegram-debts";
+import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import type { ExpenseDetail, ExpenseQuery, ExpenseSummary } from "@/lib/types/expense";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
@@ -274,7 +274,7 @@ export async function getTelegramDebtBreakdown(
 	);
 	if (counterparty.err) return failure("storage_error");
 	if (!counterparty.val) return failure("not_found");
-	const breakdown = await findTelegramDebtBreakdown(
+	const breakdown = await findDebtBreakdown(
 		{
 			callerParticipantId: actor.actor.participantId,
 			counterpartyId: counterparty.val.id,
