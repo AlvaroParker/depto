@@ -1,0 +1,108 @@
+import "server-only";
+
+import { getDatabase } from "@/lib/db/bindings";
+import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
+import { ExpenseDateSchema } from "@/lib/types/expense";
+import {
+	calculateMonthlyStatement,
+	type ExpenseChange,
+	StatementMonth,
+	type StatementPayment,
+	type StatementShare,
+} from "@/lib/util/monthly-statement";
+
+// Include both sides when the caller paid, but only their own share otherwise.
+// The payer need not have consumed a share of their own purchase.
+const SHARES = `SELECT e.id AS expenseId, e.expense_date AS expenseDate, e.name,
+	e.amount_minor AS totalMinor, e.paid_by_participant_id AS payerId,
+	s.id AS shareId, s.participant_id AS participantId, s.share_amount_minor AS shareMinor,
+	s.remaining_minor AS remainingMinor
+	FROM expenses e JOIN expense_shares s ON s.expense_id = e.id
+	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND e.expense_date <= ?3 || '-31'
+	  AND ?2 IN (s.participant_id, e.paid_by_participant_id)
+	ORDER BY e.expense_date DESC, e.id, s.id`;
+
+const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
+	r.amount_minor AS amountMinor, r.paid_on AS paidOn, r.created_at AS recordedAt,
+	r.source, r.evidence, r.voided_at AS voidedAt,
+	t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, t.unapplied_minor AS unappliedMinor
+	FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
+	ORDER BY r.paid_on DESC, r.created_at DESC, r.id`;
+
+const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id AS shareId,
+	e.id AS expenseId, e.name AS expenseName, e.expense_date AS expenseDate, e.deleted_at AS deletedAt,
+	a.amount_minor AS amountMinor, a.applied_at AS appliedAt, a.reversed_at AS releasedAt,
+	a.release_reason AS releaseReason
+	FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id = r.id
+	JOIN expenses e ON e.id = a.expense_id AND e.household_id = r.household_id
+	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
+	ORDER BY a.id`;
+
+// The UTC day after month end can still be in this month in Santiago. Filter the
+// exact local dates in the domain. Ignore the initial split and payment-only edits.
+const CHANGES = `WITH events AS (
+	SELECT h.id AS eventId, e.id AS expenseId, e.name, h.action, h.occurred_at AS at,
+		coalesce(h.before_json ->> 'shareAmountMinor', h.before_json ->> 'amountMinor') AS beforeMinor,
+		coalesce(h.after_json ->> 'shareAmountMinor', h.after_json ->> 'amountMinor') AS afterMinor,
+		h.before_json ->> 'expenseDate' AS beforeDate, h.after_json ->> 'expenseDate' AS afterDate,
+		coalesce(h.before_json ->> 'participantId', h.after_json ->> 'participantId') AS participantId,
+		h.before_json ->> 'paidByParticipantId' AS oldPayer,
+		h.after_json ->> 'paidByParticipantId' AS newPayer,
+		coalesce(h.before_json ->> 'paidToParticipantId', h.after_json ->> 'paidToParticipantId') AS creditor
+	FROM expenses e JOIN expense_history h ON h.expense_id = e.id
+	WHERE e.household_id = ?1 AND h.occurred_at >= ?3 || '-01'
+	  AND h.occurred_at < date(?3 || '-01', '+1 month', '+1 day')
+	  AND h.action IN ('expense_updated','deleted','restored','participant_added','participant_removed','share_updated')
+	  AND (h.action <> 'participant_added' OR h.occurred_at <> e.created_at)
+)
+SELECT eventId, expenseId, name, action, at, beforeMinor, afterMinor, beforeDate, afterDate, participantId, oldPayer, newPayer
+FROM events
+WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR beforeDate IS NOT afterDate OR oldPayer IS NOT newPayer)
+  AND (?2 IN (participantId, creditor, oldPayer, newPayer) OR
+       (participantId IS NULL AND EXISTS (SELECT 1 FROM expense_shares s WHERE s.expense_id = events.expenseId AND s.participant_id = ?2)))
+ORDER BY at DESC, eventId DESC`;
+
+type AllocationRow = StatementPayment["allocations"][number] & { transferId: string };
+
+/** A single read-only D1 snapshot, authorized for the caller's own membership.
+ * Returns null if that membership is no longer available. */
+export function getMonthlyStatement(actor: MemberActor, month: string, db = getDatabase()) {
+	return safeDbCall(async () => {
+		StatementMonth.parse(month);
+		const { householdId, participantId, userId } = actor;
+		const [members, shares, transfers, allocations, changes] = await db.batch<unknown>([
+			db
+				.prepare(
+					`SELECT id, name, active FROM participants WHERE household_id = ?1
+				AND ?2 = (${activeParticipantIdSql("?1", "?3")}) ORDER BY sort_order, id`,
+				)
+				.bind(householdId, participantId, userId),
+			db.prepare(SHARES).bind(householdId, participantId, month),
+			db.prepare(PAYMENTS).bind(householdId, participantId),
+			db.prepare(ALLOCATIONS).bind(householdId, participantId),
+			db.prepare(CHANGES).bind(householdId, participantId, month),
+		]);
+		if (!members.results.length) return null;
+		const people = (members.results as { id: string; name: string; active: number }[]).map(
+			(person) => ({ ...person, active: Boolean(person.active) }),
+		);
+		const byTransfer = Map.groupBy(allocations.results as AllocationRow[], (a) => a.transferId);
+		const payments = (transfers.results as Omit<StatementPayment, "allocations">[]).map((row) => ({
+			...row,
+			paidOn: row.paidOn && ExpenseDateSchema.safeParse(row.paidOn).success ? row.paidOn : null,
+			allocations: byTransfer.get(row.id) ?? [],
+		}));
+		return calculateMonthlyStatement({
+			month,
+			householdId,
+			participantId,
+			people,
+			payments,
+			shares: shares.results as StatementShare[],
+			changes: changes.results as ExpenseChange[],
+		});
+	});
+}

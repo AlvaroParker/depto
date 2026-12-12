@@ -1,0 +1,283 @@
+import { z } from "zod";
+import type { Transfer, TransferAllocation } from "@/lib/types/transfer";
+
+export const StatementMonth = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[012])$/);
+const santiago = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Santiago",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+});
+
+export function santiagoDay(instant: string | Date) {
+	return santiago.format(new Date(instant));
+}
+
+export interface StatementShare {
+	expenseId: string;
+	expenseDate: string;
+	name: string;
+	payerId: string;
+	totalMinor: number;
+	shareId: string;
+	participantId: string;
+	shareMinor: number;
+	remainingMinor: number;
+}
+
+export type StatementPayment = Omit<
+	Transfer,
+	"proofs" | "recordedByUserId" | "voidedByUserId" | "allocations"
+> & {
+	allocations: (Omit<TransferAllocation, "releasedByUserId" | "held"> & {
+		expenseDate: string;
+		deletedAt: string | null;
+	})[];
+};
+
+export interface ExpenseChange {
+	eventId: number;
+	expenseId: string;
+	name: string;
+	action:
+		| "expense_updated"
+		| "deleted"
+		| "restored"
+		| "participant_added"
+		| "participant_removed"
+		| "share_updated";
+	at: string;
+	beforeMinor: number | null;
+	afterMinor: number | null;
+	beforeDate: string | null;
+	afterDate: string | null;
+	oldPayer: string | null;
+	newPayer: string | null;
+	participantId: string | null;
+}
+
+export interface StatementPerson {
+	id: string;
+	name: string;
+	active: boolean;
+}
+
+function add(a: number, b: number) {
+	const sum = a + b;
+	if (!Number.isSafeInteger(b) || !Number.isSafeInteger(sum))
+		throw new RangeError("Statement exceeds exact CLP precision");
+	return sum;
+}
+
+// With no payment date there is no single defensible historical amount. Keep both
+// bounds, even when today's share already shows that the money was received.
+function balance(beforeUndatedMinor = 0, undatedMinor = 0) {
+	return {
+		amountMinor: undatedMinor ? null : beforeUndatedMinor,
+		beforeUndatedMinor,
+		undatedMinor,
+	};
+}
+
+type Balance = ReturnType<typeof balance>;
+
+function combine(a: Balance, b: Balance) {
+	return balance(
+		add(a.beforeUndatedMinor, b.beforeUndatedMinor),
+		add(a.undatedMinor, b.undatedMinor),
+	);
+}
+
+function emptyDirection() {
+	return {
+		opening: balance(),
+		incurredMinor: 0,
+		appliedMinor: 0,
+		closing: balance(),
+	};
+}
+
+type Direction = ReturnType<typeof emptyDirection>;
+
+function accumulate(total: Direction, line: Direction) {
+	total.opening = combine(total.opening, line.opening);
+	total.incurredMinor = add(total.incurredMinor, line.incurredMinor);
+	total.appliedMinor = add(total.appliedMinor, line.appliedMinor);
+	total.closing = combine(total.closing, line.closing);
+}
+
+interface Application {
+	transferId: string;
+	allocationId: number;
+	amountMinor: number;
+	paidOn: string | null;
+	effectiveOn: string | null;
+}
+
+function shareBalance(share: StatementShare, applications: Application[], month: string) {
+	const opening = share.expenseDate.slice(0, 7) < month;
+	let before = opening ? share.shareMinor : 0;
+	let appliedMinor = 0;
+	let undated = 0;
+	let uncoveredMinor = add(share.shareMinor, -share.remainingMinor);
+	for (const application of applications) {
+		const { amountMinor, effectiveOn } = application;
+		uncoveredMinor = add(uncoveredMinor, -amountMinor);
+		if (!effectiveOn) undated = add(undated, amountMinor);
+		else if (effectiveOn.slice(0, 7) < month) before = add(before, -amountMinor);
+		else if (effectiveOn.startsWith(month)) appliedMinor = add(appliedMinor, amountMinor);
+	}
+	if (uncoveredMinor < 0) throw new Error("Allocations exceed share coverage");
+	undated = add(undated, uncoveredMinor);
+	const incurredMinor = opening ? 0 : share.shareMinor;
+	return {
+		opening: balance(before, opening ? undated : 0),
+		incurredMinor,
+		appliedMinor,
+		closing: balance(add(before, incurredMinor) - appliedMinor, undated),
+		uncoveredMinor,
+		applications,
+		share,
+	};
+}
+
+function paymentTotals() {
+	return { datedMinor: 0, undatedMinor: 0, heldMinor: 0, unappliedMinor: 0 };
+}
+
+/** Restate live obligations using today's split and allocations. Never replay expense
+ * history as a second ledger, or use the recording timestamp as a bank date. */
+export function calculateMonthlyStatement(input: {
+	month: string;
+	householdId: string;
+	participantId: string;
+	people: StatementPerson[];
+	shares: StatementShare[];
+	payments: StatementPayment[];
+	changes: ExpenseChange[];
+}) {
+	const { month, householdId, participantId, people } = input;
+	const sent = paymentTotals();
+	const received = paymentTotals();
+	const cash: StatementPayment[] = [];
+	const undated: StatementPayment[] = [];
+	const adjustments: StatementPayment[] = [];
+	const reserved: StatementPayment[] = [];
+	const applications = new Map<string, Application[]>();
+	const during = (at: string | null) => at !== null && santiagoDay(at).startsWith(month);
+	for (const payment of input.payments) {
+		if (
+			during(payment.voidedAt) ||
+			payment.allocations.some((a) => during(a.releasedAt) || during(a.appliedAt))
+		)
+			adjustments.push(payment);
+		if (payment.voidedAt) continue;
+		const totals = payment.debtorId === participantId ? sent : received;
+		if (!payment.paidOn) {
+			undated.push(payment);
+			totals.undatedMinor = add(totals.undatedMinor, payment.amountMinor);
+		} else if (payment.paidOn.startsWith(month)) {
+			cash.push(payment);
+			totals.datedMinor = add(totals.datedMinor, payment.amountMinor);
+		}
+		if (payment.heldMinor || payment.unappliedMinor) {
+			reserved.push(payment);
+			totals.heldMinor = add(totals.heldMinor, payment.heldMinor);
+			totals.unappliedMinor = add(totals.unappliedMinor, payment.unappliedMinor);
+		}
+		for (const a of payment.allocations) {
+			if (a.releasedAt || a.deletedAt) continue;
+			// A prepayment cannot extinguish an obligation before it exists. Reapplying
+			// released money changes the debt on that day without a second cash movement.
+			const day = a.appliedAt ? santiagoDay(a.appliedAt) : payment.paidOn;
+			const list = applications.get(a.shareId) ?? [];
+			list.push({
+				transferId: payment.id,
+				allocationId: a.id,
+				amountMinor: a.amountMinor,
+				paidOn: payment.paidOn,
+				effectiveOn: day && day < a.expenseDate ? a.expenseDate : day,
+			});
+			applications.set(a.shareId, list);
+		}
+	}
+
+	const purchases = new Map<
+		string,
+		Pick<StatementShare, "expenseId" | "expenseDate" | "name" | "payerId" | "totalMinor"> & {
+			consumptionMinor: number;
+		}
+	>();
+	const owed = emptyDirection();
+	const due = emptyDirection();
+	const counterparties = new Map<
+		string,
+		{
+			participantId: string;
+			owed: Direction;
+			due: Direction;
+			lines: ReturnType<typeof shareBalance>[];
+		}
+	>();
+	let consumptionMinor = 0;
+	let paidUpfrontMinor = 0;
+	for (const share of input.shares) {
+		const { expenseId, expenseDate, name, payerId, totalMinor } = share;
+		if (expenseDate.slice(0, 7) > month) continue;
+		const payer = payerId === participantId;
+		if (expenseDate.startsWith(month)) {
+			if (!purchases.has(expenseId)) {
+				purchases.set(expenseId, {
+					expenseId,
+					expenseDate,
+					name,
+					payerId,
+					totalMinor,
+					consumptionMinor: 0,
+				});
+				if (payer) paidUpfrontMinor = add(paidUpfrontMinor, totalMinor);
+			}
+			if (share.participantId === participantId) {
+				purchases.get(expenseId)!.consumptionMinor = share.shareMinor;
+				consumptionMinor = add(consumptionMinor, share.shareMinor);
+			}
+		}
+		if (share.participantId === payerId || !share.shareMinor) continue;
+		const line = shareBalance(share, applications.get(share.shareId) ?? [], month);
+		if (!line.opening.beforeUndatedMinor && !line.incurredMinor) continue;
+		const otherId = payer ? share.participantId : payerId;
+		const other = counterparties.get(otherId) ?? {
+			participantId: otherId,
+			owed: emptyDirection(),
+			due: emptyDirection(),
+			lines: [],
+		};
+		accumulate(payer ? due : owed, line);
+		accumulate(payer ? other.due : other.owed, line);
+		other.lines.push(line);
+		counterparties.set(otherId, other);
+	}
+	return {
+		householdId,
+		participantId,
+		month,
+		people,
+		currency: "CLP" as const,
+		basis: "current_restated" as const,
+		consumptionMinor,
+		paidUpfrontMinor,
+		purchases: [...purchases.values()],
+		owed,
+		due,
+		counterparties: [...counterparties.values()],
+		sent,
+		received,
+		cash,
+		undated,
+		adjustments,
+		reserved,
+		changes: input.changes.filter((change) => during(change.at)),
+	};
+}
+
+export type MonthlyStatement = ReturnType<typeof calculateMonthlyStatement>;

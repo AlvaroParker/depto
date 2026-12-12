@@ -5,6 +5,7 @@ import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { findExpenseById, updateExpense } from "@/lib/db/expenses";
+import { getMonthlyStatement } from "@/lib/db/monthly-statement";
 import { readFinancialExport, UnsupportedExportCurrency } from "@/lib/db/financial-export";
 import { findReimbursementProof } from "@/lib/db/reimbursements";
 import {
@@ -544,6 +545,30 @@ describe("backfill of payments made before the transfer ledger", () => {
 			appliedMinor: 250,
 			unappliedMinor: 0,
 		});
+	});
+
+	it("keeps reconstructed payments out of dated cash and exposes uncertain balances", async () => {
+		const actor = {
+			householdId: TEST_HOUSEHOLD_ID,
+			participantId: "participant_camila",
+			userId: "user_camila",
+		};
+		const read = async (month: string) =>
+			(await getMonthlyStatement(actor, month, database)).unwrap()!;
+		const february = await read("2026-02");
+		expect(february).toMatchObject({
+			cash: [],
+			received: { datedMinor: 0, heldMinor: 600 },
+			due: { opening: { amountMinor: 0 }, closing: { amountMinor: null } },
+		});
+		expect(
+			february.counterparties.flatMap((p) => p.lines).every((line) => line.uncoveredMinor === 0),
+		).toBe(true);
+		expect(february.undated.filter((p) => p.evidence === "reconstructed_unverified")).toHaveLength(
+			2,
+		);
+		expect(february.undated.find((p) => p.amountMinor === 700)?.allocations).toHaveLength(2);
+		expect((await read("2026-03")).due.opening).toEqual(february.due.closing);
 	});
 
 	it("still recognizes an older bulk payment after all of it is reopened", async () => {
