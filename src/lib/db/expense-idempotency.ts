@@ -1,9 +1,6 @@
 import "server-only";
 
-import type { Result } from "ts-results";
-import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
-import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { createId } from "@/lib/util/ids";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60_000;
@@ -45,21 +42,6 @@ export async function readExpenseIdempotencyRecord(
 	return row
 		? { expenseId: row.expense_id, householdId: row.household_id, requestHash: row.request_hash }
 		: null;
-}
-
-/**
- * Finds the record for this household. A key first used in another household reads as a conflict
- * so a retry can never reveal or replay that household's expense.
- */
-export async function findExpenseIdempotencyRecord(
-	input: Pick<ExpenseIdempotencyInput, "householdId" | "idempotencyKey" | "toolName" | "userId">,
-	database: D1Database = getDatabase(),
-): Promise<Result<ExpenseIdempotencyRecord | "conflict" | null, DbError>> {
-	return safeDbCall(async () => {
-		const record = await readExpenseIdempotencyRecord(input, database);
-		if (!record) return null;
-		return record.householdId === input.householdId ? record : "conflict";
-	});
 }
 
 export function prepareCompletedExpenseIdempotencyRecord(

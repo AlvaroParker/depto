@@ -41,7 +41,6 @@ export interface TestAccountInput {
 	displayName?: string;
 	email?: string | null;
 	id: string;
-	telegramUserId?: string | null;
 	username?: string;
 }
 
@@ -49,15 +48,14 @@ export function prepareTestAccount(database: D1Database, input: TestAccountInput
 	return database
 		.prepare(
 			`INSERT INTO app_users
-			 (id, username, password_hash, display_name, email, telegram_user_id, created_at, updated_at, disabled_at)
-			 VALUES (?, ?, 'hash', ?, ?, ?, ?, ?, ?)`,
+			 (id, username, password_hash, display_name, email, created_at, updated_at, disabled_at)
+			 VALUES (?, ?, 'hash', ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			input.id,
 			input.username ?? input.id.toLowerCase(),
 			input.displayName ?? input.id,
 			input.email ?? null,
-			input.telegramUserId ?? null,
 			FIXTURE_TIME,
 			FIXTURE_TIME,
 			input.disabledAt ?? null,

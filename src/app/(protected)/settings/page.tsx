@@ -6,11 +6,9 @@ import { ConnectedApplications } from "@/components/settings/connected-applicati
 import { HouseholdSettings } from "@/components/settings/household-settings";
 import { PasswordSettings } from "@/components/settings/password-settings";
 import { ProfileSettings } from "@/components/settings/profile-settings";
-import { TelegramAccountSettings } from "@/components/settings/telegram-account-settings";
 import { requireAccountPage } from "@/lib/auth/page";
 import { canManageHousehold, HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
 import { listOAuthGrantsForUser } from "@/lib/db/oauth";
-import { findTelegramUserIdForUser } from "@/lib/db/telegram";
 import { findAppUserById } from "@/lib/db/users";
 
 export const metadata: Metadata = { title: "Ajustes" };
@@ -44,16 +42,12 @@ export default async function SettingsPage() {
 	const context = await requireAccountPage();
 	const membership = context.kind === "household" ? context.membership : null;
 	const canManage = membership ? canManageHousehold(membership.role) : false;
-	const [grantsResult, telegramResult, accountResult] = await Promise.all([
+	const [grantsResult, accountResult] = await Promise.all([
 		listOAuthGrantsForUser(context.account.id),
-		findTelegramUserIdForUser(context.account.id),
 		findAppUserById(context.account.id),
 	]);
 	if (accountResult.err || !accountResult.val) throw new Error("Could not load the account.");
 	const account = accountResult.val;
-	if (telegramResult.err || telegramResult.val.kind === "not_found") {
-		throw new Error("Could not load the Telegram profile setting.");
-	}
 	return (
 		<main className="px-5 py-8 sm:px-8 lg:px-12 lg:py-11">
 			<div className="mx-auto max-w-3xl">
@@ -106,7 +100,6 @@ export default async function SettingsPage() {
 					username={account.username}
 				/>
 				<PasswordSettings username={account.username} />
-				<TelegramAccountSettings initialTelegramUserId={telegramResult.val.telegramUserId} />
 				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">
 					<SignOutButton showLabel />
