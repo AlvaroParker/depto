@@ -7,13 +7,16 @@ import { AuthCard, authLinkClassName, AuthText } from "@/components/auth/auth-ca
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { FormAlert } from "@/components/ui/form-alert";
+import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { requestPasswordRecovery } from "@/lib/api/account-access";
 
-export function PasswordRecoveryForm() {
+export function PasswordRecoveryForm({ back }: { back: { href: string; label: string } }) {
 	const [step, setStep] = useState<"form" | "requested" | "retry">("form");
+	const [previousIdentifier, setPreviousIdentifier] = useState("");
 	const [fieldError, setFieldError] = useState("");
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
+	const formRef = useInvalidFieldFocus(pending, fieldError);
 
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -23,6 +26,7 @@ export function PasswordRecoveryForm() {
 		startTransition(async () => {
 			const result = await requestPasswordRecovery(identifier);
 			if (result.ok) {
+				setPreviousIdentifier(identifier);
 				setStep("requested");
 				return;
 			}
@@ -46,14 +50,17 @@ export function PasswordRecoveryForm() {
 						Si nunca verificaste tu correo, no podemos enviarte el enlace. Si tienes la sesión
 						abierta en otro dispositivo, verifícalo ahí en Ajustes y vuelve a pedirlo.
 					</li>
-					<li>Si no tienes otra sesión abierta, pide ayuda a quien mantiene esta instalación.</li>
+					<li>
+						Si no tienes otra sesión abierta, pide ayuda a quien mantiene la aplicación. Quien te
+						invitó puede ayudarte a contactar a esa persona.
+					</li>
 				</ul>
 				<div className="mt-7 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
 					<Button onClick={() => setStep("retry")} variant="secondary">
 						Intentar de nuevo
 					</Button>
-					<Link className={`${authLinkClassName} justify-center`} href="/login">
-						Volver a ingresar
+					<Link className={`${authLinkClassName} justify-center`} href={back.href}>
+						{back.label}
 					</Link>
 				</div>
 			</AuthCard>
@@ -66,10 +73,11 @@ export function PasswordRecoveryForm() {
 				Te enviaremos un enlace para elegir otra contraseña. Solo podemos enviarlo a un correo que
 				hayas verificado antes.
 			</AuthText>
-			<form className="mt-7 grid gap-5" method="post" noValidate onSubmit={submit}>
+			<form className="mt-7 grid gap-5" method="post" noValidate onSubmit={submit} ref={formRef}>
 				<Field
 					autoCapitalize="none"
 					autoComplete="username"
+					defaultValue={previousIdentifier}
 					disabled={pending}
 					error={fieldError || undefined}
 					id="identifier"
@@ -85,8 +93,8 @@ export function PasswordRecoveryForm() {
 					{pending ? "Enviando…" : "Enviar enlace"}
 				</Button>
 			</form>
-			<Link className={`${authLinkClassName} mt-4`} href="/login">
-				Volver a ingresar
+			<Link className={`${authLinkClassName} mt-4`} href={back.href}>
+				{back.label}
 			</Link>
 		</AuthCard>
 	);

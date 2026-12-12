@@ -54,7 +54,7 @@ export function buildAccountLinkMessage(link: IssuedAccountLink, config: Account
 	const text = [
 		`Hola ${link.displayName}:`,
 		"",
-		`${content.lead}, @${link.username}.`,
+		`${content.lead} ${link.username}.`,
 		"",
 		`${content.action}: ${url}`,
 		"",
@@ -64,7 +64,7 @@ export function buildAccountLinkMessage(link: IssuedAccountLink, config: Account
 	const html = `
 		<div style="font-family:ui-sans-serif,system-ui,sans-serif;color:#292923;line-height:1.6;max-width:560px">
 			<p>Hola ${escapeHtml(link.displayName)}:</p>
-			<p>${content.lead}, <strong>@${escapeHtml(link.username)}</strong>.</p>
+			<p>${content.lead} <strong>${escapeHtml(link.username)}</strong>.</p>
 			<p style="margin:24px 0"><a href="${escapeHtml(url)}" style="background:#a94f35;color:#fff;text-decoration:none;border-radius:10px;padding:11px 16px;display:inline-block">${content.action}</a></p>
 			<p>${content.expiry}</p>
 			<p>${content.ignore}</p>

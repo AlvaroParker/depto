@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { focusLinkedSection } from "@/components/settings/focus-linked-section";
 import { Field } from "@/components/ui/field";
+import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { apiRequest } from "@/lib/api/client";
 
 interface PasswordSettingsProps {
@@ -18,7 +20,9 @@ interface PasswordSettingsProps {
 export function PasswordSettings({ remembered, username }: PasswordSettingsProps) {
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
+	const [signInRequired, setSignInRequired] = useState(false);
 	const [pending, startTransition] = useTransition();
+	const formRef = useInvalidFieldFocus(pending, errors);
 	const router = useRouter();
 
 	function submit(event: FormEvent<HTMLFormElement>) {
@@ -42,21 +46,40 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 				redirect: false,
 				remember: String(remembered),
 				username,
-			});
-			if (renewed?.error) {
-				router.push("/login");
+			}).catch(() => null);
+			if (!renewed?.ok || renewed.error) {
+				setSignInRequired(true);
 				return;
 			}
 			form.reset();
-			setNotice("Tu contraseña fue actualizada. Las otras sesiones se cerraron.");
+			setNotice(
+				"Tu contraseña fue actualizada. Cerramos las otras sesiones, desconectamos tus aplicaciones y anulamos tus invitaciones pendientes.",
+			);
 			router.refresh();
 		});
+	}
+
+	if (signInRequired) {
+		return (
+			<div className="mt-8 text-sm leading-6" role="status">
+				Tu contraseña fue actualizada. Ingresa con la nueva para continuar.
+				<a
+					className="text-accent-strong ml-2 inline-flex min-h-11 items-center font-semibold underline"
+					href="/login"
+				>
+					Ingresar
+				</a>
+			</div>
+		);
 	}
 
 	return (
 		<section
 			aria-labelledby="password-settings-title"
-			className="border-line bg-paper/85 shadow-card mt-8 max-w-full min-w-0 rounded-3xl border p-4 sm:p-7"
+			className="border-line bg-paper/85 shadow-card mt-8 max-w-full min-w-0 scroll-mt-4 rounded-3xl border p-4 sm:p-7"
+			id="contrasena"
+			ref={focusLinkedSection}
+			tabIndex={-1}
 		>
 			<div className="flex min-w-0 flex-wrap items-start gap-4">
 				<span className="bg-accent/10 text-accent-strong grid size-11 shrink-0 place-items-center rounded-2xl">
@@ -69,7 +92,11 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 					Tu contraseña
 				</h2>
 			</div>
-			<form className="mt-6 grid gap-5" method="post" noValidate onSubmit={submit}>
+			<p className="text-ink-muted mt-4 text-sm leading-6">
+				Al cambiar la contraseña, cerraremos tus otras sesiones, desconectaremos tus aplicaciones y
+				anularemos las invitaciones que enviaste y aún no se han usado.
+			</p>
+			<form className="mt-6 grid gap-5" method="post" noValidate onSubmit={submit} ref={formRef}>
 				<Field
 					autoComplete="current-password"
 					disabled={pending}

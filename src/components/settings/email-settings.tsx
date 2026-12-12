@@ -4,8 +4,10 @@ import { LoaderCircle, Mail, Save, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
+import { focusLinkedSection } from "@/components/settings/focus-linked-section";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { changeEmail, sendEmailVerification } from "@/lib/api/account-access";
 import type { EmailVerificationOutcome } from "@/lib/types/account-email";
 
@@ -19,7 +21,7 @@ interface EmailSettingsProps {
 function savedNotice(email: string, verification: EmailVerificationOutcome): string {
 	switch (verification) {
 		case "sent":
-			return `Guardamos tu correo y enviamos un enlace a ${email}. Ábrelo para verificarlo.`;
+			return `Guardamos tu correo y enviamos un enlace a ${email}. Ábrelo y pulsa «Verificar correo».`;
 		case "limited":
 			return "Guardamos tu correo. Ya enviamos varios enlaces; espera una hora para pedir otro.";
 		case "mail_unavailable":
@@ -38,6 +40,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 	const [notice, setNotice] = useState("");
 	const [pendingAction, setPendingAction] = useState<"change" | "send" | null>(null);
 	const [pending, startTransition] = useTransition();
+	const formRef = useInvalidFieldFocus(pending, errors);
 
 	function clearFeedback() {
 		setErrors({});
@@ -53,7 +56,9 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 				setErrors({ form: [result.val.message] });
 				return;
 			}
-			setNotice(`Enviamos un enlace a ${email}. Vence en 24 horas.`);
+			setNotice(
+				`Enviamos un enlace a ${email}. Ábrelo y pulsa «Verificar correo» antes de 24 horas.`,
+			);
 		});
 	}
 
@@ -93,7 +98,10 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 	return (
 		<section
 			aria-labelledby="email-settings-title"
-			className="border-line bg-paper/85 shadow-card mt-8 max-w-full min-w-0 rounded-3xl border p-4 sm:p-7"
+			className="border-line bg-paper/85 shadow-card mt-8 max-w-full min-w-0 scroll-mt-4 rounded-3xl border p-4 sm:p-7"
+			id="correo"
+			ref={focusLinkedSection}
+			tabIndex={-1}
 		>
 			<div className="flex min-w-0 flex-wrap items-start gap-4">
 				<span className="bg-accent/10 text-accent-strong grid size-11 shrink-0 place-items-center rounded-2xl">
@@ -163,6 +171,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 				id={formId}
 				noValidate
 				onSubmit={submit}
+				ref={formRef}
 			>
 				{editing ? (
 					<>
@@ -174,7 +183,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 								error={errors.email?.[0]}
 								hint={
 									verified
-										? "Quedará sin verificar hasta que abras el enlace que enviemos."
+										? "Para verificar el correo nuevo, abre el enlace que te enviaremos y pulsa «Verificar correo»."
 										: undefined
 								}
 								id="email-settings-email"

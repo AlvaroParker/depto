@@ -142,6 +142,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 					autoCapitalize="none"
 					autoComplete="email"
 					error={fieldErrors.email?.[0]}
+					hint="Si la recuperación por correo está disponible, verifica tu dirección en Ajustes."
 					id="email"
 					label="Correo"
 					name="email"

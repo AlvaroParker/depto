@@ -39,11 +39,13 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 			const current = await resumeAccountSession(token.sessionId, token.sub);
 			if (current.err || !current.val) return null;
 			token.displayName = current.val.displayName;
+			token.recoveryEmailVerified = current.val.emailVerified;
 			token.sessionExpiresAt = current.val.expiresAt.getTime();
 			token.username = current.val.username;
 			return token;
 		},
 		session({ session, token }) {
+			session.recoveryEmailVerified = token.recoveryEmailVerified === true;
 			session.sessionId = token.sessionId ?? "";
 			if (token.sessionExpiresAt) {
 				Object.assign(session, { expires: new Date(token.sessionExpiresAt).toISOString() });

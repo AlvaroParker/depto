@@ -32,8 +32,12 @@ export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 				redirect: false,
 				remember: String(rememberDevice),
 				username: formData.get("username"),
-			});
-			if (result?.error) {
+			}).catch(() => null);
+			if (!result) {
+				setError("No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo.");
+				return;
+			}
+			if (!result.ok || result.error) {
 				setError(
 					"El usuario o la contraseña no son válidos. Revisa ambos datos e inténtalo nuevamente.",
 				);
@@ -70,9 +74,9 @@ export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 						Recordar este dispositivo
 					</span>
 					<span className="text-ink-muted mt-1 block text-xs leading-5" id="remember-hint">
-						Sigues conectado {formatCount(sessionPolicy.rememberedDays, "día", "días")}. Si no lo
-						marcas, la sesión se cierra tras {formatCount(sessionPolicy.idleHours, "hora", "horas")}{" "}
-						sin uso. No lo uses en equipos compartidos.
+						Mantén la sesión por {formatCount(sessionPolicy.rememberedDays, "día", "días")} solo en
+						tu equipo. Sin marcar, se cierra tras{" "}
+						{formatCount(sessionPolicy.idleHours, "hora", "horas")} sin uso o al cumplir 24 horas.
 					</span>
 				</span>
 			</label>

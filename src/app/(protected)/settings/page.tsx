@@ -1,7 +1,6 @@
 import { Building2, KeyRound, type LucideIcon, Tags } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { auth } from "@/auth";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
 import { EmailSettings } from "@/components/settings/email-settings";
@@ -48,11 +47,10 @@ export default async function SettingsPage() {
 	const context = await requireAccountPage();
 	const membership = context.kind === "household" ? context.membership : null;
 	const canManage = membership ? canManageHousehold(membership.role) : false;
-	const sessionId = (await auth())?.sessionId ?? "";
 	const [grantsResult, accountResult, sessionsResult] = await Promise.all([
 		listOAuthGrantsForUser(context.account.id),
 		findAppUserById(context.account.id),
-		listAccountSessions(context.account.id, sessionId),
+		listAccountSessions(context.account.id, context.sessionId),
 	]);
 	if (accountResult.err || !accountResult.val) throw new Error("Could not load the account.");
 	const account = accountResult.val;

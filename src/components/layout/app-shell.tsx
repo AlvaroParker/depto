@@ -155,6 +155,7 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 			<nav
 				aria-label="Principal"
 				className="border-line bg-paper/94 shadow-card fixed z-40 flex flex-wrap rounded-2xl border p-1.5 backdrop-blur lg:hidden"
+				data-mobile-navigation=""
 				style={{
 					bottom: "max(0.75rem, env(safe-area-inset-bottom))",
 					left: "max(0.75rem, env(safe-area-inset-left))",
@@ -164,7 +165,7 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 				{baseNavigation.slice(0, 2).map(({ href, icon: Icon, label }) => (
 					<ActiveNavigationLink
 						activeClassName="bg-accent/10 text-accent-strong"
-						className="text-ink-muted flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-center text-[0.65rem] leading-tight font-semibold transition"
+						className="text-ink-muted flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-center text-[0.6875rem] leading-tight font-semibold transition"
 						href={href}
 						key={href}
 						navigationHrefs={mobileNavigationHrefs}
@@ -173,7 +174,7 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 					</ActiveNavigationLink>
 				))}
 				<Link
-					className="bg-accent text-accent-foreground flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-center text-[0.65rem] leading-tight font-semibold"
+					className="bg-accent text-accent-foreground flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-center text-[0.6875rem] leading-tight font-semibold"
 					href="/expenses/new"
 				>
 					<Plus aria-hidden size={19} /> Agregar
@@ -181,7 +182,7 @@ export function AppShell({ children, membership, membershipCount, user }: AppShe
 				{baseNavigation.slice(2).map(({ href, icon: Icon, label }) => (
 					<ActiveNavigationLink
 						activeClassName="bg-accent/10 text-accent-strong"
-						className="text-ink-muted flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-center text-[0.62rem] leading-tight font-semibold transition"
+						className="text-ink-muted flex min-h-14 min-w-12 flex-1 basis-13 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-center text-[0.6875rem] leading-tight font-semibold transition"
 						href={href}
 						key={href}
 						navigationHrefs={mobileNavigationHrefs}

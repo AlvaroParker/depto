@@ -88,12 +88,17 @@ test("verifies an email and recovers the account with it", async ({ browser, pag
 	const visitor = await visitorContext.newPage();
 
 	await signIn(page, username);
-	await page.goto("/settings");
+	const reminder = page.getByRole("link", { name: "Verifica tu correo" });
+	await reminder.click();
 	const emailSection = page.getByRole("region", { name: "Correo" });
+	await expect(emailSection).toBeFocused();
+	await expect(emailSection).toBeInViewport();
 	await expect(emailSection.getByText("Sin verificar", { exact: true })).toBeVisible();
 
 	// An unverified or unknown account gets the same answer and no message.
 	await requestRecovery(visitor, username);
+	await visitor.getByRole("button", { name: "Intentar de nuevo" }).click();
+	await expect(visitor.getByLabel("Usuario o correo")).toHaveValue(username);
 	await requestRecovery(visitor, "cuenta-que-no-existe");
 
 	await emailSection.getByRole("button", { name: "Enviar enlace de verificación" }).click();
@@ -103,15 +108,21 @@ test("verifies an email and recovers the account with it", async ({ browser, pag
 	await expect(visitor.getByRole("heading", { name: "Tu correo está verificado" })).toBeVisible();
 	await page.reload();
 	await expect(emailSection.getByText("Verificado", { exact: true })).toBeVisible();
+	await page.goto("/");
+	await expect(reminder).toHaveCount(0);
 	expect(mailTo(email, RESET_SUBJECT)).toHaveLength(0);
 
 	await requestRecovery(visitor, username);
 	const resetLink = await waitForLink(email, RESET_SUBJECT);
 	await visitor.goto(resetLink);
-	await expect(visitor.getByText(`@${username}`)).toBeVisible();
+	await expect(visitor.getByText(username, { exact: true })).toBeVisible();
 	const newPassword = `${password()}-nueva`;
 	await visitor.getByLabel("Contraseña nueva", { exact: true }).fill(newPassword);
-	await visitor.getByLabel("Repetir contraseña nueva").fill(newPassword);
+	const confirmation = visitor.getByLabel("Repetir contraseña nueva");
+	await confirmation.fill(`${newPassword}-distinta`);
+	await visitor.getByRole("button", { name: "Guardar contraseña" }).click();
+	await expect(confirmation).toBeFocused();
+	await confirmation.fill(newPassword);
 	await visitor.getByRole("button", { name: "Guardar contraseña" }).click();
 	await expect(visitor.getByRole("heading", { name: "Tu contraseña cambió" })).toBeVisible();
 

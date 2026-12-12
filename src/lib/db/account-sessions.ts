@@ -91,6 +91,7 @@ export async function startAccountSession(
 
 interface ResumedSession {
 	displayName: string;
+	emailVerified: boolean;
 	expiresAt: Date;
 	username: string;
 }
@@ -109,12 +110,14 @@ export async function resumeAccountSession(
 		const row = await database
 			.prepare(
 				`SELECT s.id, s.device_label, s.remembered, s.created_at, s.last_seen_at, s.expires_at,
-				        u.display_name, u.username
+				        u.display_name, u.username, (u.verified_email = u.email) AS email_verified
 				 FROM account_sessions s JOIN app_users u ON ${CURRENT_SESSION_SQL}
 				 WHERE s.id = ?2 AND s.user_id = ?3`,
 			)
 			.bind(now.toISOString(), sessionId, userId)
-			.first<SessionRow & { display_name: string; username: string }>();
+			.first<
+				SessionRow & { display_name: string; email_verified: number | null; username: string }
+			>();
 		if (!row) return null;
 		let expiresAt = effectiveExpiry(row, policy);
 		if (expiresAt <= now) return null;
@@ -137,7 +140,12 @@ export async function resumeAccountSession(
 					.run(),
 			);
 		}
-		return { displayName: row.display_name, expiresAt, username: row.username };
+		return {
+			displayName: row.display_name,
+			emailVerified: row.email_verified === 1,
+			expiresAt,
+			username: row.username,
+		};
 	});
 }
 

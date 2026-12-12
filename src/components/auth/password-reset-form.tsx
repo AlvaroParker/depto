@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { FormAlert } from "@/components/ui/form-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { checkPasswordReset, resetPassword } from "@/lib/api/account-access";
 
 export function PasswordResetForm() {
@@ -49,6 +50,7 @@ function ResetWithToken({ token }: { token: string }) {
 	const [attempt, setAttempt] = useState(0);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [pending, startTransition] = useTransition();
+	const formRef = useInvalidFieldFocus(pending, errors);
 
 	useEffect(() => {
 		let current = true;
@@ -84,8 +86,8 @@ function ResetWithToken({ token }: { token: string }) {
 		return (
 			<AuthCard focusTitle key="done" title="Tu contraseña cambió">
 				<AuthText>
-					Cerramos todas tus sesiones y desconectamos tus aplicaciones. Ingresa con la contraseña
-					nueva para continuar.
+					Cerramos tus sesiones, desconectamos tus aplicaciones y anulamos tus invitaciones
+					pendientes. Ingresa con la contraseña nueva para continuar.
 				</AuthText>
 				{/* A full load, so nothing rendered for the closed session stays on screen. */}
 				<a className={authPrimaryLinkClassName} href="/login">
@@ -123,17 +125,20 @@ function ResetWithToken({ token }: { token: string }) {
 				>
 					Reintentar
 				</Button>
+				<Link className={`${authLinkClassName} mt-3`} href="/login">
+					Volver a ingresar
+				</Link>
 			</AuthCard>
 		);
 	}
 	return (
 		<AuthCard key="form" title="Elige una contraseña nueva">
 			<AuthText>
-				Para la cuenta <strong className="text-ink">@{link.username}</strong>. Al guardarla se
+				Para la cuenta <strong className="text-ink">{link.username}</strong>. Al guardarla se
 				cerrarán tus sesiones, se desconectarán tus aplicaciones y se anularán las invitaciones que
 				enviaste y nadie ha usado.
 			</AuthText>
-			<form className="mt-7 grid gap-5" method="post" noValidate onSubmit={submit}>
+			<form className="mt-7 grid gap-5" method="post" noValidate onSubmit={submit} ref={formRef}>
 				{/* Lets password managers update the right entry. */}
 				<input
 					autoComplete="username"

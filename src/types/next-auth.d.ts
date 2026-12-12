@@ -11,6 +11,7 @@ declare module "next-auth" {
 	}
 
 	interface Session {
+		recoveryEmailVerified: boolean;
 		sessionId: string;
 		user: {
 			displayName: string;
@@ -23,6 +24,7 @@ declare module "next-auth" {
 declare module "next-auth/jwt" {
 	interface JWT {
 		displayName: string;
+		recoveryEmailVerified?: boolean;
 		/** Epoch milliseconds. */
 		sessionExpiresAt?: number;
 		sessionId?: string;

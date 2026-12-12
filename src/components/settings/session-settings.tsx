@@ -2,7 +2,7 @@
 
 import { LoaderCircle, LogOut, Monitor, MonitorSmartphone, Smartphone } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { type ReactNode, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -33,14 +33,14 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 	const [confirmingAll, setConfirmingAll] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
+	const [notice, setNotice] = useState<ReactNode>(null);
 	const [pending, startTransition] = useTransition();
 
 	const open = (sessions ?? []).filter(({ id }) => !endedIds.has(id));
 	const others = open.filter(({ current }) => !current);
 	const visible = expanded ? open : open.slice(0, COLLAPSED_COUNT);
 
-	function finish(ended: AccountSession[], message: string) {
+	function finish(ended: AccountSession[], message: ReactNode) {
 		setEndedIds((current) => new Set([...current, ...ended.map(({ id }) => id)]));
 		setNotice(message);
 		router.refresh();
@@ -53,7 +53,14 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 		startTransition(async () => {
 			const result = await endSession(session.id);
 			if (result.err) setError(result.val.message);
-			else finish([session], `Cerraste la sesión en ${session.deviceLabel}.`);
+			else
+				finish(
+					[session],
+					<>
+						Cerraste la sesión en {session.deviceLabel} iniciada el{" "}
+						<LocalDateTime value={session.createdAt} />.
+					</>,
+				);
 			setEndingId(null);
 		});
 	}
@@ -140,7 +147,15 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 												{session.current ? <Badge tone="paid">Este dispositivo</Badge> : null}
 												{session.remembered ? <Badge>Recordado</Badge> : null}
 											</div>
-											<p className="text-ink-muted mt-1 text-xs leading-5">
+											<p
+												className="text-ink-muted mt-1 text-xs leading-5"
+												id={`session-info-${session.id}`}
+											>
+												<span className="sr-only">
+													{session.remembered
+														? "Dispositivo recordado. "
+														: "Dispositivo sin recordar. "}
+												</span>
 												{session.current ? null : (
 													<>
 														Última actividad: <LocalDateTime value={session.lastSeenAt} />
@@ -156,6 +171,7 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 									</div>
 									{session.current ? null : (
 										<Button
+											aria-describedby={`session-info-${session.id}`}
 											aria-label={`Cerrar sesión en ${session.deviceLabel}`}
 											className="w-full shrink-0 sm:w-auto"
 											disabled={pending}
@@ -221,7 +237,7 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 						{error}
 					</p>
 				) : null}
-				<div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
 					<Button disabled={pending} onClick={closeDialog} variant="secondary">
 						Cancelar
 					</Button>

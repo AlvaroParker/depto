@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { EmailReminder } from "@/components/dashboard/email-reminder";
+import { isAccountMailAvailable } from "@/lib/services/account-email";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overview";
 import { PersonalObligations } from "@/components/dashboard/personal-obligations";
@@ -43,7 +46,11 @@ function RecentExpenses({
 }
 
 export default async function DashboardPage() {
-	const { account, actor } = await requireHouseholdPage();
+	const { account, actor, recoveryEmailVerified } = await requireHouseholdPage();
+	const remindAboutEmail =
+		!recoveryEmailVerified &&
+		isAccountMailAvailable() &&
+		(await cookies()).get("depto-email-reminder")?.value !== account.id;
 	const result = await getDashboardSummary({
 		currentParticipantId: actor.participantId,
 		householdId: actor.householdId,
@@ -81,6 +88,7 @@ export default async function DashboardPage() {
 						Invitar personas a la casa
 					</Link>
 				) : null}
+				{remindAboutEmail ? <EmailReminder accountId={account.id} /> : null}
 				<PersonalObligations summary={dashboard} />
 				<PersonalDebtOverview
 					bankTransferDetailsByParticipantId={bankTransferDetails.val}

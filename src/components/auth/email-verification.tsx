@@ -36,8 +36,8 @@ function VerifyWithToken({ token }: { token: string | null }) {
 		return (
 			<AuthCard focusTitle key="verified" title="Tu correo está verificado">
 				<AuthText>
-					Usaremos <strong className="text-ink">{outcome.email}</strong> para recuperar la cuenta @
-					{outcome.username} si olvidas la contraseña.
+					Usaremos <strong className="text-ink">{outcome.email}</strong> para recuperar la cuenta{" "}
+					<strong>{outcome.username}</strong> si olvidas la contraseña.
 				</AuthText>
 				<Link className={authPrimaryLinkClassName} href="/settings">
 					Ir a Ajustes
