@@ -7,6 +7,7 @@ import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overv
 import { PersonalObligations } from "@/components/dashboard/personal-obligations";
 import { PersonalSummaryCards } from "@/components/dashboard/personal-summary-cards";
 import { ExpenseList } from "@/components/expenses/expense-list";
+import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { canManageHousehold } from "@/lib/const/roles";
 import { findActiveParticipants } from "@/lib/db/participants";
@@ -62,7 +63,9 @@ export default async function DashboardPage() {
 		findBankTransferDetailsByParticipantIds(
 			actor.householdId,
 			dashboard.debtsByParticipant
-				.filter(({ amountOwedMinor }) => amountOwedMinor > 0)
+				.filter(
+					({ amountOwedMinor, unsupportedCurrency }) => amountOwedMinor > 0 && !unsupportedCurrency,
+				)
 				.map(({ participant }) => participant.id),
 		),
 		findUnappliedMoney(actor),
@@ -94,6 +97,11 @@ export default async function DashboardPage() {
 					</Link>
 				) : null}
 				{remindAboutEmail ? <EmailReminder accountId={account.id} /> : null}
+				{dashboard.debtsByParticipant.some((debt) => debt.unsupportedCurrency) ? (
+					<div className="mt-5">
+						<UnsupportedCurrencyNotice />
+					</div>
+				) : null}
 				<PersonalObligations summary={dashboard} />
 				<PersonalDebtOverview
 					bankTransferDetailsByParticipantId={bankTransferDetails.val}

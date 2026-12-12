@@ -4,7 +4,7 @@ import { CheckCircle2, ChevronDown, Info } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { HeldMoneyNotice, Notice } from "@/components/transfers/notice";
+import { HeldMoneyNotice, Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { ReleaseDialog, VoidDialog } from "@/components/transfers/transfer-corrections";
 import { TransferProofs } from "@/components/transfers/transfer-proofs";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +47,8 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const voided = transfer.voidedAt !== null;
 	const active = allocations.filter(({ releasedAt }) => !releasedAt);
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
-	const total = formatMoney(transfer.amountMinor);
+	const { unsupportedCurrency } = transfer;
+	const total = unsupportedCurrency ? "Otra moneda" : formatMoney(transfer.amountMinor);
 
 	// The message is about what just happened, so opening this address again must not repeat it.
 	useEffect(() => {
@@ -113,6 +114,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 			) : null}
 
 			<div className="mt-5 grid gap-3 empty:hidden">
+				{unsupportedCurrency ? <UnsupportedCurrencyNotice /> : null}
 				{voided ? (
 					<Notice>
 						<p>
@@ -123,7 +125,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						</p>
 					</Notice>
 				) : null}
-				{!voided && unappliedMinor ? (
+				{!unsupportedCurrency && !voided && unappliedMinor ? (
 					<Notice>
 						<p>
 							<strong className="tabular-nums">{formatMoney(unappliedMinor)}</strong> de esta
@@ -143,7 +145,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						) : null}
 					</Notice>
 				) : null}
-				{heldMinor ? (
+				{!unsupportedCurrency && heldMinor ? (
 					<HeldMoneyNotice
 						amountMinor={heldMinor}
 						expenseNames={active.filter(({ held }) => held).map(({ expenseName }) => expenseName)}
@@ -183,15 +185,17 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 												{share ? formatExpenseDate(share.expenseDate) : null}
 												{allocation.held
 													? " · Gasto eliminado"
-													: share?.remainingMinor
-														? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
-														: " · Pagado por completo"}
+													: unsupportedCurrency
+														? null
+														: share?.remainingMinor
+															? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
+															: " · Pagado por completo"}
 											</p>
 										</div>
 										<p className="text-right text-sm leading-5 font-semibold tabular-nums">
-											{formatMoney(allocation.amountMinor)}
+											{unsupportedCurrency ? null : formatMoney(allocation.amountMinor)}
 										</p>
-										{sent && !allocation.held ? (
+										{sent && !unsupportedCurrency && !allocation.held ? (
 											<Button
 												aria-label={`Dejar de aplicar a ${allocation.expenseName}`}
 												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
@@ -243,7 +247,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 											</p>
 										</div>
 										<p className="text-ink-muted text-right text-sm leading-5 tabular-nums">
-											{formatMoney(allocation.amountMinor)}
+											{unsupportedCurrency ? null : formatMoney(allocation.amountMinor)}
 										</p>
 									</li>
 								))}
@@ -252,11 +256,11 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					) : null}
 				</section>
 				<TransferProofs
-					canAdd={sent && !voided}
+					canAdd={sent && !voided && !unsupportedCurrency}
 					onAdded={() => finish("Comprobante guardado.")}
 					transfer={transfer}
 				/>
-				{sent && !voided ? (
+				{sent && !voided && !unsupportedCurrency ? (
 					<section aria-labelledby="transfer-void" className="border-line border-t py-6">
 						<h2 className="text-sm font-semibold" id="transfer-void">
 							¿La registraste por error?
@@ -294,7 +298,9 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 			</p>
 
 			<ReleaseDialog
-				allocation={active.find(({ id }) => id === releasing) ?? null}
+				allocation={
+					unsupportedCurrency ? null : (active.find(({ id }) => id === releasing) ?? null)
+				}
 				onChanged={refresh}
 				onClose={() => setReleasing(null)}
 				onDone={finish}
@@ -304,7 +310,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 				onChanged={refresh}
 				onClose={() => setVoiding(false)}
 				onDone={finish}
-				open={voiding && !voided && !heldMinor}
+				open={voiding && !voided && !heldMinor && !unsupportedCurrency}
 				transfer={transfer}
 			/>
 		</div>

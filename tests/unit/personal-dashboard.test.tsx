@@ -85,6 +85,19 @@ describe("personal dashboard", () => {
 		expect(markup).toContain("overflow-y-auto");
 	});
 
+	it("offers transfers only for pairs whose pending balances are all in pesos", () => {
+		const [trinidad, camila] = summary.debtsByParticipant;
+		const debts = [
+			{ ...trinidad, amountOwedMinor: 500, amountOwedExpenseCount: 1 },
+			{ ...camila, unsupportedCurrency: true },
+		];
+		const markup = renderToStaticMarkup(<PersonalDebtOverview debts={debts} />);
+		expect(markup).toContain("/transfers/new?to=participant_trinidad");
+		expect(markup).not.toContain("/transfers/new?to=participant_camila");
+		expect(markup).not.toContain("Registrar pago total a Camila");
+		expect(markup).toContain("Hay deudas en otra moneda");
+	});
+
 	it("shows an all-clear state when no participant relationships are active", () => {
 		const markup = renderToStaticMarkup(<PersonalDebtOverview debts={[]} />);
 

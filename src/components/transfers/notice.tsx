@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode, Ref } from "react";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import type { UnappliedMoney } from "@/lib/types/transfer";
 import { cn } from "@/lib/util/cn";
 import { formatMoney } from "@/lib/util/format";
@@ -32,6 +33,10 @@ export function Notice({
 			<div>{children}</div>
 		</div>
 	);
+}
+
+export function UnsupportedCurrencyNotice() {
+	return <Notice role="alert">{UNSUPPORTED_PAYMENT_CURRENCY.message}</Notice>;
 }
 
 /** Restoring the expense also restores the original application of this transfer. */

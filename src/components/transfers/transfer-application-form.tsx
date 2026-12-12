@@ -4,10 +4,11 @@ import { LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
-import { Notice } from "@/components/transfers/notice";
+import { Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { TransferLines } from "@/components/transfers/transfer-lines";
 import { Button } from "@/components/ui/button";
 import { applyTransfer, previewApplication } from "@/lib/api/transfers";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { TRANSFER_CHANGED_CODE } from "@/lib/const/transfers";
 import type { TransferApplicationPreview } from "@/lib/types/transfer";
 import type { PayableExpense } from "@/lib/util/allocate-transfer";
@@ -32,6 +33,7 @@ export function TransferApplicationForm({
 	const [choice, setChoice] = useState<ExpenseChoice>({ mode: "oldest", order: [] });
 	const [selectionError, setSelectionError] = useState("");
 	const [error, setError] = useState("");
+	const [unsupported, setUnsupported] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
 	const [rejected, setRejected] = useState<{ message: string; previous: Review } | null>(null);
 	const [pending, startTransition] = useTransition();
@@ -80,7 +82,8 @@ export function TransferApplicationForm({
 	async function load(previous: { message: string; review: Review } | null) {
 		const result = await previewApplication(transferId, selectedIds);
 		if (result.err) {
-			setError(result.val.message);
+			if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) setUnsupported(true);
+			else setError(result.val.message);
 			return;
 		}
 		const { confirmationToken } = result.val;
@@ -117,12 +120,15 @@ export function TransferApplicationForm({
 			if (result.ok) {
 				router.replace(`/transfers/${encodeURIComponent(transferId)}?aviso=aplicada`);
 				router.refresh();
+			} else if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
+				setUnsupported(true);
 			} else if (result.val.code === TRANSFER_CHANGED_CODE) {
 				await load({ message: result.val.message, review: reviewed });
 			} else setError(`${result.val.message} Reintentar no aplicará el dinero dos veces.`);
 		});
 	}
 
+	if (unsupported) return <UnsupportedCurrencyNotice />;
 	const errorMessage = error ? (
 		<p className="text-danger text-sm" role="alert">
 			{error}

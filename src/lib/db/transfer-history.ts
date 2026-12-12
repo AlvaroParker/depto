@@ -40,7 +40,7 @@ const LISTED_TRANSFERS = `FROM reimbursements r
 
 type SummaryRow = Omit<
 	TransferSummary,
-	"counterparty" | "direction" | "expenseNames" | "hasProof"
+	"counterparty" | "direction" | "expenseNames" | "hasProof" | "unsupportedCurrency"
 > & {
 	counterpartyId: string;
 	counterpartyMember: number;
@@ -48,6 +48,7 @@ type SummaryRow = Omit<
 	expenseNames: string;
 	hasProof: number;
 	sent: number;
+	unsupportedCurrency: number;
 };
 
 /** A person's transfers in both directions, the last one recorded first. */
@@ -64,11 +65,12 @@ export async function listTransfers(
 			database
 				.prepare(
 					`WITH listed AS (
-					   SELECT r.*, t.held_minor, t.unapplied_minor ${LISTED_TRANSFERS}
+					   SELECT r.*, t.held_minor, t.unapplied_minor,
+					          ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency ${LISTED_TRANSFERS}
 					   ORDER BY r.created_at DESC, r.id LIMIT ?4 OFFSET ?5
 					 )
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
-					        l.created_at AS recordedAt, l.voided_at AS voidedAt,
+					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
 					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
 					        l.debtor_id = ?2 AS sent, p.id AS counterpartyId, p.name AS counterpartyName,
 					        p.active AS counterpartyMember,
@@ -119,6 +121,7 @@ export async function listTransfers(
 					direction: sent ? "sent" : "received",
 					expenseNames: JSON.parse(expenseNames) as string[],
 					hasProof: Boolean(hasProof),
+					unsupportedCurrency: Boolean(row.unsupportedCurrency),
 				}),
 			),
 		};

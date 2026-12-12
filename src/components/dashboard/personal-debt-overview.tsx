@@ -122,15 +122,21 @@ export function PersonalDebtOverview({
 										{debt.participant.name}
 									</p>
 								</div>
-								<DebtAmounts debt={debt} />
+								{debt.unsupportedCurrency ? (
+									<p className="text-warning-strong text-sm">Hay deudas en otra moneda.</p>
+								) : (
+									<DebtAmounts debt={debt} />
+								)}
 							</div>
-							{debt.amountOwedMinor && unappliedByParticipantId[debt.participant.id] ? (
+							{!debt.unsupportedCurrency &&
+							debt.amountOwedMinor &&
+							unappliedByParticipantId[debt.participant.id] ? (
 								<UnappliedMoneyNotice
 									money={unappliedByParticipantId[debt.participant.id]}
 									recipientName={debt.participant.name}
 								/>
 							) : null}
-							{debt.amountOwedMinor ? (
+							{!debt.unsupportedCurrency && debt.amountOwedMinor ? (
 								<div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
 									<Link
 										aria-label={`Registrar otro monto a ${debt.participant.name}`}

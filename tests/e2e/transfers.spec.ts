@@ -164,6 +164,22 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	await outsider.close();
 });
 
+test("withdraws the review if a debt changes currency before confirmation", async ({ page }) => {
+	await startDebt(page, [5_000]);
+	await reviewOldestFirst(page, "2000");
+	await page.route("**/api/transfers", (route) =>
+		route.fulfill({
+			json: { code: "UNSUPPORTED_CURRENCY", message: "Hay gastos en otra moneda." },
+			status: 422,
+		}),
+	);
+	await page.getByRole("button", { name: "Registrar $2.000" }).click();
+	await expect(page.getByRole("main").getByRole("alert")).toContainText("Pide ayuda");
+	await expect(page.getByRole("main")).not.toContainText("$2.000");
+	await expect(page.getByRole("button", { name: /Registrar \$/ })).toHaveCount(0);
+	await expectNoHorizontalOverflow(page, "currency warning");
+});
+
 test("pays chosen expenses in order and asks again when the debt changes", async ({
 	browser,
 	page,

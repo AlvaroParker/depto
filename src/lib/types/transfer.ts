@@ -125,6 +125,7 @@ export interface TransferPerson {
 
 /** One row of a person's history. `direction` is theirs. */
 export interface TransferSummary {
+	unsupportedCurrency: boolean;
 	amountMinor: number;
 	counterparty: TransferPerson;
 	direction: "received" | "sent";

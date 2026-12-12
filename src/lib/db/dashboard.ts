@@ -25,6 +25,7 @@ interface PersonalAggregateRow {
 	paid_by_me_minor: number;
 }
 interface PersonalDebtRow extends ParticipantRow {
+	unsupported_currency: number;
 	amount_due_to_me_minor: number;
 	amount_owed_minor: number;
 	amount_due_to_me_expense_count: number;
@@ -70,11 +71,12 @@ async function getPersonalSummary(
 				   (SELECT COALESCE(SUM(paid_expense.amount_minor), 0)
 				    FROM expenses paid_expense
 				    WHERE paid_expense.deleted_at IS NULL
+				      AND paid_expense.currency = 'CLP'
 				      AND paid_expense.paid_by_participant_id = ?
 				      AND paid_expense.household_id = ?) AS paid_by_me_minor
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
-				 WHERE e.deleted_at IS NULL AND e.household_id = ?`,
+				 WHERE e.deleted_at IS NULL AND e.currency = 'CLP' AND e.household_id = ?`,
 			)
 			.bind(
 				participantId,
@@ -92,13 +94,14 @@ async function getPersonalSummary(
 		database
 			.prepare(
 				`SELECT p.id, p.name, p.slug, p.sort_order,
-				        COALESCE(SUM(CASE WHEN s.participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
+				        MAX(e.currency <> 'CLP' AND s.remaining_minor > 0) AS unsupported_currency,
+				        COALESCE(SUM(CASE WHEN s.participant_id = ? AND e.currency = 'CLP' THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_owed_minor,
-				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
+				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? AND e.currency = 'CLP' THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_due_to_me_minor,
-				        COUNT(DISTINCT CASE WHEN s.participant_id = ? THEN s.expense_id END)
+				        COUNT(DISTINCT CASE WHEN s.participant_id = ? AND e.currency = 'CLP' THEN s.expense_id END)
 				          AS amount_owed_expense_count,
-				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? THEN s.expense_id END)
+				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? AND e.currency = 'CLP' THEN s.expense_id END)
 				          AS amount_due_to_me_expense_count
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
@@ -148,6 +151,7 @@ async function getPersonalSummary(
 		amountDueToMeMinor: values.amount_due_to_me_minor,
 		amountOwedMinor: values.amount_owed_minor,
 		debtsByParticipant: debtResult.results.map((row): PersonalDebtByParticipant => ({
+			...(row.unsupported_currency ? { unsupportedCurrency: true } : {}),
 			amountDueToMeMinor: row.amount_due_to_me_minor,
 			amountDueToMeExpenseCount: row.amount_due_to_me_expense_count,
 			amountOwedMinor: row.amount_owed_minor,

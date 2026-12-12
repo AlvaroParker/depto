@@ -50,7 +50,7 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 									voided && "text-ink-faint line-through",
 								)}
 							>
-								{formatMoney(amountMinor)}
+								{transfer.unsupportedCurrency ? "Otra moneda" : formatMoney(amountMinor)}
 							</span>
 							<span className="text-ink-muted col-span-2 min-w-0 pl-6 text-xs leading-5 [overflow-wrap:anywhere]">
 								{paidOn
@@ -70,10 +70,10 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 							{voided || transfer.unappliedMinor || heldMinor || !counterparty.member ? (
 								<span className="col-span-2 mt-1 flex flex-wrap gap-1.5 pl-6">
 									{voided ? <Badge>Anulada</Badge> : null}
-									{!voided && transfer.unappliedMinor ? (
+									{!transfer.unsupportedCurrency && !voided && transfer.unappliedMinor ? (
 										<Badge tone="pending">{formatMoney(transfer.unappliedMinor)} sin aplicar</Badge>
 									) : null}
-									{heldMinor ? (
+									{!transfer.unsupportedCurrency && heldMinor ? (
 										<Badge tone="pending">{formatMoney(heldMinor)} en un gasto eliminado</Badge>
 									) : null}
 									{counterparty.member ? null : <Badge>Ya no está en el hogar</Badge>}

@@ -6,12 +6,17 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
 import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
-import { Notice, UnappliedMoneyNotice } from "@/components/transfers/notice";
+import {
+	Notice,
+	UnappliedMoneyNotice,
+	UnsupportedCurrencyNotice,
+} from "@/components/transfers/notice";
 import { TransferReviewPanel } from "@/components/transfers/transfer-review-panel";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { previewTransfer, recordTransfer } from "@/lib/api/transfers";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { PAYMENT_PROOF_CONTENT_TYPES } from "@/lib/const/payment-proofs";
 import {
 	INSUFFICIENT_BALANCE_CODE,
@@ -77,6 +82,7 @@ export function TransferForm({
 	const [file, setFile] = useState<File | null>(null);
 	const [errors, setErrors] = useState<FieldErrors>({});
 	const [error, setError] = useState("");
+	const [unsupported, setUnsupported] = useState(false);
 	const [review, setReview] = useState<TransferReview | null>(null);
 	/** The review that was rejected because the debt changed, and why. */
 	const [rejected, setRejected] = useState<{ lines: TransferLine[]; message: string } | null>(null);
@@ -169,6 +175,12 @@ export function TransferForm({
 		router.refresh();
 	}
 
+	function showFailure(failure: TransferError) {
+		if (failure.code === UNSUPPORTED_PAYMENT_CURRENCY.code) setUnsupported(true);
+		else if (isUnpayable(failure)) backToFields(failure);
+		else setError(failure.message);
+	}
+
 	function submitFields(event: FormEvent) {
 		event.preventDefault();
 		const invalid = validate();
@@ -184,8 +196,7 @@ export function TransferForm({
 			if (result.ok) {
 				moveFocus.current = "heading";
 				setReview(result.val);
-			} else if (isUnpayable(result.val)) backToFields(result.val);
-			else setError(result.val.message);
+			} else showFailure(result.val);
 		});
 	}
 
@@ -218,8 +229,7 @@ export function TransferForm({
 				setRejected({ lines: reviewed.lines, message: failure.message });
 				setReview(failure.review);
 			} else if (failure.code === TRANSFER_CONFLICT_CODE) setConflict(failure);
-			else if (isUnpayable(failure)) backToFields(failure);
-			else setError(failure.message);
+			else showFailure(failure);
 		});
 	}
 
@@ -241,6 +251,7 @@ export function TransferForm({
 		router.refresh();
 	}
 
+	if (unsupported) return <UnsupportedCurrencyNotice />;
 	if (review) {
 		const paidIds = new Set(review.lines.map(({ expenseId }) => expenseId));
 		return (

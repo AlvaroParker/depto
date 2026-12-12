@@ -6,6 +6,7 @@ import type { Result } from "ts-results";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { releaseAllocation, voidTransfer } from "@/lib/api/transfers";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { TRANSFER_CHANGED_CODE, TRANSFER_HELD_CODE } from "@/lib/const/transfers";
 import type {
 	ChangedTransfer,
@@ -50,7 +51,11 @@ function useCorrection({ onChanged, onClose, onDone }: Omit<CorrectionProps, "tr
 				return;
 			}
 			setError(result.val.message);
-			if (result.val.code === TRANSFER_CHANGED_CODE || result.val.code === TRANSFER_HELD_CODE) {
+			if (
+				result.val.code === TRANSFER_CHANGED_CODE ||
+				result.val.code === TRANSFER_HELD_CODE ||
+				result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code
+			) {
 				onChanged();
 			}
 		});

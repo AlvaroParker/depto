@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
@@ -19,7 +20,7 @@ export default async function ApplyTransferPage({ params }: { params: Promise<{ 
 	const transfer = result.val;
 	if (transfer?.debtorId !== actor.participantId) notFound();
 	const href = `/transfers/${encodeURIComponent(id)}`;
-	if (!transfer.unappliedMinor) redirect(href);
+	if (!transfer.unappliedMinor || transfer.unsupportedCurrency) redirect(href);
 	const debt = await previewActorBulkPayment(transfer.creditorId, actor);
 	if (debt.err) throw new Error("Could not load debt.");
 	const expenses = debt.val.kind === "preview" ? debt.val.preview.obligations.toReversed() : [];
@@ -41,7 +42,9 @@ export default async function ApplyTransferPage({ params }: { params: Promise<{ 
 					nuevo.
 				</p>
 			</header>
-			{expenses.length ? (
+			{debt.val.kind === "unsupported_currency" ? (
+				<UnsupportedCurrencyNotice />
+			) : expenses.length ? (
 				<section className="border-line bg-paper shadow-card min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
 					<TransferApplicationForm
 						expenses={expenses}

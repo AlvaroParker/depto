@@ -25,6 +25,7 @@ import { POST as voidRoute } from "@/app/api/transfers/[id]/void/route";
 import { POST as preview } from "@/app/api/transfers/preview/route";
 import { POST as record } from "@/app/api/transfers/route";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { findTransferDetail, listTransfers } from "@/lib/db/transfer-history";
 import type { TransferReview } from "@/lib/types/transfer";
@@ -147,6 +148,29 @@ describe("transfers on the web", () => {
 		expect(await response.json()).toEqual(UNSUPPORTED_PAYMENT_CURRENCY);
 	};
 
+	function changeCurrencyOnUpload(expenseId: string) {
+		state.receipts = {
+			delete: bindings.receipts.delete.bind(bindings.receipts),
+			put: async (key: string, value: ArrayBuffer) => {
+				const stored = await bindings.receipts.put(key, value);
+				await database
+					.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+					.bind(expenseId)
+					.run();
+				return stored;
+			},
+		} as unknown as R2Bucket;
+	}
+
+	const releaseFirst = async (id: string) => {
+		const allocationId = String((await detail(id)).allocations[0].id);
+		const released = await release(
+			json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
+			params({ id, allocationId }),
+		);
+		expect(released.status).toBe(200);
+	};
+
 	const voidAll = async (id: string) =>
 		voidRoute(
 			json(`/api/transfers/${id}/void`, {
@@ -220,22 +244,25 @@ describe("transfers on the web", () => {
 				idempotencyKey: "next",
 			};
 			const before = await financialState();
-			state.receipts = {
-				delete: bindings.receipts.delete.bind(bindings.receipts),
-				put: async (key: string, value: ArrayBuffer) => {
-					const stored = await bindings.receipts.put(key, value);
-					await database
-						.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
-						.bind(other.id)
-						.run();
-					return stored;
-				},
-			} as unknown as R2Bucket;
+			changeCurrencyOnUpload(other.id);
 			await expectUnsupported(await record(submission(next, png(OTHER_PNG))));
 			await expectUnsupported(await preview(json("/api/transfers/preview", input)));
 			await expectUnsupported(await record(submission(next)));
 			expect(await send(first, png())).toMatchObject({ body: { replayed: true }, status: 200 });
 			expect(await financialState()).toEqual(before);
+			const dashboard = await getDashboardSummary({
+				currentParticipantId: ALVARO,
+				householdId: TEST_HOUSEHOLD_ID,
+			});
+			expect(dashboard.unwrap()).toMatchObject({
+				amountDueToMeMinor: 0,
+				amountOwedMinor: 2_000,
+				debtsByParticipant: [
+					{ amountOwedMinor: 2_000, amountDueToMeMinor: 0, unsupportedCurrency: true },
+				],
+				expectedSpendMinor: 3_000,
+				spentSoFarMinor: 1_000,
+			});
 			state.userId = "user_trinidad";
 			(
 				await createExpense(
@@ -255,13 +282,8 @@ describe("transfers on the web", () => {
 		const { confirmationToken } = await review({ amountMinor: 3_000 });
 		const { body } = await send({ amountMinor: 3_000, confirmationToken }, png());
 		const { id } = body.payment as { id: string };
-		const allocationId = String((await detail(id)).allocations[0].id);
+		await releaseFirst(id);
 		const path = `/api/transfers/${id}/application`;
-		const released = await release(
-			json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
-			params({ id, allocationId }),
-		);
-		expect(released.status).toBe(200);
 		(
 			await createExpense(
 				TEST_HOUSEHOLD_ID,
@@ -299,14 +321,51 @@ describe("transfers on the web", () => {
 		expect(await financialState()).toEqual(committed);
 	});
 
+	it("keeps a released foreign transfer in history but out of a new CLP review", async () => {
+		const source = await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 3_000 });
+		const { body } = await send({ amountMinor: 3_000, confirmationToken }, png());
+		const { id } = body.payment as { id: string };
+		await releaseFirst(id);
+		(await softDeleteExpense(TEST_HOUSEHOLD_ID, source, "user_camila", database)).unwrap();
+		await database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(source).run();
+		await owe("Agua", 4_000);
+		expect(await review({ amountMinor: 3_000 })).toMatchObject({
+			remainingDebtMinor: 1_000,
+			similar: [],
+			unapplied: null,
+		});
+		expect(
+			(await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().transfers,
+		).toMatchObject([{ id, hasProof: true, unsupportedCurrency: true }]);
+		expect((await detail(id)).unsupportedCurrency).toBe(true);
+		const before = await financialState();
+		await expectUnsupported(
+			await previewApplication(
+				json(`/api/transfers/${id}/application/preview`, {}),
+				params({ id }),
+			),
+		);
+		await expectUnsupported(await voidAll(id));
+		expect(await financialState()).toEqual(before);
+	});
+
 	it("keeps a mixed transfer and all paid shares intact on release or void", async () => {
 		const first = await owe("Luz", 3_000);
 		await owe("Agua", 2_000);
 		const { confirmationToken } = await review({ amountMinor: 5_000 });
 		const { body } = await send({ amountMinor: 5_000, confirmationToken }, png());
 		const { id } = body.payment as { id: string };
-		await database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(first).run();
 		const before = await financialState();
+		changeCurrencyOnUpload(first);
+		const form = new FormData();
+		form.set("proof", png(OTHER_PNG));
+		await expectUnsupported(
+			await addProof(
+				new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
+				params({ id }),
+			),
+		);
 		const allocation = (await detail(id)).allocations.find(({ expenseId }) => expenseId === first)!;
 		const allocationId = String(allocation.id);
 		await expectUnsupported(
@@ -316,14 +375,6 @@ describe("transfers on the web", () => {
 			),
 		);
 		await expectUnsupported(await voidAll(id));
-		const form = new FormData();
-		form.set("proof", png(OTHER_PNG));
-		await expectUnsupported(
-			await addProof(
-				new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
-				params({ id }),
-			),
-		);
 		expect(await financialState()).toEqual(before);
 	});
 

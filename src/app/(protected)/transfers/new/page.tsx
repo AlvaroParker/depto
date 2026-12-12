@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { TransferForm } from "@/components/transfers/transfer-form";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
@@ -21,8 +22,12 @@ async function RecipientChoice({ actor }: { actor: SessionActor }) {
 		householdId: actor.householdId,
 	});
 	if (summary.err) throw new Error("Could not load debts.");
-	const debts = summary.val.debtsByParticipant.filter(({ amountOwedMinor }) => amountOwedMinor > 0);
+	const debts = summary.val.debtsByParticipant.filter(
+		({ amountOwedMinor, unsupportedCurrency }) => amountOwedMinor > 0 && !unsupportedCurrency,
+	);
+	const blocked = summary.val.debtsByParticipant.some((debt) => debt.unsupportedCurrency);
 	if (!debts.length) {
+		if (blocked) return <UnsupportedCurrencyNotice />;
 		return (
 			<EmptyState
 				description="Cuando tengas gastos pendientes con alguien, podrás registrar aquí lo que le transferiste."
@@ -33,6 +38,11 @@ async function RecipientChoice({ actor }: { actor: SessionActor }) {
 	}
 	return (
 		<section aria-labelledby="transfer-recipient">
+			{blocked ? (
+				<div className="mb-5">
+					<UnsupportedCurrencyNotice />
+				</div>
+			) : null}
 			<h2 className="font-display text-2xl font-semibold" id="transfer-recipient">
 				¿A quién le transferiste?
 			</h2>
@@ -68,6 +78,7 @@ async function TransferTo({ actor, recipientId }: { actor: SessionActor; recipie
 		findUnappliedMoney(actor),
 	]);
 	if (debt.err || bankTransferDetails.err || unapplied.err) throw new Error("Could not load debt.");
+	if (debt.val.kind === "unsupported_currency") return <UnsupportedCurrencyNotice />;
 	if (debt.val.kind !== "preview") notFound();
 	const { obligations, paidToParticipant } = debt.val.preview;
 	if (!obligations.length) {
