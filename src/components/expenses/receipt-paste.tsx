@@ -88,6 +88,7 @@ export function ReceiptPaste({
 }: ReceiptPasteProps) {
 	const id = useId();
 	const textarea = useRef<HTMLTextAreaElement>(null);
+	const correcting = useRef(false);
 	const entries = useMemo(() => parseReceiptText(text, participants), [text, participants]);
 	const valid = entries.filter((entry) => entry.kind !== "error");
 	const lines = valid.flatMap((entry) => (entry.kind === "line" ? [entry.item] : []));
@@ -113,8 +114,16 @@ export function ReceiptPaste({
 		// What could not be read stays here to be corrected.
 		onTextChange(unreadText(entries));
 		if (errorCount === 0) onClose();
-		else textarea.current?.focus();
+		else correcting.current = true;
 	}
+
+	// The preview gets shorter, so the text is only in its place once that is on the page.
+	useEffect(() => {
+		if (!correcting.current) return;
+		correcting.current = false;
+		textarea.current?.focus({ preventScroll: true });
+		textarea.current?.scrollIntoView?.({ block: "nearest" });
+	}, [text]);
 
 	return (
 		<section
@@ -127,7 +136,7 @@ export function ReceiptPaste({
 				</label>
 				<textarea
 					aria-describedby={`${id}-format`}
-					className="border-line-strong bg-paper text-ink placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 min-h-40 w-full min-w-0 resize-y rounded-xl border px-3 py-2.5 font-mono! text-base leading-6 outline-none focus:ring-3 @xl:text-sm!"
+					className="border-line-strong bg-paper text-ink placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 min-h-40 w-full min-w-0 resize-y scroll-mt-32 scroll-mb-40 rounded-xl border px-3 py-2.5 font-mono! text-base leading-6 outline-none focus:ring-3 @xl:text-sm!"
 					data-paste-text
 					id={`${id}-text`}
 					onChange={(event) => onTextChange(event.target.value)}

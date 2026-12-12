@@ -207,11 +207,11 @@ function readGroup([first, ...rest]: ParsedLine[]): ReceiptTextEntry {
 			: first;
 	}
 	const source = [first, ...rest].map((line) => line.source).join("\n");
-	const problems = first.kind === "error" ? [`Corrige el producto: ${first.error}`] : [];
+	const problems = first.kind === "error" ? [`Corrige el producto. ${first.error}`] : [];
 	let discount = 0;
 	for (const line of rest) {
 		const offer = readOffer(line)!;
-		if ("error" in offer) problems.push(`Corrige la oferta: ${offer.error}`);
+		if ("error" in offer) problems.push(`Corrige la oferta. ${offer.error}`);
 		else discount += offer.amount;
 	}
 	if (first.kind === "line") {
