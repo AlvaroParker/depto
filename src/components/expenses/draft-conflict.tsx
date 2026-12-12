@@ -208,10 +208,14 @@ function describer(
 	// Only a group that joins several decisions needs to name each one.
 	const labels: Partial<Record<DraftField, string>> = {
 		amountMinor: "Monto",
+		currency: "Moneda",
+		folio: "Folio",
 		initialPaidParticipantIds: "Ya pagó su parte",
 		itemization: SPLIT_LABEL,
+		merchantRut: "RUT del comercio",
 		paidByParticipantId: "Pagó",
 		participantIds: "Participan",
+		receiptType: "Tipo de documento",
 		shareAllocations: SPLIT_LABEL,
 		splitMode: SPLIT_LABEL,
 	};

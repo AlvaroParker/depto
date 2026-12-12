@@ -17,6 +17,7 @@ const editorAnchors: Record<string, string> = {
 	initialPaidParticipantIds: "initialPaidParticipantIds",
 	itemization: "itemization",
 	kindId: "kindId",
+	merchantName: "merchantName",
 	name: "name",
 	paidByParticipantId: "paidByParticipantId",
 	participantIds: "participantIds",
@@ -163,6 +164,11 @@ export function DraftSummary({
 				<h2 className="font-display text-2xl font-semibold" id="review-title">
 					{review.ready ? "Así quedará dividido" : "Lo que falta"}
 				</h2>
+				{draft.content.merchantName ? (
+					<p className="mt-1 text-sm [overflow-wrap:anywhere]">
+						Comercio: {draft.content.merchantName}
+					</p>
+				) : null}
 				{review.ready ? (
 					<p className="text-ink-muted mt-1 text-sm">
 						{draft.content.itemization

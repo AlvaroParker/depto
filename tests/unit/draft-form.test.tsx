@@ -113,6 +113,31 @@ describe("editing a stored draft", () => {
 		]);
 	});
 
+	it("keeps another editor's receipt details when choosing my merchant", async () => {
+		const other = draftWith(2, {
+			merchantName: "Feria norte",
+			merchantRut: "12345678-5",
+			folio: "321",
+			receiptType: "Factura",
+		});
+		const saves = serve(
+			{ conflict: other },
+			draftWith(3, { ...other.content, merchantName: "Sur" }),
+		);
+		const user = edit(draftWith(1));
+		await user.type(screen.getByLabelText("Comercio (opcional)"), "Sur");
+		await user.click(save());
+		const choice = within(await screen.findByRole("group", { name: "Comercio" }));
+		expect(choice.getByRole("radio", { name: /Feria norte/ })).toBeVisible();
+		const panel = screen.getByRole("region", { name: /guardó cambios/ });
+		expect(panel).toHaveTextContent("Folio: 321");
+		expect(panel).toHaveTextContent("RUT del comercio: 12345678-5");
+		expect(panel).toHaveTextContent("Tipo de documento: Factura");
+		await user.click(choice.getByRole("radio", { name: /Tu cambio.*Sur/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await waitFor(() => expect(saves[1]?.content).toEqual({ merchantName: "Sur" }));
+	});
+
 	it("continues after a save that landed without an answer, keeping what came later", async () => {
 		const saves = serve(
 			null,

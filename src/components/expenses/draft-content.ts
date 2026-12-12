@@ -223,8 +223,9 @@ function fieldGroups(
 		{ fields: ["expenseDate"], label: "Fecha" },
 		{ fields: ["description"], label: "Descripción" },
 		{ fields: ["sendEmailNotifications"], label: "Notificaciones por correo" },
+		{ fields: ["merchantName"], label: "Comercio" },
 		{
-			fields: ["currency", "folio", "merchantName", "merchantRut", "receiptType"],
+			fields: ["currency", "folio", "merchantRut", "receiptType"],
 			label: "Datos de la boleta",
 		},
 	];
