@@ -13,6 +13,22 @@ export const ExpenseItemSchema = z.object({
 	netAmountMinor: amount.describe(
 		"Importe de la línea después de descuentos propios y antes del descuento global.",
 	),
+	originalAmountMinor: amount
+		.optional()
+		.describe(
+			"Precio impreso antes del descuento propio. Envíalo junto con lineDiscountMinor solo si la línea tiene descuento.",
+		),
+	lineDiscountMinor: amount
+		.optional()
+		.describe(
+			"Descuento propio de la línea: originalAmountMinor menos este valor debe dar netAmountMinor.",
+		),
+	type: z
+		.enum(["product", "charge"])
+		.optional()
+		.describe(
+			"charge para despacho, propina u otro cargo: se reparte como cualquier línea, pero no recibe descuento global. Por defecto, product.",
+		),
 	participantIds: ParticipantIdsSchema.optional().describe(
 		"Reemplaza los participantes predeterminados solo para esta línea.",
 	),
@@ -20,7 +36,11 @@ export const ExpenseItemSchema = z.object({
 
 export const ItemizationSchema = z.object({
 	items: z.array(ExpenseItemSchema).min(1).max(300),
-	discountMinor: amount.optional().describe("Descuento global del recibo, en pesos."),
+	discountMinor: amount
+		.optional()
+		.describe(
+			"Descuento global del recibo, en pesos. Se reparte solo entre los productos, según su importe.",
+		),
 });
 
 export const ItemizationInputSchema = z.object({
@@ -57,9 +77,31 @@ export function allocateReceipt(input: ItemizationInput) {
 	const ids = items.flatMap((item) => (item.id ? [item.id] : []));
 	if (new Set(ids).size !== ids.length)
 		throw new RangeError("Los ID de las líneas deben ser únicos.");
+	for (const item of items) {
+		const { lineDiscountMinor, netAmountMinor, originalAmountMinor } = item;
+		if (originalAmountMinor === undefined && lineDiscountMinor === undefined) continue;
+		if (
+			originalAmountMinor === undefined ||
+			lineDiscountMinor === undefined ||
+			originalAmountMinor - lineDiscountMinor !== netAmountMinor
+		)
+			throw new RangeError(
+				`En «${item.label}», el precio original menos su descuento debe dar el importe de la línea (${netAmountMinor} CLP).`,
+			);
+	}
+	// The whole-receipt discount lowers products only. A discounted charge carries its own discount.
+	const products = items.reduce(
+		(sum, item) => (item.type === "charge" ? sum : sum + BigInt(item.netAmountMinor)),
+		0n,
+	);
+	if (discount > products)
+		throw new RangeError(
+			`El descuento global (${discount} CLP) supera la suma de los productos (${products} CLP). Los cargos no reciben descuento global.`,
+		);
 	const discounts = items.map((item, index) => {
+		if (item.type === "charge" || products === 0n) return { index, whole: 0, remainder: 0n };
 		const numerator = discount * BigInt(item.netAmountMinor);
-		return { index, whole: Number(numerator / gross), remainder: numerator % gross };
+		return { index, whole: Number(numerator / products), remainder: numerator % products };
 	});
 	const left = discountMinor - discounts.reduce((sum, part) => sum + part.whole, 0);
 	// Largest fractional remainder first; receipt order breaks ties.
@@ -91,6 +133,13 @@ export function allocateReceipt(input: ItemizationInput) {
 			id: item.id ?? crypto.randomUUID(),
 			label: item.label,
 			netAmountMinor: item.netAmountMinor,
+			...(item.lineDiscountMinor === undefined
+				? {}
+				: {
+						originalAmountMinor: item.originalAmountMinor,
+						lineDiscountMinor: item.lineDiscountMinor,
+					}),
+			...(item.type === "charge" ? { type: item.type } : {}),
 			...(item.participantIds ? { participantIds: item.participantIds } : {}),
 			discountMinor: discounts[index].whole,
 			finalAmountMinor,

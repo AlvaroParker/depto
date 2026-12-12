@@ -23,10 +23,10 @@ import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import {
 	equalShares,
 	paidWithoutAmountError,
-	receiptShares,
 	type Shares,
 } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
+import { sumReceipt } from "@/lib/util/receipt-lines";
 
 const splitModeOptions: Array<{
 	description: string;
@@ -170,7 +170,7 @@ export function useExpenseFields(
 	);
 	const openPayerAmount = (total: number) => Math.max(0, total - openNonPayerTotal);
 	const resolvedShareAmounts: Shares = (() => {
-		if (itemization) return receiptShares(amountMinor, participantIds, itemization);
+		if (itemization) return sumReceipt(itemization, participantIds).shares;
 		if (splitMode === "equal") return equalShares(amountMinor, selectedParticipantIds);
 		if (splitMode === "open" && payerId) {
 			return { ...shareAmounts, [payerId]: openPayerAmount(amountMinor) };

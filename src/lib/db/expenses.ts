@@ -1,6 +1,10 @@
 import "server-only";
 
-import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
+import {
+	expenseActorBatch,
+	isExpenseActorForbidden,
+	prepareItemDetailHistory,
+} from "./expense-history";
 
 import type { Result } from "ts-results";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
@@ -841,6 +845,7 @@ async function prepareExpenseUpdate(
 		selectedParticipants,
 		requestedAmounts,
 		financialChange,
+		itemization,
 		serializedItemization,
 		affected,
 		changes,
@@ -928,6 +933,14 @@ export async function updateExpense(
 					timestamp,
 					id,
 				),
+			...prepareItemDetailHistory(
+				database,
+				id,
+				existing.itemization,
+				plan.itemization,
+				actor.userId,
+				timestamp,
+			),
 		];
 		const affectedIds = new Set(plan.affected.map((s) => s.id));
 		const retained = new Set(

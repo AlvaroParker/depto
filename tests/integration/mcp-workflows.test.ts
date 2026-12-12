@@ -233,6 +233,76 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(invalid.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" });
 	});
 
+	it("stores the printed price and charges, and records edits that leave the amounts alone", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", {
+			...expenseInput(),
+			amountMinor: 1_800,
+			itemization: {
+				discountMinor: 100,
+				items: [
+					{
+						id: "cafe",
+						label: "Café",
+						netAmountMinor: 900,
+						originalAmountMinor: 1_000,
+						lineDiscountMinor: 100,
+					},
+					{ id: "despacho", label: "Despacho", netAmountMinor: 1_000 },
+				],
+			},
+		});
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(created.structuredContent);
+		expect(expense.itemization!.items[0]).toMatchObject({
+			lineDiscountMinor: 100,
+			originalAmountMinor: 1_000,
+		});
+
+		// A new net amount cannot silently contradict the stored price.
+		const inconsistent = await client.callTool({
+			name: "update_expense",
+			arguments: {
+				expenseId: expense.id,
+				amountMinor: 1_700,
+				itemEdits: [{ id: "cafe", netAmountMinor: 800 }],
+			},
+		});
+		expect(inconsistent.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" });
+
+		const updated = await call(client, "update_expense", {
+			expenseId: expense.id,
+			itemEdits: [{ id: "cafe", originalAmountMinor: 1_200, lineDiscountMinor: 300 }],
+		});
+		const after = z.object({ expense: ExpenseSchema }).parse(updated.structuredContent).expense;
+		expect(after.shares).toEqual(expense.shares);
+		const history = await call(client, "get_expense_history", { expenseId: expense.id });
+		const { events } = z
+			.object({ events: z.array(z.looseObject({ action: z.string() })) })
+			.parse(history.structuredContent);
+		expect(events.filter((event) => event.action === "item_updated")).toEqual([
+			expect.objectContaining({
+				actorUserId: "sdk-user",
+				before: expect.objectContaining({ id: "cafe", originalAmountMinor: 1_000 }),
+				after: expect.objectContaining({ id: "cafe", originalAmountMinor: 1_200 }),
+			}),
+		]);
+
+		// Turning a line into a charge moves the whole discount to the products.
+		const charged = await call(client, "update_expense", {
+			expenseId: expense.id,
+			itemEdits: [{ id: "despacho", type: "charge" }],
+		});
+		expect(charged.structuredContent).toMatchObject({
+			expense: {
+				itemization: { items: [{ discountMinor: 100 }, { discountMinor: 0, type: "charge" }] },
+			},
+		});
+		const found = await call(client, "search_expense_items", { q: "café" });
+		expect(found.structuredContent).toMatchObject({
+			results: [{ lineDiscountMinor: 300, netAmountMinor: 900, originalAmountMinor: 1_200 }],
+		});
+	});
+
 	it("previews an item-only patch, rejects a stale payment/proof version, and preserves unrelated shares", async () => {
 		const client = await connect();
 		const input = {

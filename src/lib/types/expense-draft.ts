@@ -9,7 +9,9 @@ import {
 	type ExpenseDetail,
 	type ShareStatus,
 } from "./expense";
+import { ExpenseItemSchema } from "./itemization";
 import type { Participant } from "./participant";
+import { itemizationProblem, toItemizationInput } from "@/lib/util/receipt-lines";
 
 const MAX_DRAFT_ITEMS = 300;
 const MAX_DRAFT_PARTICIPANTS = 90;
@@ -32,6 +34,10 @@ const DraftItemSchema = z.strictObject({
 	id: z.string().trim().min(1).max(100).optional(),
 	label: z.string().trim().max(200, "Usa hasta 200 caracteres.").default(""),
 	netAmountMinor: amount.nullable().default(null),
+	// Only lines with their own discount carry these two. Either may still be missing.
+	originalAmountMinor: amount.nullable().optional(),
+	lineDiscountMinor: amount.nullable().optional(),
+	type: ExpenseItemSchema.shape.type,
 	participantIds: participantIds.optional(),
 });
 
@@ -78,6 +84,7 @@ export const ExpenseDraftPatchSchema = z
 export type ExpenseDraftPatch = z.input<typeof ExpenseDraftPatchSchema>;
 export type ExpenseDraftContent = Required<z.output<typeof ExpenseDraftPatchSchema>>;
 export type DraftItemization = NonNullable<ExpenseDraftContent["itemization"]>;
+export type DraftItem = DraftItemization["items"][number];
 
 export const EMPTY_DRAFT_CONTENT: ExpenseDraftContent = {
 	amountMinor: null,
@@ -195,12 +202,8 @@ function missingFields(content: ExpenseDraftContent): DraftErrors {
 	if (content.participantIds.length === 0)
 		errors.participantIds = ["Elige entre quiénes se divide."];
 	if (content.itemization) {
-		const { items } = content.itemization;
-		if (items.length === 0) errors.itemization = ["Agrega al menos una línea o quita la boleta."];
-		else if (items.some((item) => !item.label || item.netAmountMinor === null))
-			errors.itemization = ["Completa el nombre y el monto de cada línea."];
-		else if (items.some((item) => item.participantIds?.length === 0))
-			errors.itemization = ["Elige al menos una persona en cada línea."];
+		const problem = itemizationProblem(content.itemization);
+		if (problem) errors.itemization = [problem];
 	}
 	return errors;
 }
@@ -225,15 +228,7 @@ export function draftToExpenseInput(
 			name: fields.name!,
 			paidByParticipantId: fields.paidByParticipantId!,
 			...(itemization
-				? {
-						itemization: {
-							discountMinor: itemization.discountMinor ?? 0,
-							items: itemization.items.map((item) => ({
-								...item,
-								netAmountMinor: item.netAmountMinor!,
-							})),
-						},
-					}
+				? { itemization: toItemizationInput(itemization) }
 				: {
 						...(splitMode === "equal" ? {} : { shareAllocations }),
 						splitMode,

@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import type { AllocatedReceipt } from "@/lib/types/itemization";
 import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
@@ -29,6 +30,57 @@ export async function expenseActorBatch<T = unknown>(
 		db.prepare("DELETE FROM expense_history_actor WHERE singleton=1"),
 	]);
 	return result.slice(1, -1);
+}
+
+type StoredItem = AllocatedReceipt["items"][number];
+/** The fields the history_item_edits trigger compares. Any change in them is already recorded. */
+const triggerItemFields = [
+	"label",
+	"netAmountMinor",
+	"participantIds",
+	"discountMinor",
+	"finalAmountMinor",
+	"shareAllocations",
+] as const satisfies readonly (keyof StoredItem)[];
+const detailItemFields = [
+	"originalAmountMinor",
+	"lineDiscountMinor",
+	"type",
+] as const satisfies readonly (keyof StoredItem)[];
+
+/**
+ * Records line edits that only touch the original price, the line's own discount, or whether it is a
+ * charge. They leave every amount as it was, so the trigger from before those fields misses them.
+ */
+export function prepareItemDetailHistory(
+	db: D1Database,
+	expenseId: string,
+	before: AllocatedReceipt | null | undefined,
+	after: AllocatedReceipt | null | undefined,
+	userId: string,
+	at: string,
+): D1PreparedStatement[] {
+	const stored = new Map(before?.items.map((item) => [item.id, item]));
+	const differs = (a: StoredItem, b: StoredItem, fields: readonly (keyof StoredItem)[]) =>
+		fields.some((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
+	const edits = (after?.items ?? []).flatMap((item) => {
+		const previous = stored.get(item.id);
+		return previous &&
+			differs(previous, item, detailItemFields) &&
+			!differs(previous, item, triggerItemFields)
+			? [{ after: item, before: previous }]
+			: [];
+	});
+	if (edits.length === 0) return [];
+	return [
+		db
+			.prepare(
+				`INSERT INTO expense_history(expense_id,actor_user_id,occurred_at,action,before_json,after_json)
+				 SELECT ?, ?, ?, 'item_updated', json_extract(value,'$.before'), json_extract(value,'$.after')
+				 FROM json_each(?)`,
+			)
+			.bind(expenseId, userId, at, JSON.stringify(edits)),
+	];
 }
 
 export const ExpenseHistoryQuery = z.object({

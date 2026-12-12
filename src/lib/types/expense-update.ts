@@ -5,8 +5,19 @@ import { ExpenseItemSchema } from "./itemization";
 const ItemEditSchema = ExpenseItemSchema.partial().extend({
 	id: z.string().min(1),
 	participantIds: ExpenseItemSchema.shape.participantIds.nullable(),
+	originalAmountMinor: ExpenseItemSchema.shape.originalAmountMinor
+		.nullable()
+		.describe("Precio impreso antes del descuento propio. Usa null para quitarlo."),
+	lineDiscountMinor: ExpenseItemSchema.shape.lineDiscountMinor
+		.nullable()
+		.describe("Descuento propio de la línea. Usa null para quitarlo."),
 	remove: z.boolean().optional(),
 });
+
+/** An omitted field keeps the stored value, and null removes it. */
+function editOptional<T>(edit: T | null | undefined, stored: T | undefined): T | undefined {
+	return edit === null ? undefined : (edit ?? stored);
+}
 
 export const SparseExpensePatchSchema = ExpenseFieldsSchema.partial().extend({
 	expectedVersion: z.number().int().positive().optional(),
@@ -50,8 +61,9 @@ export function mergeExpensePatch(
 				{
 					...item,
 					...edit,
-					participantIds:
-						edit.participantIds === null ? undefined : (edit.participantIds ?? item.participantIds),
+					participantIds: editOptional(edit.participantIds, item.participantIds),
+					originalAmountMinor: editOptional(edit.originalAmountMinor, item.originalAmountMinor),
+					lineDiscountMinor: editOptional(edit.lineDiscountMinor, item.lineDiscountMinor),
 				},
 			];
 		});
