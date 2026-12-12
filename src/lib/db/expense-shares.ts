@@ -253,11 +253,36 @@ export async function findShareByExpenseAndParticipant(
 }
 
 /**
+ * Whether this participant ever owed the expense to someone other than `creditorId`. Correcting the
+ * payer replaces every share, so only the history still knows the earlier ones.
+ */
+export async function hadOtherCreditor(
+	householdId: string,
+	expenseId: string,
+	participantId: string,
+	creditorId: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<boolean, DbError>> {
+	return safeDbCall(async () => {
+		const row = await database
+			.prepare(
+				`SELECT 1 FROM expense_history h JOIN expenses e ON e.id = h.expense_id
+				 WHERE e.household_id = ? AND h.expense_id = ? AND h.action = 'participant_removed'
+				   AND json_extract(h.before_json, '$.participantId') = ?
+				   AND json_extract(h.before_json, '$.paidToParticipantId') <> ? LIMIT 1`,
+			)
+			.bind(householdId, expenseId, participantId, creditorId)
+			.first();
+		return row !== null;
+	});
+}
+
+/**
  * Marks the actor's own share as paid or pending. Triggers keep the transfer ledger in step: paying
  * records a transfer, and reopening releases it without claiming that it never happened.
  *
  * `expectedRemainingMinor` is the amount the person reviewed. A payment is recorded only while the
- * share still owes exactly that.
+ * share still owes exactly that, and only a share reviewed as paid, owing zero, is reopened.
  */
 export async function updateShareStatus(
 	householdId: string,
@@ -274,6 +299,8 @@ export async function updateShareStatus(
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		if (existing.status === status) return { kind: "updated", share: mapShare(existing) };
+		// A paid share owes nothing, so someone who reviewed a debt never saw this payment.
+		if (status === "pending" && expectedRemainingMinor) return { kind: "changed" };
 		const timestamp = now.toISOString();
 		const ownShare = [id, actor.participantId, householdId];
 		const statements =
@@ -438,8 +465,8 @@ export async function updateOpenShareAmount(
  * Attaches a proof to the actor's own share, marking it paid if it is pending.
  *
  * `expectedRemainingMinor` is what the share owed when the upload started: zero if it was already
- * paid. If the share was reopened or recalculated since, attaching would record a payment nobody
- * confirmed, so nothing is written.
+ * paid. Nothing is written if it owes anything else now. Reopened or recalculated, attaching would
+ * record a payment nobody confirmed. Paid meanwhile, the file would back someone else's transfer.
  */
 export async function attachSharePaymentProof(
 	householdId: string,

@@ -293,14 +293,15 @@ export async function deletePaymentProofObjectIfUnreferenced(objectKey: string):
 export type PaymentProofAttachment =
 	| { kind: "attached"; share: ExpenseShare }
 	| { kind: "unsupported_currency" }
-	/** The share was reopened or recalculated after `expectedRemainingMinor` was read. */
+	/** The share was paid, reopened or recalculated after `expectedRemainingMinor` was read. */
 	| { kind: "changed" }
 	| { kind: "unconfirmed" }
 	| { kind: "failed" };
 
 /**
  * Stores a proof for the actor's own share and marks it paid if it is pending. Pass what the share
- * owed before the upload began, so a share reopened in the meantime is not paid again.
+ * owed before the upload began, so a share reopened in the meantime is not paid again, and one paid
+ * in the meantime keeps its own proof.
  */
 export async function attachPaymentProofToShare(
 	reviewed: string | PaymentProofTarget,

@@ -5,7 +5,7 @@ import {
 	softDeleteExpense,
 	updateExpense,
 } from "@/lib/db/expenses";
-import { findExpensePaymentProof } from "@/lib/db/reimbursements";
+import { findExpensePaymentProof, recordReimbursement } from "@/lib/db/reimbursements";
 import {
 	attachSharePaymentProof,
 	findSharePaymentProof,
@@ -242,6 +242,55 @@ describe("share payment proofs", () => {
 		});
 		expect(expense.reimbursements).toEqual([]);
 		expect(expense.previousPaymentProofs).toEqual([]);
+	});
+
+	it("never attaches an upload to a payment recorded while it was in progress", async () => {
+		const transfer = (amountMinor: number, objectKey: string) =>
+			recordReimbursement(
+				{ amountMinor, idempotencyKey: objectKey, paidToParticipantId: "participant_alvaro" },
+				{ householdId: HOUSEHOLD, participantId: OWNER.participantId, userId: OWNER.id },
+				objectKey,
+				{ contentType: "image/png", filename: "banco.png", objectKey, sizeBytes: 10 },
+				bindings.database,
+			);
+		const upload = async (objectKey: string, reviewed: number, database = bindings.database) =>
+			(
+				await attachSharePaymentProof(
+					HOUSEHOLD,
+					debtorShareId,
+					{ contentType: "image/png", filename: "cuota.png", objectKey, sizeBytes: 10 },
+					OWNER,
+					database,
+					undefined,
+					reviewed,
+				)
+			).unwrap();
+		const proofs = async () =>
+			(
+				await bindings.database
+					.prepare("SELECT object_key FROM reimbursement_proofs ORDER BY id")
+					.all<{ object_key: string }>()
+			).results.map(({ object_key }) => object_key);
+
+		await transfer(1_000, "partial");
+		const racing = databaseThat(async () => {
+			await transfer(2_000, "competing");
+		});
+		expect(await upload("late", 2_000, racing)).toEqual({ kind: "changed" });
+		expect(await proofs()).toEqual(["partial", "competing"]);
+
+		// Adding a file to a payment reviewed as paid is still possible, and so is a first payment.
+		expect(await upload("replacement", 0)).toMatchObject({ kind: "updated" });
+		const reopened = await updateShareStatus(
+			HOUSEHOLD,
+			debtorShareId,
+			"pending",
+			OWNER,
+			bindings.database,
+		);
+		expect(reopened.unwrap()).toMatchObject({ share: { remainingMinor: 3_000 } });
+		expect(await upload("first", 3_000)).toMatchObject({ share: { status: "paid" } });
+		expect(await proofs()).toEqual(["partial", "competing", "replacement", "first"]);
 	});
 
 	/** Runs `change` after the share was read and just before the attachment commits. */

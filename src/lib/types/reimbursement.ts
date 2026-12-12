@@ -12,6 +12,7 @@ export const ReimbursementEvidenceSchema = z.enum([
 	"reconstructed",
 	"reconstructed_unverified",
 ]);
+export type ReimbursementEvidence = z.infer<typeof ReimbursementEvidenceSchema>;
 
 /** The day money moved outside Depto. It may be today anywhere in the world, but not later. */
 export const TransferDateSchema = ExpenseDateSchema.refine(

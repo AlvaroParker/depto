@@ -14,6 +14,7 @@ interface DebtExpenseRow {
 	id: string;
 	name: string;
 	share_amount_minor: number;
+	share_id: string;
 }
 
 export interface DebtBreakdown {
@@ -28,7 +29,9 @@ interface DebtExpense {
 	expenseDate: string;
 	id: string;
 	name: string;
+	/** What the share still owes. */
 	shareAmountMinor: number;
+	shareId: string;
 }
 
 interface DebtBreakdownInput {
@@ -70,7 +73,8 @@ export async function findDebtBreakdown(
 				.bind(input.householdId, debtorId, creditorId),
 			database
 				.prepare(
-					`SELECT e.id, e.name, e.expense_date, s.remaining_minor AS share_amount_minor
+					`SELECT e.id, e.name, e.expense_date, s.id AS share_id,
+					        s.remaining_minor AS share_amount_minor
 					 ${DEBT_FILTER}
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC
 					 LIMIT ? OFFSET ?`,
@@ -108,6 +112,7 @@ export async function findDebtBreakdown(
 					id: row.id,
 					name: row.name,
 					shareAmountMinor: row.share_amount_minor,
+					shareId: row.share_id,
 				};
 			},
 		);

@@ -144,8 +144,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
 	const household = z.object({ id: z.string(), name: z.string() });
 	const expectedRemainingMinor = ExpectedRemainingSchema.optional().describe(
-		"remainingMinor de la parte que el usuario revisó. Si la parte ya debe otro monto, no se registra el pago y se devuelve SHARE_CHANGED.",
+		"remainingMinor de la parte que el usuario revisó; 0 si ya estaba pagada. Si la parte ya debe otro monto, no se registra nada y se devuelve SHARE_CHANGED.",
 	);
+	const reviewedShareId = z
+		.string()
+		.min(1)
+		.optional()
+		.describe(
+			"ID de la parte que el usuario revisó, de shares en get_expense o shareId en get_my_debt_breakdown. Identifica el monto y a quién se le debe. Envíalo siempre: si la parte fue reemplazada, no se registra nada y se devuelve SHARE_CHANGED.",
+		);
 	const write = { mutation: true };
 	const destructive = { mutation: true, destructive: true };
 	const fileInput = {
@@ -304,8 +311,13 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"set_my_payment_status",
 		"reimbursements:write",
-		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente deja el pago sin aplicar a este gasto; el pago y su comprobante se conservan en el historial. No mueve dinero.",
-		{ expenseId, status: z.enum(["paid", "pending"]), expectedRemainingMinor },
+		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente deja el pago sin aplicar a este gasto; el pago y su comprobante se conservan en el historial. No mueve dinero. Envía shareId y expectedRemainingMinor de la parte que el usuario revisó. Si devuelve SHARE_CHANGED, consulta el gasto y pide confirmar otra vez.",
+		{
+			expenseId,
+			status: z.enum(["paid", "pending"]),
+			shareId: reviewedShareId,
+			expectedRemainingMinor,
+		},
 		{ share: ShareSchema },
 		(input) =>
 			handlers.setMyPaymentStatusTool(
@@ -313,14 +325,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				input.status,
 				actor,
 				input.expectedRemainingMinor,
+				input.shareId,
 			),
 		destructive,
 	);
 	register(
 		"mark_my_payment_paid_with_proof",
 		"reimbursements:write",
-		"Marca la parte del usuario conectado como pagada y reemplaza el comprobante que muestra; los anteriores se conservan. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
-		{ expenseId, expectedRemainingMinor, ...proofInput },
+		"Marca la parte del usuario conectado como pagada y reemplaza el comprobante que muestra; los anteriores se conservan. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB. Envía shareId y expectedRemainingMinor de la parte que el usuario revisó. Si devuelve SHARE_CHANGED, consulta el gasto y pide confirmar otra vez.",
+		{ expenseId, shareId: reviewedShareId, expectedRemainingMinor, ...proofInput },
 		{ share: ShareSchema },
 		(input) =>
 			handlers.markMyPaymentPaidWithProofTool(
@@ -328,6 +341,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				input.proof ?? input.proofInline,
 				actor,
 				input.expectedRemainingMinor,
+				input.shareId,
 			),
 		{ ...destructive, fileParams: ["proof"], idempotent: false },
 	);

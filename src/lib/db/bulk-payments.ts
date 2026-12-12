@@ -28,6 +28,10 @@ interface ParticipantRow {
 }
 
 interface RecordedPaymentRow extends ParticipantRow {
+	amount_minor: number;
+	applied_minor: number;
+	evidence: BulkPaymentResponse["evidence"];
+	held_minor: number;
 	paid_at: string;
 	proof_attached: number;
 	unapplied_minor: number;
@@ -113,6 +117,9 @@ export async function previewBulkPayment(
 /**
  * Finds the payment this confirmation already recorded for this actor, even if all of it was
  * reopened, recalculated, or voided since. A late retry must never look like a new payment.
+ *
+ * The confirmation remembers what was paid, but the transfer of an older payment holds only what
+ * was still paid when the ledger was built. Both are returned, and the gap is never explained away.
  */
 export async function findRecordedBulkPayment(
 	actor: MemberActor,
@@ -129,7 +136,8 @@ export async function findRecordedBulkPayment(
 				// keeps that key apart from the keys clients send.
 				`SELECT p.id, p.name, p.slug, p.sort_order, r.created_at AS paid_at,
 				        r.idempotency_key = ' bulk:' || ?6 AS proof_attached,
-				        t.unapplied_minor, r.voided_at
+				        r.amount_minor, r.evidence, r.voided_at,
+				        t.applied_minor, t.held_minor, t.unapplied_minor
 				 FROM reimbursements r
 				 JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 JOIN participants p ON p.id = r.creditor_id
@@ -149,10 +157,14 @@ export async function findRecordedBulkPayment(
 		if (!row) return null;
 		return {
 			amountPaidMinor: confirmed.amountMinor,
+			appliedMinor: row.applied_minor,
+			evidence: row.evidence,
+			heldMinor: row.held_minor,
 			paidAt: row.paid_at,
 			paidExpenseCount: confirmed.expenseCount,
 			paidToParticipant: await creditor(database, actor.householdId, row),
 			proofAttached: Boolean(row.proof_attached),
+			recordedMinor: row.amount_minor,
 			replayed: true,
 			unappliedMinor: row.unapplied_minor,
 			voidedAt: row.voided_at,
@@ -241,10 +253,14 @@ export async function payReviewedObligations(
 		if (paid.results.length === 0) return null;
 		return {
 			amountPaidMinor: reviewed.totalAmountMinor,
+			appliedMinor: reviewed.totalAmountMinor,
+			evidence: "recorded",
+			heldMinor: 0,
 			paidAt,
 			paidExpenseCount: reviewed.expenseCount,
 			paidToParticipant: reviewed.paidToParticipant,
 			proofAttached: Boolean(proof),
+			recordedMinor: reviewed.totalAmountMinor,
 			replayed: false,
 			unappliedMinor: 0,
 			voidedAt: null,

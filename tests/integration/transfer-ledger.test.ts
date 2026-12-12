@@ -18,7 +18,7 @@ import {
 	softDeleteExpense,
 	updateExpense,
 } from "@/lib/db/expenses";
-import { recordReimbursement } from "@/lib/db/reimbursements";
+import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
 import { restoreExpense } from "@/lib/db/restore-expense";
 import {
 	applyTransfer,
@@ -32,7 +32,7 @@ import {
 } from "@/lib/db/transfers";
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachPaymentProofToShare } from "@/lib/services/files";
-import { setActorPaymentStatus } from "@/lib/services/reimbursements";
+import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
@@ -97,8 +97,12 @@ describe("transfer ledger", () => {
 		return { expense, share, transfers: expense.reimbursements! };
 	};
 
-	const mark = async (id: string, status: "paid" | "pending", expected?: number) =>
-		(await setActorPaymentStatus(id, status, ANA, expected)).unwrap();
+	const mark = async (
+		id: string,
+		status: "paid" | "pending",
+		expected?: number,
+		reviewedShareId?: string,
+	) => (await setActorPaymentStatus(id, status, ANA, expected, reviewedShareId)).unwrap();
 
 	const pay = (amountMinor: number, idempotencyKey: string, expenseIds?: string[]) =>
 		recordReimbursement(
@@ -216,6 +220,42 @@ describe("transfer ledger", () => {
 		]);
 	});
 
+	// Either way the share owes exactly what was released before the edit.
+	it.each([
+		["raised and partly paid", [4_000], 1_000],
+		["changed and changed back", [4_000, 3_000], 0],
+	])("records a new payment after an open share was %s", async (_case, edits, partialMinor) => {
+		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
+			{
+				...fields(10_000),
+				shareAllocations: [
+					{ participantId: ANA.participantId, shareAmountMinor: 3_000 },
+					{ participantId: CREDITOR, shareAmountMinor: 7_000 },
+				],
+				splitMode: "open",
+			},
+			"user_camila",
+		);
+		const { id } = created.unwrap();
+		await mark(id, "paid");
+		await mark(id, "pending");
+		for (const amount of edits)
+			expect((await updateActorOpenShareAmount(id, amount, ANA)).unwrap()).toMatchObject({
+				kind: "updated",
+			});
+		if (partialMinor) await pay(partialMinor, "after-edit");
+		await mark(id, "paid", 3_000);
+		expect((await transferTotals()).at(0)).toMatchObject({ applied: 0, unapplied: 3_000 });
+		expect((await transferTotals()).at(-1)).toMatchObject({ applied: 3_000, source: "mark" });
+
+		// Reopening after the edit is an ordinary reopening again.
+		await mark(id, "pending");
+		await mark(id, "paid");
+		expect((await transferTotals()).at(-1)).toMatchObject({ applied: 3_000, source: "mark" });
+		expect(await transferTotals()).toHaveLength(partialMinor ? 3 : 2);
+	});
+
 	it("records shares that a new expense starts with as already paid", async () => {
 		const id = await owe(3_000, true);
 		expect((await detail(id)).transfers).toMatchObject([
@@ -265,6 +305,50 @@ describe("transfer ledger", () => {
 		]);
 		expect((await detail(id)).transfers).toMatchObject([{ releaseReason: "expense_edited" }]);
 		expect((await detail(other)).transfers).toMatchObject([{ reversedAt: null }]);
+		// The debt is still with the same person, so naming only the expense remains enough.
+		expect(await mark(id, "paid")).toMatchObject({ kind: "updated" });
+	});
+
+	it("does not pay a new creditor with a confirmation given for the previous one", async () => {
+		const id = await owe(1_000);
+		const reviewed = (await detail(id)).share;
+		const reassign = async () =>
+			(
+				await updateExpense(
+					TEST_HOUSEHOLD_ID,
+					id,
+					{
+						...fields(2_000),
+						paidByParticipantId: "participant_trinidad",
+						participantIds: [ANA.participantId, "participant_trinidad"],
+						resetPaidReimbursements: false,
+					},
+					{ householdRole: "member", source: "session", userId: "user_camila" },
+				)
+			).unwrap();
+		interleave(reassign);
+		expect(await mark(id, "paid", 1_000)).toEqual({ kind: "changed" });
+
+		const { share } = await detail(id);
+		expect(share).toMatchObject({ paidToParticipantId: "participant_trinidad" });
+		expect(share.remainingMinor).toBe(reviewed.remainingMinor);
+		// Without the reviewed share there is no telling which creditor the caller meant.
+		expect(await mark(id, "paid")).toEqual({ kind: "changed" });
+		expect(await mark(id, "paid", 1_000, reviewed.id)).toEqual({ kind: "changed" });
+		expect(await transferTotals()).toEqual([]);
+
+		expect(await mark(id, "paid", 1_000, share.id)).toMatchObject({ kind: "updated" });
+		expect(await mark(id, "pending", 0, reviewed.id)).toEqual({ kind: "changed" });
+		expect(await transferTotals()).toMatchObject([{ applied: 1_000 }]);
+	});
+
+	it("reopens a payment only if the caller had reviewed it as paid", async () => {
+		const id = await owe(3_000);
+		await pay(3_000, "competing");
+		expect(await mark(id, "pending", 3_000)).toEqual({ kind: "changed" });
+		expect(await owed()).toBe(0);
+		expect(await mark(id, "pending", 0)).toMatchObject({ kind: "updated" });
+		expect(await owed()).toBe(3_000);
 	});
 
 	it("holds a deleted expense's payment until the expense is restored", async () => {
@@ -367,6 +451,35 @@ describe("transfer ledger", () => {
 		} as unknown as D1Database;
 	}
 
+	/** Lets something else commit right after the first single-row read. */
+	function afterFirstRead(change: () => Promise<unknown>) {
+		let pending = true;
+		// Miniflare's statements ignore assigned properties, so stand in for them and unwrap in batch.
+		const originals = new Map<unknown, D1PreparedStatement>();
+		const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
+			const wrapped = {
+				all: () => statement.all(),
+				bind: (...values: unknown[]) => wrap(statement.bind(...values)),
+				first: async () => {
+					const row = await statement.first();
+					if (pending) {
+						pending = false;
+						state.database = database;
+						await change();
+					}
+					return row;
+				},
+			} as unknown as D1PreparedStatement;
+			originals.set(wrapped, statement);
+			return wrapped;
+		};
+		state.database = {
+			batch: (statements: D1PreparedStatement[]) =>
+				database.batch(statements.map((statement) => originals.get(statement)!)),
+			prepare: (sql: string) => wrap(database.prepare(sql)),
+		} as unknown as D1Database;
+	}
+
 	const rename = async (id: string) =>
 		(
 			await updateExpense(
@@ -397,6 +510,54 @@ describe("transfer ledger", () => {
 		expect(await current.record()).toMatchObject({ kind: "recorded", replayed: true });
 		expect(await owed()).toBe(500);
 		expect(await transferTotals()).toHaveLength(1);
+	});
+
+	it("replays an identical submission that commits before the debt is read again", async () => {
+		const id = await owe(3_000);
+		const review = await reviewed(3_000, "twin", [id]);
+		afterFirstRead(() => review.record());
+		expect(await review.record()).toMatchObject({ kind: "recorded", replayed: true });
+
+		const { allocations, id: transferId } = await transferOf(id);
+		(await releaseAllocation(ANA, { allocationId: allocations[0].id, transferId })).unwrap();
+		const input = { expenseIds: [id], transferId };
+		const preview = (await previewTransferApplication(ANA, input)).unwrap();
+		if (preview.kind !== "preview") throw new Error("Expected a preview.");
+		const apply = async () =>
+			(
+				await applyTransfer(ANA, { ...input, confirmationToken: preview.confirmationToken! })
+			).unwrap();
+		afterFirstRead(apply);
+		expect(await apply()).toMatchObject({ kind: "done", replayed: true });
+		expect(await transferTotals()).toMatchObject([{ amount: 3_000, applied: 3_000 }]);
+	});
+
+	it("replays a payment with totals and lines from the same moment", async () => {
+		const id = await owe(3_000);
+		await pay(3_000, "snapshot");
+		const { allocations, id: transferId } = await transferOf(id);
+		const lookup = async () => {
+			const found = await lookupReimbursement(
+				ANA.householdId,
+				ANA.userId,
+				"snapshot",
+				"hash:3000",
+				state.database!,
+			);
+			if (found?.kind !== "recorded") throw new Error("Expected the payment.");
+			return found.payment;
+		};
+		afterFirstRead(() =>
+			releaseAllocation(ANA, { allocationId: allocations[0].id, transferId }, database),
+		);
+		expect(await lookup()).toMatchObject({
+			allocations: [{ releasedAt: null }],
+			unappliedMinor: 0,
+		});
+		expect(await lookup()).toMatchObject({
+			allocations: [{ releasedAt: expect.any(String) }],
+			unappliedMinor: 3_000,
+		});
 	});
 
 	it("moves a transfer's money to another expense without paying twice", async () => {

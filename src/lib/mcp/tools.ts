@@ -50,7 +50,11 @@ import {
 	attachPaymentProofToShare,
 	deletePaymentProofObjectIfUnreferenced,
 } from "@/lib/services/files";
-import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
+import {
+	resolveReviewedShare,
+	setActorPaymentStatus,
+	updateActorOpenShareAmount,
+} from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
 import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
@@ -82,7 +86,9 @@ import {
 } from "@/lib/db/reimbursements";
 import { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
-import { SHARE_CHANGED_CODE, SHARE_CHANGED_MESSAGE } from "@/lib/const/payment-proofs";
+import { SHARE_CHANGED_CODE } from "@/lib/const/payment-proofs";
+import { formatMoney } from "@/lib/util/format";
+import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
 import {
@@ -129,7 +135,8 @@ function reimbursementError(kind: string) {
 		not_open: "Este gasto no tiene división abierta; consulta su detalle antes de cambiar montos.",
 		paid_locked:
 			"La parte ya está pagada. Para modificarla, confirma primero si deseas volverla a pendiente. El pago y su comprobante se conservan en el historial.",
-		changed: SHARE_CHANGED_MESSAGE,
+		changed:
+			"No registramos ningún cambio. Tu parte cambió de monto, de estado o de destinatario, o no sabemos qué versión revisó el usuario. Consulta get_expense, confirma con el usuario a quién le paga y cuánto, y envía los shareId y expectedRemainingMinor actuales.",
 		amount_exceeds_total:
 			"El monto supera el saldo disponible del gasto. Consulta el detalle y ajusta tu parte.",
 	};
@@ -391,20 +398,21 @@ export async function markMyPaymentPaidWithProofTool(
 	proof: unknown,
 	actor: OAuthActor,
 	expectedRemainingMinor?: number,
+	reviewedShareId?: string,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
 	const parsed = McpFileInputSchema.safeParse(proof);
 	if (!parsed.success)
 		return mcpBusinessError("El descriptor del comprobante no es válido.", "VALIDATION_ERROR");
-	const access = await authorizeSharePaymentProofUpload(
-		actor.householdId,
-		{ expenseId },
-		{
-			id: actor.userId,
-			participantId: actor.participantId,
-		},
-	);
+	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId);
+	if (reviewed.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
+	if (reviewed.val.kind !== "current") return reimbursementError(reviewed.val.kind);
+	const shareId = reviewed.val.share.id;
+	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {
+		id: actor.userId,
+		participantId: actor.participantId,
+	});
 	if (access.err) return mcpBusinessError("No pudimos validar tu reembolso.");
 	if (access.val.kind !== "allowed") return reimbursementError(access.val.kind);
 	try {
@@ -439,10 +447,17 @@ export async function setMyPaymentStatusTool(
 	status: "paid" | "pending",
 	actor: OAuthActor,
 	expectedRemainingMinor?: number,
+	reviewedShareId?: string,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
-	const result = await setActorPaymentStatus(expenseId, status, actor, expectedRemainingMinor);
+	const result = await setActorPaymentStatus(
+		expenseId,
+		status,
+		actor,
+		expectedRemainingMinor,
+		reviewedShareId,
+	);
 	if (result.err) return writeError(result.val.cause, "se actualizó el reembolso");
 	if (!result.val || !("kind" in result.val) || result.val.kind !== "updated") {
 		return reimbursementError(result.val && "kind" in result.val ? result.val.kind : "not_found");
@@ -709,13 +724,26 @@ export async function readExpenseFileTool(
 	}
 }
 
-/** A retry reports the original payment, so say when it no longer pays everything it did. */
-function alreadyRecordedMessage(payment: { unappliedMinor: number; voidedAt: string | null }) {
-	if (payment.voidedAt)
-		return "Este pago ya estaba registrado y después se anuló. No registramos uno nuevo.";
-	if (payment.unappliedMinor > 0)
-		return "Este pago ya estaba registrado. Después se liberó una parte, que ya no cubre ningún gasto. No registramos uno nuevo.";
-	return "Este pago ya estaba registrado.";
+/**
+ * A retry reports the original payment, so say when it no longer pays everything it did, or when
+ * Depto cannot account for all of it.
+ */
+function alreadyRecordedMessage(
+	payment: { unappliedMinor: number; voidedAt: string | null } & Partial<
+		Pick<BulkPaymentResponse, "amountPaidMinor" | "evidence" | "recordedMinor">
+	>,
+) {
+	const { amountPaidMinor = 0, evidence, recordedMinor = 0 } = payment;
+	const since = payment.voidedAt
+		? " Después se anuló."
+		: payment.unappliedMinor > 0
+			? " Después se liberó una parte, que ya no cubre ningún gasto."
+			: "";
+	const unknown =
+		evidence === "reconstructed_unverified"
+			? ` Se confirmó por ${formatMoney(amountPaidMinor)}, pero solo conservamos el registro de ${formatMoney(recordedMinor)}. No sabemos qué pasó con el resto.`
+			: "";
+	return `Este pago ya estaba registrado.${unknown}${since}${since || unknown ? " No registramos uno nuevo." : ""}`;
 }
 
 export async function recordReimbursementTool(input: unknown, proof: unknown, actor: OAuthActor) {

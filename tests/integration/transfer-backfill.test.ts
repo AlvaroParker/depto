@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findRecordedBulkPayment } from "@/lib/db/bulk-payments";
 import { updateShareStatus } from "@/lib/db/expense-shares";
-import { findReimbursementProof } from "@/lib/db/reimbursements";
+import { expenseReimbursements, findReimbursementProof } from "@/lib/db/reimbursements";
 import {
 	applyTransfer,
 	findTransfer,
@@ -305,6 +305,10 @@ describe("backfill of payments made before the transfer ledger", () => {
 			(await findReimbursementProof(ALVARO, expense, transferId, database)).unwrap();
 		expect(await proof("marked")).toMatchObject({ filename: "pago.png" });
 		expect(await proof("mixed")).toBeNull();
+		const proofAttached = async (expense: string) =>
+			(await expenseReimbursements(database, expense)).find(({ id }) => id === transferId)
+				?.proofAttached;
+		expect([await proofAttached("marked"), await proofAttached("mixed")]).toEqual([true, false]);
 		await database
 			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
 			.bind(ALVARO.participantId)
@@ -341,9 +345,34 @@ describe("backfill of payments made before the transfer ledger", () => {
 		);
 		expect(found.unwrap()).toMatchObject({
 			amountPaidMinor: 700,
+			appliedMinor: 0,
+			evidence: "reconstructed",
 			paidExpenseCount: 2,
+			recordedMinor: 700,
 			replayed: true,
 			unappliedMinor: 700,
 		});
+	});
+
+	it("tells what was confirmed apart from what is still known of an older bulk payment", async () => {
+		const retry = async () =>
+			(
+				await findRecordedBulkPayment(ALVARO, "participant_camila", PARTIAL_BULK, database)
+			).unwrap();
+		// 400 of the 900 left no trace, so they are neither applied nor unapplied.
+		const known = {
+			amountPaidMinor: 900,
+			evidence: "reconstructed_unverified",
+			paidExpenseCount: 3,
+			recordedMinor: 500,
+		};
+		expect(await retry()).toMatchObject({
+			...known,
+			appliedMinor: 500,
+			heldMinor: 0,
+			unappliedMinor: 0,
+		});
+		await setStatus("share-bulk-left", "pending", LATER);
+		expect(await retry()).toMatchObject({ ...known, appliedMinor: 0, unappliedMinor: 500 });
 	});
 });

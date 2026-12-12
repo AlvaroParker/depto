@@ -641,6 +641,51 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it.each([
+		["set_my_payment_status", { status: "paid" }],
+		["mark_my_payment_paid_with_proof", { proofInline }],
+	])("keeps a %s confirmation with the creditor that was reviewed", async (tool, args) => {
+		const client = await connect();
+		const created = await call(client, "create_expense", expenseInput());
+		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+			.expense.id;
+		// The same share identity is available wherever an agent can review what the user owes.
+		const reviewedShare = async (counterpartyId: string) => {
+			const listed = await call(client, "get_my_debt_breakdown", {
+				counterpartyId,
+				direction: "owed_by_caller",
+			});
+			const [{ shareAmountMinor, shareId }] = z
+				.object({ debt: DebtSchema })
+				.parse(listed.structuredContent).debt.expenses;
+			return { expectedRemainingMinor: shareAmountMinor, shareId };
+		};
+		const reviewed = await reviewedShare("participant_camila");
+		await call(client, "update_expense", {
+			expenseId,
+			paidByParticipantId: "participant_trinidad",
+			participantIds: ["participant_alvaro", "participant_trinidad"],
+		});
+
+		// The new creditor is owed the same amount, so only the share tells them apart.
+		const { expectedRemainingMinor } = reviewed;
+		for (const review of [reviewed, { expectedRemainingMinor }, {}])
+			expect(
+				await client.callTool({ name: tool, arguments: { expenseId, ...args, ...review } }),
+			).toMatchObject({ isError: true, structuredContent: { code: "SHARE_CHANGED" } });
+		expect(
+			await bindings.database.prepare("SELECT COUNT(*) AS total FROM reimbursements").first(),
+		).toEqual({ total: 0 });
+		expect((await bindings.receipts.list()).objects).toEqual([]);
+
+		const current = await reviewedShare("participant_trinidad");
+		expect(current.expectedRemainingMinor).toBe(expectedRemainingMinor);
+		const paid = await call(client, tool, { expenseId, ...args, ...current });
+		expect(paid.structuredContent).toMatchObject({
+			share: { id: current.shareId, paidToParticipantId: "participant_trinidad", status: "paid" },
+		});
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {

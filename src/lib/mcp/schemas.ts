@@ -4,7 +4,7 @@ import { ExpenseKindIconKeySchema } from "@/lib/types/expense-kind";
 
 import { AllocatedReceiptSchema } from "@/lib/types/itemization";
 
-import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
+import { ExpenseReimbursementSchema, ReimbursementEvidenceSchema } from "@/lib/types/reimbursement";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ParticipantSchema = z.object({
@@ -129,7 +129,10 @@ export const DebtSchema = z.object({
 			id: z.string(),
 			name: z.string(),
 			expenseDate: z.string(),
-			shareAmountMinor: money,
+			shareAmountMinor: money.describe("Lo que la parte todavía debe."),
+			shareId: z
+				.string()
+				.describe("ID de la parte pendiente. Envíalo al pagarla con set_my_payment_status."),
 		}),
 	),
 	page: z.number().int(),
@@ -181,7 +184,12 @@ export const BulkPaymentPreviewSchema = z.object({
 	totalAmountMinor: money,
 });
 export const PaymentSchema = z.object({
-	amountPaidMinor: money,
+	amountPaidMinor: money.describe("Total confirmado originalmente. No cambia en un reintento."),
+	appliedMinor: money.describe("Parte de recordedMinor que hoy cubre gastos activos."),
+	evidence: ReimbursementEvidenceSchema.describe(
+		"reconstructed_unverified: pago antiguo del que no se conserva todo. No supongas qué pasó con la diferencia entre amountPaidMinor y recordedMinor.",
+	),
+	heldMinor: money.describe("Parte de recordedMinor retenida en gastos eliminados."),
 	paidAt: z.string(),
 	paidExpenseCount: money,
 	paidToParticipant: ParticipantSchema,
@@ -190,7 +198,8 @@ export const PaymentSchema = z.object({
 		.describe(
 			"Indica si el pago original incluyó un comprobante. Un reintento no agrega ni sustituye archivos.",
 		),
-	unappliedMinor: money.describe("Parte del pago que ya no cubre ningún gasto."),
+	recordedMinor: money.describe("Monto del pago que Depto tiene registrado."),
+	unappliedMinor: money.describe("Parte de recordedMinor que ya no cubre ningún gasto."),
 	voidedAt: z.string().nullable().describe("Fecha en que se anuló el pago, o null."),
 });
 
