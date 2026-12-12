@@ -222,10 +222,8 @@ export function ExpenseForm({
 			const result = await createDraft(draftContentFromFields(fields), draftKey.current);
 			if (result.err) {
 				setErrors(result.val.errors ?? {});
-				if (result.val.code === "NETWORK_ERROR") {
+				if (result.val.code === "NETWORK_ERROR" || (result.val.httpStatus ?? 0) >= 500) {
 					setDraftUnconfirmed(true);
-					setFormError("Se interrumpió la conexión.");
-					return;
 				}
 				setFormError(result.val.message);
 				return;

@@ -187,28 +187,35 @@ describe("saving a new draft", () => {
 		expect(name).toBeDisabled();
 	});
 
-	it("attaches the file when a retry finds the draft exactly as it was created", async () => {
-		const fetcher = vi
-			.fn()
-			.mockRejectedValueOnce(new TypeError("offline"))
-			.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
-		vi.stubGlobal("fetch", fetcher);
-		const user = await writeDraft();
-		await user.click(save());
-		await screen.findByRole("alert");
-		expect(screen.getByRole("link", { name: "Revisar borradores" })).toHaveAttribute(
-			"href",
-			"/expenses/drafts",
-		);
-		expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled();
-		await user.click(save());
-		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
-		expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining("version=1"),
-			file,
-			expect.any(Function),
-		);
-	});
+	it.each(["offline", "gateway"])(
+		"attaches the file only to the untouched draft after a %s failure",
+		async (failure) => {
+			const fetcher = vi
+				.fn()
+				.mockImplementationOnce(() =>
+					failure === "offline"
+						? Promise.reject(new TypeError("offline"))
+						: answer(502, { message: "Error de conexión." }),
+				)
+				.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
+			vi.stubGlobal("fetch", fetcher);
+			const user = await writeDraft();
+			await user.click(save());
+			await screen.findByRole("alert");
+			expect(screen.getByRole("link", { name: "Revisar borradores" })).toHaveAttribute(
+				"href",
+				"/expenses/drafts",
+			);
+			expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled();
+			await user.click(save());
+			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
+			expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
+				expect.stringContaining("version=1"),
+				file,
+				expect.any(Function),
+			);
+		},
+	);
 
 	const newerFile = { contentType: "image/png", filename: "nueva.png", sizeBytes: 9 };
 	it.each<[string, number, Partial<ExpenseDraft>, boolean]>([
