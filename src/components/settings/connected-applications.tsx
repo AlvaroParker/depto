@@ -76,7 +76,7 @@ export function ConnectedApplications({
 						}
 					: {
 							done: true,
-							text: `${grant.clientName} ya no tiene acceso a ${grant.householdName}.`,
+							text: `Se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.`,
 						},
 			);
 		});
@@ -189,7 +189,7 @@ export function ConnectedApplications({
 				fallbackFocus={noticeRef}
 				description={
 					disconnectingGrant
-						? `${disconnectingGrant.clientName} dejará de acceder a tu información y de actuar en tu nombre en ${disconnectingGrant.householdName}.`
+						? `Esta conexión de ${disconnectingGrant.clientName} ya no podrá consultar tus datos ni actuar en tu nombre en ${disconnectingGrant.householdName}. Esto no afecta a otras conexiones.`
 						: undefined
 				}
 				onClose={closeDialog}

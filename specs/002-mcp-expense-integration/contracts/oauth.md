@@ -53,8 +53,10 @@ A private draft is visible only to its author, so no earlier consent covers it.
 - Existing grants, access tokens and refresh tokens keep exactly their scopes. A refresh never adds
   `drafts:read` or `drafts:write`.
 - Only a new consent grants them. The consent screen names them and says that private drafts are
-  included. As before, that consent replaces the earlier one for the same application, person and
-  household. The client must request every scope it still needs. The MCP challenge lists them.
+  included. That consent replaces the earlier one for the same client ID, person and household.
+  The client must request every scope it still needs. MCP and REST challenges include the prior
+  consent. A fresh registration has a different client ID even if its name is identical. Previous
+  connections remain active until revoked or expired. Disconnect each unwanted grant in Settings.
 - A client registered for all four earlier scopes may request the draft scopes without registering
   again. Those registrations mean "everything Depto supports", and the person still decides. A client
   registered for a narrower set sees the local "invalid request" page and must register again.

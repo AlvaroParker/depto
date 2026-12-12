@@ -132,6 +132,9 @@ describe("finance API OAuth scope integration", () => {
 		const insufficient = await dashboard(bearerRequest("/api/dashboard", writeToken));
 		expect(insufficient.status).toBe(403);
 		expect(insufficient.headers.get("www-authenticate")).toContain("insufficient_scope");
+		expect(insufficient.headers.get("www-authenticate")).toContain(
+			'scope="expenses:read expenses:write reimbursements:write"',
+		);
 
 		state.auth.mockResolvedValue(FINANCE_SESSION);
 		const malformed = await dashboard(

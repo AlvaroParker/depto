@@ -54,10 +54,28 @@ async function expectNeutralNotice() {
 	expect(screen.queryByText(/ya no tiene acceso/)).not.toBeInTheDocument();
 }
 
-describe("disconnecting a connection that already ended", () => {
+describe("disconnecting an application grant", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+	});
+
+	it("confirms only the selected connection even when two registrations have the same name", async () => {
+		const requests = serve(new Response(null, { status: 204 }));
+		const user = userEvent.setup();
+		render(<ConnectedApplications initialGrants={[earlier, replacement]} />);
+		const grant = screen.getAllByRole("button", { name: /Desconectar aplicación Asistente/ })[0];
+		await user.click(grant);
+		const dialog = within(screen.getByRole("dialog"));
+		expect(dialog.getByText(/otras conexiones/i)).toBeVisible();
+		await user.click(dialog.getByRole("button", { name: "Desconectar aplicación" }));
+		const notice = await screen.findByText("Se cerró esta conexión de Asistente con Casa Ñuñoa.");
+		await waitFor(() => expect(notice).toHaveFocus());
+		expect(requests).toEqual(["DELETE /api/oauth/grants/earlier"]);
+		expect(screen.getByText("Lectura de borradores")).toBeVisible();
+		expect(
+			screen.getAllByRole("button", { name: /Desconectar aplicación Asistente/ }),
+		).toHaveLength(1);
 	});
 
 	it("shows the connection that replaced it after a lost answer, and leaves it alone", async () => {

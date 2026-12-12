@@ -91,7 +91,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	await expect(application).toHaveCount(1);
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
 	await disconnect.click();
-	await expect(notice).toHaveText(`${approvedName} ya no tiene acceso a Casa E2E.`);
+	await expect(notice).toHaveText(`Se cerró esta conexión de ${approvedName} con Casa E2E.`);
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();
 	await expect(page.getByText(deniedName)).not.toBeVisible();
