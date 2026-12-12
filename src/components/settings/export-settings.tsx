@@ -21,10 +21,12 @@ const choices = [
 		title: "Toda la casa",
 		description: "Los movimientos de cada integrante y los datos de los servicios.",
 	},
-];
+] as const;
 
 export function ExportSettings({ canManage, householdName }: ExportSettingsProps) {
 	const active = useRef<AbortController | null>(null);
+	const [scope, setScope] = useState<"personal" | "household">("personal");
+	const [attachments, setAttachments] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
@@ -39,9 +41,7 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 	async function download(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (active.current) return;
-		const form = new FormData(event.currentTarget);
-		const scope = canManage && form.get("scope") === "household" ? "household" : "personal";
-		const params = new URLSearchParams({ scope, attachments: form.has("files") ? "1" : "0" });
+		const params = new URLSearchParams({ scope, attachments: attachments ? "1" : "0" });
 		const controller = new AbortController();
 		active.current = controller;
 		resetStatus();
@@ -51,8 +51,18 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 				headers: householdRequestHeaders(),
 				signal: controller.signal,
 			});
-			if ([401, 403, 409].includes(response.status)) {
-				setError("Tu acceso a la casa cambió. Recarga la página y revisa la casa seleccionada.");
+			if (response.status === 401) {
+				setError("Tu sesión venció. Vuelve a ingresar para descargar los datos.");
+				return;
+			}
+			if (response.status === 403) {
+				setError(
+					"Ya no tienes permiso para esta descarga. Recarga la página para revisar tu acceso.",
+				);
+				return;
+			}
+			if (response.status === 409) {
+				setError("Cambiaste de casa. Recarga la página y revisa la casa seleccionada.");
 				return;
 			}
 			if (!response.ok || !response.headers.get("Content-Type")?.includes("application/zip")) {
@@ -79,29 +89,44 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 	return (
 		<section
 			aria-labelledby="export-title"
-			className="border-line mt-10 scroll-mt-8 border-t pt-8"
+			className="border-line focus-visible:outline-accent mt-10 scroll-mt-2 scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] rounded-sm border-t pt-3 focus-visible:outline-2 focus-visible:outline-offset-4 max-[299px]:scroll-mb-[calc(10rem+env(safe-area-inset-bottom))] sm:scroll-mt-4 sm:pt-6 lg:scroll-mb-0"
 			id="exportar"
+			onFocus={(event) => {
+				if (event.target !== event.currentTarget || pending) return;
+				if (
+					event.relatedTarget instanceof HTMLAnchorElement &&
+					event.relatedTarget.hash === "#exportar"
+				) {
+					setScope("personal");
+					setAttachments(false);
+					resetStatus();
+				}
+			}}
 			tabIndex={-1}
 		>
 			<h2 id="export-title" className="font-display text-2xl font-semibold">
 				Exportar datos
 			</h2>
-			<p className="text-ink-muted mt-2 text-sm leading-6 [overflow-wrap:anywhere]">
-				Descarga {canManage ? "los datos de" : "tus movimientos en"}{" "}
-				<strong className="text-ink">{householdName}</strong>. El ZIP incluye planillas CSV para
-				Excel y datos en JSON.
+			<p className="text-ink-muted mt-1 text-sm leading-5 [overflow-wrap:anywhere] sm:mt-2 sm:leading-6">
+				{canManage ? "Datos de" : "Tus movimientos en"}{" "}
+				<strong className="text-ink">{householdName}</strong>. El ZIP incluye planillas para Excel
+				(CSV) y una copia de los datos en JSON.
 			</p>
-			<form className="mt-4" onSubmit={download} onChange={resetStatus}>
+			<form className="mt-2 sm:mt-4" onSubmit={download} onChange={resetStatus}>
 				<fieldset disabled={pending} className="min-w-0">
 					<legend className="sr-only">Datos que quieres descargar</legend>
 					{canManage &&
-						choices.map(({ scope, title, description }) => (
-							<label key={scope} className="flex cursor-pointer items-start gap-3 py-3 text-sm">
+						choices.map(({ scope: value, title, description }) => (
+							<label
+								key={value}
+								className="flex cursor-pointer items-start gap-3 py-2 text-sm sm:py-3"
+							>
 								<input
 									type="radio"
 									name="scope"
-									value={scope}
-									defaultChecked={scope === "personal"}
+									value={value}
+									checked={scope === value}
+									onChange={() => setScope(value)}
 									className="accent-accent focus-visible:outline-accent mt-0.5 size-5 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
 								/>
 								<span>
@@ -110,10 +135,12 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 								</span>
 							</label>
 						))}
-					<label className="border-line flex cursor-pointer items-start gap-3 border-t py-4 text-sm">
+					<label className="border-line flex cursor-pointer items-start gap-3 border-t py-3 text-sm sm:py-4">
 						<input
 							type="checkbox"
 							name="files"
+							checked={attachments}
+							onChange={(event) => setAttachments(event.currentTarget.checked)}
 							className="accent-accent focus-visible:outline-accent mt-0.5 size-5 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
 						/>
 						<span>
@@ -126,30 +153,30 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 				</fieldset>
 				<div className="mt-2 flex justify-end">
 					<Button
-						className="min-w-0 flex-1 sm:min-w-44 sm:flex-none"
-						disabled={pending}
-						type="submit"
+						className="min-w-0 flex-1 scroll-mb-[calc(9rem+env(safe-area-inset-bottom))] max-[299px]:scroll-mb-[calc(13rem+env(safe-area-inset-bottom))] sm:w-60 sm:flex-none lg:scroll-mb-0"
+						type={pending ? "button" : "submit"}
+						onClick={pending ? () => active.current?.abort() : undefined}
+						variant={pending ? "secondary" : "primary"}
 					>
 						{pending ? (
 							<LoaderCircle className="motion-safe:animate-spin" aria-hidden size={16} />
 						) : (
 							<Download aria-hidden size={16} />
 						)}
-						{pending ? "Preparando…" : "Descargar ZIP"}
+						{pending
+							? "Cancelar descarga"
+							: scope === "household"
+								? "Descargar ZIP de la casa"
+								: "Descargar ZIP personal"}
 					</Button>
 				</div>
 				<div className="mt-1 flex min-h-11 items-center justify-end text-sm sm:text-right">
-					{pending && (
-						<Button variant="ghost" onClick={() => active.current?.abort()}>
-							Cancelar descarga
-						</Button>
-					)}
 					{error && (
 						<p role="alert" className="text-danger">
 							{error}
 						</p>
 					)}
-					<p role="status" className={pending ? "sr-only" : "text-positive-strong"}>
+					<p role="status" className={pending ? "text-ink-muted" : "text-positive-strong"}>
 						{pending ? "Preparando tu archivo…" : notice}
 					</p>
 				</div>

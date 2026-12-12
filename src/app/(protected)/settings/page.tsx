@@ -28,9 +28,11 @@ interface SettingsLinkProps {
 }
 
 function SettingsLink({ description, href, icon: Icon, iconClassName, title }: SettingsLinkProps) {
+	// Native fragment navigation also moves keyboard focus on repeated visits.
+	const Destination = href.startsWith("#") ? "a" : Link;
 	return (
-		<Link
-			className="border-line bg-paper hover:border-accent/35 flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border p-4 transition sm:flex-nowrap sm:gap-4 sm:p-5"
+		<Destination
+			className="border-line bg-paper hover:border-accent/35 flex min-w-0 scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] flex-wrap items-center gap-3 rounded-2xl border p-4 transition max-[299px]:scroll-mb-[calc(10rem+env(safe-area-inset-bottom))] sm:flex-nowrap sm:gap-4 sm:p-5 lg:scroll-mb-0"
 			href={href}
 		>
 			<span className={`grid size-11 shrink-0 place-items-center rounded-2xl ${iconClassName}`}>
@@ -40,7 +42,7 @@ function SettingsLink({ description, href, icon: Icon, iconClassName, title }: S
 				<strong className="block text-sm">{title}</strong>
 				<span className="text-ink-muted mt-1 block text-xs">{description}</span>
 			</span>
-		</Link>
+		</Destination>
 	);
 }
 
@@ -100,7 +102,11 @@ export default async function SettingsPage() {
 					/>
 					{membership ? (
 						<SettingsLink
-							description="Descarga tus gastos, reembolsos y comprobantes."
+							description={
+								canManage
+									? "Descarga tus movimientos o los de toda la casa, con o sin adjuntos."
+									: "Descarga tus gastos y reembolsos. Puedes incluir boletas y comprobantes."
+							}
 							href="#exportar"
 							icon={Download}
 							iconClassName="bg-accent/10 text-accent-strong"
