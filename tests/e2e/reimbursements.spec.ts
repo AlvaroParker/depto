@@ -59,3 +59,47 @@ test("pays every pending expense owed to one person from the dashboard", async (
 		await expect(page.getByText("Reembolsado")).toBeVisible();
 	}
 });
+
+test("asks to confirm again when an expense changes during the payment review", async ({
+	browser,
+	page,
+}) => {
+	const expenseName = uniqueName("Pago revisado");
+	const renamed = `${expenseName} corregido`;
+	await signIn(page, "alvaro");
+	await page.goto("/expenses/new");
+	await page.getByLabel("Nombre del gasto").fill(expenseName);
+	await page.getByLabel("Monto (CLP)").fill("6000");
+	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
+	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
+	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await page.waitForURL(
+		(url) => url.pathname.startsWith("/expenses/") && url.pathname !== "/expenses/new",
+	);
+	const expenseUrl = page.url();
+	await page.goto("/");
+	await page.getByRole("button", { name: /^Pagar todo lo que debes a Camila:/ }).click();
+	const dialog = page.getByRole("dialog", { name: "Pagar deuda a Camila" });
+	await expect(dialog.getByText(expenseName)).toBeVisible();
+
+	// The total stays the same, so only the reviewed version reveals the correction.
+	const otherContext = await browser.newContext();
+	const otherPage = await otherContext.newPage();
+	await signIn(otherPage, "camila");
+	await otherPage.goto(`${expenseUrl}/edit`);
+	await otherPage.getByLabel("Nombre del gasto").fill(renamed);
+	await otherPage.getByRole("button", { name: "Guardar cambios" }).click();
+	await expect(otherPage.getByRole("heading", { name: renamed })).toBeVisible();
+	await otherContext.close();
+
+	const pay = dialog.getByRole("button", { name: /^Pagar \$/ });
+	await pay.click();
+	await expect(dialog.getByRole("alert")).toContainText("El total sigue siendo");
+	await expect(dialog.getByRole("listitem").filter({ hasText: renamed })).toContainText("Editado");
+	await expect(pay).toBeDisabled();
+	await dialog.getByRole("checkbox", { name: /Revisé los cambios/ }).check();
+	await pay.click();
+	await expect(page.getByRole("status")).toContainText("Pago registrado");
+	await page.goto(expenseUrl);
+	await expect(page.getByText("Reembolsado")).toBeVisible();
+});
