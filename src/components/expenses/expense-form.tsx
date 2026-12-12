@@ -227,6 +227,7 @@ export function ExpenseForm({
 						: "Los montos deben sumar exactamente el total del gasto.",
 				],
 			});
+			document.getElementById("shareAllocations")?.focus();
 			return;
 		}
 		if (fields.focusPaidError()) return;

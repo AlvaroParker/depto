@@ -8,7 +8,9 @@ anterior. Dos divisiones de la misma casa no pueden reservar el mismo criterio n
 
 Al agregar o editar un gasto o retomar un borrador, abre **Ver divisiones**. Revisa los montos y elige
 **Aplicar división** para copiar las partes al formulario. Puedes corregirlas antes de guardar.
-Si cambias el total, ajusta las partes o vuelve a aplicar la división. Al reemplazar el reparto,
+Mientras está abierto, el formulario recuerda de qué división vienen los montos y avisa si los
+ajustas a mano o si ya no suman el total. Ese origen no se guarda con el gasto. Si cambias el
+total, ajusta las partes o vuelve a aplicar la división. Al reemplazar el reparto,
 vuelve a marcar los reembolsos iniciales que correspondan. Se conservan las confirmaciones
 habituales para corregir gastos con pagos. Los gastos con reparto por producto y las cuentas
 abiertas que el usuario no puede recalcular quedan fuera de este flujo.
@@ -32,5 +34,7 @@ abiertas que el usuario no puede recalcular quedan fuera de este flujo.
   Los pesos sobrantes se asignan por mayor resto fraccional y, en empate, por orden de la casa.
 - Para reutilizar la vista previa, pasa el catálogo y los datos actuales a `SplitPresetPicker`.
   Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
-  antes de copiar los montos. Al persistir, guarda las partes resultantes como cualquier reparto
-  manual. No recalcules desde la división al reabrir o publicar un borrador.
+  antes de copiar los montos. Si ya no puede aplicarse, responde 409 con el `catalog` actual, para
+  mostrar los montos nuevos sin recargar el gasto que se está escribiendo. Al persistir, guarda las
+  partes resultantes como cualquier reparto manual. No recalcules desde la división al reabrir o
+  publicar un borrador.

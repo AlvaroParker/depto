@@ -1,165 +1,358 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
 import {
 	allocateSplitPreset,
+	describeMemberRule,
 	type PresetAllocation,
 	type PresetCatalog,
 	type PresetContext,
 	type SplitPreset,
 	splitMethods,
 	suggestSplitPreset,
+	unavailableMembers,
 } from "@/lib/split-presets";
+import type { ApiError } from "@/lib/types/api";
 import { formatMoney } from "@/lib/util/format";
 
+/** The copy this form took. It never follows later changes to the saved division. */
+export interface AppliedPreset {
+	amountMinor: number;
+	id: string;
+	name: string;
+	/** `stale` when the total changed and the copied amounts no longer add up to it. */
+	state: "adjusted" | "exact" | "stale";
+}
+
 interface PickerProps {
+	applied: AppliedPreset | null;
 	catalog: PresetCatalog;
 	context: PresetContext;
 	amountMinor: number;
-	onApply: (snapshot: PresetAllocation) => void;
+	onApply: (snapshot: PresetAllocation, preset: SplitPreset) => void;
 	clearPayments: boolean;
 	disabled: boolean;
+	/** Everyone this form can show. A refreshed catalog may name someone who joined later. */
+	participantIds: string[];
 }
 
-function preview(preset: SplitPreset, amountMinor: number, catalog: PresetCatalog) {
-	try {
-		return { snapshot: allocateSplitPreset(preset, amountMinor, catalog.people) };
-	} catch (error) {
-		return { error: error instanceof Error ? error.message : "Revisa la división." };
-	}
+interface Proposal {
+	/** The saved division is fine, but not for this total. */
+	amountProblem?: boolean;
+	error?: string;
+	snapshot?: PresetAllocation;
 }
+
+function suggestionLabel(reason: string) {
+	return reason === "Casa"
+		? "Sugerida para la casa"
+		: `Sugerida por ${reason.slice(0, 1).toLowerCase()}${reason.slice(1)}`;
+}
+
+const appliedLabels: Record<AppliedPreset["state"], (total: string) => string> = {
+	adjusted: () => "Aplicada y ajustada a mano.",
+	exact: () => "Aplicada. Puedes ajustar los montos antes de guardar.",
+	stale: (total) => `Se aplicó sobre ${total}. Vuelve a aplicarla o ajusta los montos.`,
+};
 
 export function SplitPresetPicker({
-	catalog,
+	applied,
+	catalog: loadedCatalog,
 	context,
 	amountMinor,
 	onApply,
 	clearPayments,
 	disabled,
+	participantIds,
 }: PickerProps) {
-	const [selected, setSelected] = useState<SplitPreset | null>(null);
-	const [error, setError] = useState("");
-	const [pending, startTransition] = useTransition();
+	const [open, setOpen] = useState(false);
+	const [selectedId, setSelectedId] = useState("");
+	const [notice, setNotice] = useState<{ message: string; retry: boolean } | null>(null);
+	const [pending, setPending] = useState(false);
+	// What the server answered after someone changed a division. Newer page data replaces it.
+	const [refreshed, setRefreshed] = useState<{ from: PresetCatalog; catalog: PresetCatalog }>();
+	// The same version can round differently when the order of the house changed.
+	const [corrected, setCorrected] = useState<PresetAllocation | null>(null);
+	const request = useRef<AbortController>(null);
+	const alert = useRef<HTMLParagraphElement>(null);
+	const focusAfterClose = useRef("");
+
+	const catalog = refreshed?.from === loadedCatalog ? refreshed.catalog : loadedCatalog;
 	const suggestion = suggestSplitPreset(catalog, context);
-	const proposal = selected && preview(selected, amountMinor, catalog);
-	function choose(preset: SplitPreset | null) {
+	const selected = catalog.presets.find((p) => p.id === selectedId);
+	const proposal = selected ? propose(selected) : null;
+	const nameOf = (id: string) => catalog.people.find((p) => p.id === id)?.name ?? "";
+
+	useEffect(() => () => request.current?.abort(), []);
+
+	useEffect(() => {
+		if (notice) alert.current?.focus();
+	}, [notice]);
+
+	// Closing returns focus to the button. These two exits continue somewhere else in the form.
+	useEffect(() => {
+		const target = open ? null : document.getElementById(focusAfterClose.current);
+		if (!target) return;
+		focusAfterClose.current = "";
+		target.focus({ preventScroll: true });
+		target.scrollIntoView?.({ block: target.matches("input") ? "center" : "start" });
+	}, [open]);
+
+	function propose(preset: SplitPreset): Proposal {
+		const joined = preset.members.filter((m) => !participantIds.includes(m.participantId));
+		const left = unavailableMembers(preset, catalog.people).length > 0;
+		if (joined.length && !left)
+			return {
+				error: `Incluye a ${joined.map((m) => nameOf(m.participantId)).join(", ")}, que no estaba en la casa al abrir este formulario. Guarda tu avance y recarga la página para usarla.`,
+			};
+		try {
+			return { snapshot: corrected ?? allocateSplitPreset(preset, amountMinor, catalog.people) };
+		} catch (error) {
+			return {
+				amountProblem: !left,
+				error: error instanceof Error ? error.message : "Revisa la división.",
+			};
+		}
+	}
+
+	/** Leaving or choosing another division also drops a check that has not answered yet. */
+	function reset() {
+		request.current?.abort();
+		setPending(false);
+		setNotice(null);
+		setCorrected(null);
+	}
+
+	function show() {
+		const current = catalog.presets.find((p) => p.id === applied?.id);
+		setSelectedId((current ?? suggestion?.preset ?? catalog.presets[0])?.id ?? "");
+		setOpen(true);
+	}
+
+	function close(focusId = "") {
+		reset();
+		focusAfterClose.current = focusId;
+		setOpen(false);
+	}
+
+	async function apply(preset: SplitPreset, snapshot: PresetAllocation) {
 		if (pending) return;
-		setError("");
-		setSelected(preset);
-	}
-	function apply(preset: SplitPreset, snapshot: PresetAllocation) {
-		startTransition(async () => {
-			const result = await apiRequest<PresetAllocation>("/api/split-presets/preview", {
-				method: "POST",
-				body: JSON.stringify({ id: preset.id, version: preset.version, amountMinor }),
-			});
-			if (result.err) {
-				setError(result.val.message);
-				return;
-			}
-			if (
-				result.val.shareAllocations.some(
-					(share, i) =>
-						share.participantId !== snapshot.shareAllocations[i]?.participantId ||
-						share.shareAmountMinor !== snapshot.shareAllocations[i]?.shareAmountMinor,
-				) ||
-				snapshot.shareAllocations.length !== result.val.shareAllocations.length
-			) {
-				setError("La división cambió. Recarga la página para revisarla.");
-				return;
-			}
-			onApply(snapshot);
-			setSelected(null);
+		const controller = new AbortController();
+		request.current = controller;
+		setPending(true);
+		const result = await apiRequest<PresetAllocation>("/api/split-presets/preview", {
+			method: "POST",
+			body: JSON.stringify({ id: preset.id, version: preset.version, amountMinor }),
+			signal: controller.signal,
 		});
+		if (controller.signal.aborted) return;
+		setPending(false);
+		if (result.err) {
+			const { catalog: current, message } = result.val as ApiError & { catalog?: PresetCatalog };
+			if (current) {
+				setCorrected(null);
+				setRefreshed({ from: loadedCatalog, catalog: current });
+			}
+			setNotice({ message, retry: !current });
+			return;
+		}
+		const { shareAllocations } = result.val;
+		if (
+			shareAllocations.length !== snapshot.shareAllocations.length ||
+			shareAllocations.some(
+				(share, i) =>
+					share.participantId !== snapshot.shareAllocations[i].participantId ||
+					share.shareAmountMinor !== snapshot.shareAllocations[i].shareAmountMinor,
+			)
+		) {
+			setCorrected(result.val);
+			setNotice({ message: "Los montos cambiaron. Revísalos antes de aplicar.", retry: false });
+			return;
+		}
+		onApply(snapshot, preset);
+		close("shareAllocations");
 	}
+
+	const error = proposal?.error ?? notice?.message;
+	const { snapshot } = proposal ?? {};
+	// Every division gets the room of the largest, so comparing them never moves the selector.
+	const size = {
+		"--people": Math.max(1, ...catalog.presets.map((p) => p.members.length)),
+	} as CSSProperties;
+
 	return (
 		<div className="border-line flex min-w-0 flex-wrap items-center justify-between gap-3 border-y py-4 sm:col-span-2">
-			<div className="min-w-0 flex-1 basis-52 text-sm [overflow-wrap:anywhere]">
-				<strong>{suggestion ? suggestion.preset.name : "Divisiones guardadas"}</strong>
-				<p className="text-ink-muted mt-1">
-					{suggestion
-						? suggestion.reason === "Casa"
-							? "Sugerida para la casa"
-							: "Sugerida por " + suggestion.reason.toLowerCase()
-						: "Revisa un reparto antes de aplicarlo."}
-				</p>
-			</div>
-			<Button
-				disabled={disabled}
-				variant="secondary"
-				onClick={() => choose(suggestion?.preset ?? catalog.presets[0])}
+			<div
+				aria-live="polite"
+				className="min-w-0 flex-1 basis-52 text-sm leading-5 text-pretty [overflow-wrap:anywhere]"
 			>
-				Ver divisiones
-			</Button>
-			<Dialog open={Boolean(selected)} title="Vista previa" onClose={() => choose(null)}>
-				{selected && proposal ? (
-					<div className="grid min-w-0 gap-4 text-sm">
-						<SelectField
-							id="preset"
-							label="División guardada"
-							value={selected.id}
-							disabled={pending}
-							onChange={(e) => choose(catalog.presets.find((p) => p.id === e.target.value) ?? null)}
-						>
-							{catalog.presets.map((p) => (
-								<option key={p.id} value={p.id}>
-									{p.name}
-								</option>
-							))}
-						</SelectField>
-						<p className="text-ink-muted [overflow-wrap:anywhere]">
-							{splitMethods[selected.method]} · {selected.name}
-						</p>
-						{proposal.snapshot ? (
-							<>
-								<dl className="divide-line divide-y">
-									{proposal.snapshot.shareAllocations.map((share) => (
-										<div
-											key={share.participantId}
-											className="flex flex-wrap justify-between gap-2 py-3"
-										>
-											<dt className="min-w-0 [overflow-wrap:anywhere]">
-												{catalog.people.find((p) => p.id === share.participantId)?.name}
-											</dt>
-											<dd className="font-semibold tabular-nums">
-												{formatMoney(share.shareAmountMinor)}
-											</dd>
-										</div>
-									))}
-									<div className="flex flex-wrap justify-between gap-2 pt-3 font-bold">
-										<dt>Total en CLP</dt>
-										<dd className="tabular-nums">{formatMoney(amountMinor)}</dd>
-									</div>
-								</dl>
-								<p className="text-ink-muted leading-5">
-									Al aplicar se reemplazan las personas y los montos del formulario.{" "}
-									{clearPayments ? "Se desmarcarán los reembolsos iniciales. " : ""}Puedes ajustar
-									las partes antes de guardar.
-								</p>
-							</>
-						) : null}
-						{error || proposal.error ? (
-							<p role="alert" className="text-danger [overflow-wrap:anywhere]">
-								{error || proposal.error}
-							</p>
-						) : null}
-						<div className="flex flex-wrap justify-end gap-2">
-							<Button disabled={pending} variant="secondary" onClick={() => choose(null)}>
-								Cancelar
-							</Button>
-							<Button
-								disabled={pending || !proposal.snapshot}
-								onClick={() => proposal.snapshot && apply(selected, proposal.snapshot)}
-							>
-								{pending ? "Verificando…" : "Aplicar división"}
-							</Button>
-						</div>
-					</div>
+				<strong>{applied?.name ?? suggestion?.preset.name ?? "Divisiones guardadas"}</strong>
+				{applied ? (
+					<p className={`mt-1 ${applied.state === "stale" ? "text-danger" : "text-ink-muted"}`}>
+						{appliedLabels[applied.state](formatMoney(applied.amountMinor))}
+					</p>
+				) : (
+					<p className="text-ink-muted mt-1">
+						{suggestion
+							? suggestionLabel(suggestion.reason)
+							: "Revisa un reparto antes de aplicarlo."}
+					</p>
+				)}
+				{applied && suggestion && suggestion.preset.id !== applied.id ? (
+					<p className="text-ink-muted mt-1">
+						{suggestionLabel(suggestion.reason)}: {suggestion.preset.name}
+					</p>
 				) : null}
+			</div>
+			<div className="flex max-w-full flex-wrap gap-2">
+				{applied ? (
+					<Button
+						disabled={disabled}
+						variant="ghost"
+						onClick={() =>
+							document
+								.querySelector<HTMLInputElement>("#shareAllocations input:not(:disabled)")
+								?.focus()
+						}
+					>
+						Ajustar montos
+					</Button>
+				) : null}
+				<Button disabled={disabled} variant="secondary" onClick={show}>
+					Ver divisiones
+				</Button>
+			</div>
+			<Dialog open={open} title="Vista previa" onClose={() => close()}>
+				<div
+					className="flex h-[min(calc(17rem+var(--people)*4.25rem),calc(100dvh-6rem))] min-h-80 min-w-0 flex-col gap-3 text-sm sm:h-[min(calc(17rem+var(--people)*4.25rem),calc(100dvh-9.5rem))]"
+					style={size}
+				>
+					<SelectField
+						id="preset"
+						label="División guardada"
+						value={selected?.id ?? ""}
+						onChange={(event) => {
+							reset();
+							setSelectedId(event.target.value);
+						}}
+						hint={
+							selected
+								? [
+										splitMethods[selected.method],
+										selected.id === applied?.id
+											? "Aplicada en este gasto"
+											: selected.id === suggestion?.preset.id
+												? suggestionLabel(suggestion.reason)
+												: "",
+									]
+										.filter(Boolean)
+										.join(" · ")
+								: catalog.presets.length
+									? "Elige otra para revisar sus montos."
+									: "No quedan divisiones. Puedes dividir el gasto a mano."
+						}
+					>
+						{selected ? null : (
+							<option disabled value="">
+								Selecciona una división
+							</option>
+						)}
+						{catalog.presets.map((p) => (
+							<option key={p.id} value={p.id}>
+								{p.name}
+							</option>
+						))}
+					</SelectField>
+					<div
+						aria-label="Reparto por persona"
+						className="border-line focus-visible:outline-accent min-h-16 flex-1 overflow-y-auto overscroll-contain border-y focus-visible:outline-2"
+						role="region"
+						tabIndex={0}
+					>
+						{selected ? (
+							<dl className="divide-line divide-y">
+								{[...selected.members]
+									.sort(
+										(a, b) =>
+											catalog.people.findIndex((p) => p.id === a.participantId) -
+											catalog.people.findIndex((p) => p.id === b.participantId),
+									)
+									.map(({ participantId, value }) => {
+										const share = snapshot?.shareAllocations.find(
+											(s) => s.participantId === participantId,
+										);
+										return (
+											<div
+												className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-2.5"
+												key={participantId}
+											>
+												<dt className="min-w-0 leading-5 [overflow-wrap:anywhere]">
+													{nameOf(participantId) || "Persona no encontrada"}
+													<span className="text-ink-muted block text-xs">
+														{describeMemberRule(selected, value)}
+													</span>
+												</dt>
+												<dd className="text-right font-semibold whitespace-nowrap tabular-nums">
+													{share ? formatMoney(share.shareAmountMinor) : "—"}
+												</dd>
+											</div>
+										);
+									})}
+							</dl>
+						) : null}
+					</div>
+					{snapshot ? (
+						<>
+							<p className="flex justify-between gap-4 font-bold">
+								<span>Total en CLP</span>
+								<span className="whitespace-nowrap tabular-nums">{formatMoney(amountMinor)}</span>
+							</p>
+							<p className="text-ink-muted leading-5 text-pretty">
+								Reemplaza las personas y los montos del formulario.
+								{clearPayments ? (
+									<strong className="text-ink"> Se desmarcarán los reembolsos iniciales.</strong>
+								) : null}
+							</p>
+						</>
+					) : null}
+					{error ? (
+						<p
+							className="text-danger leading-5 text-pretty [overflow-wrap:anywhere] outline-none"
+							ref={alert}
+							role="alert"
+							tabIndex={-1}
+						>
+							{error}
+						</p>
+					) : null}
+					<p className="sr-only" role="status">
+						{pending ? "Verificando la división…" : ""}
+					</p>
+					<div className="flex flex-wrap justify-end gap-2">
+						<Button variant="secondary" onClick={() => close()}>
+							Cancelar
+						</Button>
+						{proposal?.amountProblem ? (
+							<Button onClick={() => close("amountMinor")}>
+								{amountMinor > 0 ? "Corregir el monto" : "Ingresar el monto"}
+							</Button>
+						) : (
+							// It stays focusable while it works, so a failure never leaves focus nowhere.
+							<Button
+								aria-disabled={pending}
+								className="min-w-40 aria-disabled:cursor-progress aria-disabled:opacity-55"
+								disabled={!snapshot}
+								onClick={() => selected && snapshot && apply(selected, snapshot)}
+							>
+								{pending ? "Verificando…" : notice?.retry ? "Reintentar" : "Aplicar división"}
+							</Button>
+						)}
+					</div>
+				</div>
 			</Dialog>
 		</div>
 	);

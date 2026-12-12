@@ -51,6 +51,12 @@ describe("CLP split snapshots", () => {
 		expect(() => allocateSplitPreset(preset(method, values), 100, people)).toThrow();
 	});
 
+	it("says both amounts when the fixed ones do not fit in the expense", () => {
+		expect(() => allocateSplitPreset(preset("fixed", [15_000, null]), 12_000, people)).toThrow(
+			/\$15\.000.*\$12\.000/,
+		);
+	});
+
 	it("does not silently redistribute an unavailable person's share", () => {
 		const input = preset("equal", [null, null]);
 		expect(() => allocateSplitPreset(input, 100, [people[0]])).toThrow(/no encontrada/);

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { foldText } from "@/lib/db/text-fold";
 import type { ExpenseShareAllocation } from "@/lib/types/expense";
+import { formatMoney } from "@/lib/util/format";
 
 export const splitMethods = {
 	equal: "Partes iguales",
@@ -86,6 +87,30 @@ export function unavailableMembers(preset: SplitPresetInput, people: PresetMembe
 	});
 }
 
+const thousands = new Intl.NumberFormat("es-CL");
+const percentages = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 2 });
+
+export function formatBasisPoints(basisPoints: number): string {
+	return `${percentages.format(basisPoints / 100)} %`;
+}
+
+/** The rule behind one person's amount, so the calculated figure can be checked against it. */
+export function describeMemberRule(
+	{ method, members }: Pick<SplitPresetInput, "members" | "method">,
+	value: number | null,
+): string {
+	if (method === "equal") return "Parte igual";
+	if (method === "percentage") return formatBasisPoints(value ?? 0);
+	if (method === "weight") {
+		const total = members.reduce((sum, m) => sum + BigInt(m.value ?? 0), 0n);
+		return `Peso ${thousands.format(value ?? 0)} de ${thousands.format(total)}`;
+	}
+	if (value !== null) return `Monto fijo de ${formatMoney(value)}`;
+	return members.filter((m) => m.value === null).length === 1
+		? "Recibe el resto"
+		: "Parte igual del resto";
+}
+
 export interface PresetAllocation {
 	participantIds: string[];
 	shareAllocations: ExpenseShareAllocation[];
@@ -114,7 +139,10 @@ export function allocateSplitPreset(
 	const fixed = preset.method === "fixed";
 	const pool =
 		BigInt(amountMinor) - (fixed ? ordered.reduce((sum, m) => sum + BigInt(m.value ?? 0), 0n) : 0n);
-	if (pool < 0n) throw new Error("Los montos fijos superan el total del gasto.");
+	if (pool < 0n)
+		throw new Error(
+			`Los montos fijos suman ${formatMoney(BigInt(amountMinor) - pool)} y el gasto es de ${formatMoney(amountMinor)}. Corrige el monto o elige otra división.`,
+		);
 	const weights = ordered.map((m) => (fixed && m.value !== null ? 0n : BigInt(m.value ?? 1)));
 	const denominator = weights.reduce((sum, w) => sum + w, 0n);
 	const shares = ordered.map(({ participantId, value }, index) => ({

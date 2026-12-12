@@ -6,6 +6,7 @@ import { Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { putReceiptFile } from "@/lib/api/receipts";
+import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -266,6 +267,113 @@ describe("saving a new draft", () => {
 			([, init]) => (JSON.parse(init.body) as { idempotencyKey: string }).idempotencyKey,
 		);
 		expect(second).not.toBe(first);
+	});
+});
+
+describe("expense form with saved divisions", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const [alvaro, camila] = participants;
+	const division = (id: string, name: string, values: number[], version = 1): SplitPreset => ({
+		defaults: id === "food" ? { household: true } : {},
+		id,
+		members: [alvaro, camila].map((person, i) => ({
+			participantId: person.id,
+			value: values[i],
+		})),
+		method: "percentage",
+		name,
+		version,
+	});
+	const catalogOf = (...presets: SplitPreset[]): PresetCatalog => ({
+		people: participants.map((person) => ({ ...person, active: true })),
+		presets,
+		rules: [],
+	});
+	const food = division("food", "Fruta y verdura", [5_000, 5_000]);
+	const internet = division("internet", "Internet", [7_000, 3_000]);
+	const form = (presets: PresetCatalog) => (
+		<ExpenseForm
+			defaultDate="2026-12-01"
+			expenseKinds={expenseKinds}
+			participants={participants}
+			presets={presets}
+		/>
+	);
+	const json = (status: number, body: unknown) =>
+		new Response(JSON.stringify(body), {
+			headers: { "content-type": "application/json" },
+			status,
+		});
+	const part = (person: Participant) => screen.getByLabelText(`Monto de ${person.name}`);
+
+	async function reviewInternet(fetcher: typeof fetch) {
+		vi.stubGlobal("fetch", fetcher);
+		const user = userEvent.setup();
+		const view = render(form(catalogOf(food, internet)));
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10.000");
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.selectOptions(screen.getByLabelText("División guardada"), "internet");
+		return { user, ...view };
+	}
+	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
+
+	it("keeps naming the applied copy, whatever is suggested, adjusted or renamed later", async () => {
+		const { rerender, user } = await reviewInternet(async () =>
+			json(200, allocateSplitPreset(internet, 10_000, catalogOf().people)),
+		);
+		await user.click(applyButton());
+		const amounts = await screen.findByRole("group", { name: "Montos por persona" });
+		await waitFor(() => expect(amounts).toHaveFocus());
+		expect(amounts).toHaveAccessibleDescription("Copiados de «Internet».");
+		expect(part(alvaro)).toHaveValue("7000");
+		expect(screen.getByText("Sugerida para la casa: Fruta y verdura")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByLabelText("División guardada")).toHaveValue("internet");
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("button", { name: "Ajustar montos" }));
+		expect(part(alvaro)).toHaveFocus();
+
+		const total = screen.getByLabelText("Monto (CLP)");
+		await user.clear(total);
+		await user.type(total, "12.000");
+		expect(screen.getByText(/Se aplicó sobre \$10\.000/)).toBeInTheDocument();
+		await user.clear(part(alvaro));
+		await user.type(part(alvaro), "9.000");
+		expect(screen.getByText("Aplicada y ajustada a mano.")).toBeInTheDocument();
+
+		rerender(form(catalogOf(food, division("internet", "Wifi", [1_000, 9_000], 2))));
+		expect(amounts).toHaveAccessibleDescription("Copiados de «Internet» y ajustados a mano.");
+		expect(part(alvaro)).toHaveValue("9.000");
+		expect(part(camila)).toHaveValue("3000");
+	});
+
+	it("shows the current amounts when the division changed, without touching the expense", async () => {
+		const changed = division("internet", "Internet", [2_000, 8_000], 2);
+		const fetcher = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockResolvedValueOnce(
+				json(409, { catalog: catalogOf(food, changed), message: "La división cambió." }),
+			)
+			.mockResolvedValueOnce(json(200, allocateSplitPreset(changed, 10_000, catalogOf().people)));
+		const { user } = await reviewInternet(fetcher);
+		await user.click(applyButton());
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("La división cambió."));
+		expect(screen.getByRole("alert")).toHaveFocus();
+		const shares = within(screen.getByRole("region", { name: "Reparto por persona" }));
+		expect(shares.getByText("Alvaro").parentElement).toHaveTextContent(/20 %.*\$2\.000/);
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+
+		await user.click(applyButton());
+		await waitFor(() => expect(part(alvaro)).toHaveValue("2000"));
+		expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ version: 2 });
 	});
 });
 

@@ -12,18 +12,17 @@ export async function POST(request: Request) {
 	const result = await readPresetCatalog(auth.actor);
 	if (result.err) return databaseErrorResponse();
 	const { id, version, amountMinor } = parsed.data;
-	const preset = result.val.presets.find((p) => p.id === id && p.version === version);
-	if (!preset)
-		return NextResponse.json(
-			{ message: "La división cambió o ya no existe. Recarga la página." },
-			{ status: 409 },
-		);
+	// The current catalog comes with every refusal. Reloading the page instead would lose the expense
+	// being written.
+	const refuse = (message: string) =>
+		NextResponse.json({ message, catalog: result.val }, { status: 409 });
+	const preset = result.val.presets.find((p) => p.id === id);
+	if (!preset) return refuse("Esta división ya no existe.");
+	if (preset.version !== version)
+		return refuse("La división cambió. Revisa los montos actuales antes de aplicarla.");
 	try {
 		return NextResponse.json(allocateSplitPreset(preset, amountMinor, result.val.people));
 	} catch (error) {
-		return NextResponse.json(
-			{ message: error instanceof Error ? error.message : "Revisa la división." },
-			{ status: 409 },
-		);
+		return refuse(error instanceof Error ? error.message : "Revisa la división.");
 	}
 }
