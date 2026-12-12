@@ -11,19 +11,23 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
+import { findActiveParticipants } from "@/lib/db/participants";
 import { reviewExpenseDraft } from "@/lib/services/expense-drafts";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const metadata: Metadata = { title: "Revisar borrador" };
 
 export default async function ExpenseDraftPage({ params }: { params: Promise<{ id: string }> }) {
 	const { actor, membership } = await requireHouseholdPage();
-	const [found, expenseKinds] = await Promise.all([
+	const [found, expenseKinds, members] = await Promise.all([
 		findExpenseDraft(actor, (await params).id),
 		listExpenseKinds(actor.householdId),
+		findActiveParticipants(actor.householdId),
 	]);
-	if (found.err || expenseKinds.err) throw new Error("Could not load expense draft.");
+	if (found.err || expenseKinds.err || members.err)
+		throw new Error("Could not load expense draft.");
 	if (!found.val) notFound();
 	const { draft } = found.val;
 	if (draft.publishedExpenseId) redirect(`/expenses/${draft.publishedExpenseId}`);
@@ -55,7 +59,8 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 	if ("kind" in review) throw new Error("Could not review expense draft.");
 	const { content } = draft;
 	const kind = expenseKinds.val.find((candidate) => candidate.id === content.kindId);
-	const payer = draft.participants.find((person) => person.id === content.paidByParticipantId);
+	const names = participantNames([...draft.participants, ...members.val]);
+	const payer = names.get(content.paidByParticipantId ?? "");
 	const facts = [
 		"Borrador",
 		...(kind ? [kind.name] : []),
@@ -87,7 +92,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 						<p className="text-ink-muted mt-3 [overflow-wrap:anywhere]">
 							{payer ? (
 								<>
-									Pagó <strong className="text-ink">{payer.name}</strong>
+									Pagó <strong className="text-ink">{payer}</strong>
 								</>
 							) : (
 								"Falta indicar quién pagó"
@@ -108,7 +113,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 			</div>
 
 			<div className="mt-9 grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1fr)_20rem]">
-				<DraftSummary draft={draft} review={review} />
+				<DraftSummary draft={draft} names={names} review={review} />
 				<DraftActions
 					draft={{
 						canDiscard: draft.canDiscard,

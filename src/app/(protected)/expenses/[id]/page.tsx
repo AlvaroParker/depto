@@ -39,7 +39,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	const breakdown =
 		expense.itemization && members
 			? buildReceiptBreakdown({
-					activeParticipantIds: new Set(members.val.map((member) => member.id)),
+					activeParticipants: members.val,
 					expense,
 					itemization: expense.itemization,
 					viewerParticipantId: actor.participantId,

@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import {
+	changedLineOrder,
 	compareRevisions,
 	type DraftEdit,
 	type DraftField,
 	type DraftFieldGroup,
+	lineNumbers,
 	mergeDrafts,
 	sameField,
 	sameReceipt,
@@ -13,11 +15,14 @@ import {
 } from "@/components/expenses/draft-content";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import { Button } from "@/components/ui/button";
-import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import type { DraftItem, ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
+import { isCharge, itemizationProblem, linePrice, withLineIds } from "@/lib/util/receipt-lines";
 
 interface Change {
 	label: string;
@@ -30,15 +35,39 @@ type Describe = (
 	other: ExpenseDraftContent,
 ) => Change[];
 
+const SPLIT_LABEL = "División";
+
+const receiptLines = ({ itemization }: ExpenseDraftContent) =>
+	new Map<string, DraftItem>(
+		itemization ? withLineIds(itemization).items.map((item) => [item.id!, item]) : [],
+	);
+
 /** Writes a group the way a person would read it, leaving out what both versions share. */
-function describer(expenseKinds: ExpenseKind[], participants: Participant[]): Describe {
-	const names = new Map(participants.map((person) => [person.id, person.name]));
+function describer(
+	expenseKinds: ExpenseKind[],
+	participants: Participant[],
+	numbers: Map<string, number>,
+): Describe {
+	const names = participantNames(participants);
 	const people = (ids: string[]) =>
 		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
 
+	// An unassigned line can still absorb part of the global discount. Wait for
+	// the complete split before quoting an amount, even for a single paid mark.
+	function reviewedShares(content: ExpenseDraftContent) {
+		const receipt = content.itemization;
+		if (
+			receipt &&
+			(itemizationProblem(receipt) ||
+				receipt.items.some((item) => (item.participantIds ?? content.participantIds).length === 0))
+		)
+			return {};
+		return draftShares(content, [...names.keys()]);
+	}
+
 	/** The amount is what the mark settles, and it can differ while the people are the same. */
 	function paid(content: ExpenseDraftContent): string {
-		const shares = draftShares(content, [...names.keys()]);
+		const shares = reviewedShares(content);
 		return (
 			content.initialPaidParticipantIds
 				.map((id) => `${people([id])}${shares[id] ? ` ${formatMoney(shares[id])}` : ""}`)
@@ -57,6 +86,96 @@ function describer(expenseKinds: ExpenseKind[], participants: Participant[]): De
 			.map((share) => `${people([share.participantId])} ${formatMoney(share.shareAmountMinor)}`)
 			.join(", ");
 		return `${splitMode === "open" ? "Cuenta abierta" : "Montos específicos"}: ${amounts || "sin montos"}`;
+	}
+
+	const priceOf = (item: DraftItem) => {
+		const price = linePrice(item);
+		return price == null ? "Sin precio" : formatMoney(price);
+	};
+
+	function line(item: DraftItem, { participantIds }: ExpenseDraftContent): string {
+		const detail = [
+			item.label || "Sin nombre",
+			isCharge(item) ? "Cargo" : "Producto",
+			priceOf(item),
+			item.lineDiscountMinor ? `Descuento de ${formatMoney(item.lineDiscountMinor)}` : null,
+			item.participantIds ? people(item.participantIds) : `Todos (${people(participantIds)})`,
+		];
+		return detail.filter(Boolean).join(" · ");
+	}
+
+	/** These lines as they are here, and the ones only the other version has. */
+	function lineChanges(
+		ids: string[],
+		content: ExpenseDraftContent,
+		other: ExpenseDraftContent,
+	): Change[] {
+		const own = receiptLines(content);
+		const rest = receiptLines(other);
+		const missing = ids.flatMap((id) => (own.has(id) ? [] : (rest.get(id) ?? [])));
+		return [
+			...ids.flatMap((id) => {
+				const item = own.get(id);
+				return item ? [{ label: `Línea ${numbers.get(id)}`, value: line(item, content) }] : [];
+			}),
+			...(missing.length
+				? [
+						{
+							label: "No incluye",
+							value: missing
+								.map((item) => `${item.label || "Sin nombre"} ${priceOf(item)}`)
+								.join(", "),
+						},
+					]
+				: []),
+		];
+	}
+
+	/** Two receipts can have as many lines and the same sum, and still charge other people. */
+	function receiptChanges(content: ExpenseDraftContent, other: ExpenseDraftContent): Change[] {
+		const own = receiptLines(content);
+		const rest = receiptLines(other);
+		const reordered =
+			changedLineOrder(own.keys(), numbers) || changedLineOrder(rest.keys(), numbers);
+		const differing = [...numbers.keys()].filter(
+			(id) => !sameLineContent(own.get(id), rest.get(id)),
+		);
+		const discount = content.itemization?.discountMinor ?? 0;
+		const changes = [
+			...(reordered ? [] : lineChanges(differing, content, other)),
+			...(discount === (other.itemization?.discountMinor ?? 0)
+				? []
+				: [{ label: "Descuento global", value: formatMoney(discount) }]),
+		];
+		if (reordered) {
+			// With two insertions even identical products can have distinct IDs. Show
+			// their actual positions in each option, including on an incomplete receipt.
+			const otherItems = [...rest.values()];
+			const items = [...own.values()];
+			for (let index = 0; index < Math.max(items.length, otherItems.length); index++) {
+				const item = items[index];
+				const alternative = otherItems[index];
+				if (item?.id === alternative?.id && sameLineContent(item, alternative)) continue;
+				changes.push({
+					label: `Posición ${index + 1}`,
+					value: item ? line(item, content) : "Sin línea",
+				});
+			}
+			const shares = reviewedShares(content);
+			changes.push({
+				label: "Por persona",
+				value:
+					[...names]
+						.flatMap(([id, name]) =>
+							shares[id] === undefined ? [] : [`${name} ${formatMoney(shares[id])}`],
+						)
+						.join(", ") || "Faltan datos",
+			});
+		}
+		const summary = split(content);
+		return changes.length === 0 || summary !== split(other)
+			? [{ label: SPLIT_LABEL, value: summary }, ...changes]
+			: changes;
 	}
 
 	function value(field: DraftField, content: ExpenseDraftContent): string {
@@ -90,22 +209,41 @@ function describer(expenseKinds: ExpenseKind[], participants: Participant[]): De
 	const labels: Partial<Record<DraftField, string>> = {
 		amountMinor: "Monto",
 		initialPaidParticipantIds: "Ya pagó su parte",
-		itemization: "División",
+		itemization: SPLIT_LABEL,
 		paidByParticipantId: "Pagó",
 		participantIds: "Participan",
-		shareAllocations: "División",
-		splitMode: "División",
+		shareAllocations: SPLIT_LABEL,
+		splitMode: SPLIT_LABEL,
 	};
 	return (group, content, other) => {
-		const combined = group.fields.includes("amountMinor") && group.fields.length > 1;
+		if (group.receipt === "discount") {
+			return [{ label: group.label, value: formatMoney(content.itemization?.discountMinor ?? 0) }];
+		}
+		const lineIds = group.receipt?.lineIds ?? [];
+		if (group.receipt && group.fields.length === 0) {
+			const item = receiptLines(content).get(lineIds[0]);
+			return [{ label: group.label, value: item ? line(item, content) : "Línea eliminada" }];
+		}
+		const combined =
+			Boolean(group.receipt) || new Set(group.fields.map((field) => labels[field])).size > 1;
 		const rows = new Map<string, string>();
 		for (const field of group.fields) {
 			// The same mark settles another amount when anything else in the group differs.
 			const settled = combined && field === "initialPaidParticipantIds";
-			if (settled || !sameField(field, content, other))
-				rows.set((combined && labels[field]) || group.label, value(field, content));
+			if (!settled && sameField(field, content, other)) continue;
+			const changes =
+				labels[field] === SPLIT_LABEL && content.itemization
+					? receiptChanges(content, other)
+					: [{ label: labels[field], value: value(field, content) }];
+			for (const { label, value: text } of changes) {
+				const named = combined || label !== labels[field];
+				rows.set((named && label) || group.label, text);
+			}
 		}
-		return [...rows].map(([label, text]) => ({ label, value: text }));
+		return [
+			...[...rows].map(([label, text]) => ({ label, value: text })),
+			...lineChanges(lineIds, content, other),
+		];
 	};
 }
 
@@ -185,8 +323,8 @@ export function DraftConflict({
 	} = compareRevisions(base, mine, latest, edit);
 	const describe = describer(
 		expenseKinds,
-		// Leftover pesos of an equal split follow this order.
-		[...participants].sort((left, right) => left.sortOrder - right.sortOrder),
+		participants,
+		lineNumbers(storedContent(edit?.from ?? base), theirs, mine),
 	);
 	const edited = onlyMine.length > 0 || overlapping.length > 0;
 	const other = latest.updatedByName;

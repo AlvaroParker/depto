@@ -37,11 +37,36 @@ a normal expense exactly once.
   `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
   one total and one group of people, so the total, the people, and the split are chosen together. In
   an open account, who paid is part of that choice too. On reopening a draft, positive manual
-  shares stay fixed even if they happen to match an equal split.
+  shares stay fixed even if they happen to match an equal split. A receipt line for "Todos" means the
+  people its author was looking at. If the two versions divide between different people, a changed
+  line for everyone and those people are one choice, and so is switching to or from receipt lines.
+  Lines that name their own people are still combined. A choice that covers a whole split lists the
+  lines, discount, amount, and people that differ. Restoring a removed line puts it back in its
+  original place because receipt order breaks rounding ties. If either editor reordered lines
+  or inserted one in the middle, the whole receipt stays together. When the order differs,
+  each choice shows which positions differ and, for complete receipts, the resulting shares.
+  When another division hides lines, this tab remembers who "Todos" meant. If those people change,
+  returning to the products asks whether to keep the original people or use the current selection.
+  Only an explicit choice applies the new group to those lines.
 - **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
   expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
   all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
-  form, changing the total keeps the marks and shows the new amount next to each one.
+  form, changing the total keeps the marks and shows the new amount next to each one. With receipt
+  lines, or when switching to or from them, a share can change without anyone looking at it. There a
+  mark is cleared when that person's amount changes, they stop having a share, or someone else is the
+  payer. The form says who has to be confirmed again, and why.
+- **Pasted lines.** Text left in the "Pegar líneas" panel stops every save until it is added or
+  discarded, even with the panel closed. It stays in the memory of the tab like other unsaved edits,
+  and never goes into a draft or an expense. A trailing unfinished product can wait in that panel.
+  If there are products after it, correct it first to preserve the order used for rounding.
+  Only a plain offer belongs to the preceding product automatically. Coupons and promotions with
+  additional wording, including loyalty points, wait for clarification. Write "Oferta -500" under
+  the product or "Descuento -500" for the whole receipt.
+- **Lines behind another split.** Lines, a receipt discount, or unreadable amounts written before
+  choosing another split wait in "Por productos", and Back brings them back there. They stay in the
+  memory of the tab and are never sent while another split is chosen. Saving asks before leaving them
+  out, and then drops them. They also survive a choice between two versions, unless the chosen one has
+  its own receipt. That asks first.
 - **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
   removing a stored file asks first, because the old one is deleted.
 
@@ -120,11 +145,21 @@ These routes require a browser session. Bearer tokens are refused.
 optional and may be incomplete. A save replaces only the top-level fields it sends, so an editor
 never erases a field it does not know. Unknown fields are refused.
 
-`itemization` holds the receipt lines: a label, an amount, the people who share it, and an optional
-discount for the whole receipt. Lines get a stable `id` the first time they are saved. A line sent
-without one keeps the `id` of a stored line with the same label, amount, and people. If nothing
-matches, it is a new line. Repeated IDs are refused. When there are lines, they decide the split and
-`splitMode` and `shareAllocations` are ignored.
+`itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
+When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each
+line has:
+
+- `id`: stable from the first time it is saved.
+- `label` and `netAmountMinor`: the name, and the price after the line's own discount.
+- `originalAmountMinor` and `lineDiscountMinor`: the printed price and the line's own discount. Only
+  discounted lines carry them.
+- `type: "charge"`: delivery, tip, or another charge. It is split like a product, but the
+  whole-receipt discount does not lower it.
+- `participantIds`: only when the line is not for everyone.
+
+Any of these may be missing or not add up until the draft is published.
+
+A line without an ID keeps the ID of an identical stored line when one exists. Repeated IDs are refused.
 
 Nobody can start as paid with $0. An equal split can produce that by itself, when the total has fewer
 pesos than people. `review` and publishing then return an `initialPaidParticipantIds` error that
@@ -132,13 +167,20 @@ names each person.
 
 ## Building on drafts
 
-**An editor for receipt lines** can send `{ itemization }` with `PATCH` and leave the other fields
-alone. It should always send back the `id` of each stored line: without it, a line whose label, amount,
-or people changed becomes a new one. After a save, take the new IDs from the answer. Until it merges
-line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a
-summary of the lines where the editor would go. A new field per line, such as the original price, must
-first be added to `DraftItemSchema`, to the expense itemization schema, and to `sameLineContent` in
-`src/lib/util/draft-lines.ts`, which decides whether two lines are the same.
+**The receipt editor** is `ReceiptEditor` in `src/components/expenses/`, shown by `ExpenseFields` when
+the split is "Por productos". New expenses, drafts, and saved expenses share it. `receipt-lines.ts` in
+`src/lib/util/` holds its rules, and `receipt-text.ts` reads pasted lines and documents their format.
+All amounts come from `allocateReceipt`, the same engine that records the expense.
+
+When two people edit one draft, the editor combines independent changes by line `id`. Conflicting
+edits to the same line, including removal versus editing, and competing receipt-wide discounts
+require an explicit choice. A changed line without `participantIds` belongs with the people of its
+own version, so both are chosen together when those people differ. Payment selections stay with the split they were confirmed against.
+
+A new field per line must be added to `DraftItemSchema` and to `ExpenseItemSchema`. `allocateReceipt`
+has to write it in the same key order as the schema, or the expense history shows edits nobody made.
+
+Update `sameLineContent` in `src/lib/util/draft-lines.ts` too, so retries compare every part of the line.
 
 **Other entry points**, such as MCP tools, should call the functions in
 `src/lib/services/expense-drafts.ts` with an authenticated actor. They check membership themselves,

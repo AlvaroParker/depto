@@ -52,6 +52,9 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		(await params).id,
 		parsed.data,
 		authenticated.actor,
+		undefined,
+		undefined,
+		parsed.data.expectedVersion,
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();

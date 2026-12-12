@@ -1,6 +1,11 @@
-import type { ExpenseFieldValues } from "@/components/expenses/expense-fields";
+import type {
+	ExpenseFieldValues,
+	FormExtras,
+	UnusedReceipt,
+} from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
-import { sameLineContent } from "@/lib/util/draft-lines";
+import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
+import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -8,6 +13,8 @@ export type DraftField = keyof ExpenseDraftContent;
 export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
+	/** Parts of the receipt decided here. Its other lines are decided apart. */
+	receipt?: { lineIds: string[]; order: ReadonlyMap<string, number> } | "discount";
 }
 
 export interface DraftComparison {
@@ -128,6 +135,41 @@ export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
 	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
 }
 
+/** What decides how much each person owes, and to whom. */
+const DEBT = [
+	"amountMinor",
+	"paidByParticipantId",
+	"participantIds",
+	"itemization",
+	"splitMode",
+	"shareAllocations",
+] as const satisfies DraftField[];
+
+const SPLIT = ["itemization", "splitMode", "shareAllocations"] as const satisfies DraftField[];
+const PEOPLE_LABEL = "Entre quiénes se divide";
+
+const isForEveryone = (line: DraftLine | undefined) => Boolean(line && !line.participantIds);
+
+/**
+ * «Todos» and an equal split mean the people their author was looking at. When the versions divide
+ * between different people, a split changed in either one stays with its own people. Otherwise a cost
+ * could reach someone who was not on screen. An equal split that was always equal has no lines to
+ * mix, so there the people are still decided apart.
+ */
+function splitNeedsPeople(
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+): boolean {
+	const versions = [mine, theirs];
+	return (
+		!sameField("participantIds", mine, theirs) &&
+		[base, ...versions].some(({ itemization }) => itemization) &&
+		versions.some(({ itemization }) => !itemization || itemization.items.some(isForEveryone)) &&
+		versions.some((version) => SPLIT.some((field) => !sameField(field, base, version)))
+	);
+}
+
 /**
  * Amounts written by hand must add up to the total for a specific set of people, and in an open
  * account they also depend on who paid. Mixing those from two versions would produce a split that
@@ -136,26 +178,33 @@ export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
  * "Ya pagó" means a person paid their part, as it was, to whoever paid the expense. So once someone
  * is marked in either version, the marks stay with the amounts and the payer they were made for.
  */
-function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): DraftFieldGroup[] {
+function fieldGroups(
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+): DraftFieldGroup[] {
 	const manual = [mine, theirs].filter(manualSplit);
 	const open = manual.some((content) => content.splitMode === "open");
 	const amount: DraftField[] = ["amountMinor"];
 	const payer: DraftField[] = ["paidByParticipantId"];
 	const people: DraftField[] = ["participantIds"];
-	const split: DraftField[] = ["itemization", "splitMode", "shareAllocations"];
+	const split: DraftField[] = [...SPLIT];
 	const paid: DraftField[] = ["initialPaidParticipantIds"];
-	const debt = [...amount, ...payer, ...people, ...split];
 	const paidApart =
 		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
-		debt.every((field) => sameField(field, mine, theirs));
+		DEBT.every((field) => sameField(field, mine, theirs));
 	const money: DraftFieldGroup[] = !paidApart
-		? [{ fields: [...debt, ...paid], label: "Monto, división y quién ya pagó" }]
+		? [{ fields: [...DEBT, ...paid], label: "Monto, división y quién ya pagó" }]
 		: [
 				...(manual.length === 0
 					? [
 							{ fields: amount, label: "Monto" },
-							{ fields: people, label: "Entre quiénes se divide" },
-							{ fields: split, label: "Cómo se divide" },
+							...(splitNeedsPeople(base, mine, theirs)
+								? [{ fields: [...people, ...split], label: "Entre quiénes y cómo se divide" }]
+								: [
+										{ fields: people, label: PEOPLE_LABEL },
+										{ fields: split, label: "Cómo se divide" },
+									]),
 						]
 					: [
 							{
@@ -201,6 +250,102 @@ export function compareRevisions(
 	return compareDrafts(base, mine, theirs, disputed);
 }
 
+/** One number per line in all these versions, so a line has the same name wherever it appears. */
+export function lineNumbers(...versions: ExpenseDraftContent[]): Map<string, number> {
+	const numbers = new Map<string, number>();
+	for (const { itemization } of versions)
+		for (const { id } of itemization ? withLineIds(itemization).items : [])
+			if (id && !numbers.has(id)) numbers.set(id, numbers.size + 1);
+	return numbers;
+}
+
+/** Moving a product or inserting it between existing ones can move a discount peso. */
+export function changedLineOrder(
+	ids: Iterable<string | undefined>,
+	numbers: ReadonlyMap<string, number>,
+) {
+	let previous = 0;
+	for (const id of ids) {
+		const position = id === undefined ? undefined : numbers.get(id);
+		if (position === undefined || position < previous) return true;
+		previous = position;
+	}
+	return false;
+}
+
+type RecordChange = (group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) => void;
+
+/** Keep whole splits together when changing modes or confirming who already paid. */
+function compareReceipt(
+	group: DraftFieldGroup,
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+	record: RecordChange,
+): boolean {
+	if (
+		!base.itemization ||
+		!mine.itemization ||
+		!theirs.itemization ||
+		mine.initialPaidParticipantIds.length ||
+		theirs.initialPaidParticipantIds.length ||
+		!sameField("splitMode", mine, theirs) ||
+		!sameField("shareAllocations", mine, theirs)
+	)
+		return false;
+	const receipts = [base.itemization, mine.itemization, theirs.itemization];
+	const lines = receipts.map(({ items }) => new Map(items.map((item) => [item.id, item])));
+	// Legacy receipts without a unique identity per line must be chosen as a whole.
+	if (lines.some((map, i) => map.has(undefined) || map.size !== receipts[i].items.length))
+		return false;
+	const [before, own, latest] = lines;
+	const numbers = lineNumbers(base, theirs, mine);
+	// Receipt order breaks rounding ties. If a client reordered the receipt, keep that decision
+	// with the whole split rather than interleaving lines from two incompatible orders.
+	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
+		return false;
+	const changedIn = (version: typeof before, id: string) =>
+		!sameLineContent(before.get(id), version.get(id));
+	const withPeople = new Set<string>();
+	if (group.fields.includes("participantIds")) {
+		// Even the same line in both versions is for other people. A line nobody touched only follows
+		// whoever changed the people while looking at it.
+		for (const id of numbers.keys())
+			if (
+				(changedIn(own, id) || changedIn(latest, id)) &&
+				(isForEveryone(own.get(id)) || isForEveryone(latest.get(id)))
+			)
+				withPeople.add(id);
+		const lineIds = [...withPeople];
+		record(
+			{
+				fields: ["participantIds"],
+				...(lineIds.length
+					? { label: group.label, receipt: { lineIds, order: numbers } }
+					: { label: PEOPLE_LABEL }),
+			},
+			!sameField("participantIds", base, mine) || lineIds.some((id) => changedIn(own, id)),
+			!sameField("participantIds", base, theirs) || lineIds.some((id) => changedIn(latest, id)),
+		);
+	}
+	for (const [id, number] of numbers) {
+		if (withPeople.has(id) || sameLineContent(own.get(id), latest.get(id))) continue;
+		record(
+			{ fields: [], label: `Línea ${number}`, receipt: { lineIds: [id], order: numbers } },
+			changedIn(own, id),
+			changedIn(latest, id),
+		);
+	}
+	if (mine.itemization.discountMinor !== theirs.itemization.discountMinor) {
+		record(
+			{ fields: [], label: "Descuento global", receipt: "discount" },
+			base.itemization.discountMinor !== mine.itemization.discountMinor,
+			base.itemization.discountMinor !== theirs.itemization.discountMinor,
+		);
+	}
+	return true;
+}
+
 /** Compares two versions that both started from `base`. */
 export function compareDrafts(
 	base: ExpenseDraftContent,
@@ -209,16 +354,81 @@ export function compareDrafts(
 	disputed: DraftField[] = [],
 ): DraftComparison {
 	const comparison: DraftComparison = { mine: [], overlapping: [], theirs: [] };
-	for (const group of fieldGroups(mine, theirs)) {
+	function record(group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) {
+		const contested =
+			group.fields.some((field) => disputed.includes(field)) ||
+			(Boolean(group.receipt) && disputed.includes("itemization"));
+		if (contested) comparison.overlapping.push(group);
+		else if (!theirsChanged) comparison.mine.push(group);
+		else if (!mineChanged) comparison.theirs.push(group);
+		else comparison.overlapping.push(group);
+	}
+	for (const group of fieldGroups(base, mine, theirs)) {
 		const differs = (left: ExpenseDraftContent, right: ExpenseDraftContent) =>
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
-		if (group.fields.some((field) => disputed.includes(field))) comparison.overlapping.push(group);
-		else if (!differs(base, theirs)) comparison.mine.push(group);
-		else if (!differs(base, mine)) comparison.theirs.push(group);
-		else comparison.overlapping.push(group);
+		if (group.fields.includes("itemization") && compareReceipt(group, base, mine, theirs, record))
+			continue;
+		record(group, differs(base, mine), differs(base, theirs));
 	}
 	return comparison;
+}
+
+/**
+ * What the form keeps when it starts again with other content. A payment mark taken back only means
+ * something for the division it was on. Lines waiting behind another split have no place next to
+ * the lines of the new content, so callers ask before replacing them.
+ */
+export function carryExtras(
+	extras: FormExtras | undefined,
+	mine: ExpenseDraftContent,
+	next: ExpenseDraftContent,
+): FormExtras | undefined {
+	const sameDivision = ([...DEBT, "initialPaidParticipantIds"] as const).every((field) =>
+		sameField(field, mine, next),
+	);
+	return (
+		extras && {
+			...extras,
+			reopenedMarks: sameDivision ? extras.reopenedMarks : [],
+			unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
+		}
+	);
+}
+
+/**
+ * The lines waiting behind another split would give way to the receipt in `next`, and no version
+ * has them. Switching away from a stored receipt leaves its own lines waiting, which is no loss.
+ */
+export function losesUnusedReceipt(
+	extras: FormExtras | undefined,
+	next: ExpenseDraftContent,
+	stored: ExpenseDraftContent,
+): boolean {
+	const unused = extras?.unusedReceipt;
+	if (!unused || !next.itemization) return false;
+	return (
+		Object.keys(unused.unreadable).length > 0 ||
+		![next, stored].some(
+			(version) =>
+				sameLines(version.itemization, unused.itemization) &&
+				(!unused.itemization.items.some(isForEveryone) ||
+					sameField("participantIds", version, {
+						...version,
+						participantIds: unused.participantIds,
+					})),
+		)
+	);
+}
+
+/** The same lines someone agreed to leave out of a save. What they wrote since is not. */
+export function isLeftOut(extras: FormExtras | undefined, leftOut: UnusedReceipt | undefined) {
+	return Boolean(leftOut && JSON.stringify(extras?.unusedReceipt) === JSON.stringify(leftOut));
+}
+
+/** Text or lines that no stored version has, because they are never sent. */
+export function hasUnsentReceipt(extras: FormExtras | undefined): boolean {
+	return Boolean(extras?.pastedText || extras?.unusedReceipt);
 }
 
 /** Their version, with the given groups taken from mine. */
@@ -227,12 +437,30 @@ export function mergeDrafts(
 	theirs: ExpenseDraftContent,
 	keepMine: DraftFieldGroup[],
 ): ExpenseDraftContent {
-	return {
+	const merged = {
 		...theirs,
 		...Object.fromEntries(
 			keepMine.flatMap((group) => group.fields.map((field) => [field, mine[field]])),
 		),
 	};
+	const parts = keepMine.flatMap(({ receipt }) => (receipt ? [receipt] : []));
+	if (parts.length && mine.itemization && theirs.itemization) {
+		const lines = parts.filter((part) => part !== "discount");
+		merged.itemization = {
+			discountMinor: parts.includes("discount")
+				? mine.itemization.discountMinor
+				: theirs.itemization.discountMinor,
+			items: lines.length
+				? mergeReceiptLines(
+						mine.itemization.items,
+						theirs.itemization.items,
+						new Set(lines.flatMap((part) => part.lineIds)),
+						lines[0].order,
+					)
+				: theirs.itemization.items,
+		};
+	}
+	return merged;
 }
 
 /** Puts what was written after `sent` on top of a newer stored version. The latest edit wins. */
@@ -241,8 +469,7 @@ export function carryLaterEdits(
 	latest: ExpenseDraftContent,
 	stored: ExpenseDraftContent,
 ): ExpenseDraftContent {
-	const later = fieldGroups(latest, stored).filter((group) =>
-		group.fields.some((field) => !sameField(field, sent, latest)),
-	);
+	const { mine, overlapping } = compareDrafts(sent, latest, stored);
+	const later = [...mine, ...overlapping];
 	return later.length === 0 ? stored : mergeDrafts(latest, stored, later);
 }

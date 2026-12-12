@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink, FileCheck2, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ export function firstControl(container: Element): HTMLElement | null {
 }
 
 interface DraftReceiptProps {
+	attachRef: Ref<(file: File) => void>;
 	/** Something else is being saved, or the draft must be reconciled first. */
 	disabled: boolean;
 	draftId: string;
@@ -33,6 +34,7 @@ interface DraftReceiptProps {
 
 /** The file is saved on its own, right away, so it reports its own progress and result. */
 export function DraftReceipt({
+	attachRef,
 	disabled,
 	draftId,
 	onChange,
@@ -67,6 +69,7 @@ export function DraftReceipt({
 	}
 
 	function start(file: File | null) {
+		if (disabled || saving || confirming) return;
 		setDone("");
 		const invalid = file && receiptFileError(file);
 		setError(invalid || "");
@@ -75,6 +78,9 @@ export function DraftReceipt({
 		if (receipt) setConfirming({ file });
 		else void commit(file);
 	}
+
+	// Pasting into the product list must go through the same checks as the file picker.
+	useImperativeHandle(attachRef, () => start);
 
 	const replacement = confirming?.file;
 	return (

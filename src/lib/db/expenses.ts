@@ -1,6 +1,10 @@
 import "server-only";
 
-import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
+import {
+	expenseActorBatch,
+	isExpenseActorForbidden,
+	prepareItemDetailHistory,
+} from "./expense-history";
 
 import type { Result } from "ts-results";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
@@ -26,6 +30,7 @@ import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { createId } from "@/lib/util/ids";
+import { receiptDiscount, reviseReceipt } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
@@ -266,6 +271,9 @@ function resolveShareAmounts(
 }
 
 function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
+	const itemization = row.itemization ? (JSON.parse(row.itemization) as AllocatedReceipt) : null;
+	// Sparse corrections must see the same total discount as the detail page on older receipts.
+	if (itemization) itemization.discountMinor = receiptDiscount(itemization);
 	return {
 		...mapSummary(row, shares),
 		version: row.version,
@@ -273,7 +281,7 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 		merchantRut: row.merchant_rut,
 		receiptType: row.receipt_type,
 		folio: row.receipt_folio,
-		itemization: row.itemization ? (JSON.parse(row.itemization) as AllocatedReceipt) : null,
+		itemization,
 		createdAt: row.created_at,
 		createdByUserId: row.created_by_user_id,
 		receiptContentType: row.receipt_content_type,
@@ -757,7 +765,7 @@ async function prepareExpenseUpdate(
 		return { kind: "unsupported_currency" } as const;
 	const id = existing.id;
 	const receipt =
-		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
+		input.itemization && reviseReceipt({ ...input, itemization: input.itemization }, existing);
 	if (receipt)
 		input = {
 			...input,
@@ -841,6 +849,7 @@ async function prepareExpenseUpdate(
 		selectedParticipants,
 		requestedAmounts,
 		financialChange,
+		itemization,
 		serializedItemization,
 		affected,
 		changes,
@@ -928,6 +937,14 @@ export async function updateExpense(
 					timestamp,
 					id,
 				),
+			...prepareItemDetailHistory(
+				database,
+				id,
+				existing.itemization,
+				plan.itemization,
+				actor.userId,
+				timestamp,
+			),
 		];
 		const affectedIds = new Set(plan.affected.map((s) => s.id));
 		const retained = new Set(

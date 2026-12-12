@@ -4,7 +4,7 @@ import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
 import { foldSql, foldText } from "./text-fold";
 import { ExpenseDateSchema, ExpenseShareAllocationSchema } from "@/lib/types/expense";
-import { AllocatedReceiptSchema } from "@/lib/types/itemization";
+import { AllocatedReceiptSchema, ExpenseItemSchema } from "@/lib/types/itemization";
 
 export const ExpenseItemQuery = z.object({
 	q: z.string().trim().min(1).max(200),
@@ -24,6 +24,9 @@ export const ExpenseItemHit = z.object({
 	itemId: z.string(),
 	label: z.string(),
 	netAmountMinor: z.number(),
+	originalAmountMinor: z.number().optional(),
+	lineDiscountMinor: z.number().optional(),
+	type: ExpenseItemSchema.shape.type,
 	discountMinor: z.number(),
 	finalAmountMinor: z.number(),
 	shareAllocations: z.array(ExpenseShareAllocationSchema),
@@ -75,6 +78,9 @@ export function searchExpenseItems(
 				id: itemId,
 				label,
 				netAmountMinor,
+				originalAmountMinor,
+				lineDiscountMinor,
+				type,
 				discountMinor,
 				finalAmountMinor,
 				shareAllocations,
@@ -85,6 +91,9 @@ export function searchExpenseItems(
 				itemId,
 				label,
 				netAmountMinor,
+				originalAmountMinor,
+				lineDiscountMinor,
+				type,
 				discountMinor,
 				finalAmountMinor,
 				shareAllocations,

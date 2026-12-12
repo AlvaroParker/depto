@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { pressHistoryButton, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 // Contrast is only meaningful once a transition ends, so the pages skip them.
@@ -31,14 +31,6 @@ async function shareAndEdit(page: Page, name: string) {
 	await page.getByRole("link", { exact: true, name: "Editar" }).click();
 	await page.waitForURL(`${draftUrl}/edit`);
 	return draftUrl;
-}
-
-/** The browser's own buttons. `page.goBack()` would wait forever for a navigation that is refused. */
-async function pressHistoryButton(page: Page, step: -1 | 1) {
-	const browser = await page.context().newCDPSession(page);
-	const { currentIndex, entries } = await browser.send("Page.getNavigationHistory");
-	await browser.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex + step].id });
-	await browser.detach();
 }
 
 const saveButton = (page: Page) => page.getByRole("button", { exact: true, name: "Guardar" });

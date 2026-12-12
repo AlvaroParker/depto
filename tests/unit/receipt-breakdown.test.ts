@@ -34,7 +34,9 @@ function purchase() {
 }
 
 const context = {
-	activeParticipantIds: new Set(["p_ana", "p_caro"]),
+	activeParticipants: purchase()
+		.expense.shares.map(({ participant }) => participant)
+		.filter(({ id }) => id !== "p_beto"),
 	viewerParticipantId: "p_ana",
 };
 
@@ -74,6 +76,40 @@ describe("buildReceiptBreakdown", () => {
 		expect(buildReceiptBreakdown({ ...context, expense, itemization }).reconciles).toBe(false);
 	});
 
+	it("keeps charges and product offers apart from the discounted products", () => {
+		const { expense } = purchase();
+		const { itemization, shareAllocations } = allocateReceipt({
+			amountMinor: 9_000,
+			participantIds: ["p_caro", "p_beto", "p_ana"],
+			itemization: {
+				discountMinor: 500,
+				items: [
+					{ label: "Despacho", netAmountMinor: 3_500, type: "charge" },
+					{
+						label: "Té",
+						lineDiscountMinor: 1_000,
+						netAmountMinor: 6_000,
+						originalAmountMinor: 7_000,
+					},
+				],
+			},
+		});
+		for (const share of expense.shares)
+			share.shareAmountMinor = shareAllocations.find(
+				(allocation) => allocation.participantId === share.participant.id,
+			)!.shareAmountMinor;
+
+		expect(buildReceiptBreakdown({ ...context, expense, itemization })).toMatchObject({
+			beforeMinor: 6_000n,
+			chargesMinor: 3_500,
+			lines: [
+				{ label: "Té", offer: { discountMinor: 1_000, originalMinor: 7_000 } },
+				{ discountMinor: 0, isCharge: true, label: "Despacho", offer: null },
+			],
+			reconciles: true,
+		});
+	});
+
 	it.each([
 		["alone", "Beto", "Camila"],
 		["next to the same first name", "camila Rojas", "Camila Eugenia"],
@@ -96,15 +132,16 @@ describe("buildReceiptBreakdown", () => {
 		expense.payer = { id: "p_camila", name: "Camila", slug: "camila", sortOrder: 4 };
 		const { lines, payerName, people, reconciles } = buildReceiptBreakdown({
 			...context,
+			activeParticipants: [{ id: "other", name: "Camila", slug: "other", sortOrder: -1 }],
 			expense,
 			itemization,
 		});
-		expect(payerName).toBe("Camila (3)");
+		expect(payerName).toBe("Camila (4)");
 		expect(reconciles).toBe(true);
-		expect(people.map((person) => person.name)).toEqual(["Camila (1)", "Camila (2)", "Ana"]);
+		expect(people.map((person) => person.name)).toEqual(["Camila (2)", "Camila (3)", "Ana"]);
 		expect(lines[0].shares.map(({ person }) => person.shortName)).toEqual([
-			"Camila (1)",
 			"Camila (2)",
+			"Camila (3)",
 			"Ana",
 		]);
 	});

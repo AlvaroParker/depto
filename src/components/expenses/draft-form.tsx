@@ -7,13 +7,17 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
+	carryExtras,
 	carryLaterEdits,
 	changedFields,
 	compareRevisions,
 	type DraftEdit,
 	type DraftField,
 	fieldValues,
+	hasUnsentReceipt,
 	holdsEdit,
+	isLeftOut,
+	losesUnusedReceipt,
 	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
@@ -29,11 +33,19 @@ import {
 import {
 	draftContentFromFields,
 	ExpenseFields,
+	type FormExtras,
 	type InvalidAmounts,
+	type UnusedReceipt,
 	useExpenseFields,
 } from "@/components/expenses/expense-fields";
+import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
-import { removeDraftReceipt, saveDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
+import {
+	draftReceiptUrl,
+	removeDraftReceipt,
+	saveDraft,
+	uploadDraftReceipt,
+} from "@/lib/api/expense-drafts";
 import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
@@ -43,6 +55,7 @@ import {
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { FORM_COLUMN } from "@/lib/const/layout";
 import { createId } from "@/lib/util/ids";
 
 interface DraftEditorProps {
@@ -63,6 +76,7 @@ interface LoadedDraft {
 	interrupted?: ExpenseDraftApiError;
 	/** What the form starts with, when it is not simply the stored draft. */
 	content?: ExpenseDraftContent;
+	extras?: FormExtras;
 	/** The field someone was typing in when the form started again. */
 	focusId?: string;
 	invalidAmounts?: InvalidAmounts;
@@ -96,20 +110,15 @@ function draftRoster(
 	referenced: ExpenseDraft["participants"],
 	content: ExpenseDraftContent,
 	previous: Participant[] = [],
+	unused?: UnusedReceipt,
 ) {
 	const needed = new Set(draftParticipantIds(content));
+	if (unused) for (const id of draftParticipantIds(unused)) needed.add(id);
 	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
 	for (const person of active) known.delete(person.id);
 	const retained = [...known.values()].filter((person) => needed.has(person.id));
-	const people = [
-		...active,
-		...retained.map((person) =>
-			"active" in person && person.active === false
-				? { ...person, name: `${person.name} (ya no está en la casa)` }
-				: person,
-		),
-	].sort((left, right) => left.sortOrder - right.sortOrder);
-	return { active, referenced, people, knownPeople: [...active, ...retained] };
+	const people = [...active, ...retained].sort((left, right) => left.sortOrder - right.sortOrder);
+	return { active, referenced, people, knownPeople: people };
 }
 
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
@@ -137,18 +146,28 @@ function DraftForm({
 	// membership on return without replacing the financial revision under edit.
 	const referenced = draft.version >= base.version ? draft.participants : base.participants;
 	const [roster, setRoster] = useState(() =>
-		draftRoster(participants, referenced, initial, [
-			...(loaded.knownPeople ?? []),
-			...base.participants,
-		]),
+		draftRoster(
+			participants,
+			referenced,
+			initial,
+			[...(loaded.knownPeople ?? []), ...base.participants],
+			loaded.extras?.unusedReceipt,
+		),
 	);
 	const { people, knownPeople } = roster;
+	/** What is never sent survives any choice about the stored draft: neither version has it. */
 	function onReload(next: LoadedDraft) {
-		reload({ ...next, knownPeople });
+		const extras = carryExtras(
+			latestExtras.current,
+			latestContent.current,
+			next.content ?? storedContent(next.base),
+		);
+		reload({ extras, ...next, knownPeople });
 	}
 	const fields = useExpenseFields(
 		{
 			...fieldValues(initial),
+			extras: loaded.extras,
 			invalidAmounts: loaded.invalidAmounts,
 			kindId: expenseKinds.some((kind) => kind.id === initial.kindId) ? initial.kindId! : "",
 		},
@@ -171,11 +190,15 @@ function DraftForm({
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
 	if (participants !== roster.active || referenced !== roster.referenced)
-		setRoster(draftRoster(participants, referenced, content, knownPeople));
+		setRoster(
+			draftRoster(participants, referenced, content, knownPeople, fields.extras.unusedReceipt),
+		);
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
 		Object.keys(changedFields(content, stored)).length > 0;
+	/** Pasted text, and lines behind another split, are never saved, but leaving would lose them. */
+	const hasUnsent = hasUnsentReceipt(fields.extras);
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
@@ -190,6 +213,8 @@ function DraftForm({
 	const [laterEdits, setLaterEdits] = useState(false);
 	type Action = "review" | "save" | { base: ExpenseDraft; content: ExpenseDraftContent };
 	const [busy, setBusy] = useState<Action | null>(null);
+	const receiptEditor = useRef<ReceiptEditorHandle>(null);
+	const attachToDraft = useRef<(file: File) => void>(null);
 	const [pending, startTransition] = useTransition();
 	const merging = pending && typeof busy === "object" ? busy : null;
 	const [receiptPending, setReceiptPending] = useState(false);
@@ -200,9 +225,18 @@ function DraftForm({
 	const mounted = useRef(true);
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
-	const snapshot = JSON.stringify({ content, invalidAmounts: fields.invalidAmounts });
+	const latestExtras = useRef<FormExtras>(fields.extras);
+	const snapshot = JSON.stringify({
+		content,
+		extras: fields.extras,
+		invalidAmounts: fields.invalidAmounts,
+	});
 
-	useLeaveGuard({ draftId: base.id, saving: locked, unsaved: dirty });
+	useLeaveGuard({
+		draftId: base.id,
+		saving: locked,
+		unsaved: dirty || hasUnsent,
+	});
 
 	useEffect(() => {
 		mounted.current = true;
@@ -214,15 +248,20 @@ function DraftForm({
 	useEffect(() => {
 		const current = JSON.parse(snapshot) as {
 			content: ExpenseDraftContent;
+			extras: FormExtras;
 			invalidAmounts?: InvalidAmounts;
 		};
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
-		if (!dirty) return forgetUnsaved(base.id);
+		latestExtras.current = current.extras;
+		if (!dirty && !hasUnsent) return forgetUnsaved(base.id);
 		// During a merge the old fields are disabled. Only the submitted choice can
 		// survive a navigation, including discarding a malformed amount.
-		keepUnsaved({ ...(merging ?? { base, ...current }), editor, knownPeople, unanswered });
-	}, [base, dirty, editor, knownPeople, merging, snapshot, unanswered]);
+		const kept = merging
+			? { ...merging, extras: carryExtras(current.extras, current.content, merging.content) }
+			: { base, ...current };
+		keepUnsaved({ ...kept, editor, knownPeople, unanswered });
+	}, [base, dirty, editor, hasUnsent, knownPeople, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -235,7 +274,7 @@ function DraftForm({
 			return;
 		}
 		const target = document.getElementById(window.location.hash.slice(1));
-		if (!target) return;
+		if (!target || target.id === "itemization") return;
 		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
@@ -320,7 +359,11 @@ function DraftForm({
 			error.draft,
 			unresolved,
 		);
-		if (!latestInvalid.current && mine.length === 0 && overlapping.length === 0) {
+		const asks =
+			mine.length > 0 ||
+			overlapping.length > 0 ||
+			losesUnusedReceipt(latestExtras.current, storedContent(error.draft), stored);
+		if (!latestInvalid.current && !asks) {
 			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
 			router.refresh();
 			return;
@@ -331,6 +374,16 @@ function DraftForm({
 
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
+		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
+		// Reviewing leaves this page, and the pasted text with it. Saving alone keeps it here.
+		if (!fields.confirmWithoutReceipt({ paste: next === "review" })) return;
+		const { pastedText, unusedReceipt: leftOut } = fields.extras;
+		/** Only the lines in the question. What was written while saving is still here. */
+		function dropLeftOut() {
+			if (!isLeftOut(latestExtras.current, leftOut)) return;
+			latestExtras.current = { ...latestExtras.current, unusedReceipt: undefined };
+			fields.dropUnusedReceipt();
+		}
 		begin(next);
 		const edit = dirty ? startEdit(confirmed, content, unanswered) : undefined;
 		startTransition(async () => {
@@ -342,12 +395,15 @@ function DraftForm({
 				}
 				const saved = result.val;
 				if (!mounted.current) {
-					settleUnsaved(editor, content, saved);
+					settleUnsaved(editor, content, saved, leftOut);
 					router.refresh();
 					return;
 				}
+				dropLeftOut();
 				const later =
 					Boolean(latestInvalid.current) ||
+					latestExtras.current.pastedText !== pastedText ||
+					latestExtras.current.unusedReceipt !== undefined ||
 					Object.keys(changedFields(latestContent.current, content)).length > 0;
 				const altered = Object.keys(changedFields(content, storedContent(saved))).length > 0;
 				if (altered && (later || next === "save")) {
@@ -364,14 +420,22 @@ function DraftForm({
 				}
 			}
 			if (next === "save") setStatus("Borrador guardado.");
-			else router.push(expenseDraftPath(base.id));
+			else {
+				if (pastedText) fields.setPendingPaste({ open: false, text: "" });
+				dropLeftOut();
+				router.push(expenseDraftPath(base.id));
+			}
 			// Other pages keep a copy of the draft from before this change.
 			router.refresh();
 		});
 	}
 
-	function load(next: ExpenseDraft) {
-		onReload({ base: next, status: "Estás viendo la última versión guardada." });
+	function load(next: ExpenseDraft, keepUnsent: boolean) {
+		onReload({
+			base: next,
+			status: "Estás viendo la última versión guardada.",
+			...(keepUnsent ? {} : { extras: undefined }),
+		});
 		router.refresh();
 	}
 
@@ -387,14 +451,30 @@ function DraftForm({
 		router.refresh();
 	}
 
-	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft, discard = false) {
+	/** `discard` goes back to the stored draft. Only `everything` also drops what is never sent. */
+	function saveMerged(
+		merged: ExpenseDraftContent,
+		latest: ExpenseDraft,
+		discard?: "edits" | "everything",
+	) {
+		const keepUnsent = discard !== "everything";
 		if (!discard && fields.focusAmountError()) return;
+		if (
+			keepUnsent &&
+			losesUnusedReceipt(fields.extras, merged, stored) &&
+			!window.confirm(
+				"La versión que elegiste tiene su propia boleta. Se quitará lo que escribiste en «Por productos» y no guardaste. ¿Quieres continuar?",
+			)
+		)
+			return;
+		if (!discard && fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true }))
+			return;
 		// Discarding must also resolve a lost merge response. A retry can already have
 		// advanced to our own next revision while the panel still shows the original choice.
 		const attempt =
 			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
 		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
-			return load(latest);
+			return load(latest, keepUnsent);
 		begin({ base: latest, content: merged });
 		const from = attempt?.from ?? latest;
 		const edit = startEdit(from, merged, attempt);
@@ -434,7 +514,7 @@ function DraftForm({
 				router.refresh();
 				return;
 			}
-			if (discard) return load(result.val);
+			if (discard) return load(result.val, keepUnsent);
 			// The draft now also holds someone else's changes, so the form starts from it.
 			resume(
 				result.val,
@@ -483,7 +563,7 @@ function DraftForm({
 	const shared = current.visibility === "household";
 	const form = (
 		<form
-			className="border-line bg-paper shadow-card grid max-w-full min-w-0 gap-7 rounded-[1.75rem] border p-5 sm:p-8"
+			className="grid max-w-full min-w-0 gap-5"
 			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -491,7 +571,9 @@ function DraftForm({
 			}}
 		>
 			{loaded.recovered ? (
-				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between">
+				<div
+					className={`${FORM_COLUMN} border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between`}
+				>
 					<p role="status">
 						{loaded.interrupted && failure && !conflict
 							? "Conservamos lo que elegiste. Revisa el borrador y vuelve a guardar para confirmar."
@@ -499,7 +581,11 @@ function DraftForm({
 								? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
 								: dirty
 									? "Recuperamos los cambios que no habías guardado."
-									: "Los cambios recuperados ya están guardados."}
+									: fields.extras.unusedReceipt
+										? "Recuperamos lo que escribiste de la boleta. Está en «Por productos»."
+										: hasUnsent
+											? "Recuperamos el texto de la boleta que no habías agregado."
+											: "Los cambios recuperados ya están guardados."}
 					</p>
 					{/* It keeps its place after saving, so the form does not move. */}
 					{conflict ? (
@@ -514,9 +600,9 @@ function DraftForm({
 						</Button>
 					) : (
 						<Button
-							className={`shrink-0 ${dirty ? "" : "invisible"}`}
+							className={`shrink-0 ${dirty || hasUnsent ? "" : "invisible"}`}
 							disabled={locked}
-							onClick={() => saveMerged(storedContent(base), base, true)}
+							onClick={() => saveMerged(storedContent(base), base, "everything")}
 							variant="secondary"
 						>
 							Descartar cambios
@@ -525,125 +611,133 @@ function DraftForm({
 				</div>
 			) : null}
 
-			{/* The chosen version replaces these fields, so nothing can be written while it is saved. */}
-			<fieldset className="contents" disabled={Boolean(merging)}>
-				<ExpenseFields
-					draft
-					errors={errors}
-					expenseKinds={expenseKinds}
-					fields={fields}
-					isNew
-					payers={people.filter(
-						(person) =>
-							participants.some((participant) => participant.id === person.id) ||
-							person.id === fields.payerId,
-					)}
-					receipt={
-						<DraftReceipt
-							disabled={locked || conflict !== null}
-							draftId={base.id}
-							onChange={changeReceipt}
-							receipt={current.receipt}
-							shared={shared}
-							unsavedFields={dirty}
-						/>
+			<ExpenseFields
+				draft
+				disabled={Boolean(merging)}
+				errors={errors}
+				expenseKinds={expenseKinds}
+				fields={fields}
+				isNew
+				onAttachReceipt={(file) => attachToDraft.current?.(file)}
+				receiptEditorRef={receiptEditor}
+				receiptOriginal={
+					current.receipt && {
+						contentType: current.receipt.contentType,
+						filename: current.receipt.filename,
+						source: `${draftReceiptUrl(base.id)}?v=${current.version}`,
 					}
-				/>
-			</fieldset>
+				}
+				payers={people.filter(
+					(person) =>
+						participants.some((participant) => participant.id === person.id) ||
+						person.id === fields.payerId,
+				)}
+				receipt={
+					<DraftReceipt
+						attachRef={attachToDraft}
+						disabled={locked || conflict !== null}
+						draftId={base.id}
+						onChange={changeReceipt}
+						receipt={current.receipt}
+						shared={shared}
+						unsavedFields={dirty}
+					/>
+				}
+			>
+				{conflict && fields.hasAmountErrors ? (
+					<Button onClick={fields.focusAmountError} variant="secondary">
+						Revisa los montos para comparar los cambios
+					</Button>
+				) : conflict ? (
+					<DraftConflict
+						base={base}
+						edit={comparison?.edit}
+						expenseKinds={expenseKinds}
+						focusOnMount={conflict !== loaded.conflict}
+						key={conflict.version}
+						latest={conflict}
+						mine={content}
+						note={conflictNote}
+						onDiscard={() => saveMerged(storedContent(conflict), conflict, "edits")}
+						onSave={(merged) => saveMerged(merged, conflict)}
+						participants={[...base.participants, ...conflict.participants, ...people]}
+						pending={Boolean(merging) || receiptPending}
+						saving={Boolean(merging)}
+					/>
+				) : null}
 
-			{conflict && fields.hasAmountErrors ? (
-				<Button onClick={fields.focusAmountError} variant="secondary">
-					Revisa los montos para comparar los cambios
-				</Button>
-			) : conflict ? (
-				<DraftConflict
-					base={base}
-					edit={comparison?.edit}
-					expenseKinds={expenseKinds}
-					focusOnMount={conflict !== loaded.conflict}
-					key={conflict.version}
-					latest={conflict}
-					mine={content}
-					note={conflictNote}
-					onDiscard={() => saveMerged(storedContent(conflict), conflict, true)}
-					onSave={(merged) => saveMerged(merged, conflict)}
-					participants={[...base.participants, ...conflict.participants, ...people]}
-					pending={Boolean(merging) || receiptPending}
-					saving={Boolean(merging)}
-				/>
-			) : null}
-
-			{failure ? (
-				<p
-					className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
-					ref={failureRef}
-					role="alert"
-					tabIndex={-1}
-				>
-					{failure.message}{" "}
-					{failure.expenseId ? (
-						<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
-							Ver el gasto
-						</Link>
-					) : isClosed(failure) ? (
-						<Link className="font-semibold underline" href="/expenses/drafts">
-							Ver tus borradores
-						</Link>
-					) : null}
-				</p>
-			) : null}
-
-			<div className="border-line grid gap-4 border-t pt-5">
-				<p className="text-ink-muted flex items-start gap-2 text-sm leading-6">
-					{shared ? (
-						<UsersRound aria-hidden className="mt-1 shrink-0" size={16} />
-					) : (
-						<LockKeyhole aria-hidden className="mt-1 shrink-0" size={16} />
-					)}
-					<span>
-						<strong className="text-ink font-semibold">
-							{shared ? "Toda la casa verá lo que guardes." : "Solo tú verás lo que guardes."}
-						</strong>{" "}
-						No cambia los saldos hasta que se publique.
-					</span>
-				</p>
-				<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+				{failure ? (
 					<p
-						className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
-						ref={statusRef}
-						role="status"
+						className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
+						ref={failureRef}
+						role="alert"
 						tabIndex={-1}
 					>
-						{pending
-							? ""
-							: !dirty
-								? status
-								: laterEdits
-									? "Borrador guardado. Lo que escribiste después sigue sin guardar."
-									: "Tienes cambios sin guardar."}
+						{failure.message}{" "}
+						{failure.expenseId ? (
+							<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
+								Ver el gasto
+							</Link>
+						) : isClosed(failure) ? (
+							<Link className="font-semibold underline" href="/expenses/drafts">
+								Ver tus borradores
+							</Link>
+						) : null}
 					</p>
-					<div className="flex flex-col gap-3 sm:flex-row">
-						{/* After a conflict these would fail again, so the choice above comes first. */}
-						<Button
-							disabled={locked || !dirty || conflict !== null}
-							onClick={() => save("save")}
-							variant="secondary"
+				) : null}
+
+				<div className="border-line grid gap-4 border-t pt-5">
+					<p className="text-ink-muted flex items-start gap-2 text-sm leading-6">
+						{shared ? (
+							<UsersRound aria-hidden className="mt-1 shrink-0" size={16} />
+						) : (
+							<LockKeyhole aria-hidden className="mt-1 shrink-0" size={16} />
+						)}
+						<span>
+							<strong className="text-ink font-semibold">
+								{shared ? "Toda la casa verá lo que guardes." : "Solo tú verás lo que guardes."}
+							</strong>{" "}
+							No cambia los saldos hasta que se publique.
+						</span>
+					</p>
+					<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+						<p
+							className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
+							ref={statusRef}
+							role="status"
+							tabIndex={-1}
 						>
-							<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
-						</Button>
-						<Button disabled={locked || conflict !== null} type="submit">
-							<SavingLabel saving={pending && busy === "review"}>
-								<Save aria-hidden size={18} /> Guardar y revisar
-							</SavingLabel>
-						</Button>
+							{pending
+								? ""
+								: laterEdits && (dirty || hasUnsent)
+									? "Borrador guardado. Lo que escribiste después sigue sin guardar."
+									: dirty
+										? "Tienes cambios sin guardar."
+										: status}
+						</p>
+						<div className="flex flex-col gap-3 sm:flex-row">
+							{/* After a conflict these would fail again, so the choice above comes first. */}
+							<Button
+								disabled={locked || !dirty || conflict !== null}
+								onClick={() => save("save")}
+								variant="secondary"
+							>
+								<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
+							</Button>
+							<Button disabled={locked || conflict !== null} type="submit">
+								<SavingLabel saving={pending && busy === "review"}>
+									<Save aria-hidden size={18} /> Guardar y revisar
+								</SavingLabel>
+							</Button>
+						</div>
 					</div>
 				</div>
-			</div>
+			</ExpenseFields>
 		</form>
 	);
 	return (
 		<>
-			<header className="mt-6 mb-8">
+			<header className={`${FORM_COLUMN} mt-6 mb-8`}>
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 					{shared ? "Borrador compartido" : "Borrador privado"}
 				</p>

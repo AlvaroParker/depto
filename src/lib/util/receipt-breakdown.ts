@@ -1,9 +1,14 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import type { Participant } from "@/lib/types/participant";
+import { comparableName, participantNames } from "@/lib/util/participant-names";
+import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 export interface ReceiptPerson {
+	chargeCount: number;
 	id: string;
 	isViewer: boolean;
+	/** Products and charges the person shares. */
 	itemCount: number;
 	/** The person kept their history but is no longer a member of the household. */
 	leftHousehold: boolean;
@@ -20,14 +25,19 @@ export interface ReceiptLine {
 	finalMinor: number;
 	hasMissingShares: boolean;
 	id: string;
+	isCharge: boolean;
 	label: string;
+	/** The printed price and the product's own discount, when they were recorded. */
+	offer: { discountMinor: number; originalMinor: number } | null;
 	shares: { amountMinor: number; person: ReceiptPerson }[];
 }
 
 export interface ReceiptBreakdown {
 	/** The sum before the global discount can exceed the safe range of a single amount. */
 	beforeMinor: bigint;
+	chargesMinor: number;
 	discountMinor: number;
+	/** Products first, then charges. */
 	lines: ReceiptLine[];
 	payerName: string;
 	people: ReceiptPerson[];
@@ -43,11 +53,6 @@ function sum(amounts: number[]): number {
 /** Names up to this length fit in a collapsed row as they are. */
 const LONG_NAME_LENGTH = 24;
 
-/** Ignores case and accents, because "José" and "jose" do not tell two people apart. */
-function comparable(name: string): string {
-	return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
 /** The fewest leading words of a very long name that nobody else in the purchase shares. */
 function shortenName(name: string, otherNames: string[]): string {
 	if (name.length <= LONG_NAME_LENGTH) return name;
@@ -56,8 +61,9 @@ function shortenName(name: string, otherNames: string[]): string {
 		// "Camila de" is not a name, so never stop at a lowercase particle.
 		if (/^\p{Ll}/u.test(words[count - 1])) continue;
 		const candidate = words.slice(0, count).join(" ");
-		const prefix = `${comparable(candidate)} `;
-		if (otherNames.every((other) => !`${comparable(other)} `.startsWith(prefix))) return candidate;
+		const prefix = `${comparableName(candidate)} `;
+		if (otherNames.every((other) => !`${comparableName(other)} `.startsWith(prefix)))
+			return candidate;
 	}
 	return name;
 }
@@ -67,12 +73,12 @@ function shortenName(name: string, otherNames: string[]): string {
  * totals are added up from them so that `reconciles` compares two independent records.
  */
 export function buildReceiptBreakdown({
-	activeParticipantIds,
+	activeParticipants,
 	expense,
 	itemization,
 	viewerParticipantId,
 }: {
-	activeParticipantIds: ReadonlySet<string>;
+	activeParticipants: readonly Participant[];
 	expense: Pick<ExpenseDetail, "amountMinor" | "payer" | "shares">;
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
@@ -83,13 +89,11 @@ export function buildReceiptBreakdown({
 	// Someone can advance the purchase without consuming any of it. Include them
 	// when distinguishing names, but only actual shares belong in the totals.
 	if (!participants.some(({ id }) => id === expense.payer.id)) participants.push(expense.payer);
-	const names = participants.map(({ id, name }) => {
-		const matches = participants.filter((other) => comparable(other.name) === comparable(name));
-		return matches.length > 1
-			? `${name} (${matches.findIndex((other) => other.id === id) + 1})`
-			: name;
-	});
+	const activeParticipantIds = new Set(activeParticipants.map(({ id }) => id));
+	const displayNames = participantNames([...activeParticipants, ...participants]);
+	const names = participants.map(({ id }) => displayNames.get(id)!);
 	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
+		chargeCount: 0,
 		id: participant.id,
 		isViewer: participant.id === viewerParticipantId,
 		itemCount: 0,
@@ -97,11 +101,16 @@ export function buildReceiptBreakdown({
 		name: names[index],
 		shortName: shortenName(
 			names[index],
-			names.filter((_, i) => i !== index),
+			[...displayNames].flatMap(([id, name]) => (id === participant.id ? [] : [name])),
 		),
 		totalMinor: 0,
 	}));
-	const lines = itemization.items.map((item): ReceiptLine => {
+	const items = [
+		...itemization.items.filter((item) => item.type !== "charge"),
+		...itemization.items.filter((item) => item.type === "charge"),
+	];
+	const lines = items.map((item): ReceiptLine => {
+		const isCharge = item.type === "charge";
 		const allocations = new Map(
 			item.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
 		);
@@ -112,6 +121,7 @@ export function buildReceiptBreakdown({
 		});
 		for (const { amountMinor, person } of shares) {
 			person.itemCount++;
+			if (isCharge) person.chargeCount++;
 			person.totalMinor += amountMinor;
 		}
 		return {
@@ -120,16 +130,23 @@ export function buildReceiptBreakdown({
 			finalMinor: item.finalAmountMinor,
 			hasMissingShares: !shares.length || shares.length !== item.shareAllocations.length,
 			id: item.id,
+			isCharge,
 			label: item.label,
+			offer:
+				item.lineDiscountMinor && item.originalAmountMinor !== undefined
+					? { discountMinor: item.lineDiscountMinor, originalMinor: item.originalAmountMinor }
+					: null,
 			shares,
 		};
 	});
 	const totalMinor = sum(lines.map((line) => line.finalMinor));
 	const lineDiscounts = sum(lines.map((line) => line.discountMinor));
-	// Older receipts store the distributed discounts only on the individual products.
-	const discountMinor = itemization.discountMinor ?? lineDiscounts;
+	const discountMinor = receiptDiscount(itemization);
 	return {
-		beforeMinor: lines.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
+		beforeMinor: lines
+			.filter((line) => !line.isCharge)
+			.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
+		chargesMinor: sum(lines.filter((line) => line.isCharge).map((line) => line.beforeMinor)),
 		discountMinor,
 		lines,
 		payerName: names[participants.findIndex(({ id }) => id === expense.payer.id)],

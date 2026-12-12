@@ -139,6 +139,109 @@ describe("expense corrections", () => {
 		]);
 	});
 
+	it("renames a product of an older receipt without moving its odd peso or its payment", async () => {
+		const people = ["participant_alvaro", "participant_camila"];
+		const purchase = {
+			amountMinor: 1_001,
+			currency: "CLP" as const,
+			expenseDate: "2026-07-09",
+			itemization: { items: [{ id: "pan", label: "Pan", netAmountMinor: 1_001 }] },
+			kindId: "kind-other",
+			name: "Feria",
+			paidByParticipantId: "participant_alvaro",
+			participantIds: people,
+		};
+		const { database } = bindings;
+		const created = (
+			await createExpense(TEST_HOUSEHOLD_ID, purchase, "user_alvaro", database, NOW)
+		).unwrap();
+		const amounts = created.shares.map((share) => share.shareAmountMinor);
+		// An earlier rounding gave the last peso to the other person, and only the products say how.
+		const older = [...amounts].reverse();
+		await database.batch([
+			database
+				.prepare(
+					`UPDATE expenses SET itemization = json_remove(json_set(itemization,
+					 '$.items[0].shareAllocations[0].shareAmountMinor', ?,
+					 '$.items[0].shareAllocations[1].shareAmountMinor', ?), '$.discountMinor') WHERE id = ?`,
+				)
+				.bind(...older, created.id),
+			...created.shares.map((share, index) =>
+				database
+					.prepare("UPDATE expense_shares SET share_amount_minor = ? WHERE id = ?")
+					.bind(older[index], share.id),
+			),
+		]);
+		(
+			await updateShareStatus(
+				TEST_HOUSEHOLD_ID,
+				created.shares[1].id,
+				"paid",
+				{ id: "user_camila", participantId: "participant_camila" },
+				database,
+				NOW,
+			)
+		).unwrap();
+
+		async function correct(label: string, netAmountMinor: number, defaults = people) {
+			const result = await updateExpense(
+				TEST_HOUSEHOLD_ID,
+				created.id,
+				{
+					...purchase,
+					amountMinor: netAmountMinor,
+					participantIds: defaults,
+					itemization: { items: [{ id: "pan", label, netAmountMinor, participantIds: people }] },
+					resetPaidReimbursements: false,
+				},
+				EDITOR,
+				database,
+				NOW,
+			);
+			return result.unwrap();
+		}
+		expect(await correct("Pan amasado", 1_001)).toMatchObject({
+			expense: {
+				itemization: {
+					items: [
+						{
+							label: "Pan amasado",
+							shareAllocations: older.map((shareAmountMinor) => ({ shareAmountMinor })),
+						},
+					],
+				},
+				shares: [
+					{ shareAmountMinor: older[0] },
+					{ shareAmountMinor: older[1], id: created.shares[1].id, status: "paid" },
+				],
+			},
+			kind: "updated",
+		});
+		// Unused defaults change the zero shares on the ledger, never the historical allocation.
+		expect(await correct("Pan amasado", 1_001, [...people, "participant_trinidad"])).toMatchObject({
+			kind: "updated",
+			expense: {
+				shares: [
+					{ shareAmountMinor: older[0] },
+					{ id: created.shares[1].id, shareAmountMinor: older[1], status: "paid" },
+					{ participant: { id: "participant_trinidad" }, shareAmountMinor: 0 },
+				],
+			},
+		});
+		expect(await correct("Pan amasado", 1_001, [people[0]])).toMatchObject({
+			kind: "updated",
+			expense: {
+				itemization: { defaultParticipantIds: [people[0]] },
+				shares: [
+					{ shareAmountMinor: older[0] },
+					{ id: created.shares[1].id, shareAmountMinor: older[1], status: "paid" },
+				],
+			},
+		});
+		// Another price is another division, so the payment needs a decision again.
+		expect(await correct("Pan amasado", 1_200)).toEqual({ kind: "paid_reset_required" });
+	});
+
 	it("soft deletes without removing the row or receipt metadata", async () => {
 		const created = await createExpense(
 			TEST_HOUSEHOLD_ID,

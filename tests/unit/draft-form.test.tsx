@@ -13,6 +13,7 @@ import {
 	type ExpenseDraftPatch,
 } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
+import { participantNames } from "@/lib/util/participant-names";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -421,6 +422,435 @@ describe("editing a stored draft", () => {
 		expect(saves.at(-1)).toMatchObject({ version: 3, content: mine });
 	});
 
+	describe("with receipt lines", () => {
+		const bread = { id: "bread", label: "Pan", netAmountMinor: 1_000, participantIds: [CAMILA] };
+		const meat = { id: "meat", label: "Carne", netAmountMinor: 5_000, participantIds: [ALVARO] };
+		const receipt = (items: (typeof bread)[]) => ({
+			amountMinor: 6_000,
+			itemization: { discountMinor: null, items },
+			participantIds: [ALVARO],
+		});
+		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*\$/ });
+		const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
+
+		it("never moves a paid mark to another amount, even after saving without the person", async () => {
+			const saves = serve(
+				draftWith(2, receipt([meat])),
+				draftWith(3, receipt([{ ...meat, participantIds: [CAMILA] }])),
+			);
+			const user = edit(draftWith(1, receipt([bread, meat])));
+			await user.click(mark());
+			await user.click(screen.getByRole("button", { name: "Quitar producto 1: Pan" }));
+			expect(
+				screen.getByText(/Camila había pagado \$1\.000 y ya no tiene una parte/),
+			).toBeVisible();
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+			// jsdom has no popovers, so it takes the open picker for a hidden one.
+			const picker = within(
+				screen.getByText("Carne es para…").closest<HTMLElement>('[role="dialog"]')!,
+			);
+			await user.click(picker.getByLabelText("Alvaro"));
+			await user.click(picker.getByLabelText("Camila"));
+			await user.keyboard("{Enter}");
+			expect(mark()).not.toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/había pagado \$1\.000.*Confirma de nuevo/);
+			await user.click(save());
+			await waitFor(() => expect(saves).toHaveLength(2));
+			for (const { content } of saves)
+				expect(content.initialPaidParticipantIds ?? []).not.toContain(CAMILA);
+		});
+
+		it("keeps a mark through a lost answer, and takes it back when someone else paid", async () => {
+			const content = { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] };
+			const saves = serve(null, draftWith(2, { ...content, name: "Feria libre" }));
+			const people = [
+				...participants,
+				{ id: "participant_trinidad", name: "Trinidad", slug: "trinidad", sortOrder: 3 },
+			];
+			const user = edit(draftWith(1, receipt([bread, meat])), people);
+			await user.click(mark());
+			await user.type(name(), " libre");
+			await user.click(save());
+			await screen.findByRole("alert");
+			expect(mark()).toBeChecked();
+			await waitFor(() => expect(save()).toBeEnabled());
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			expect(saves[1].content).toMatchObject({ initialPaidParticipantIds: [CAMILA] });
+			await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_trinidad");
+			expect(mark()).not.toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/a Alvaro, pero ahora el gasto lo pagó Trinidad/);
+			// The explanation is still there after Back.
+			cleanup();
+			edit(draftWith(2, content), people);
+			expect(mark()).toHaveAccessibleDescription(/a Alvaro/);
+		});
+
+		it("holds the review, a conflict and Back until pasted text is added or discarded", async () => {
+			const other = draftWith(2, { ...receipt([bread, meat]), name: "Mercado" });
+			const saves = serve({ conflict: other });
+			const user = edit(draftWith(1, receipt([bread, meat])));
+			const toggle = () => screen.getByRole("button", { name: /^Pegar\s*líneas/ });
+			await user.type(name(), " libre");
+			await user.click(save());
+			await screen.findByRole("region", { name: /guardó cambios/ });
+			await user.click(toggle());
+			await user.type(paste(), "Queso 990");
+			await user.click(toggle());
+			expect(toggle()).toHaveAccessibleName(/hay texto sin agregar/);
+			await user.click(screen.getByRole("button", { name: "Descartar mis cambios" }));
+			await screen.findByText("Estás viendo la última versión guardada.");
+			expect(name()).toHaveValue("Mercado");
+			expect(paste()).toHaveValue("Queso 990");
+
+			await user.click(toggle());
+			await user.click(screen.getByRole("button", { name: /Guardar y revisar/ }));
+			expect(paste()).toHaveFocus();
+			cleanup();
+			edit(other);
+			expect(screen.getByText(/Recuperamos el texto de la boleta/)).toBeVisible();
+			expect(paste()).toHaveValue("Queso 990");
+			await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+			expect(screen.queryByRole("textbox", { name: /Pega o escribe/ })).not.toBeInTheDocument();
+			expect(JSON.stringify(saves)).not.toContain("Queso");
+		});
+
+		it("takes a mark back when that person is chosen as payer by mistake", async () => {
+			const draft = draftWith(1, {
+				...receipt([bread, meat]),
+				initialPaidParticipantIds: [CAMILA],
+			});
+			const user = edit(draft);
+			const payer = screen.getByLabelText("¿Quién pagó?");
+			await user.selectOptions(payer, CAMILA);
+			// Nobody owes a part to themselves, so there is nothing to confirm yet.
+			expect(screen.queryByText(/Camila había pagado/)).not.toBeInTheDocument();
+			await user.selectOptions(payer, ALVARO);
+			expect(mark()).not.toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/había pagado \$1\.000.*Confirma de nuevo/);
+			await user.click(mark());
+			expect(mark()).not.toHaveAccessibleDescription();
+		});
+
+		const TRINIDAD = "participant_trinidad";
+		const trinidad = { id: TRINIDAD, name: "Trinidad", slug: "trinidad", sortOrder: 3 };
+
+		it.each(["saving", "Back"])(
+			"never gives a line for everyone to someone its author did not see, on %s",
+			async (path) => {
+				const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };
+				const version = (number: number, participantIds: string[], people?: string[]) =>
+					draftWith(number, {
+						amountMinor: 5_000,
+						itemization: { discountMinor: null, items: [{ ...tea, participantIds: people }] },
+						participantIds,
+					});
+				const base = version(1, [ALVARO, CAMILA], [ALVARO]);
+				const other = { ...version(2, [CAMILA, TRINIDAD], [ALVARO]), updatedByName: "Camila" };
+				const merged = version(3, [ALVARO, CAMILA]);
+				const saves = path === "saving" ? serve({ conflict: other }, merged) : serve(merged);
+				const people = [...participants, trinidad];
+				const user = edit(base, people);
+				await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+				const picker = within(
+					screen.getByText("Té es para…").closest<HTMLElement>('[role="dialog"]')!,
+				);
+				await user.click(picker.getByLabelText(/^Todos/));
+				await user.keyboard("{Enter}");
+				if (path === "saving") await user.click(save());
+				else {
+					cleanup();
+					edit(other, people);
+				}
+				const choice = await screen.findByRole("group", { name: "Entre quiénes y cómo se divide" });
+				expect(within(choice).getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+					/Participan:\s*Camila, Trinidad.*Té · Producto · \$5\.000 · Alvaro$/,
+				);
+				await user.click(
+					within(choice).getByRole("radio", { name: /Té · .* · Todos \(Alvaro, Camila\)$/ }),
+				);
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+				await screen.findByText(/Borrador guardado\. También/);
+				expect(saves.at(-1)).toMatchObject({
+					content: { participantIds: [ALVARO, CAMILA] },
+					version: 2,
+				});
+				expect(saves.at(-1)?.content.itemization?.items[0].participantIds).toBeUndefined();
+			},
+		);
+
+		it("identifies namesakes consistently in the picker and both sides of a line conflict", async () => {
+			const people = [...participants, { ...trinidad, name: "Camila" }];
+			const latest = draftWith(2, {
+				...receipt([{ ...meat, participantIds: [TRINIDAD] }]),
+			});
+			serve({ conflict: latest });
+			const user = edit(draftWith(1, receipt([meat])), people);
+			await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+			const picker = within(
+				screen.getByText("Carne es para…").closest<HTMLElement>('[role="dialog"]')!,
+			);
+			await user.click(picker.getByLabelText("Alvaro"));
+			await user.click(picker.getByLabelText("Camila (1)"));
+			expect(picker.getByLabelText("Camila (2)")).not.toBeChecked();
+			await user.keyboard("{Enter}");
+			await user.click(save());
+			const choices = within(await screen.findByRole("group", { name: "Línea 1" }));
+			expect(choices.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
+				/Camila \(1\)/,
+			);
+			expect(choices.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+				/Camila \(2\)/,
+			);
+		});
+
+		it.each(["reorder", "independent insertions"])(
+			"shows who receives the remainder after %s",
+			(change) => {
+				const tea = { ...meat, netAmountMinor: 1_000, label: "Té" };
+				const version = (number: number, items: (typeof bread)[]) =>
+					draftWith(number, {
+						...receipt(items),
+						amountMinor: 1_999,
+						itemization: { discountMinor: 1, items },
+					});
+				const inserted = change === "independent insertions";
+				const base = version(1, inserted ? [bread] : [bread, tea]);
+				const mine = inserted
+					? [bread, { ...tea, id: "my-tea" }]
+					: [{ ...bread, label: "Pan amasado" }, tea];
+				keepUnsaved({ base, content: version(1, mine).content });
+				edit(version(2, [tea, bread]));
+				expect(screen.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
+					/Posición 1:\s*Pan.*Posición 2:\s*Té.*Alvaro \$1\.000.*Camila \$999/,
+				);
+				expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+					/Posición 1:\s*Té.*Posición 2:\s*Pan.*Alvaro \$999.*Camila \$1\.000/,
+				);
+			},
+		);
+
+		it("withholds partial totals when a reordered product still needs recipients", () => {
+			const tea = { ...meat, label: "Té", netAmountMinor: 1_000, participantIds: [] };
+			const version = (number: number, items: (typeof bread)[]) =>
+				draftWith(number, {
+					...receipt(items),
+					amountMinor: 1_800,
+					itemization: { discountMinor: 200, items },
+					initialPaidParticipantIds: [CAMILA],
+				});
+			const base = version(1, [bread, tea]);
+			keepUnsaved({ base, content: version(1, [{ ...bread, label: "Pan amasado" }, tea]).content });
+			edit(version(2, [tea, bread]));
+			const option = screen.getByRole("radio", { name: /Guardado por/ });
+			expect(option).toHaveAccessibleName(/Posición 1:\s*Té.*Nadie.*Por persona:\s*Faltan datos/);
+			expect(option).toHaveAccessibleName(/Ya pagó su parte:\s*Camila/);
+			expect(option).not.toHaveAccessibleName(/Camila \$/);
+		});
+
+		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {
+			const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };
+			const version = (owner: string) =>
+				draftWith(1, {
+					...receipt([bread, { ...tea, participantIds: [owner] }]),
+					initialPaidParticipantIds: [CAMILA],
+				});
+			const base = version(CAMILA);
+			keepUnsaved({ base, content: version(TRINIDAD).content });
+			edit(
+				draftWith(2, {
+					...base.content,
+					itemization: {
+						discountMinor: 600,
+						items: [
+							bread,
+							{ ...tea, participantIds: [ALVARO] },
+							{ ...bread, id: "rice", label: "Arroz", netAmountMinor: 600 },
+						],
+					},
+				}),
+				[...participants, trinidad],
+			);
+			const choice = screen.getByRole("group", { name: "Monto, división y quién ya pagó" });
+			const mine = within(choice).getByRole("radio", { name: /Tu cambio/ });
+			const theirs = within(choice).getByRole("radio", { name: /Guardado por/ });
+			expect(mine).toHaveAccessibleName(/Té · Producto · \$5\.000 · Trinidad/);
+			expect(mine).toHaveAccessibleName(/Descuento global:\s*\$0/);
+			expect(mine).toHaveAccessibleName(/No incluye:\s*Arroz \$600/);
+			expect(theirs).toHaveAccessibleName(/Té · Producto · \$5\.000 · Alvaro/);
+			expect(theirs).toHaveAccessibleName(/Arroz · Producto · \$600 · Camila/);
+			expect(theirs).toHaveAccessibleName(/Descuento global:\s*\$600/);
+			for (const option of [mine, theirs]) {
+				expect(option).toHaveAccessibleName(/Ya pagó su parte:\s*Camila/);
+				// What both versions share is left out.
+				expect(option).not.toHaveAccessibleName(/Pan/);
+			}
+		});
+
+		describe("left in «Por productos» while another split is chosen", () => {
+			const equal = () => screen.getByRole("radio", { name: /Partes iguales/ });
+			const products = () => screen.getByRole("radio", { name: /Por productos/ });
+			const discount = () => screen.getByLabelText("Descuento de la boleta");
+			const price = () => screen.getByLabelText("Precio del producto 1");
+
+			afterEach(() => vi.restoreAllMocks());
+
+			it.each([true, false])(
+				"asks whose «Todos» to use on return after the people changed (keep original: %s)",
+				async (original) => {
+					const people = [...participants, trinidad];
+					const saves = serve();
+					let user = edit(draftWith(1), people);
+					await user.click(products());
+					await user.type(screen.getByLabelText("Nombre del producto 1"), "Queso");
+					await user.type(price(), "6000");
+					await user.click(equal());
+					cleanup();
+					user = edit(draftWith(2, { participantIds: [CAMILA, TRINIDAD] }), people);
+					await user.click(products());
+					const decision = within(screen.getByRole("dialog", { name: /«Todos»/ }));
+					expect(saves).toHaveLength(0);
+					await user.click(
+						decision.getByRole("button", {
+							name: original ? /Alvaro, Camila/ : /Camila, Trinidad/,
+						}),
+					);
+					expect(products()).toBeChecked();
+					expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Queso");
+					await user.click(save());
+					expect(saves[0].version).toBe(2);
+					expect(saves[0].content.participantIds ?? [CAMILA, TRINIDAD]).toEqual(
+						original ? [ALVARO, CAMILA] : [CAMILA, TRINIDAD],
+					);
+					expect(saves[0].content.itemization?.items[0]).toMatchObject({
+						label: "Queso",
+						netAmountMinor: 6_000,
+					});
+				},
+			);
+
+			it("brings back a line with an unreadable price after Back", async () => {
+				const saves = serve(draftWith(2, { description: "Fruta" }));
+				let user = edit(draftWith(1));
+				await user.click(products());
+				await user.type(screen.getByLabelText("Nombre del producto 1"), "Queso");
+				await user.type(price(), "12,50");
+				await user.click(equal());
+				cleanup();
+				user = edit(draftWith(1));
+				expect(screen.getByText(/Recuperamos lo que escribiste de la boleta/)).toBeVisible();
+				expect(equal()).toBeChecked();
+				// A hidden amount does not block another split.
+				expect(save()).toBeDisabled();
+				await user.click(products());
+				expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Queso");
+				expect(price()).toHaveValue("12,50");
+
+				// Saving without the lines is a decision, and then they are gone for good.
+				await user.click(equal());
+				await user.type(description(), "Fruta");
+				const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+				await user.click(save());
+				expect(saves).toEqual([]);
+				ask.mockReturnValueOnce(true);
+				await user.click(save());
+				await screen.findByText("Borrador guardado.");
+				expect(saves.map(({ content }) => content)).toEqual([{ description: "Fruta" }]);
+				cleanup();
+				user = edit(draftWith(2, { description: "Fruta" }));
+				expect(screen.queryByText(/Recuperamos/)).not.toBeInTheDocument();
+				await user.click(products());
+				expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("");
+			});
+
+			it.each(["2.000", "12,50"])("keeps a receipt discount of %s without lines", async (text) => {
+				const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+				const saves = serve();
+				let user = edit(draftWith(1));
+				await user.click(products());
+				await user.type(discount(), text);
+				await user.click(equal());
+				expect(
+					screen.getByText(/El descuento que escribiste sigue en «Por productos»/),
+				).toBeVisible();
+				await user.type(description(), "Fruta");
+				await user.click(save());
+				expect(ask).toHaveBeenCalledWith(expect.stringContaining("descuento"));
+				expect(saves).toEqual([]);
+				cleanup();
+				user = edit(draftWith(1));
+				await user.click(products());
+				expect(discount()).toHaveValue(text);
+
+				await user.click(equal());
+				await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+				await user.click(products());
+				expect(discount()).toHaveValue("");
+			});
+
+			it.each([true, false])(
+				"keeps the lines beside a newer version, and asks before its receipt replaces them: %s",
+				async (agrees) => {
+					const ask = vi.spyOn(window, "confirm").mockReturnValue(agrees);
+					serve();
+					let user = edit(draftWith(1));
+					await user.click(products());
+					await user.type(screen.getByLabelText("Nombre del producto 1"), "Queso");
+					await user.click(equal());
+					cleanup();
+					user = edit(draftWith(2, { description: "Fruta" }));
+					expect(description()).toHaveValue("Fruta");
+					expect(
+						screen.getByText(/La línea que escribiste sigue en «Por productos»/),
+					).toBeVisible();
+					cleanup();
+					user = edit(draftWith(3, receipt([meat])));
+					await user.click(screen.getByRole("button", { name: "Cargar versión guardada" }));
+					expect(ask).toHaveBeenCalledOnce();
+					if (agrees) {
+						expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Carne");
+						return;
+					}
+					await user.click(products());
+					expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Queso");
+				},
+			);
+
+			it("does not ask about stored lines when the other version of the receipt is chosen", async () => {
+				const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+				serve();
+				const user = edit(draftWith(1, receipt([bread, meat])));
+				await user.click(screen.getByRole("button", { name: "Agregar producto" }));
+				await user.click(equal());
+				cleanup();
+				edit(draftWith(2, receipt([bread, { ...meat, netAmountMinor: 4_000 }])));
+				await user.click(screen.getByRole("radio", { name: /Guardado por/ }));
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+				expect(ask).not.toHaveBeenCalled();
+				expect(screen.getByLabelText("Precio del producto 2")).toHaveValue("4.000");
+			});
+
+			it("drops the lines left out of a save that finishes after Back", async () => {
+				vi.spyOn(window, "confirm").mockReturnValue(true);
+				const delayed = Promise.withResolvers<Response>();
+				serve(delayed.promise);
+				const saved = draftWith(2, { description: "Fruta" });
+				const user = edit(draftWith(1));
+				await user.click(products());
+				await user.type(screen.getByLabelText("Nombre del producto 1"), "Queso");
+				await user.click(equal());
+				await user.type(description(), "Fruta");
+				await user.click(save());
+				cleanup();
+				await act(async () => delayed.resolve(Response.json({ draft: saved })));
+				edit(saved);
+				expect(screen.queryByText(/Recuperamos|sigue en «Por productos»/)).not.toBeInTheDocument();
+			});
+		});
+	});
+
 	it("keeps a former member's selected share through an interrupted merge and Back", async () => {
 		const active = participants.slice(0, 1);
 		const earlier = draftWith(1, {
@@ -507,7 +937,8 @@ describe("editing a stored draft", () => {
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
 	});
 
-	it("distinguishes default recipients from people named only on other lines in review", () => {
+	it("keeps the household namesake numbers when only some people are on a draft", () => {
+		const otherCamila = { id: "first", name: "Camila", slug: "first", sortOrder: 0 };
 		const draft = draftWith(1, {
 			participantIds: [ALVARO],
 			itemization: {
@@ -521,6 +952,7 @@ describe("editing a stored draft", () => {
 		render(
 			<DraftSummary
 				draft={draft}
+				names={participantNames([otherCamila, ...draft.participants])}
 				review={{ ready: false, errors: { kindId: ["Elige una categoría."] } }}
 			/>,
 		);
@@ -529,7 +961,7 @@ describe("editing a stored draft", () => {
 		);
 		expect(lines[0]).toHaveTextContent(/Peras.*Alvaro/);
 		expect(lines[0]).not.toHaveTextContent("Camila");
-		expect(lines[1]).toHaveTextContent(/Uvas.*Camila/);
+		expect(lines[1]).toHaveTextContent(/Uvas.*Camila \(2\)/);
 	});
 
 	it("shows the new audience before saving private edits to a shared version", async () => {
@@ -557,8 +989,7 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves[0].content).toEqual({ paidByParticipantId: CAMILA });
-		await user.click(screen.getByRole("button", { name: "Quitar líneas" }));
-		await user.click(screen.getByRole("button", { name: "Quitar todas las líneas" }));
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
 		const people = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
 		expect(within(people).getByRole("checkbox", { name: /Camila/ })).toBeChecked();
 	});

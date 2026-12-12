@@ -1,5 +1,6 @@
 import type { DraftItemization, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { allocateReceipt } from "@/lib/types/itemization";
+import { toItemizationInput } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 /** Amount by participant ID. */
@@ -18,15 +19,12 @@ export function equalShares(amountMinor: number, participantIds: string[]): Shar
 export function receiptShares(
 	amountMinor: number,
 	participantIds: string[],
-	{ discountMinor, items }: DraftItemization,
+	itemization: DraftItemization,
 ): Shares {
 	try {
 		const { shareAllocations } = allocateReceipt({
 			amountMinor,
-			itemization: {
-				discountMinor: discountMinor ?? 0,
-				items: items.map((item) => ({ ...item, netAmountMinor: item.netAmountMinor ?? 0 })),
-			},
+			itemization: toItemizationInput(itemization),
 			participantIds,
 		});
 		return Object.fromEntries(

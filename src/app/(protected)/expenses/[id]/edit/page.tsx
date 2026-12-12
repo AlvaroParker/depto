@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
+import { FORM_COLUMN } from "@/lib/const/layout";
 import { canManageHousehold } from "@/lib/const/roles";
 import { DeleteExpenseButton } from "@/components/expenses/delete-expense-button";
 import { ExpenseForm } from "@/components/expenses/expense-form";
@@ -25,42 +26,42 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 		throw new Error("Could not load expense editor.");
 	if (!expense.val) notFound();
 	return (
-		<main className="mx-auto max-w-3xl px-4 py-7 sm:px-7 sm:py-10">
-			<Link
-				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
-				href={`/expenses/${id}`}
-			>
-				← Volver al gasto
-			</Link>
-			<header className="mt-6 mb-8 flex flex-wrap items-end justify-between gap-4">
-				<div>
-					<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
-						Corrección segura
-					</p>
-					<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em]">
-						Editar gasto
-					</h1>
-				</div>
-				<DeleteExpenseButton expenseId={id} expenseName={expense.val.name} />
-			</header>
-			<section className="border-line bg-paper min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
-				{expense.val.currency === DEFAULT_CURRENCY ? (
-					<ExpenseForm
-						canEditFinancials={canManageHousehold(actor.householdRole)}
-						defaultDate={expense.val.expenseDate}
-						expense={expense.val}
-						expenseKinds={expenseKinds.val}
-						participants={participants.val}
-						payers={payers.val}
-					/>
-				) : (
-					<p className="leading-relaxed [overflow-wrap:anywhere]">
-						<strong>{expense.val.name}</strong> se registró en {expense.val.currency}. Solo puedes
-						editar gastos en pesos chilenos (CLP). Pide a quien administra la instalación que revise
-						la moneda original.
-					</p>
-				)}
-			</section>
+		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
+			<div className={FORM_COLUMN}>
+				<Link
+					className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
+					href={`/expenses/${id}`}
+				>
+					← Volver al gasto
+				</Link>
+				<header className="mt-6 mb-8 flex flex-wrap items-end justify-between gap-4">
+					<div>
+						<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
+							Corrección segura
+						</p>
+						<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em]">
+							Editar gasto
+						</h1>
+					</div>
+					<DeleteExpenseButton expenseId={id} expenseName={expense.val.name} />
+				</header>
+			</div>
+			{expense.val.currency === DEFAULT_CURRENCY ? (
+				<ExpenseForm
+					canEditFinancials={canManageHousehold(actor.householdRole)}
+					defaultDate={expense.val.expenseDate}
+					expense={expense.val}
+					expenseKinds={expenseKinds.val}
+					participants={participants.val}
+					payers={payers.val}
+				/>
+			) : (
+				<p className="mx-auto max-w-3xl leading-relaxed [overflow-wrap:anywhere]">
+					<strong>{expense.val.name}</strong> se registró en {expense.val.currency}. Solo puedes
+					editar gastos en pesos chilenos (CLP). Pide a quien administra la instalación que revise
+					la moneda original.
+				</p>
+			)}
 		</main>
 	);
 }

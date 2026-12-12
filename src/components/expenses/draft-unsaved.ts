@@ -1,17 +1,26 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
+	carryExtras,
 	carryLaterEdits,
 	changedFields,
 	compareRevisions,
 	type DraftEdit,
+	hasUnsentReceipt,
 	holdsEdit,
+	isLeftOut,
+	losesUnusedReceipt,
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
-import type { InvalidAmounts } from "@/components/expenses/expense-fields";
+import type {
+	FormExtras,
+	InvalidAmounts,
+	UnusedReceipt,
+} from "@/components/expenses/expense-fields";
 import { householdRequestHeaders } from "@/lib/api/household-header";
+import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
 
@@ -21,6 +30,7 @@ interface UnsavedDraft {
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
+	extras?: FormExtras;
 	knownPeople?: Participant[];
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
@@ -82,6 +92,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	knownPeople?: Participant[];
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
+	extras?: FormExtras;
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
 	recovered?: boolean;
@@ -94,6 +105,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		return {
 			base: stored,
 			content: unsaved.content,
+			extras: unsaved.extras,
 			knownPeople: unsaved.knownPeople,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
@@ -107,10 +119,15 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	if (unsaved.invalidAmounts || confirmed.version >= stored.version)
 		return { ...unsaved, recovered: true };
 	const content = withoutOverlap(unsaved, stored);
-	if (!content) return { ...unsaved, conflict: stored, recovered: true };
-	const pending = Object.keys(changedFields(content, storedContent(stored))).length > 0;
+	// Another receipt would take the place of the lines waiting here, so the person decides.
+	if (!content || losesUnusedReceipt(unsaved.extras, content, storedContent(confirmed)))
+		return { ...unsaved, conflict: stored, recovered: true };
+	const extras = carryExtras(unsaved.extras, unsaved.content, content);
+	const pending =
+		hasUnsentReceipt(extras) ||
+		Object.keys(changedFields(content, storedContent(stored))).length > 0;
 	return pending
-		? { base: stored, content, knownPeople: unsaved.knownPeople, recovered: true }
+		? { base: stored, content, extras, knownPeople: unsaved.knownPeople, recovered: true }
 		: { base: stored };
 }
 
@@ -119,12 +136,18 @@ export function settleUnsaved(
 	editor: symbol,
 	sent: ExpenseDraftContent,
 	stored: ExpenseDraft,
+	/** The lines someone agreed to leave out of that save. */
+	leftOut?: UnusedReceipt,
 ): void {
 	const unsaved = readUnsaved(stored.id);
 	if (unsaved?.editor !== editor) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
+	const carried = carryExtras(unsaved.extras, unsaved.content, content);
+	const extras =
+		carried && isLeftOut(carried, leftOut) ? { ...carried, unusedReceipt: undefined } : carried;
 	if (
 		!unsaved.invalidAmounts &&
+		!hasUnsentReceipt(extras) &&
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)
 		forgetUnsaved(stored.id);
@@ -132,29 +155,12 @@ export function settleUnsaved(
 		keepUnsaved({
 			base: stored,
 			content,
+			extras,
 			invalidAmounts: unsaved.invalidAmounts,
 			knownPeople: unsaved.knownPeople,
 		});
 }
 
-/** The part of the Navigation API used here. TypeScript does not describe it yet. */
-interface NavigateEvent extends Event {
-	destination: { sameDocument: boolean; url: string };
-	navigationType: string;
-}
-
-/** Another page of this app. A different site loads a new document, where `beforeunload` asks. */
-function leavesPage(url: string): boolean {
-	const { origin, pathname } = new URL(url, window.location.href);
-	return origin === window.location.origin && pathname !== window.location.pathname;
-}
-
-/**
- * Asks before leaving with unsaved edits.
- *
- * The browser decides whether a page may stop Back and Forward: it needs a recent interaction, so
- * pressing Back twice always works. When it cannot be stopped, the edits stay in memory instead.
- */
 export function useLeaveGuard({
 	draftId,
 	saving,
@@ -164,47 +170,6 @@ export function useLeaveGuard({
 	saving: boolean;
 	unsaved: boolean;
 }) {
-	useEffect(() => {
-		if (!unsaved && !saving) return;
-		const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-		window.addEventListener("beforeunload", warn);
-		return () => window.removeEventListener("beforeunload", warn);
-	}, [saving, unsaved]);
-
-	useEffect(() => {
-		if (!unsaved) return;
-		function confirmLeaving(event: Event) {
-			if (window.confirm("Tienes cambios sin guardar. ¿Quieres salir y perderlos?")) {
-				forgetUnsaved(draftId);
-				return;
-			}
-			event.preventDefault();
-			event.stopPropagation();
-		}
-		// Links inside the app never reach `beforeunload`.
-		function onClick(event: MouseEvent) {
-			const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-			const opensElsewhere =
-				link?.getAttribute("target") === "_blank" ||
-				event.button !== 0 ||
-				event.ctrlKey ||
-				event.metaKey ||
-				event.shiftKey;
-			if (link && !opensElsewhere && leavesPage((link as HTMLAnchorElement).href))
-				confirmLeaving(event);
-		}
-		function onNavigate(event: Event) {
-			const { cancelable, destination, navigationType } = event as NavigateEvent;
-			// `beforeunload` already asks when Back loads another document.
-			if (navigationType !== "traverse" || !cancelable || !destination.sameDocument) return;
-			if (leavesPage(destination.url)) confirmLeaving(event);
-		}
-		const { navigation } = window as Window & { navigation?: EventTarget };
-		window.addEventListener("click", onClick, true);
-		navigation?.addEventListener("navigate", onNavigate);
-		return () => {
-			window.removeEventListener("click", onClick, true);
-			navigation?.removeEventListener("navigate", onNavigate);
-		};
-	}, [draftId, unsaved]);
+	const discard = useCallback(() => forgetUnsaved(draftId), [draftId]);
+	useUnsavedChanges(unsaved, saving, discard);
 }

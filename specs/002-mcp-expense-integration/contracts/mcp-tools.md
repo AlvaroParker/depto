@@ -243,9 +243,22 @@ Reference: [OpenAI file descriptors and tool metadata](https://developers.openai
 `preview_expense_split` recibe `amountMinor`, los `participantIds` predeterminados e
 `itemization: { items, discountMinor? }`. Cada línea tiene `label`, `netAmountMinor` después de
 descuentos propios y, opcionalmente, `id` y `participantIds` para sustituir los predeterminados.
-El descuento global se prorratea por importe mediante restos mayores y se desempata por orden
-de línea. Cada línea se reparte en pesos enteros y los pesos restantes se asignan por ID de
-participante ascendente. El resultado debe sumar exactamente el total del recibo.
+El resultado debe sumar exactamente el total del recibo.
+
+Hay dos datos opcionales más por línea:
+
+- **Descuento propio.** `originalAmountMinor` es el precio impreso y `lineDiscountMinor` su
+  descuento. Van juntos, y el primero menos el segundo debe dar `netAmountMinor`. Sin descuento se
+  omiten los dos.
+- **Cargo.** `type: "charge"` marca despacho, propina u otro cargo. Se reparte como cualquier línea,
+  pero no recibe descuento global. Si un cargo tiene rebaja, va como su descuento propio.
+
+`discountMinor` es el descuento global del recibo. Se prorratea solo entre los productos, según su
+importe neto, mediante restos mayores, y los empates se resuelven por orden de línea. No puede
+superar la suma de los productos. Cada línea se reparte después en pesos enteros. Los pesos que
+sobran van a quien lleva menos acumulado en el recibo y, si hay empate, por ID ascendente.
+
+Las líneas guardadas antes de estos campos conservan su forma: solo el importe neto, sin `type`.
 
 `create_expense` y `update_expense` aceptan la misma división y guardan sus partes como montos
 personalizados. `get_expense` devuelve los IDs persistentes, el descuento asignado y el importe

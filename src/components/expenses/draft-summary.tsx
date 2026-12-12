@@ -58,9 +58,11 @@ function MissingData({ draftId, errors }: { draftId: string; errors: DraftErrors
 
 function SplitPreview({
 	draft,
+	names,
 	review,
 }: {
 	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
 	review: Extract<ExpenseDraftReview, { ready: true }>;
 }) {
 	const payerId = draft.content.paidByParticipantId;
@@ -73,7 +75,7 @@ function SplitPreview({
 				>
 					<span className="min-w-0">
 						<strong className="block text-sm [overflow-wrap:anywhere]">
-							{share.participant.name}
+							{names.get(share.participant.id) ?? share.participant.name}
 						</strong>
 						<span className="text-ink-muted text-xs">
 							{share.participant.id === payerId
@@ -94,10 +96,15 @@ function SplitPreview({
 	);
 }
 
-function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
+function ReceiptLines({
+	draft,
+	names,
+}: {
+	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
+}) {
 	const { itemization } = draft.content;
 	if (!itemization || itemization.items.length === 0) return null;
-	const names = new Map(draft.participants.map((person) => [person.id, person.name]));
 	return (
 		<section aria-labelledby="lines-title">
 			<h2 className="font-display text-2xl font-semibold" id="lines-title">
@@ -113,11 +120,17 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 							<span className="block font-medium [overflow-wrap:anywhere]">
 								{item.label || "Línea sin nombre"}
 							</span>
-							<span className="text-ink-muted text-xs [overflow-wrap:anywhere]">
+							<span className="text-ink-muted block text-xs leading-5 [overflow-wrap:anywhere]">
 								{(item.participantIds ?? draft.content.participantIds)
 									.map((id) => names.get(id) ?? "Persona no disponible")
 									.join(", ") || "Nadie asignado"}
 							</span>
+							{item.lineDiscountMinor && item.originalAmountMinor != null ? (
+								<span className="text-ink-muted block text-xs leading-5">
+									Precio {formatMoney(item.originalAmountMinor)}, oferta −
+									{formatMoney(item.lineDiscountMinor)}
+								</span>
+							) : null}
 						</span>
 						<span className="shrink-0 tabular-nums">
 							{item.netAmountMinor === null ? "Sin monto" : formatMoney(item.netAmountMinor)}
@@ -126,7 +139,7 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 				))}
 				{itemization.discountMinor ? (
 					<li className="flex justify-between gap-4 py-3 text-sm">
-						<span>Descuento</span>
+						<span>Descuento de la boleta</span>
 						<span className="tabular-nums">−{formatMoney(itemization.discountMinor)}</span>
 					</li>
 				) : null}
@@ -137,9 +150,11 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 
 export function DraftSummary({
 	draft,
+	names,
 	review,
 }: {
 	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
 	review: ExpenseDraftReview;
 }) {
 	return (
@@ -157,13 +172,13 @@ export function DraftSummary({
 				) : null}
 				<div className="border-line mt-3 border-y">
 					{review.ready ? (
-						<SplitPreview draft={draft} review={review} />
+						<SplitPreview draft={draft} names={names} review={review} />
 					) : (
 						<MissingData draftId={draft.id} errors={review.errors} />
 					)}
 				</div>
 			</section>
-			<ReceiptLines draft={draft} />
+			<ReceiptLines draft={draft} names={names} />
 			<section aria-labelledby="receipt-title">
 				<h2 className="font-display text-2xl font-semibold" id="receipt-title">
 					Comprobante

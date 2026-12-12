@@ -3,6 +3,7 @@ import "server-only";
 import { RECEIPT_EXTENSION_BY_TYPE, type ReceiptContentType } from "@/lib/const/receipts";
 import type { ExportRow, FinancialExport } from "@/lib/db/financial-export";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 function cell(value: ExportRow[string]) {
 	if (value === null) return "";
@@ -24,7 +25,9 @@ async function* csv(rows: Iterable<ExportRow>) {
 }
 
 function receipt(row: ExportRow) {
-	return row.detalle ? (JSON.parse(String(row.detalle)) as AllocatedReceipt) : null;
+	if (!row.detalle) return null;
+	const detail = JSON.parse(String(row.detalle)) as AllocatedReceipt;
+	return { ...detail, discountMinor: receiptDiscount(detail) };
 }
 
 function* expenseRows(expenses: ExportRow[]) {
@@ -50,6 +53,9 @@ function* itemRows(expenses: ExportRow[], allocations: boolean): Generator<Expor
 					precio_neto_clp: item.netAmountMinor,
 					descuento_global_aplicado_clp: item.discountMinor,
 					precio_final_clp: item.finalAmountMinor,
+					tipo: item.type === "charge" ? "cargo" : "producto",
+					precio_original_clp: item.originalAmountMinor ?? null,
+					descuento_propio_clp: item.lineDiscountMinor ?? null,
 				};
 			}
 		}
@@ -62,7 +68,8 @@ async function* json(scope: FinancialExport["scope"], tables: FinancialExport["d
 		yield `,${JSON.stringify(name)}:[`;
 		for (const [index, row] of rows.entries()) {
 			const record: Record<string, unknown> = { ...row };
-			for (const key of ["detalle", "antes", "despues"]) {
+			if (name === "gastos" && row.detalle) record.detalle = receipt(row);
+			for (const key of ["antes", "despues"]) {
 				if (typeof record[key] === "string") record[key] = JSON.parse(record[key]);
 			}
 			yield (index ? "," : "") + JSON.stringify(record);
@@ -90,6 +97,11 @@ por shareId en los valores anteriores. Los números de pago grupal solo sirven p
 relacionar cuotas dentro de esta copia. Los montos de cada cuota explican la división.
 En tu copia personal, los datos de pago entre otras personas quedan en blanco.
 No se incluyen adjuntos de gastos eliminados.
+
+
+En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
+se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el
+descuento propio quedan en blanco cuando no se registraron por separado.
 
 Relaciona las tablas por sus identificadores. En adjuntos, referencia_id apunta al gasto
 para una boleta y a la cuota o transferencia para un comprobante. Varios pagos pueden
