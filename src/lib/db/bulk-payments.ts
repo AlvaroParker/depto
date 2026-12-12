@@ -30,6 +30,11 @@ interface RecordedPaymentRow extends ParticipantRow {
 	proof_attached: number;
 }
 
+// Individual proofs can be replaced later. Remember whether the original confirmation included one.
+function paymentIdWithProof(confirmationToken: string) {
+	return `${confirmationToken}.proof`;
+}
+
 /** A preview with something to pay. Its confirmation identifies the exact reviewed set. */
 export type PayableBulkPaymentPreview = BulkPaymentPreview & { confirmationToken: string };
 
@@ -50,9 +55,12 @@ export async function previewBulkPayment(
 		const [targets, pending] = await database.batch([
 			database
 				.prepare(
-					"SELECT id, name, slug, sort_order FROM participants WHERE id = ? AND household_id = ?",
+					`SELECT id, name, slug, sort_order,
+					        (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS}) AS due_to_me
+					 FROM participants WHERE id = ?2 AND household_id = ?1`,
 				)
-				.bind(paidToParticipantId, householdId),
+				// The opposite direction is informational only. It never reduces the payment.
+				.bind(householdId, paidToParticipantId, participantId),
 			database
 				.prepare(
 					`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
@@ -62,10 +70,13 @@ export async function previewBulkPayment(
 				)
 				.bind(householdId, participantId, paidToParticipantId),
 		]);
-		const target = targets.results[0] as unknown as ParticipantRow | undefined;
+		const target = targets.results[0] as unknown as
+			(ParticipantRow & { due_to_me: number }) | undefined;
 		if (!target) return null;
+		if (!Number.isSafeInteger(target.due_to_me)) throw new Error("Unsafe reciprocal balance.");
 		const obligations = pending.results as unknown as BulkPaymentObligation[];
 		return {
+			amountDueToMeMinor: target.due_to_me,
 			confirmationToken: obligations.length
 				? await createBulkPaymentConfirmation({
 						creditorId: paidToParticipantId,
@@ -103,16 +114,15 @@ export async function findRecordedBulkPayment(
 		const row = await database
 			.prepare(
 				`SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at) AS paid_at,
-				        COUNT(proof.share_id) > 0 AS proof_attached
+				        s.bulk_payment_id = ?6 AS proof_attached
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
 				 JOIN participants p ON p.id = s.paid_to_participant_id
-				 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
-				 WHERE s.bulk_payment_id = ?1 AND s.status = 'paid'
+				 WHERE s.bulk_payment_id IN (?1, ?6) AND s.status = 'paid'
 				   AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
 				   AND e.household_id = ?4
 				   AND s.participant_id = (${activeParticipantIdSql("?4", "?5")})
-				 GROUP BY p.id, p.name, p.slug, p.sort_order`,
+				 GROUP BY p.id, p.name, p.slug, p.sort_order, s.bulk_payment_id`,
 			)
 			.bind(
 				confirmationToken,
@@ -120,6 +130,7 @@ export async function findRecordedBulkPayment(
 				paidToParticipantId,
 				actor.householdId,
 				actor.userId,
+				paymentIdWithProof(confirmationToken),
 			)
 			.first<RecordedPaymentRow>();
 		if (!row) return null;
@@ -152,6 +163,9 @@ export async function payReviewedObligations(
 ): Promise<Result<BulkPaymentResponse | null, DbError>> {
 	return safeDbCall(async () => {
 		const paidAt = now.toISOString();
+		const paymentId = proof
+			? paymentIdWithProof(reviewed.confirmationToken)
+			: reviewed.confirmationToken;
 		const statements = [
 			// Shares have update triggers, so SQLite finishes choosing rows before it changes any.
 			// The version bumps made while paying therefore cannot disturb the comparison.
@@ -179,7 +193,7 @@ export async function payReviewedObligations(
 					JSON.stringify(reviewed.obligations),
 					paidAt,
 					actor.userId,
-					reviewed.confirmationToken,
+					paymentId,
 				),
 		];
 		if (proof) {
@@ -202,7 +216,7 @@ export async function payReviewedObligations(
 						proof.sizeBytes,
 						actor.userId,
 						paidAt,
-						reviewed.confirmationToken,
+						paymentId,
 					),
 			);
 		}

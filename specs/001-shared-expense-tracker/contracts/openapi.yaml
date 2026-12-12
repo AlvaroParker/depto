@@ -224,11 +224,23 @@ components:
         uploadedByUserId: { type: string }
     BulkPaymentPreview:
       type: object
-      required: [paidToParticipant, expenseCount, totalAmountMinor, obligations, confirmationToken]
+      required:
+        [
+          paidToParticipant,
+          expenseCount,
+          totalAmountMinor,
+          amountDueToMeMinor,
+          obligations,
+          confirmationToken,
+        ]
       properties:
         paidToParticipant: { $ref: "#/components/schemas/Participant" }
         expenseCount: { type: integer, minimum: 0 }
         totalAmountMinor: { type: integer, minimum: 0 }
+        amountDueToMeMinor:
+          type: integer
+          minimum: 0
+          description: Amount owed in the other direction. This payment never offsets it.
         confirmationToken:
           type: [string, "null"]
           description: Identifies these people, shares, amounts, and versions. Null without debt.
@@ -253,7 +265,9 @@ components:
         paidExpenseCount: { type: integer, minimum: 1 }
         amountPaidMinor: { type: integer, minimum: 1 }
         paidAt: { type: string, format: date-time }
-        proofAttached: { type: boolean }
+        proofAttached:
+          type: boolean
+          description: Whether the original submission included a proof. Retries never replace it.
         replayed:
           type: boolean
           description: True when an earlier request with this confirmation recorded the payment.

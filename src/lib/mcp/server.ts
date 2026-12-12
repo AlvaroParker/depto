@@ -392,7 +392,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"pay_all_my_debt",
 		"reimbursements:write",
-		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si algo cambió, no paga nada y devuelve BULK_PAYMENT_CHANGED con una previsualización nueva: muéstrala y pide confirmar otra vez antes de usar su confirmationToken. Reintenta con el mismo confirmationToken; el pago no se duplica. Comprobante de imagen opcional.",
+		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante de imagen es opcional. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
 		{
 			paidToParticipantId,
 			confirmationToken: z

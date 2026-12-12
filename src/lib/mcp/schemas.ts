@@ -149,6 +149,7 @@ export const ReportSchema = z.object({
 	),
 });
 export const BulkPaymentPreviewSchema = z.object({
+	amountDueToMeMinor: money,
 	confirmationToken: z.string().nullable(),
 	expenseCount: money,
 	obligations: z.array(
@@ -169,7 +170,11 @@ export const PaymentSchema = z.object({
 	paidAt: z.string(),
 	paidExpenseCount: money,
 	paidToParticipant: ParticipantSchema,
-	proofAttached: z.boolean(),
+	proofAttached: z
+		.boolean()
+		.describe(
+			"Indica si el pago original incluyó un comprobante. Un reintento no agrega ni sustituye archivos.",
+		),
 });
 
 export const expenseInputShape = {

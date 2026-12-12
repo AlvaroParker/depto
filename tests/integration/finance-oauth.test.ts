@@ -248,7 +248,9 @@ describe("finance API OAuth scope integration", () => {
 		expect(await unconfirmed.json()).toMatchObject({ code: "CONFIRMATION_REQUIRED" });
 		const hidden = await pay(reimbursementToken, "outdated");
 		expect(hidden.status).toBe(409);
-		expect(await hidden.json()).not.toHaveProperty("preview");
+		const hiddenError = (await hidden.json()) as { message: string };
+		expect(hiddenError).not.toHaveProperty("preview");
+		expect(hiddenError.message).not.toContain("Camila");
 		const changed = await pay(readAndPayToken, "outdated");
 		expect(changed.status).toBe(409);
 		expect(await changed.json()).toMatchObject({
@@ -256,6 +258,21 @@ describe("finance API OAuth scope integration", () => {
 			preview: { confirmationToken, totalAmountMinor: 3000 },
 		});
 
+		// A failed proof must leave this confirmation usable and every share unpaid.
+		const invalidImage = await payAllRoute(
+			bearerRequest(path, readAndPayToken, {
+				method: "POST",
+				headers: {
+					"content-type": "image/png",
+					"x-receipt-filename": "comprobante.png",
+					"x-receipt-size": "9",
+					"x-payment-confirmation": confirmationToken,
+				},
+				body: "not a PNG",
+			}),
+			context,
+		);
+		expect(invalidImage.status).toBe(400);
 		for (const replayed of [false, true]) {
 			const paid = await pay(reimbursementToken, confirmationToken);
 			expect(paid.status).toBe(200);
@@ -265,6 +282,8 @@ describe("finance API OAuth scope integration", () => {
 				replayed,
 			});
 		}
+		const settled = await pay(reimbursementToken, "outdated");
+		expect(await settled.json()).toEqual(hiddenError);
 	});
 	it("rejects forged image bytes and oversized streams without storing a receipt", async () => {
 		const token = "f".repeat(43);

@@ -5,6 +5,8 @@
 Version 2.0.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
 new `preview_pay_all_my_debt`, and its output replaces `alreadyPaid` with `replayed`. Refresh the
 connector after deployment: calls from a cached 1.3.0 definition fail validation and pay nothing.
+The preview requires `expenses:read`. A connection with only `reimbursements:write` cannot
+obtain its own confirmation. Request read consent before using this workflow on that connection.
 The `initialize` response reports `serverInfo.version` as `2.0.0`, and `tools/list` returns 29
 tools.
 
@@ -91,7 +93,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `paidToParticipantId`
-- Output: `{preview}` with `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing.
+- Output: `{preview}` with `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
 - Show the recipient, total, and expenses to the user before paying.
 
 ### `pay_all_my_debt`
@@ -102,7 +104,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
 - `BULK_PAYMENT_CHANGED` includes a refreshed `preview` when the connection also has `expenses:read`. Show it and ask the user to confirm again before sending its token.
-- Retry an uncertain result with the same token. If the payment was recorded, the original one is returned with `replayed: true` and no new debt is paid. A proof sent only on that retry is not attached; check `proofAttached`.
+- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. Once every share in the payment has been reopened, the token is stale and requires a new review.
 
 ## Additional tools
 

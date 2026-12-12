@@ -738,12 +738,12 @@ export async function payAllMyDebtTool(
 					"No pudimos marcar los pagos. Reintenta con el mismo confirmationToken; el pago no se duplicará.",
 				);
 	if (result.val.kind === "changed") {
-		const { preview } = result.val;
-		// The refreshed review lists expenses, which a write-only connection may not read.
+		// Only include participant and balance information with read permission.
+		const preview = actor.scopes.has("expenses:read") ? result.val.preview : undefined;
 		return mcpBusinessError(
 			bulkPaymentChangedMessage(preview),
 			BULK_PAYMENT_CHANGED_CODE,
-			actor.scopes.has("expenses:read") ? { preview } : undefined,
+			preview ? { preview } : undefined,
 		);
 	}
 	if (result.val.kind !== "paid") return invalidPaymentTarget();

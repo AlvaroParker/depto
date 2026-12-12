@@ -13,6 +13,7 @@ import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-p
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
+import { validateReceiptSignature } from "@/lib/util/receipts";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 
 export interface BulkPaymentProofFile {
@@ -94,6 +95,7 @@ export async function payAllActorDebt(
 		let file: BulkPaymentProofFile;
 		try {
 			file = await loadProof();
+			validateReceiptSignature(file.bytes, file.contentType);
 		} catch {
 			return Err({ kind: "invalid_proof" });
 		}

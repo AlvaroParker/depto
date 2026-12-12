@@ -12,6 +12,8 @@ export interface BulkPaymentObligation {
 }
 
 export interface BulkPaymentPreview {
+	/** Reciprocal debt at review time. Not part of the amount being confirmed. */
+	amountDueToMeMinor: number;
 	/**
 	 * Identifies exactly these people, obligations, amounts, and versions. A payment is recorded
 	 * only while they still match. It is null when nothing is pending.
@@ -34,6 +36,7 @@ export interface BulkPaymentResponse {
 	paidAt: string;
 	paidExpenseCount: number;
 	paidToParticipant: Participant;
+	/** Whether the original submission included a proof, even if a share's file changed later. */
 	proofAttached: boolean;
 	/** True when this confirmation had already been recorded and nothing changed now. */
 	replayed: boolean;

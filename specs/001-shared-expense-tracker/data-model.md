@@ -131,7 +131,7 @@ Represents one participant's exact portion and reimbursement state for one expen
 | `paid_to_participant_id` | text    | Null for payer recipient; expense payer for other recipients          |
 | `paid_at`                | text    | Required only for `paid`; null otherwise                              |
 | `marked_by_user_id`      | text    | Required only for `paid`; null otherwise                              |
-| `bulk_payment_id`        | text    | Confirmation token for shares paid together; otherwise null           |
+| `bulk_payment_id`        | text    | Bulk confirmation and original proof indicator, otherwise null        |
 | `created_at`             | text    | Required UTC timestamp                                                |
 | `updated_at`             | text    | Required UTC timestamp                                                |
 
@@ -154,7 +154,8 @@ External payer:  no share
 - Custom shares persist creator-entered exact amounts. Open pending non-payer shares are owner/root/admin
   editable; each update atomically assigns the remaining total to the payer share.
 - A zero share remains associated but is excluded from pending counts and cannot transition to paid.
-- A bulk payment stores the reviewed confirmation token in `bulk_payment_id`. The token hashes the
+- A bulk payment stores the reviewed confirmation token in `bulk_payment_id`, with a `.proof` suffix
+  if the original submission included a proof. Later proof changes leave this ID intact. The token hashes the
   household, both participants, and every share's remaining amount and expense version. Paying raises
   those versions, so a recorded token can never match live debt again and safely identifies retries.
   Rows paid before this rule keep their random operation IDs.

@@ -11,6 +11,7 @@ import {
 	previewActorBulkPayment,
 	type BulkPaymentProofFile,
 } from "@/lib/services/bulk-payments";
+import { readExactReceiptBytes } from "@/lib/services/files";
 import type { ApiError } from "@/lib/types/api";
 import type {
 	BulkPaymentError,
@@ -67,13 +68,14 @@ export async function POST(
 			{ status: 400 },
 		);
 	}
-	let proofFile: BulkPaymentProofFile | null = null;
+	let loadProof: (() => Promise<BulkPaymentProofFile>) | null = null;
 	const declaredFilename = request.headers.get("x-receipt-filename");
 	const declaredSize = request.headers.get("x-receipt-size");
 	const contentType = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
 	const hasProof =
 		declaredFilename !== null ||
 		declaredSize !== null ||
+		(request.body !== null && request.headers.get("content-length") !== "0") ||
 		(Number(request.headers.get("content-length")) || 0) > 0 ||
 		contentType.startsWith("image/");
 	if (hasProof) {
@@ -91,40 +93,41 @@ export async function POST(
 		if (!request.body) {
 			return NextResponse.json({ message: "El comprobante está vacío." }, { status: 400 });
 		}
-		const bytes = new Uint8Array(await request.arrayBuffer());
-		if (bytes.byteLength !== metadata.sizeBytes) {
-			return NextResponse.json(
-				{ message: "El tamaño recibido no coincide con el archivo." },
-				{ status: 400 },
-			);
-		}
-		proofFile = { bytes, contentType: metadata.contentType, filename: metadata.filename };
+		loadProof = async () => ({
+			bytes: await readExactReceiptBytes(request.body, metadata.sizeBytes),
+			contentType: metadata.contentType,
+			filename: metadata.filename,
+		});
 	}
 
-	const proof = proofFile;
 	const result = await payAllActorDebt(
 		(await params).paidToParticipantId,
 		confirmationToken,
-		proof ? async () => proof : null,
+		loadProof,
 		authenticated.actor,
 	);
 	if (result.err) {
 		if (result.val.kind === "database_error") return databaseErrorResponse();
+		if (result.val.kind === "invalid_proof") {
+			return NextResponse.json(
+				{ message: "El contenido recibido no coincide con el tipo o tamaño del comprobante." },
+				{ status: 400 },
+			);
+		}
 		return NextResponse.json(
 			{ message: "No pudimos guardar el comprobante. Inténtalo nuevamente." },
 			{ status: 503 },
 		);
 	}
 	if (result.val.kind === "changed") {
-		const { preview } = result.val;
 		const { actor } = authenticated;
 		const canReadExpenses = actor.source === "session" || actor.scopes.has("expenses:read");
+		const preview = canReadExpenses ? result.val.preview : undefined;
 		return NextResponse.json(
 			{
 				code: BULK_PAYMENT_CHANGED_CODE,
 				message: bulkPaymentChangedMessage(preview),
-				// The refreshed review lists expenses, which a write-only connection may not read.
-				...(canReadExpenses ? { preview } : {}),
+				preview,
 			},
 			{ status: 409 },
 		);

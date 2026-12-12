@@ -21,6 +21,7 @@ vi.mock("@/lib/db/bindings", () => ({
 
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { attachPaymentProofToShare } from "@/lib/services/files";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import {
 	payAllActorDebt,
@@ -31,6 +32,7 @@ import { setActorPaymentStatus } from "@/lib/services/reimbursements";
 import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { PNG_BYTES } from "../fixtures/files";
 import {
 	insertTestHousehold,
 	prepareTestAccount,
@@ -50,7 +52,7 @@ const TRINIDAD_ACTOR: MemberActor = {
 	userId: "user_trinidad",
 };
 const PROOF: BulkPaymentProofFile = {
-	bytes: new TextEncoder().encode("proof"),
+	bytes: PNG_BYTES,
 	contentType: "image/png",
 	filename: "transferencia.png",
 };
@@ -177,7 +179,11 @@ describe("bulk payments", () => {
 		]);
 
 		const preview = await review();
-		expect(preview).toMatchObject({ expenseCount: 2, totalAmountMinor: 8_000 });
+		expect(preview).toMatchObject({
+			expenseCount: 2,
+			totalAmountMinor: 8_000,
+			amountDueToMeMinor: 1_000,
+		});
 		expect(preview.obligations.map(({ name, remainingMinor }) => [name, remainingMinor])).toEqual(
 			expect.arrayContaining([
 				["Internet", 3_000],
@@ -339,11 +345,12 @@ describe("bulk payments", () => {
 		const proofKeys = await bindings.database
 			.prepare("SELECT DISTINCT object_key FROM expense_share_payment_proofs")
 			.all<{ object_key: string }>();
+		expect(proofKeys.results).toHaveLength(1);
 		expect(await storedObjectKeys()).toEqual(proofKeys.results.map((row) => row.object_key));
 	});
 
 	it("does not attach a late duplicate's proof to the payment that won", async () => {
-		await sharedWithCamila("Internet", 6_000);
+		const expense = await sharedWithCamila("Internet", 6_000);
 		const token = await reviewedToken();
 		const late = await payAllActorDebt(
 			"participant_camila",
@@ -359,6 +366,14 @@ describe("bulk payments", () => {
 			payment: { proofAttached: false, replayed: true },
 		});
 		expect(await storedObjectKeys()).toEqual([]);
+		// A proof attached to an individual expense later is not part of the original payment.
+		const share = expense.shares.find((s) => s.participant.id === ALVARO_ACTOR.participantId)!;
+		expect(await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR)).not.toBeNull();
+		const retry = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+		expect(retry.ok && retry.val).toMatchObject({
+			kind: "paid",
+			payment: { proofAttached: false, replayed: true },
+		});
 	});
 
 	it("replays a retry without touching later debt, until the payment is fully reopened", async () => {

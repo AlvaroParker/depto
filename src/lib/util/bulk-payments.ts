@@ -46,9 +46,11 @@ export function parseBulkPaymentConfirmation(
 	return match ? { amountMinor: Number(match[2]), expenseCount: Number(match[1]) } : null;
 }
 
-export function bulkPaymentChangedMessage(preview: BulkPaymentPreview): string {
+export function bulkPaymentChangedMessage(preview?: BulkPaymentPreview): string {
+	if (!preview)
+		return "No registramos el pago. Solicita una nueva revisión con permiso para leer gastos.";
 	const { name } = preview.paidToParticipant;
 	return preview.confirmationToken
-		? `No registramos el pago porque tus gastos pendientes con ${name} cambiaron. Revisa el detalle y confirma otra vez.`
+		? `No registramos el pago. Se actualizaron los gastos con ${name} desde tu revisión. Revisa el detalle y confirma otra vez.`
 		: `No registramos el pago porque ya no tienes gastos pendientes con ${name}.`;
 }
