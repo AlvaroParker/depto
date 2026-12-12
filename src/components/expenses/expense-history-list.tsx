@@ -42,11 +42,13 @@ function Changes({ changes }: { changes: HistoryChange[] }) {
 						{before === null ? null : (
 							<>
 								<span className="sr-only">Antes: </span>
-								<span className="text-ink-muted mr-1.5 inline-block max-w-full">{before}</span>
+								<span className="text-ink-muted mr-1.5 inline-block max-w-full align-top">
+									{before}
+								</span>
 							</>
 						)}
 						{/* The arrow travels with the new value, so a narrow line breaks between both. */}
-						<span className="inline-block max-w-full font-semibold">
+						<span className="inline-block max-w-full align-top font-semibold">
 							{before === null ? null : (
 								<>
 									<ArrowRight
