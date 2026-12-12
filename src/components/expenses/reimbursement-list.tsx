@@ -17,6 +17,7 @@ import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
@@ -26,6 +27,7 @@ import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { ExpenseShare, ExpenseSplitMode, OpenShareAmountResponse } from "@/lib/types/expense";
+import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
 
 interface ReimbursementListProps {
@@ -68,6 +70,7 @@ export function ReimbursementList({
 		share: ExpenseShare;
 	} | null>(null);
 	const [amountValue, setAmountValue] = useState("");
+	const openShareAmount = parseClpAmount(amountValue);
 	const [file, setFile] = useState<File | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
@@ -135,13 +138,16 @@ export function ReimbursementList({
 
 	function submitAmount() {
 		if (!amountShare) return;
-		const shareAmountMinor = Number(amountValue.replaceAll(/[^0-9]/g, ""));
+		if (openShareAmount === null) {
+			document.getElementById("open-share-amount")?.focus();
+			return;
+		}
 		setError("");
 		startTransition(async () => {
 			const result = await apiRequest<OpenShareAmountResponse>(
 				`/api/expense-shares/${amountShare.id}/amount`,
 				{
-					body: JSON.stringify({ shareAmountMinor }),
+					body: JSON.stringify({ shareAmountMinor: openShareAmount }),
 					method: "PATCH",
 				},
 			);
@@ -363,21 +369,19 @@ export function ReimbursementList({
 				title="Ajustar monto abierto"
 			>
 				<div className="grid gap-5">
-					<label className="grid gap-2 text-sm font-semibold" htmlFor="open-share-amount">
-						<span>Monto que pagará</span>
-						<input
-							className="border-line-strong bg-paper text-ink focus:border-accent focus:ring-accent/15 min-h-12 w-full max-w-full min-w-0 rounded-xl border px-4 text-base outline-none focus:ring-3"
-							disabled={pending}
-							id="open-share-amount"
-							inputMode="numeric"
-							onChange={(event) => setAmountValue(event.target.value)}
-							pattern="[0-9. ]+"
-							value={amountValue}
-						/>
-						<span className="text-ink-muted text-xs font-normal">
-							Puede ser $0; nunca puede superar el saldo disponible.
-						</span>
-					</label>
+					<Field
+						disabled={pending}
+						error={openShareAmount === null ? CLP_INPUT_ERROR : undefined}
+						hint="Puede ser $0. El máximo es el saldo disponible."
+						id="open-share-amount"
+						inputMode="numeric"
+						label="Monto que pagará"
+						onChange={(event) => {
+							setError("");
+							setAmountValue(event.target.value);
+						}}
+						value={amountValue}
+					/>
 					{error ? (
 						<p className="text-danger text-sm" role="alert">
 							{error}

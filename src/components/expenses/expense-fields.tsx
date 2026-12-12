@@ -2,7 +2,6 @@
 
 import {
 	BadgeCheck,
-	CalendarDays,
 	Check,
 	Equal,
 	HandCoins,
@@ -20,6 +19,7 @@ import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-dr
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
+import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import { formatMoney } from "@/lib/util/format";
 import { splitAmount } from "@/lib/util/split-amount";
 
@@ -48,11 +48,6 @@ const splitModeOptions: Array<{
 		value: "open",
 	},
 ];
-
-function parseAmount(value: string): number {
-	const normalized = value.replaceAll(/[^0-9]/g, "");
-	return normalized ? Number(normalized) : 0;
-}
 
 function equalAllocationMap(amountMinor: number, participantIds: string[]): Record<string, number> {
 	if (amountMinor <= 0 || participantIds.length === 0) {
@@ -133,17 +128,40 @@ export function useExpenseFields(
 		initial.amountMinor ? String(initial.amountMinor) : "",
 	);
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
-	const [shareAmounts, setShareAmounts] = useState(initial.shareAmounts);
+	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
+	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(
+		initial.shareAmounts,
+	);
 	const [itemization, setItemization] = useState(initial.itemization ?? null);
 	const [initialPaidParticipantIds, setInitialPaidParticipantIds] = useState(
 		initial.initialPaidParticipantIds,
 	);
 
-	const amountMinor = parseAmount(amountValue);
+	const parsedAmount = parseClpAmount(amountValue);
+	const amountMinor = parsedAmount ?? 0;
 	const selectedParticipants = participants.filter((participant) =>
 		participantIds.includes(participant.id),
 	);
 	const selectedParticipantIds = selectedParticipants.map((participant) => participant.id);
+	const shareAmounts: Record<string, number> = {};
+	const invalidShares = new Set<string>();
+	if (!itemization && splitMode !== "equal") {
+		for (const id of selectedParticipantIds) {
+			if (splitMode === "open" && id === payerId) continue;
+			const value = shareValues[id] ?? 0;
+			const parsed = typeof value === "number" ? value : parseClpAmount(value);
+			if (parsed === null) invalidShares.add(id);
+			else shareAmounts[id] = parsed;
+		}
+	}
+	const amountInvalid = parsedAmount === null;
+	const hasAmountErrors = amountInvalid || invalidShares.size > 0;
+	function focusAmountError() {
+		if (!hasAmountErrors) return false;
+		const id = amountInvalid ? "amountMinor" : `share-${invalidShares.values().next().value}`;
+		document.getElementById(id)?.focus();
+		return true;
+	}
 	const openNonPayerTotal = selectedParticipants.reduce(
 		(sum, participant) =>
 			participant.id === payerId ? sum : sum + (shareAmounts[participant.id] ?? 0),
@@ -165,7 +183,7 @@ export function useExpenseFields(
 	const manualAllocationInvalid =
 		!itemization &&
 		splitMode !== "equal" &&
-		(amountMinor <= 0 || allocatedTotal !== amountMinor || openNonPayerTotal > amountMinor);
+		(hasAmountErrors || amountMinor <= 0 || allocatedTotal !== amountMinor);
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
 	const eligibleInitialPaidParticipants = participants.filter(
 		(participant) =>
@@ -175,11 +193,13 @@ export function useExpenseFields(
 
 	function changeAmount(nextValue: string) {
 		const previousAmount = amountMinor;
-		const nextAmount = parseAmount(nextValue);
+		const nextAmount = parseClpAmount(nextValue);
 		setAmountValue(nextValue);
 		if (
+			nextAmount !== null &&
+			!hasAmountErrors &&
 			splitMode !== "equal" &&
-			matchesEqualAllocation(shareAmounts, previousAmount, selectedParticipantIds)
+			matchesEqualAllocation(resolvedShareAmounts, previousAmount, selectedParticipantIds)
 		) {
 			setShareAmounts(equalAllocationMap(nextAmount, selectedParticipantIds));
 		}
@@ -234,9 +254,8 @@ export function useExpenseFields(
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
-		const nextAmount = parseAmount(value);
-		setShareAmounts((current) => ({ ...current, [participantId]: nextAmount }));
-		if (nextAmount === 0) togglePaid(participantId, false);
+		setShareAmounts((current) => ({ ...current, [participantId]: value }));
+		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
@@ -260,6 +279,7 @@ export function useExpenseFields(
 
 	return {
 		allocatedTotal,
+		amountInvalid,
 		amountMinor,
 		amountValue,
 		changeAmount,
@@ -270,12 +290,14 @@ export function useExpenseFields(
 		eligibleInitialPaidParticipants,
 		expenseDate,
 		financialFieldsLocked,
+		focusAmountError,
+		hasAmountErrors,
 		initialPaidParticipantIds,
+		invalidShares,
 		itemization,
 		kindId,
 		manualAllocationInvalid,
 		name,
-		openNonPayerTotal,
 		participantIds,
 		participants,
 		payerId,
@@ -289,6 +311,7 @@ export function useExpenseFields(
 		setName,
 		setSendEmailNotifications,
 		shareAllocations,
+		shareValues,
 		splitMode,
 		togglePaid,
 		toggleParticipant,
@@ -352,7 +375,6 @@ export function ExpenseFields({
 		itemization,
 		kindId,
 		manualAllocationInvalid,
-		openNonPayerTotal,
 		participantIds,
 		participants,
 		payerId,
@@ -432,14 +454,13 @@ export function ExpenseFields({
 				</div>
 				<Field
 					disabled={financialFieldsLocked}
-					error={errors.amountMinor?.[0]}
+					error={fields.amountInvalid ? CLP_INPUT_ERROR : errors.amountMinor?.[0]}
 					hint="Monto entero en pesos chilenos"
 					id="amountMinor"
 					inputMode="numeric"
 					label="Monto (CLP)"
 					name="amountMinor"
 					onChange={(event) => fields.changeAmount(event.target.value)}
-					pattern="[0-9. ]+"
 					placeholder="30000"
 					required={!draft}
 					value={fields.amountValue}
@@ -491,7 +512,7 @@ export function ExpenseFields({
 							const selectionLocked = financialFieldsLocked || requiredOpenPayer;
 							return (
 								<label
-									className={`focus-within:ring-accent/20 relative flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 transition-colors focus-within:ring-3 ${
+									className={`focus-within:outline-accent relative flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 transition-colors focus-within:outline-2 focus-within:outline-offset-2 ${
 										selected
 											? "border-accent/45 bg-accent/8 text-ink"
 											: "border-line bg-paper text-ink-muted"
@@ -564,7 +585,7 @@ export function ExpenseFields({
 								const Icon = option.icon;
 								return (
 									<label
-										className={`focus-within:ring-accent/20 relative grid min-h-32 min-w-0 gap-2 rounded-xl border p-4 transition focus-within:ring-3 ${
+										className={`focus-within:outline-accent relative grid min-w-0 grid-cols-[auto_1fr] items-start gap-x-3 gap-y-1 rounded-xl border p-3 transition-colors focus-within:outline-2 focus-within:outline-offset-2 sm:grid-cols-1 sm:gap-2 sm:p-4 ${
 											selected ? "border-accent/50 bg-accent/8" : "border-line bg-paper"
 										} ${optionDisabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong cursor-pointer"}`}
 										key={option.value}
@@ -583,7 +604,9 @@ export function ExpenseFields({
 											size={20}
 										/>
 										<strong className="text-sm">{option.label}</strong>
-										<span className="text-ink-muted text-xs leading-5">{option.description}</span>
+										<span className="text-ink-muted col-start-2 text-xs leading-5 sm:col-start-1">
+											{option.description}
+										</span>
 									</label>
 								);
 							})}
@@ -612,45 +635,76 @@ export function ExpenseFields({
 						<div className="grid min-w-0 gap-3">
 							{selectedParticipants.map((participant) => {
 								const isOpenPayer = splitMode === "open" && participant.id === payerId;
+								const invalid = fields.invalidShares.has(participant.id);
+								const messageId = `share-${participant.id}-message`;
 								return (
 									<label
-										className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_10rem] sm:items-center"
+										className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_min(100%,16rem)] sm:items-center"
 										htmlFor={`share-${participant.id}`}
 										key={participant.id}
 									>
 										<span className="min-w-0">
-											<strong className="block text-sm">{participant.name}</strong>
+											<strong className="block text-sm [overflow-wrap:anywhere]">
+												{participant.name}
+											</strong>
 											<span className="text-ink-muted text-xs">
 												{isOpenPayer ? "Cubre el saldo restante" : "Monto en CLP"}
 											</span>
 										</span>
 										<input
+											aria-describedby={invalid ? messageId : undefined}
+											aria-invalid={invalid}
 											aria-label={`Monto de ${participant.name}`}
-											className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-right text-base font-semibold outline-none focus:ring-3 disabled:opacity-60"
+											className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60"
 											disabled={financialFieldsLocked || isOpenPayer}
 											id={`share-${participant.id}`}
 											inputMode="numeric"
 											onChange={(event) =>
 												fields.changeShareAmount(participant.id, event.target.value)
 											}
-											pattern="[0-9. ]+"
-											value={resolvedShareAmounts[participant.id] ?? 0}
+											value={
+												isOpenPayer
+													? fields.hasAmountErrors || !amountMinor
+														? ""
+														: resolvedShareAmounts[participant.id]
+													: (fields.shareValues[participant.id] ?? 0)
+											}
 										/>
+										{invalid ? (
+											<span className="text-danger text-xs sm:col-span-2" id={messageId}>
+												{CLP_INPUT_ERROR}
+											</span>
+										) : null}
 									</label>
 								);
 							})}
 						</div>
-						<div className="border-line flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
-							<span className="text-ink-muted">
-								Asignado {formatMoney(allocatedTotal)} de {formatMoney(amountMinor)}
-							</span>
-							<strong className={manualAllocationInvalid ? "text-danger" : "text-positive-strong"}>
-								{openNonPayerTotal > amountMinor
-									? `Excede por ${formatMoney(openNonPayerTotal - amountMinor)}`
-									: allocationDifference === 0
-										? "Total completo"
-										: `Faltan ${formatMoney(allocationDifference)}`}
-							</strong>
+						<div
+							className="border-line flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm tabular-nums"
+							aria-live="polite"
+						>
+							{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
+								<span className="text-danger">Revisa los montos antes de continuar.</span>
+							) : !amountMinor ? (
+								<span className="text-ink-muted">
+									Indica el monto del gasto para revisar la división.
+								</span>
+							) : (
+								<>
+									<span className="text-ink-muted">
+										Asignado {formatMoney(allocatedTotal)} de {formatMoney(amountMinor)}
+									</span>
+									<strong
+										className={manualAllocationInvalid ? "text-danger" : "text-positive-strong"}
+									>
+										{allocationDifference < 0
+											? `Excede por ${formatMoney(-allocationDifference)}`
+											: allocationDifference === 0
+												? "Total completo"
+												: `Faltan ${formatMoney(allocationDifference)}`}
+									</strong>
+								</>
+							)}
 						</div>
 						{errors.shareAllocations?.[0] ? (
 							<span className="text-danger text-xs" role="alert">
@@ -660,7 +714,7 @@ export function ExpenseFields({
 					</fieldset>
 				) : null}
 
-				{isNew ? (
+				{isNew && payerId && eligibleInitialPaidParticipants.length > 0 ? (
 					<fieldset
 						className="border-positive/20 bg-positive/5 grid max-w-full min-w-0 scroll-mt-4 gap-3 rounded-2xl border p-4 sm:col-span-2"
 						id="initialPaidParticipantIds"
@@ -671,45 +725,42 @@ export function ExpenseFields({
 							Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto
 							indicado arriba.
 						</p>
-						{payerId && eligibleInitialPaidParticipants.length > 0 ? (
-							<div className="grid min-w-0 gap-2 sm:grid-cols-2">
-								{eligibleInitialPaidParticipants.map((participant) => {
-									const paid = initialPaidParticipantIds.includes(participant.id);
-									const shareAmount = resolvedShareAmounts[participant.id] ?? 0;
-									return (
-										<label
-											className={`flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 ${
-												paid ? "border-positive/40 bg-positive/10" : "border-line bg-paper"
-											} ${shareAmount === 0 && !paid ? "cursor-not-allowed opacity-55" : "cursor-pointer"}`}
-											key={participant.id}
-										>
-											<input
-												checked={paid}
-												className="accent-positive size-4"
-												disabled={shareAmount === 0 && !paid}
-												onChange={(event) =>
-													fields.togglePaid(participant.id, event.target.checked)
-												}
-												type="checkbox"
-											/>
-											<span className="min-w-0">
-												<strong className="block text-sm">{participant.name}</strong>
-												<span className="text-ink-muted text-xs">{formatMoney(shareAmount)}</span>
+						<div className="grid min-w-0 gap-2 sm:grid-cols-2">
+							{eligibleInitialPaidParticipants.map((participant) => {
+								const paid = initialPaidParticipantIds.includes(participant.id);
+								const shareAmount = resolvedShareAmounts[participant.id] ?? 0;
+								return (
+									<label
+										className={`flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 ${
+											paid ? "border-positive/40 bg-positive/10" : "border-line bg-paper"
+										} ${shareAmount === 0 && !paid ? "cursor-not-allowed opacity-55" : "cursor-pointer"}`}
+										key={participant.id}
+									>
+										<input
+											checked={paid}
+											className="accent-positive size-4"
+											disabled={fields.hasAmountErrors || (shareAmount === 0 && !paid)}
+											onChange={(event) => fields.togglePaid(participant.id, event.target.checked)}
+											type="checkbox"
+										/>
+										<span className="min-w-0">
+											<strong className="block text-sm">{participant.name}</strong>
+											<span className="text-ink-muted text-xs tabular-nums">
+												{fields.hasAmountErrors ? "Por revisar" : formatMoney(shareAmount)}
 											</span>
-										</label>
-									);
-								})}
-							</div>
-						) : null}
+										</span>
+									</label>
+								);
+							})}
+						</div>
 						{errors.initialPaidParticipantIds?.[0] ? (
 							<span className="text-danger text-xs">{errors.initialPaidParticipantIds[0]}</span>
 						) : null}
 					</fieldset>
 				) : null}
 
-				<div className="relative min-w-0">
+				<div className="min-w-0">
 					<Field
-						className="pr-11"
 						error={errors.expenseDate?.[0]}
 						id="expenseDate"
 						label="Fecha"
@@ -718,11 +769,6 @@ export function ExpenseFields({
 						required={!draft}
 						type="date"
 						value={fields.expenseDate}
-					/>
-					<CalendarDays
-						aria-hidden
-						className="text-ink-faint pointer-events-none absolute top-11 right-4"
-						size={18}
 					/>
 				</div>
 				<div className="min-w-0 sm:col-span-2">

@@ -11,7 +11,8 @@ test("creates an expense with exact participant-specific amounts", async ({ page
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await page.getByLabel("Montos específicos").check();
 	await page.getByLabel("Monto de Alvaro").fill("7000");
-	await page.getByLabel("Monto de Camila").fill("3000");
+	await expect(page.getByText("Excede por $2.000", { exact: true })).toBeVisible();
+	await page.getByLabel("Monto de Camila").fill("3.000");
 	await expect(page.getByText("Total completo", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Guardar gasto" }).click();
 	await expect(page.getByRole("heading", { name })).toBeVisible();
@@ -88,6 +89,10 @@ test("lets an open-share owner adjust their amount while the payer absorbs the r
 		await participantPage.goto(expenseUrl);
 		await participantPage.getByRole("button", { name: "Cambiar monto: Camila" }).click();
 		const dialog = participantPage.getByRole("dialog", { name: "Ajustar monto abierto" });
+		await dialog.getByLabel("Monto que pagará").fill("40,00");
+		await dialog.getByRole("button", { name: "Guardar monto" }).click();
+		await expect(dialog.getByLabel("Monto que pagará")).toBeFocused();
+		await expect(dialog.getByText(/sin decimales/)).toBeVisible();
 		await dialog.getByLabel("Monto que pagará").fill("4000");
 		await dialog.getByRole("button", { name: "Guardar monto" }).click();
 		await expect(dialog).not.toBeVisible();

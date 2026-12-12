@@ -85,6 +85,7 @@ export function ExpenseForm({
 	function resetErrors(): boolean {
 		setErrors({});
 		setFormError("");
+		if (fields.focusAmountError()) return false;
 		const receiptError = receipt && receiptFileError(receipt);
 		if (receiptError) setErrors({ receipt: [receiptError] });
 		return !receiptError;
@@ -95,7 +96,7 @@ export function ExpenseForm({
 		if (fields.manualAllocationInvalid) {
 			setErrors({
 				shareAllocations: [
-					fields.openNonPayerTotal > fields.amountMinor
+					fields.allocatedTotal > fields.amountMinor
 						? "Los montos elegidos superan el total del gasto."
 						: "Los montos deben sumar exactamente el total del gasto.",
 				],
@@ -238,7 +239,13 @@ export function ExpenseForm({
 				</p>
 			) : null}
 
-			<div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
+			{!expense && !saved ? (
+				<p className="text-ink-muted text-sm leading-6">
+					El borrador es privado y puedes guardarlo incompleto. No modifica saldos ni envía correos
+					hasta que lo publiques.
+				</p>
+			) : null}
+			<div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
 				<Button
 					disabled={pending}
 					onClick={() => router.back()}
@@ -255,17 +262,20 @@ export function ExpenseForm({
 					</Link>
 				) : null}
 				{expense ? null : (
-					<Button disabled={pending || Boolean(saved)} onClick={saveAsDraft} variant="secondary">
+					<Button
+						className="sm:min-w-52"
+						disabled={pending || Boolean(saved)}
+						onClick={saveAsDraft}
+						variant="secondary"
+					>
 						<FilePenLine aria-hidden size={18} />{" "}
-						{pending && saving === "draft" ? "Guardando borrador…" : "Guardar borrador"}
+						{pending && saving === "draft" ? "Guardando…" : "Guardar borrador"}
 					</Button>
 				)}
-				<Button disabled={pending || Boolean(saved)} type="submit">
+				<Button className="sm:min-w-48" disabled={pending || Boolean(saved)} type="submit">
 					<Save aria-hidden size={18} />{" "}
 					{pending && saving === "expense"
-						? expense
-							? "Guardando cambios del gasto…"
-							: "Guardando gasto…"
+						? "Guardando…"
 						: expense
 							? "Guardar cambios"
 							: "Guardar gasto"}
