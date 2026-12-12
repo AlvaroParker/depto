@@ -97,7 +97,13 @@ describe("MCP expense drafts and split presets", () => {
 		await bindings.dispose();
 	});
 
-	async function connect(userId: string, scopes: OAuthScope[] = ALL, householdId = HOME) {
+	async function connect(
+		userId: string,
+		scopes: OAuthScope[] = ALL,
+		householdId = HOME,
+		/** What the person accepted. A refresh can leave the access token with fewer scopes. */
+		consented = scopes,
+	) {
 		const registered = (
 			await createOAuthClient({
 				clientSecretHash: null,
@@ -116,7 +122,7 @@ describe("MCP expense drafts and split presets", () => {
 				householdId,
 				redirectUri: registered.redirectUris[0],
 				resource: origin,
-				scopes,
+				scopes: consented,
 				userId,
 			})
 		).unwrap()!;
@@ -361,7 +367,7 @@ describe("MCP expense drafts and split presets", () => {
 		const author = await connect("camila");
 		const draft = await create(author);
 		const target = { draftId: draft.id, version: draft.version };
-		const requests = {
+		const requests: Record<string, Record<string, unknown>> = {
 			create_expense_draft: { content: {}, idempotencyKey: "sin-permiso" },
 			discard_expense_draft: target,
 			get_expense_draft: { draftId: draft.id },
@@ -369,8 +375,8 @@ describe("MCP expense drafts and split presets", () => {
 			publish_expense_draft: target,
 			update_expense_draft: { ...target, content: { name: "No" } },
 		};
-		const challenge = async (client: Client, name: keyof typeof requests) => {
-			const result = await client.callTool({ arguments: requests[name], name });
+		const challenge = async (client: Client, name: string) => {
+			const result = await client.callTool({ arguments: requests[name] ?? {}, name });
 			expect(result.structuredContent, name).toEqual({
 				code: "INSUFFICIENT_SCOPE",
 				message: expect.any(String),
@@ -385,7 +391,7 @@ describe("MCP expense drafts and split presets", () => {
 			"offline_access",
 			"reimbursements:write",
 		]);
-		for (const name of Object.keys(requests) as (keyof typeof requests)[])
+		for (const name of Object.keys(requests))
 			expect(await challenge(earlier, name), name).toContain('error="insufficient_scope"');
 		// Following the challenge keeps what the connection could already do.
 		expect(await challenge(earlier, "publish_expense_draft")).toContain(
@@ -402,14 +408,28 @@ describe("MCP expense drafts and split presets", () => {
 			"discard_expense_draft",
 			"publish_expense_draft",
 			"update_expense_draft",
-		] as const)
+		])
 			await challenge(reader, name);
 
 		const writer = await connect("camila", DRAFTS);
 		await call(writer, "update_expense_draft", requests.update_expense_draft);
 		expect(await challenge(writer, "publish_expense_draft")).toContain("expenses:write");
-		expect((await fail(writer, "get_expense_reference_data")).code).toBe("INSUFFICIENT_SCOPE");
-		expect((await fail(writer, "list_split_presets")).code).toBe("INSUFFICIENT_SCOPE");
+		// Tools older than drafts must not drop draft access either, nor the renewal of the connection.
+		const persistent = await connect("camila", [...DRAFTS, "offline_access"]);
+		// This token was refreshed for fewer scopes than the person accepted.
+		const narrowed = await connect("camila", ["expenses:write"], HOME, [
+			...DRAFTS,
+			"expenses:write",
+			"offline_access",
+		]);
+		for (const name of ["get_expense_reference_data", "list_split_presets", "get_my_balance"]) {
+			expect(await challenge(persistent, name), name).toContain(
+				'scope="drafts:read drafts:write expenses:read offline_access"',
+			);
+			expect(await challenge(narrowed, name), name).toContain(
+				'scope="drafts:read drafts:write expenses:read expenses:write offline_access"',
+			);
+		}
 		expect(await countExpenses()).toBe(0);
 	});
 

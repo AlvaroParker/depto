@@ -503,7 +503,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"list_split_presets",
 		"expenses:read",
-		"Lista las divisiones guardadas de la casa. Con amountMinor calcula las partes exactas en pesos, listas para copiar en un borrador o gasto. Con categoría, comercio, fecha, nombre y pagador indica cuál se sugiere y por qué. Solo lee: nada se aplica hasta que envías las partes.",
+		"Lista las divisiones guardadas de la casa. Con amountMinor calcula las partes exactas en pesos: copia participantIds, splitMode y shareAllocations de allocation en un borrador o gasto con ese mismo total. Con categoría, comercio, fecha, nombre y pagador indica cuál se sugiere y por qué. Solo lee: nada se aplica hasta que envías las partes.",
 		PresetQuerySchema.shape,
 		{
 			household,

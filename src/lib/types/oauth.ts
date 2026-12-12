@@ -42,6 +42,8 @@ export interface OAuthGrantSummary {
 /** A token's account acting through its active membership in the grant's household. */
 export interface OAuthAccessTokenPrincipal {
 	clientId: string;
+	/** Scopes of the consent. `scopes` are this token's, which a refresh may have reduced. */
+	consentedScopes: OAuthScope[];
 	grantId: string;
 	householdId: string;
 	householdName: string;

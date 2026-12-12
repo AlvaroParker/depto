@@ -12,6 +12,7 @@ import type { OAuthActor } from "@/lib/types/actor";
 
 const actor: OAuthActor = {
 	clientId: "client",
+	consentedScopes: new Set(["expenses:read", "expenses:write", "reimbursements:write"]),
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household",

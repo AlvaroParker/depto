@@ -28,7 +28,7 @@ export const DraftContentInputSchema = ExpenseDraftPatchSchema.extend({
 		"Si publicar envía avisos por correo. Por defecto, true.",
 	),
 	shareAllocations: shape.shareAllocations.describe(
-		"Montos por persona para custom u open. Copia aquí allocation de list_split_presets.",
+		"Lista de { participantId, shareAmountMinor } para custom u open. Para usar una división guardada, pide list_split_presets con el mismo amountMinor y copia en content los tres campos de allocation: participantIds, splitMode y shareAllocations. Solo se aplican sin líneas: envía itemization=null si el borrador las tiene.",
 	),
 }).describe("Solo se reemplazan los campos enviados. Pueden quedar incompletos hasta publicar.");
 
@@ -167,7 +167,9 @@ export const PresetSchema = z.object({
 			splitMode: z.literal("custom"),
 		})
 		.optional()
-		.describe("Partes en pesos para amountMinor, listas para copiar en un borrador o un gasto."),
+		.describe(
+			"Partes en pesos para amountMinor. Copia los tres campos, participantIds, splitMode y shareAllocations, en content de un borrador o en los datos de create_expense.",
+		),
 	allocationError: z.string().optional(),
 	available: z.boolean().describe("false si incluye a alguien que ya no está en la casa."),
 	defaults: z.object({

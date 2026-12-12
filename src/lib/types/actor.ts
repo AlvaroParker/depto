@@ -21,6 +21,8 @@ export interface SessionActor extends HouseholdActor {
 /** OAuth actors are bound to the household chosen when the grant was approved. */
 export interface OAuthActor extends HouseholdActor {
 	clientId: string;
+	/** What the person accepted. A refreshed token may act with fewer `scopes` than these. */
+	consentedScopes: ReadonlySet<OAuthScope>;
 	grantId: string;
 	householdName: string;
 	scopes: ReadonlySet<OAuthScope>;

@@ -13,29 +13,10 @@ export function hasScopes(actor: OAuthActor, scopes: readonly OAuthScope[]) {
 	return scopes.every((scope) => actor.scopes.has(scope));
 }
 
-/** Tells the client which scopes to request in a new authorization. */
-function scopeChallenge(scope: string) {
-	return {
-		"mcp/www_authenticate": [
-			`Bearer resource_metadata="${getOAuthOrigin()}/.well-known/oauth-protected-resource", error="insufficient_scope", error_description="Additional permission required", scope="${scope}"`,
-		],
-	};
-}
-
-export function requireScope(actor: OAuthActor, scope: OAuthScope) {
-	if (actor.scopes.has(scope)) return null;
-	return {
-		...mcpBusinessError(
-			`Falta el permiso ${scope}. Autoriza este permiso desde tu aplicación conectada.`,
-			"INSUFFICIENT_SCOPE",
-		),
-		_meta: scopeChallenge(scope),
-	};
-}
-
 /**
  * Requires every scope. A new consent replaces the connection's previous one for the household, so
- * the challenge also names the scopes already granted and following it never loses a permission.
+ * the challenge also names what the person already accepted and following it never loses a
+ * permission. A refresh can leave this token with fewer scopes than that consent.
  */
 export function requireScopes(actor: OAuthActor, scopes: readonly OAuthScope[]) {
 	const missing = scopes.filter((scope) => !actor.scopes.has(scope));
@@ -45,8 +26,16 @@ export function requireScopes(actor: OAuthActor, scopes: readonly OAuthScope[]) 
 			`Falta autorizar: ${missing.join(", ")}. Vuelve a conectar la aplicación y acepta estos permisos.`,
 			"INSUFFICIENT_SCOPE",
 		),
-		_meta: scopeChallenge(serializeOAuthScopes([...actor.scopes, ...missing])),
+		_meta: {
+			"mcp/www_authenticate": [
+				`Bearer resource_metadata="${getOAuthOrigin()}/.well-known/oauth-protected-resource", error="insufficient_scope", error_description="Additional permission required", scope="${serializeOAuthScopes([...actor.consentedScopes, ...actor.scopes, ...missing])}"`,
+			],
+		},
 	};
+}
+
+export function requireScope(actor: OAuthActor, scope: OAuthScope) {
+	return requireScopes(actor, [scope]);
 }
 
 export function acquireFile(input: McpFileInput, types: ReadonlySet<string>) {

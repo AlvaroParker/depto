@@ -1157,7 +1157,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			expect(forbidden.isError).toBe(true);
 			expect(forbidden.structuredContent).toMatchObject({ code: "INSUFFICIENT_SCOPE" });
 			expect(forbidden._meta?.["mcp/www_authenticate"]).toEqual([
-				expect.stringContaining('scope="expenses:read"'),
+				expect.stringContaining('scope="expenses:read expenses:write"'),
 			]);
 			for (const invalidRange of [
 				{ dateFrom: "2026-09-30", dateTo: "2026-09-01" },
@@ -1182,7 +1182,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			message: expect.any(String),
 		});
 		expect(result._meta?.["mcp/www_authenticate"]).toEqual([
-			expect.stringContaining('scope="expenses:read"'),
+			expect.stringContaining('scope="expenses:read expenses:write reimbursements:write"'),
 		]);
 	});
 	it("returns actionable challenges for every write tool with read-only credentials", async () => {
@@ -1204,7 +1204,9 @@ describe("Authenticated MCP SDK workflows", () => {
 			const result = await client.callTool({ name, arguments: args });
 			expect(result.isError, name).toBe(true);
 			expect(result._meta?.["mcp/www_authenticate"], name).toEqual([
-				expect.stringContaining('error="insufficient_scope"'),
+				expect.stringMatching(
+					/error="insufficient_scope".* scope="expenses:read (expenses|reimbursements):write"$/,
+				),
 			]);
 		}
 	});

@@ -36,6 +36,7 @@ describe("MCP private file services", () => {
 	let expenseId: string;
 	const actor: OAuthActor = {
 		clientId: "client",
+		consentedScopes: new Set(["expenses:write", "reimbursements:write"]),
 		displayName: "Camila",
 		grantId: "grant",
 		householdId: TEST_HOUSEHOLD_ID,

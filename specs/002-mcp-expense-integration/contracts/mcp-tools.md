@@ -16,9 +16,17 @@ migrations must already be applied. `initialize` reports `serverInfo.version` as
 - **Registration.** A client registered for all four earlier scopes can request the draft scopes
   without registering again. A client registered for fewer must register again. See
   [draft permissions](oauth.md#draft-permissions).
-- **Rollback.** Earlier versions do not recognize the draft scopes. If the Worker is rolled back,
-  connections that already accepted them stop working until it is rolled forward or the person
-  connects again. Other connections are unaffected.
+- **Rollback.** Prefer rolling forward. Earlier versions do not recognize the draft scopes, so on
+  the previous Worker:
+  - Connections and registrations without draft scopes keep working.
+  - An access token with a draft scope gets `503`, and refreshing it returns `invalid_scope`. A
+    refresh that names only earlier scopes works. Otherwise the person connects again, asking only
+    for earlier scopes.
+  - A client registered on 2.2.0 with a draft scope cannot open the consent screen, whatever it asks
+    for. Omitting `scope` at registration includes them. It must register again to start a new
+    connection. Tokens it already holds without draft scopes still work.
+  - Drafts are kept. Rolling forward restores the registrations, and any connection that was not
+    replaced meanwhile.
 
 ## Upgrade to 2.1.0
 
@@ -54,7 +62,7 @@ deployment, refresh the connector.
 
 Every success returns concise Spanish `content` and typed `structuredContent`. Expected validation, authorization, conflict, and financial-rule failures are tool results with `isError: true`, not uncaught protocol errors. Private object keys, credentials, authorization headers, and temporary URLs are absent.
 
-Each tool publishes `securitySchemes` and its `_meta` mirror with the required OAuth scope. Missing scopes return `_meta["mcp/www_authenticate"]` with `insufficient_scope`, a description, resource metadata URL and required scope. Output schemas accept either the concrete success object or `{code, message, issues?: [{path, message}]}`; clients can validate business failures as well as success.
+Each tool publishes `securitySchemes` and its `_meta` mirror with the required OAuth scope. Missing scopes return `_meta["mcp/www_authenticate"]` with `insufficient_scope`, a description, the resource metadata URL and `scope`. From 2.2.0 that list holds every scope the person already accepted for this connection, including `offline_access`, plus the missing ones. A new consent replaces the previous one, so request the whole list. Earlier versions named only the missing scope. Output schemas accept either the concrete success object or `{code, message, issues?: [{path, message}]}`; clients can validate business failures as well as success.
 
 ## Tools
 
@@ -272,8 +280,7 @@ no tool accepts one.
 | `publish_expense_draft` | `drafts:read`, `drafts:write`, `expenses:write` | `draftId`, `version`, `acknowledgedDuplicateIds?`                                            |
 
 A tool requires every scope listed. Writing needs `drafts:read` because each write returns the draft.
-When one is missing, the challenge names the scopes already granted plus the missing ones. A new
-consent replaces the previous one, so requesting that whole list keeps the current permissions.
+When one is missing, request the whole list in the [challenge](#common-result).
 
 ### Content and result
 
@@ -341,8 +348,18 @@ only `reviewUrl` and a challenge for that scope.
 Returns the household's [saved splits](../../../docs/split-presets.md). With `amountMinor`, each one
 includes an `allocation` with exact peso shares, or an `allocationError`. `available: false` marks a
 split that names someone who left. `suggestion` gives the split that fits the purchase and the reason,
-or `null`. Nothing is applied until the shares are sent. Copy the `allocation` fields into a draft's
-`content`.
+or `null`. Nothing is applied until the shares are sent.
+
+To use a split, ask for the same `amountMinor` as the expense and copy the three fields of its
+`allocation` together, into a draft's `content` or the input of `create_expense`:
+
+- `participantIds`: who shares it.
+- `splitMode`: always `custom`.
+- `shareAllocations`: the list of `{ participantId, shareAmountMinor }`. It is this list, not the
+  whole `allocation` object.
+
+Receipt lines decide the split themselves, so a draft that has them also needs `itemization: null`.
+If the total changes later, ask for the allocation again.
 
 ### Example
 

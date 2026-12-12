@@ -74,6 +74,7 @@ export async function authenticateRequestActor(
 		return {
 			actor: {
 				clientId: principal.val.clientId,
+				consentedScopes: new Set(principal.val.consentedScopes),
 				displayName: principal.val.displayName,
 				grantId: principal.val.grantId,
 				householdId: principal.val.householdId,

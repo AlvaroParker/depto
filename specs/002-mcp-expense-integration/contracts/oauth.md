@@ -54,7 +54,7 @@ A private draft is visible only to its author, so no earlier consent covers it.
   `drafts:read` or `drafts:write`.
 - Only a new consent grants them. The consent screen names them and says that private drafts are
   included. As before, that consent replaces the earlier one for the same application, person and
-  household. The client must request every scope it still needs.
+  household. The client must request every scope it still needs. The MCP challenge lists them.
 - A client registered for all four earlier scopes may request the draft scopes without registering
   again. Those registrations mean "everything Depto supports", and the person still decides. A client
   registered for a narrower set sees the local "invalid request" page and must register again.

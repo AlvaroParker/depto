@@ -645,8 +645,8 @@ export async function findAccessTokenPrincipal(
 			.prepare(
 				`SELECT t.id, t.client_id, t.grant_id, t.user_id, t.resource, t.scopes,
 				 t.last_used_at, u.username, u.display_name, u.disabled_at,
-				 g.revoked_at AS grant_revoked_at, c.revoked_at AS client_revoked_at,
-				 h.id AS household_id, h.name AS household_name,
+				 g.revoked_at AS grant_revoked_at, g.scopes AS grant_scopes,
+				 c.revoked_at AS client_revoked_at, h.id AS household_id, h.name AS household_name,
 				 p.id AS participant_id, p.role AS household_role
 				 FROM oauth_access_tokens t
 				 JOIN oauth_grants g ON g.id = t.grant_id
@@ -665,6 +665,7 @@ export async function findAccessTokenPrincipal(
 				display_name: string;
 				grant_id: string;
 				grant_revoked_at: string | null;
+				grant_scopes: string;
 				household_id: string;
 				household_name: string;
 				household_role: string | null;
@@ -704,6 +705,8 @@ export async function findAccessTokenPrincipal(
 		}
 		return {
 			clientId: row.client_id,
+			// Only used to ask for more, so a scope this version does not know must not end access.
+			consentedScopes: parseOAuthScopes(row.grant_scopes) ?? scopes,
 			displayName: row.display_name,
 			grantId: row.grant_id,
 			householdId: row.household_id,
