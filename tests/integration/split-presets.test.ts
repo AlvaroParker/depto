@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { changeSplitPreset, readPresetCatalog } from "@/lib/db/split-presets";
 import { createExpense, findExpenseById } from "@/lib/db/expenses";
@@ -5,7 +6,11 @@ import { configureExpectation } from "@/lib/db/expected-expenses";
 import { allocateSplitPreset, type SplitPresetInput } from "@/lib/split-presets";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
-import { applyMigrations, createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import {
+	applyMigrations,
+	createUnmigratedTestBindings,
+	type TestBindings,
+} from "../fixtures/miniflare";
 
 const admin = { householdId, participantId: "participant_alvaro", userId: "a" };
 const member = { householdId, participantId: "participant_camila", userId: "b" };
@@ -31,13 +36,19 @@ const legacyExpense = {
 let fixture: TestBindings;
 let db: D1Database;
 beforeEach(async () => {
-	fixture = await createTestBindings();
+	fixture = await createUnmigratedTestBindings();
 	db = fixture.database;
+	const previous = (await readdir("migrations"))
+		.filter((file) => file.endsWith(".sql") && file < "0029")
+		.sort();
+	await applyMigrations(db, previous);
+	await insertTestHousehold(db, householdId, "Casa de prueba", "");
 	await insertTestHousehold(db, other.householdId, "Otra", "other-");
 	for (const actor of [admin, member, other])
 		await insertTestUser(db, {
 			...actor,
 			id: actor.userId,
+			displayName: actor === member ? "Camila" : "Alex",
 			role: actor === member ? "member" : "admin",
 		});
 });
