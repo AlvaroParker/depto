@@ -8,6 +8,7 @@
 	--ink-faint: #68675d;
 	--line: #ddd3c4;
 	--line-strong: #c9bcaa;
+	--control: #8e806f;
 	--accent: #bd5039;
 	--accent-strong: #9f3f2e;
 	--accent-foreground: #fffaf2;
@@ -30,6 +31,7 @@
 	--color-ink-faint: var(--ink-faint);
 	--color-line: var(--line);
 	--color-line-strong: var(--line-strong);
+	--color-control: var(--control);
 	--color-accent: var(--accent);
 	--color-accent-strong: var(--accent-strong);
 	--color-accent-foreground: var(--accent-foreground);
@@ -69,11 +71,14 @@ body {
 	font-variant-numeric: tabular-nums;
 }
 
-button,
+button {
+	font: inherit;
+}
+
 input,
 select,
 textarea {
-	font: inherit;
+	font-family: inherit;
 }
 
 button,
