@@ -149,6 +149,37 @@ test("comparing methods keeps the selector in place and leaving asks about the e
 	await expect(page.getByRole("button", { name: "Nueva división" })).toBeFocused();
 });
 
+test("keeps a division editable while both saving and reading the list are offline", async ({
+	page,
+}) => {
+	await signIn(page);
+	await openNewDivision(page);
+	const name = uniqueName("Almacén");
+	const field = page.getByLabel("Nombre de la división");
+	const save = page.getByRole("button", { name: "Guardar división" });
+	await field.fill(name);
+	await page.getByLabel("Alvaro", { exact: true }).check();
+	await page.getByLabel("Camila", { exact: true }).check();
+	await page.getByLabel("Cómo se divide").selectOption("fixed");
+	const fixed = page.getByLabel("Monto fijo de Alvaro");
+	await fixed.fill("3500");
+	await page.context().setOffline(true);
+	try {
+		await save.click();
+		const warning = page.getByRole("dialog").getByRole("alert");
+		await expect(warning).toContainText("No pudimos confirmar");
+		await expect(warning).toBeFocused();
+		await expect(save).toBeEnabled();
+		await expect(field).toHaveValue(name);
+		await fixed.focus();
+		await expect(fixed).toHaveValue("3500");
+	} finally {
+		await page.context().setOffline(false);
+	}
+	await save.click();
+	await expect(page.getByRole("listitem").filter({ hasText: name })).toBeVisible();
+});
+
 test("a one-peso difference stays in view while the amounts are edited", async ({
 	page,
 	isMobile,

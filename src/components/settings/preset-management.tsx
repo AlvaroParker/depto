@@ -22,8 +22,10 @@ interface ManagementProps {
 	kinds: ExpenseKind[];
 }
 
-export function PresetManagement({ catalog, kinds }: ManagementProps) {
+export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const router = useRouter();
+	const [recovered, setRecovered] = useState<{ from: PresetCatalog; catalog: PresetCatalog }>();
+	const catalog = recovered?.from === loaded ? recovered.catalog : loaded;
 	const [editor, setEditor] = useState<{ preset?: SplitPreset; deleting?: boolean } | null>(null);
 	const [pending, startTransition] = useTransition();
 	const [error, setError] = useState<{ message: string } | null>(null);
@@ -112,7 +114,15 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 						? "No pudimos confirmar si se guardó. Revisa la lista antes de cambiar el nombre para evitar crear otra división."
 						: message,
 				});
-				if (uncertain || httpStatus === 409) router.refresh();
+				if (uncertain) {
+					// A page refresh during an outage can navigate away from the unsaved form.
+					// Read only the list, so even a second failure leaves the editor intact.
+					const list = await apiRequest<PresetCatalog>("/api/split-presets", {
+						cache: "no-store",
+						signal: AbortSignal.timeout(8000),
+					});
+					if (list.ok) setRecovered({ from: loaded, catalog: list.val });
+				} else if (httpStatus === 409) router.refresh();
 				return;
 			}
 			setStatus(action === "delete" ? "División eliminada." : "División guardada.");

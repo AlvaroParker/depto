@@ -165,6 +165,22 @@ describe("saved division editor", () => {
 		await waitFor(() => expect(sent()).toMatchObject({ action: "update", version: 2 }));
 	});
 
+	it("requires an explicit choice to create a division deleted during editing", async () => {
+		const { rerender, user } = await edit(preset);
+		await user.type(screen.getByLabelText("Nombre de la división"), " y luz");
+		fetcher.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }));
+		await user.click(save());
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
+		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
+		expect(screen.getByRole("alert")).toHaveTextContent(/ya no existe/);
+		expect(screen.getByRole("alert")).toHaveFocus();
+		await user.click(screen.getByRole("button", { name: "Guardar como nueva división" }));
+		expect(sent()).toMatchObject({
+			action: "create",
+			input: { name: "Internet y luz", members: preset.members },
+		});
+	});
+
 	it("lets an admin clear a recurring rule disabled during editing without losing the split", async () => {
 		const user = userEvent.setup();
 		const rule = {

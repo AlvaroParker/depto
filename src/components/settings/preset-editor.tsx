@@ -205,6 +205,7 @@ export function PresetEditor({
 	// Someone else's version arrived after the first attempt was refused.
 	const current = catalog.presets.find((other) => other.id === preset?.id);
 	const replaced = preset && current?.version !== preset.version;
+	const removed = replaced && !current;
 
 	const dirty = JSON.stringify(form) !== JSON.stringify(initial);
 	useUnsavedChanges(dirty, pending);
@@ -304,11 +305,9 @@ export function PresetEditor({
 				inert={confirming}
 			>
 				<fieldset disabled={pending} className="grid min-w-0 gap-5">
-					{replaced ? (
+					{replaced && current ? (
 						<p className="border-warning/25 bg-warning/8 rounded-xl border p-3 text-sm leading-5 text-pretty [overflow-wrap:anywhere]">
-							{current
-								? `Esta división cambió. Ahora dice «${current.name}», ${splitMethods[current.method].toLowerCase()} entre ${formatCount(current.members.length, "persona", "personas")}. Lo que escribiste sigue aquí y la reemplazará al guardar.`
-								: "Esta división ya no existe. Lo que escribiste sigue aquí y se guardará como una nueva."}
+							{`Esta división cambió. Ahora dice «${current.name}», ${splitMethods[current.method].toLowerCase()} entre ${formatCount(current.members.length, "persona", "personas")}. Lo que escribiste sigue aquí y la reemplazará al guardar.`}
 						</p>
 					) : null}
 					<Field
@@ -597,13 +596,16 @@ export function PresetEditor({
 								{summary.problem ?? summary.result}
 							</strong>
 						</div>
-						{invalidInput || error ? (
+						{invalidInput || error || removed ? (
 							<p
 								className="text-danger leading-5 text-pretty outline-none"
 								ref={alert}
 								role="alert"
 								tabIndex={-1}
 							>
+								{removed
+									? "Esta división ya no existe. Puedes guardar tus cambios como una nueva división. "
+									: null}
 								{invalidInput
 									? "No pudimos validar la división. Revisa el nombre, las personas y las sugerencias."
 									: error?.message}
@@ -612,9 +614,11 @@ export function PresetEditor({
 						<Button disabled={pending} type="submit">
 							{pending
 								? "Guardando…"
-								: replaced && current
-									? "Reemplazar y guardar"
-									: "Guardar división"}
+								: removed
+									? "Guardar como nueva división"
+									: replaced && current
+										? "Reemplazar y guardar"
+										: "Guardar división"}
 						</Button>
 					</>
 				)}
