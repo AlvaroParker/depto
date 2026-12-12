@@ -1,5 +1,3 @@
-import { readdir } from "node:fs/promises";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, createExpenseIdempotently, findExpenseById } from "@/lib/db/expenses";
@@ -16,6 +14,7 @@ import { hashPassword } from "@/lib/util/password";
 import {
 	applyMigrations,
 	createUnmigratedTestBindings,
+	migrationFiles,
 	type TestBindings,
 } from "../fixtures/miniflare";
 
@@ -25,8 +24,7 @@ const ORIGIN = "https://expenses.example";
 const TOKEN_HASH = "legacy-access-token-hash";
 
 async function legacyMigrations(): Promise<string[]> {
-	const files = await readdir(path.join(process.cwd(), "migrations"));
-	return files.filter((file) => file.endsWith(".sql") && file < "0023").sort();
+	return (await migrationFiles()).filter((file) => file < "0023");
 }
 
 /**
@@ -196,7 +194,7 @@ async function snapshot(database: D1Database): Promise<Snapshot> {
 	};
 }
 
-describe("migration 0023: one installation becomes its initial household", () => {
+describe("household migrations from a legacy installation", () => {
 	let bindings: TestBindings;
 	let database: D1Database;
 	let before: Snapshot;
@@ -211,6 +209,31 @@ describe("migration 0023: one installation becomes its initial household", () =>
 	});
 
 	afterEach(async () => bindings.dispose());
+
+	it("retires a populated Telegram link in 0024 without changing accounts or the ledger", async () => {
+		await database
+			.prepare(
+				"UPDATE app_users SET telegram_user_id = '12345', telegram_privacy_notice_version = 1 WHERE id = 'ana'",
+			)
+			.run();
+		const accounts = async () =>
+			(await database.prepare("SELECT * FROM app_users ORDER BY id").all()).results;
+		const expected = await accounts();
+		for (const account of expected) {
+			delete account.telegram_user_id;
+			delete account.telegram_privacy_notice_version;
+		}
+		const principal = (await findAccessTokenPrincipal(TOKEN_HASH, ORIGIN, database)).unwrap();
+
+		await applyMigrations(database, ["0024_retire_telegram.sql"]);
+
+		expect(await accounts()).toEqual(expected);
+		expect(await snapshot(database)).toEqual(before);
+		expect((await findAccessTokenPrincipal(TOKEN_HASH, ORIGIN, database)).unwrap()).toEqual(
+			principal,
+		);
+		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+	});
 
 	it("preserves expenses, shares, balances, allocations, files, and audit history", async () => {
 		expect(await snapshot(database)).toEqual(before);
