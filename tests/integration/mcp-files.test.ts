@@ -39,6 +39,7 @@ describe("MCP private file services", () => {
 		displayName: "Camila",
 		grantId: "grant",
 		householdId: TEST_HOUSEHOLD_ID,
+		householdName: "Casa de prueba",
 		householdRole: "member",
 		participantId: "participant_camila",
 		scopes: new Set(["expenses:write", "reimbursements:write"]),

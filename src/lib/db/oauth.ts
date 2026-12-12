@@ -646,13 +646,14 @@ export async function findAccessTokenPrincipal(
 				`SELECT t.id, t.client_id, t.grant_id, t.user_id, t.resource, t.scopes,
 				 t.last_used_at, u.username, u.display_name, u.disabled_at,
 				 g.revoked_at AS grant_revoked_at, c.revoked_at AS client_revoked_at,
-				 g.household_id, p.id AS participant_id, p.role AS household_role
+				 h.id AS household_id, h.name AS household_name,
+				 p.id AS participant_id, p.role AS household_role
 				 FROM oauth_access_tokens t
 				 JOIN oauth_grants g ON g.id = t.grant_id
 				 JOIN oauth_clients c ON c.id = t.client_id
 				 JOIN app_users u ON u.id = t.user_id
-				 LEFT JOIN households h ON h.id = g.household_id AND h.archived_at IS NULL
-				 LEFT JOIN participants p
+				 JOIN households h ON h.id = g.household_id AND h.archived_at IS NULL
+				 JOIN participants p
 				   ON p.household_id = h.id AND p.user_id = t.user_id AND p.active = 1
 				 WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > ? AND t.resource = ?`,
 			)
@@ -665,10 +666,11 @@ export async function findAccessTokenPrincipal(
 				grant_id: string;
 				grant_revoked_at: string | null;
 				household_id: string;
+				household_name: string;
 				household_role: string | null;
 				id: string;
 				last_used_at: string | null;
-				participant_id: string | null;
+				participant_id: string;
 				resource: string;
 				scopes: string;
 				user_id: string;
@@ -705,6 +707,7 @@ export async function findAccessTokenPrincipal(
 			displayName: row.display_name,
 			grantId: row.grant_id,
 			householdId: row.household_id,
+			householdName: row.household_name,
 			householdRole: row.household_role,
 			participantId: row.participant_id,
 			resource: row.resource,

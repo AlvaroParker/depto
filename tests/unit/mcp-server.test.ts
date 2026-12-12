@@ -15,6 +15,7 @@ const actor: OAuthActor = {
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household",
+	householdName: "Casa",
 	householdRole: "member",
 	participantId: "participant_alvaro",
 	scopes: new Set(["expenses:read", "expenses:write", "reimbursements:write"]),
