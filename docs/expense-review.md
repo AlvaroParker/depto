@@ -31,7 +31,12 @@ fiscal match is reported in any currency. Each match says its `currency`.
   people record the same purchase at once, the second one sees the first.
 - **Retries.** The idempotency record is read before anything else, so a retry gets its own expense
   back instead of finding it as a duplicate. The form keeps its key and its reviewed matches while
-  the content stays the same, and starts over after any edit.
+  the content stays the same, and starts over after any edit. If the read after a commit fails,
+  the server looks up that key again. Only a rejected amount check can start duplicate discovery.
+  After an unconfirmed save, retry without editing. A retry of a purchase that was subsequently
+  deleted returns `409 EXPENSE_DELETED` and leaves it deleted.
+- **People.** The review uses household namesake numbers and labels former members. It names the
+  person who recorded the purchase separately when their participant ID differs from the payer’s.
 
 ## Corrections
 

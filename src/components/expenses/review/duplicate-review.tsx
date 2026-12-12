@@ -103,9 +103,7 @@ function DuplicateItem({ duplicate }: { duplicate: PossibleDuplicate }) {
 					formatExpenseDate(duplicate.expenseDate),
 					merchantName && merchantName !== name ? merchantName : null,
 					`Pagó ${payerName}`,
-					registeredByName && registeredByName !== payerName
-						? `Lo registró ${registeredByName}`
-						: null,
+					registeredByName ? `Lo registró ${registeredByName}` : null,
 				]
 					.filter(Boolean)
 					.join(" · ")}
@@ -150,7 +148,11 @@ export function DuplicateDialog({
 	pending: boolean;
 }) {
 	const one = duplicates.length === 1;
-	const unsaved = action === "publish" ? "El tuyo sigue en borrador" : "El tuyo aún no se guarda";
+	const unsaved = error
+		? ""
+		: action === "publish"
+			? " El tuyo sigue en borrador."
+			: " El tuyo aún no se guarda.";
 	const list = useRef<HTMLUListElement>(null);
 	// New matches replace the ones just accepted, so focus leaves the confirm button and goes there.
 	useEffect(() => {
@@ -160,10 +162,10 @@ export function DuplicateDialog({
 		<Dialog
 			description={
 				late === "changed"
-					? `Mientras revisabas cambió algún gasto que ya habías visto. Revisa la coincidencia otra vez. ${unsaved}.`
+					? `Mientras revisabas cambió algún gasto que ya habías visto. Revisa la coincidencia otra vez.${unsaved}`
 					: late === "new"
-						? `Mientras revisabas ${one ? "apareció otro gasto parecido" : "aparecieron otros gastos parecidos"}. ${unsaved}.`
-						: `La casa ya registró ${one ? "un gasto parecido" : `${duplicates.length} gastos parecidos`}. ${unsaved}.`
+						? `Mientras revisabas ${one ? "apareció otro gasto parecido" : "aparecieron otros gastos parecidos"}.${unsaved}`
+						: `La casa ya registró ${one ? "un gasto parecido" : `${duplicates.length} gastos parecidos`}.${unsaved}`
 			}
 			onClose={() => {
 				if (!pending) onClose();

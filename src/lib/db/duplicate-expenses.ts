@@ -7,6 +7,8 @@ import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import { ExpenseDateSchema } from "@/lib/types/expense";
 import { type AcknowledgedDuplicate, DuplicateReasonSchema } from "@/lib/types/expense-review";
 import { normalizeReceiptIdentity, receiptIdentityFields } from "@/lib/types/receipt-identity";
+import type { Participant } from "@/lib/types/participant";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const DuplicateExpenseQuery = z.object({
 	...receiptIdentityFields,
@@ -123,7 +125,12 @@ export function prepareDuplicateGuard(
 		);
 }
 
-/** Who paid and who recorded each expense, which is how people recognize a purchase. */
+/** Only inspect matches after a confirmed rollback of the amount check, never a lost answer. */
+export function rejectedByAmountCheck(cause: unknown): boolean {
+	return /CHECK constraint failed: amount_minor\s*>\s*0/i.test(String(cause));
+}
+
+/** Resolve both roles against the same household roster, including namesakes outside this purchase. */
 export async function findExpensePeople(
 	householdId: string,
 	expenseIds: string[],
@@ -131,14 +138,25 @@ export async function findExpensePeople(
 ) {
 	const rows = await database
 		.prepare(
-			`SELECT e.id, payer.name AS payerName, creator.name AS registeredByName
-			 FROM expenses e
-			 JOIN participants payer ON payer.id = e.paid_by_participant_id
-			 LEFT JOIN participants creator
-			   ON creator.household_id = e.household_id AND creator.user_id = e.created_by_user_id
-			 WHERE e.household_id = ? AND e.id IN (SELECT value FROM json_each(?))`,
+			`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active,
+			        e.id AS expenseId, creator.id AS creatorId
+			 FROM participants p
+			 LEFT JOIN expenses e ON e.household_id = p.household_id AND e.paid_by_participant_id = p.id
+			   AND e.id IN (SELECT value FROM json_each(?2))
+			 LEFT JOIN participants creator ON creator.household_id = e.household_id
+			   AND creator.user_id = e.created_by_user_id
+			 WHERE p.household_id = ?1 ORDER BY p.sort_order, p.id`,
 		)
 		.bind(householdId, JSON.stringify(expenseIds))
-		.all<{ id: string; payerName: string; registeredByName: string | null }>();
-	return new Map(rows.results.map((row) => [row.id, row]));
+		.all<Participant & { active: number; expenseId: string | null; creatorId: string | null }>();
+	const names = participantNames(rows.results.map((row) => ({ ...row, active: row.active === 1 })));
+	const people = new Map<string, { payerName: string; registeredByName: string | null }>();
+	for (const { id, expenseId, creatorId } of rows.results) {
+		if (!expenseId) continue;
+		people.set(expenseId, {
+			payerName: names.get(id)!,
+			registeredByName: creatorId && creatorId !== id ? (names.get(creatorId) ?? null) : null,
+		});
+	}
+	return people;
 }

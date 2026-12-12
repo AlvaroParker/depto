@@ -35,6 +35,7 @@ export interface PossibleDuplicate {
 	name: string;
 	payerName: string;
 	reason: z.infer<typeof DuplicateReasonSchema>;
+	/** Null when the payer recorded the expense or the registrar is unknown. */
 	registeredByName: string | null;
 	version: number;
 }

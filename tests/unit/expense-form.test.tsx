@@ -629,7 +629,7 @@ describe("expense form payer and share recipients", () => {
 			const calls = fetcher.mock.calls.length;
 			fireEvent.click(await screen.findByRole("button", { name: "Guardar gasto" }));
 			await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(calls + 1));
-			await screen.findByText(/No pudimos conectarnos/);
+			await screen.findByText(/No pudimos confirmar si el gasto se guardó/);
 			const body = JSON.parse(fetcher.mock.calls[calls][1]!.body as string) as {
 				idempotencyKey: string;
 			};

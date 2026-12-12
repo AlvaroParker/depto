@@ -404,7 +404,9 @@ components:
         expenseDate: { type: string, format: date }
         merchantName: { type: [string, "null"] }
         payerName: { type: string }
-        registeredByName: { type: [string, "null"] }
+        registeredByName:
+          type: [string, "null"]
+          description: Household label of the registrar, null if unknown or also the payer.
         reason: { $ref: "#/components/schemas/DuplicateReason" }
         confidence: { type: string, enum: [high, medium, low] }
         matched:
@@ -803,8 +805,9 @@ paths:
         "401": { description: Unauthenticated }
         "409":
           description: >-
-            Nothing was saved. POSSIBLE_DUPLICATE lists similar expenses to review, and
-            IDEMPOTENCY_CONFLICT means the key was used with other content.
+            POSSIBLE_DUPLICATE lists similar expenses to review. IDEMPOTENCY_CONFLICT means the
+            key was used with other content. EXPENSE_DELETED means an earlier request saved the
+            purchase and it was later deleted. None of these responses creates another expense.
           content:
             application/json:
               schema:

@@ -210,6 +210,61 @@ describe("expense reviews", () => {
 	afterEach(async () => bindings.dispose());
 
 	describe("possible duplicates", () => {
+		it("recovers a committed purchase after a failed read without reporting it as its own duplicate", async () => {
+			let committed = false;
+			let lostRead = false;
+			state.database = new Proxy(bindings.database, {
+				get(target, key) {
+					if (key === "batch")
+						return async (statements: D1PreparedStatement[]) => {
+							const result = await target.batch(statements);
+							committed = true;
+							return result;
+						};
+					if (key === "prepare")
+						return (sql: string) => {
+							if (committed && !lostRead) {
+								lostRead = true;
+								throw new Error("lost detail read");
+							}
+							return target.prepare(sql);
+						};
+					const value = Reflect.get(target, key);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const post = () => createExpense(call("POST", { ...FAIR, idempotencyKey: "answered-late" }));
+			const recovered = await post();
+			state.database = bindings.database;
+			expect(lostRead).toBe(true);
+			expect(recovered.status).toBe(200);
+			const { id } = (await recovered.json()) as ExpenseDetail;
+			expect(await (await post()).json()).toMatchObject({ id });
+			expect(await activeExpenses()).toBe(1);
+
+			// An unanswered save can also be deleted before the person gets to try again.
+			expect((await deleteExpense(call("DELETE"), at(id))).ok).toBe(true);
+			const deleted = await post();
+			expect(deleted.status).toBe(409);
+			expect(await deleted.json()).toMatchObject({ code: "EXPENSE_DELETED" });
+			expect(await activeExpenses()).toBe(0);
+		});
+
+		it("distinguishes the payer from the registrar even when they have the same name", async () => {
+			await record();
+			await bindings.database
+				.prepare("UPDATE participants SET name = 'Alex' WHERE household_id = ?")
+				.bind(HOME)
+				.run();
+			const match = async () => (await findPossibleDuplicates(HOME, FAIR))?.[0];
+			expect(await match()).toMatchObject({ payerName: "Alex (1)", registeredByName: "Alex (2)" });
+			await endHouseholdMembership(HOME, "camila");
+			expect(await match()).toMatchObject({
+				payerName: "Alex (1)",
+				registeredByName: "Alex (ya no está en la casa)",
+			});
+		});
+
 		it("stops a similar purchase until it is reviewed, and answers retries with the same expense", async () => {
 			const first = await record();
 			const request = { ...FAIR, idempotencyKey: "purchase-2" };

@@ -289,7 +289,17 @@ export function ExpenseForm({
 	async function create(input: ExpenseCreateInput) {
 		const result = await createReviewedExpense(input, duplicates.begin(JSON.stringify(input)));
 		if (result.ok) return finish(result.val.id);
-		if (!duplicates.handle(result.val)) fail(result.val);
+		const error = result.val;
+		if (error.code === "NETWORK_ERROR" || (error.httpStatus ?? 0) >= 500) {
+			const uncertain = {
+				...error,
+				message:
+					"No pudimos confirmar si el gasto se guardó. Vuelve a guardar sin cambiar los datos para recuperar el mismo gasto.",
+			};
+			duplicates.handle(uncertain);
+			return fail(uncertain);
+		}
+		if (!duplicates.handle(error)) fail(error);
 	}
 
 	function submit() {

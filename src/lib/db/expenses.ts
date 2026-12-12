@@ -527,6 +527,7 @@ async function prepareExpenseCreation(
 export type IdempotentExpenseCreationOutcome =
 	| { expense: ExpenseDetail; kind: "created" }
 	| { expense: ExpenseDetail; kind: "replayed" }
+	| { kind: "deleted" }
 	| { kind: "conflict" }
 	| { kind: "in_progress" };
 
@@ -544,7 +545,16 @@ async function resolveExistingIdempotentExpense(
 	}
 	if (!existing.expenseId) return { kind: "in_progress" };
 	const expense = await findExpense(database, idempotency.householdId, existing.expenseId);
-	if (!expense) throw new Error("Idempotent expense could not be read.");
+	if (!expense) {
+		const deleted = await database
+			.prepare(
+				"SELECT 1 FROM expenses WHERE household_id = ? AND id = ? AND deleted_at IS NOT NULL",
+			)
+			.bind(idempotency.householdId, existing.expenseId)
+			.first();
+		if (deleted) return { kind: "deleted" };
+		throw new Error("Idempotent expense could not be read.");
+	}
 	return { expense, kind: "replayed" };
 }
 
@@ -610,15 +620,16 @@ export async function createExpenseIdempotently(
 				now.toISOString(),
 				prepared.statements,
 			);
+			const expense = await findExpense(database, idempotency.householdId, prepared.expenseId);
+			if (!expense) throw new Error("Created expense could not be read.");
+			return { expense, kind: "created" };
 		} catch (cause) {
 			if (isExpenseActorForbidden(cause)) throw cause;
+			// The write may have committed even if its answer or the subsequent detail read failed.
 			const raced = await resolveExistingIdempotentExpense(database, idempotency);
 			if (raced) return raced;
 			throw cause;
 		}
-		const expense = await findExpense(database, idempotency.householdId, prepared.expenseId);
-		if (!expense) throw new Error("Created expense could not be read.");
-		return { expense, kind: "created" };
 	});
 }
 

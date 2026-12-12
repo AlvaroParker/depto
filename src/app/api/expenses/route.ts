@@ -60,6 +60,16 @@ export async function POST(request: Request): Promise<NextResponse> {
 				)
 			: await createExpenseForActor(parsed.data, authenticated.actor);
 	if (result.kind === "possible_duplicate") return possibleDuplicateResponse(result.duplicates);
+	if (result.kind === "deleted") {
+		return NextResponse.json(
+			{
+				code: "EXPENSE_DELETED",
+				message:
+					"El gasto se guardó y después se eliminó. Revisa con tu casa antes de registrarlo de nuevo.",
+			},
+			{ status: 409 },
+		);
+	}
 	if (result.kind === "conflict" || result.kind === "in_progress") {
 		return NextResponse.json(
 			{

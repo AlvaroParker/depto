@@ -34,6 +34,7 @@ export type CreateExpenseServiceResult =
 export type CreateIdempotentExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
 	| { kind: "replayed"; expense: ExpenseDetail }
+	| { kind: "deleted" }
 	| { kind: "conflict" }
 	| { kind: "in_progress" }
 	| { kind: "invalid_kind" }

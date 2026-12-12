@@ -6,6 +6,7 @@ import {
 	findDuplicateExpenses,
 	findExpensePeople,
 	prepareDuplicateGuard,
+	rejectedByAmountCheck,
 } from "@/lib/db/duplicate-expenses";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
@@ -157,6 +158,7 @@ export async function createReviewedExpenseForActor(
 	);
 	if (created.kind !== "storage_error") return created;
 	if (isExpenseActorForbidden(created.cause)) return { kind: "forbidden" };
+	if (!rejectedByAmountCheck(created.cause)) return created;
 	const duplicates = await findPossibleDuplicates(
 		actor.householdId,
 		input,
