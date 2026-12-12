@@ -233,7 +233,7 @@ export function useExpenseFields(
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
 	// A stored manual amount can coincide with an equal split. Only rebalance amounts
 	// this form generated itself, never a payment someone may already have recorded.
-	const [sharesEdited, setSharesEdited] = useState(initial.splitMode !== "equal");
+	const [enteredSplit, setEnteredSplit] = useState(initial.splitMode);
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
 	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
 		...initial.shareAmounts,
@@ -274,20 +274,25 @@ export function useExpenseFields(
 	function rememberPayments(ids: string[]) {
 		setReviewedPayments((current) => [...new Set([...current, ...ids])]);
 	}
-	function draftSaved(saved: ExpenseDraftContent) {
-		// A response for an earlier edit cannot settle a choice made while it was in flight.
-		setReviewedPayments((current) => (current === reviewedPayments ? [] : current));
-		if (saved.itemization || saved.splitMode === "equal") return;
-		setSharesEdited(true);
-		// Once saved, the calculated remainder is the payer's own recorded amount,
-		// just as it would be on reopening the draft. Preserve any more recent input.
-		const id = saved.paidByParticipantId;
-		if (saved.splitMode !== "open" || !id) return;
-		const amount = manualAmounts(saved)[id];
-		if (amount !== undefined)
-			setShareAmounts((current) =>
-				current[id] === shareValues[id] ? { ...current, [id]: amount } : current,
-			);
+	function draftSubmitted(content: ExpenseDraftContent) {
+		if (content.itemization) return;
+		// Further edits start from the split just submitted, even if the reply
+		// is late or lost. This includes the payer's remainder and removed answers.
+		setEnteredSplit(content.splitMode);
+		if (content.splitMode === "equal") return;
+		const next: Record<string, number | string> = {};
+		for (const [id, amount] of Object.entries(manualAmounts(content))) {
+			const text = shareValues[id];
+			next[id] =
+				typeof text === "string" && text.trim() && parseClpAmount(text) === amount ? text : amount;
+		}
+		setShareAmounts(next);
+	}
+
+	function draftSaved(sent = reviewedPayments) {
+		// The answer can arrive with a later receipt request. Only settle choices
+		// from the submitted edit, never what the person typed in the meantime.
+		setReviewedPayments((current) => (current === sent ? [] : current));
 	}
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
@@ -477,7 +482,7 @@ export function useExpenseFields(
 
 	/** Nobody wrote these parts: they are still the equal ones for the last readable total. */
 	function splitIsAutomatic() {
-		if (sharesEdited || invalidShares.size > 0) return false;
+		if (enteredSplit !== "equal" || invalidShares.size > 0) return false;
 		const equal = equalShares(readableTotal, selectedParticipantIds);
 		return selectedParticipantIds.every(
 			(id) => (splitMode === "open" && id === payerId) || shareAmounts[id] === equal[id],
@@ -490,7 +495,7 @@ export function useExpenseFields(
 		if (nextAmount === null) return;
 		setReadableTotal(nextAmount);
 		if (splitMode !== "equal" && splitIsAutomatic())
-			setShareAmounts(equalShares(nextAmount, selectedParticipantIds));
+			setShareAmounts(nextAmount > 0 ? equalShares(nextAmount, selectedParticipantIds) : {});
 	}
 
 	function changeSplitMode(nextMode: ExpenseSplitMode) {
@@ -500,15 +505,24 @@ export function useExpenseFields(
 				? [...participantIds, payerId]
 				: participantIds;
 		if (nextParticipantIds !== participantIds) setParticipantIds(nextParticipantIds);
-		if (splitMode === "equal" && nextMode !== "equal") {
-			setShareAmounts(
-				equalShares(
-					readableTotal,
-					participants.map(({ id }) => id).filter((id) => nextParticipantIds.includes(id)),
-				),
-			);
-			setSharesEdited(false);
-		} else if (splitMode === "open" && nextMode === "custom" && payerId) {
+		// Trying another mode does not replace the last manual answers. A
+		// computed remainder only applies to a visible, answered open split.
+		if (splitMode === "equal" && nextMode !== "equal" && enteredSplit === "equal") {
+			const people = participants
+				.map(({ id }) => id)
+				.filter((id) => nextParticipantIds.includes(id));
+			// No total means no generated answers. A stored zero is an explicit exemption.
+			setShareAmounts(readableTotal > 0 ? equalShares(readableTotal, people) : {});
+		} else if (
+			!itemization &&
+			splitMode === "open" &&
+			nextMode === "custom" &&
+			enteredSplit !== "custom" &&
+			payerId &&
+			shareValues[payerId] !== undefined &&
+			shareValues[payerId] !== "" &&
+			amountMinor > 0
+		) {
 			setShareAmounts((current) => ({ ...current, [payerId]: openPayerAmount(readableTotal) }));
 		}
 		if (nextMode !== "custom") setAppliedCopy(null);
@@ -543,7 +557,7 @@ export function useExpenseFields(
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
-		setSharesEdited(true);
+		setEnteredSplit(splitMode);
 		setShareAmounts((current) => ({ ...current, [participantId]: value }));
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
@@ -559,7 +573,7 @@ export function useExpenseFields(
 		setAppliedCopy({ amountMinor, id, name, shares, version });
 		setParticipantIds(snapshot.participantIds);
 		setShareAmounts(shares);
-		setSharesEdited(true);
+		setEnteredSplit(snapshot.splitMode);
 		setPaidMarks([]);
 	}
 
@@ -714,6 +728,7 @@ export function useExpenseFields(
 		names,
 		paidWithoutAmount,
 		draftSaved,
+		draftSubmitted,
 		participantIds,
 		participants,
 		payerId,

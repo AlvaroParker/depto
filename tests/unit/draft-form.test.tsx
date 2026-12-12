@@ -725,6 +725,43 @@ describe("editing a stored draft", () => {
 			).toBeVisible();
 		});
 
+		it.each(["the next conflict", "Back during the save"])(
+			"keeps an explicit saved-side payment choice through %s",
+			async (when) => {
+				const paid = draftWith(1, {
+					...receipt([bread, meat]),
+					initialPaidParticipantIds: [CAMILA],
+				});
+				const pending = draftWith(2, receipt([bread, meat]));
+				const newer = { ...paid, version: 3 };
+				const reply = Promise.withResolvers<Response>();
+				const saves = serve({ conflict: pending }, reply.promise);
+				const user = edit(paid);
+				await user.click(mark());
+				await user.click(mark());
+				await user.type(description(), "Con fruta");
+				await user.click(save());
+				await user.click(await screen.findByRole("radio", { name: /Guardado por.*Nadie/ }));
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+				expect(saves[1]).toMatchObject({ version: 2, content: { description: "Con fruta" } });
+				if (when === "Back during the save") {
+					cleanup();
+					edit(newer);
+				}
+				await act(async () =>
+					reply.resolve(
+						Response.json(
+							{ code: "DRAFT_VERSION_CONFLICT", draft: newer, message: "" },
+							{ status: 409 },
+						),
+					),
+				);
+				expect(description()).toHaveValue("Con fruta");
+				expect(screen.getByRole("radio", { name: /Tu cambio.*Nadie/ })).toBeVisible();
+				expect(screen.getByRole("radio", { name: /Guardado por.*Camila.*\$1\.000/ })).toBeVisible();
+			},
+		);
+
 		it("keeps a collaborator's payment change when both editors only renamed a product", () => {
 			const base = draftWith(1, { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] });
 			const renamed = receipt([{ ...bread, label: "Pan integral" }, meat]);
@@ -1393,6 +1430,50 @@ describe("editing a stored draft", () => {
 		});
 	});
 
+	it("keeps a submitted open share when the total changes before the reply", async () => {
+		const delayed = Promise.withResolvers<Response>();
+		const base = draftWith(1);
+		const saves = serve(delayed.promise, null);
+		const user = edit(base);
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
+		await user.click(save());
+		await user.clear(total());
+		await user.type(total(), "30000");
+		const saved = draftWith(2, {
+			...base.content,
+			...ExpenseDraftPatchSchema.parse(saves[0].content),
+		});
+		await act(async () => delayed.resolve(Response.json({ draft: saved })));
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("10000");
+		await user.click(save());
+		expect(saves[1].content.shareAllocations).toEqual([
+			{ participantId: ALVARO, shareAmountMinor: 20_000 },
+			{ participantId: CAMILA, shareAmountMinor: 10_000 },
+		]);
+	});
+
+	it("does not turn an automatic split without a total into a saved zero", async () => {
+		const base = draftWith(1, { amountMinor: null });
+		const open = draftWith(2, { ...base.content, splitMode: "open" });
+		const saves = serve(open, null);
+		const user = edit(base);
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("");
+		await user.type(total(), "9000");
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("4500");
+		await user.clear(total());
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves[0].content).toEqual({ splitMode: "open", shareAllocations: [] });
+		await user.type(total(), "20000");
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("");
+		expect(screen.getByText(/Completa los montos en blanco/)).toBeVisible();
+		await user.click(save());
+		expect(saves[1].content.shareAllocations).toEqual([
+			{ participantId: ALVARO, shareAmountMinor: 20_000 },
+		]);
+	});
+
 	it("keeps a missing manual amount separate from an explicit zero", async () => {
 		const first = { participantId: ALVARO, shareAmountMinor: 20_000 };
 		const draft = draftWith(1, { splitMode: "custom", shareAllocations: [first] });
@@ -1594,29 +1675,135 @@ describe("editing a stored draft", () => {
 		},
 	);
 
-	it("uses the last saved open remainder when the payer changes in the same editor", async () => {
-		const open = (version: number, alvaro: number, payer = ALVARO) =>
-			draftWith(version, {
+	it.each(["the participant", "the total"])(
+		"leaves the missing manual answer blank after removing and saving %s",
+		async (removed) => {
+			const base = draftWith(1, {
+				expenseDate: "2026-02-01",
+				kindId: "groceries",
 				splitMode: "open",
-				paidByParticipantId: payer,
 				shareAllocations: [
-					{ participantId: ALVARO, shareAmountMinor: alvaro },
-					{ participantId: CAMILA, shareAmountMinor: 20_000 - alvaro },
+					{ participantId: ALVARO, shareAmountMinor: 17_000 },
+					{ participantId: CAMILA, shareAmountMinor: 3_000 },
 				],
 			});
-		const saves = serve(open(2, 17_000), open(3, 17_000, CAMILA));
-		const user = edit(open(1, 0));
-		const other = screen.getByLabelText("Monto de Camila");
-		await user.clear(other);
-		await user.type(other, "3000");
-		await user.click(save());
-		await screen.findByText("Borrador guardado.");
-		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), CAMILA);
-		expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue("17000");
-		expect(other).toHaveValue("3000");
-		await user.click(save());
-		expect(saves[1].content).toEqual({ paidByParticipantId: CAMILA });
-	});
+			const person = removed === "the participant";
+			const next = draftWith(2, {
+				...base.content,
+				...(person
+					? {
+							participantIds: [ALVARO],
+							shareAllocations: [{ participantId: ALVARO, shareAmountMinor: 20_000 }],
+						}
+					: { amountMinor: null, shareAllocations: base.content.shareAllocations.slice(1) }),
+			});
+			const delayed = Promise.withResolvers<Response>();
+			const saves = serve(delayed.promise, null);
+			const user = edit(base);
+			const camila = () => screen.getByRole("checkbox", { name: "Camila" });
+			if (person) await user.click(camila());
+			else await user.clear(total());
+			await user.click(save());
+			expect(saves[0].content.shareAllocations).toEqual(next.content.shareAllocations);
+			if (person) {
+				await user.click(camila());
+				expect(screen.getByLabelText("Monto de Camila")).toHaveValue("");
+			}
+			await act(async () => delayed.resolve(Response.json({ draft: next })));
+			if (!person) {
+				await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), CAMILA);
+				await user.type(total(), "20000");
+			}
+			expect(screen.getByLabelText(person ? "Monto de Camila" : "Monto de Alvaro")).toHaveValue("");
+			await user.click(save());
+			const saved = { ...next.content, ...ExpenseDraftPatchSchema.parse(saves[1].content) };
+			expect(saved.shareAllocations).toEqual([
+				{ participantId: person ? ALVARO : CAMILA, shareAmountMinor: 20_000 },
+			]);
+			const converted = draftToExpenseInput(saved);
+			expect(
+				"input" in converted && ExpenseCreateInputSchema.safeParse(converted.input),
+			).toMatchObject({
+				success: false,
+				error: { issues: [{ path: ["shareAllocations"] }] },
+			});
+		},
+	);
+
+	it.each(["products", "an open preview"] as const)(
+		"keeps manual answers when switching back from %s",
+		async (from) => {
+			const withProducts = from === "products";
+			const user = edit(
+				draftWith(1, {
+					splitMode: withProducts ? "open" : "custom",
+					itemization: withProducts
+						? { discountMinor: null, items: [{ label: "Peras", netAmountMinor: 20_000 }] }
+						: null,
+					shareAllocations: [
+						...(withProducts ? [{ participantId: ALVARO, shareAmountMinor: 17_000 }] : []),
+						{ participantId: CAMILA, shareAmountMinor: withProducts ? 3_000 : 20_000 },
+					],
+				}),
+			);
+			if (!withProducts) await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
+			await user.click(screen.getByRole("radio", { name: /Montos específicos/ }));
+			expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue(withProducts ? "17000" : "");
+			expect(screen.getByLabelText("Monto de Camila")).toHaveValue(withProducts ? "3000" : "20000");
+		},
+	);
+
+	it.each(["a successful response", "a lost response", "a later receipt conflict"])(
+		"uses the last saved open remainder after %s",
+		async (ack) => {
+			const open = (version: number, alvaro: number, payer = ALVARO) =>
+				draftWith(version, {
+					splitMode: "open",
+					paidByParticipantId: payer,
+					shareAllocations: [
+						{ participantId: ALVARO, shareAmountMinor: alvaro },
+						{ participantId: CAMILA, shareAmountMinor: 20_000 - alvaro },
+					],
+				});
+			const interrupted = ack !== "a successful response";
+			const receipt = { contentType: "image/png", filename: "pan.png", sizeBytes: 25 };
+			const first = serve(interrupted ? null : open(2, 17_000));
+			const user = edit({ ...open(1, 0), receipt: interrupted ? receipt : null });
+			const other = screen.getByLabelText("Monto de Camila");
+			await user.clear(other);
+			await user.type(other, "3000");
+			await user.click(save());
+			if (interrupted) await screen.findByRole("alert");
+			else await screen.findByText("Borrador guardado.");
+			const prior = { ...open(2, 17_000), lastEditId: first[0].editId };
+			if (ack === "a later receipt conflict") {
+				vi.stubGlobal("fetch", async () =>
+					Response.json(
+						{
+							code: "DRAFT_VERSION_CONFLICT",
+							draft: { ...prior, receipt },
+							message: "",
+						},
+						{ status: 409 },
+					),
+				);
+				await user.click(screen.getByRole("button", { name: "Quitar comprobante" }));
+				screen.getByRole("button", { name: "Quitar" }).focus();
+				await user.keyboard("{Enter}");
+				await screen.findByText(/Se guardó la edición anterior/);
+			}
+			const saves = serve(
+				...(ack === "a lost response" ? [{ conflict: prior }] : []),
+				open(3, 17_000, CAMILA),
+			);
+			await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), CAMILA);
+			expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue("17000");
+			expect(other).toHaveValue("3000");
+			await user.click(save());
+			expect(saves.at(-1)?.version).toBe(2);
+			expect(saves.at(-1)?.content).toEqual({ paidByParticipantId: CAMILA });
+		},
+	);
 
 	it("keeps a stored open share fixed even when it originally matched an equal split", async () => {
 		const user = edit(

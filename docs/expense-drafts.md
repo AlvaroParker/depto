@@ -46,8 +46,8 @@ a normal expense exactly once.
   What only one person changed is kept. Where both changed the same thing, the person chooses.
   `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
   one total and one group of people, so the total, the people, and the split are chosen together. In
-  an open account, who paid is part of that choice too. On reopening a draft, positive manual
-  shares stay fixed even if they happen to match an equal split. A receipt line for "Todos" means the
+  an open account, who paid is part of that choice too. Saved manual amounts, including zero,
+  stay fixed even if they happen to match an equal split. A receipt line for "Todos" means the
   people its author was looking at. If the two versions divide between different people, a changed
   line for everyone and those people are one choice, and so is switching to or from receipt lines.
   Lines that name their own people are still combined. A choice that covers a whole split lists the
@@ -171,7 +171,10 @@ Enter zero explicitly for a person who owes nothing. Entering the total later pr
 zeros. Supply at most one amount per person. If an older draft has conflicting amounts, the
 editor shows the saved values and leaves that person's amount blank for an explicit choice.
 Saving unrelated fields keeps the stored division. Resolve the conflicting entries before
-replacing the list of amounts. Selecting someone again restores their amount if they had one.
+replacing the list of amounts. Selecting someone again before saving restores their amount.
+Once you save their removal, adding them back leaves their amount blank. Choosing a split
+before entering the total also leaves amounts blank until there is a total to divide.
+If you save the unfinished split, supply each missing amount when you resume it.
 
 `itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
 When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each

@@ -294,7 +294,7 @@ interface DraftConflictProps {
 	mine: ExpenseDraftContent;
 	note?: string;
 	onDiscard: () => void;
-	onSave: (merged: ExpenseDraftContent) => void;
+	onSave: (merged: ExpenseDraftContent, payments: string[]) => void;
 	/** The roster whose labels the person has already reviewed in the form. */
 	participants: Participant[];
 	pending: boolean;
@@ -362,7 +362,16 @@ export function DraftConflict({
 			return;
 		}
 		const kept = overlapping.filter((group) => choices[group.label] === "mine");
-		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]));
+		// Choosing the saved payment is a decision too. It won't appear in the
+		// patch, but a newer version can still contradict it before that save.
+		const payments = overlapping.some((group) => group.fields.includes("initialPaidParticipantIds"))
+			? [...mine.initialPaidParticipantIds, ...theirs.initialPaidParticipantIds].filter(
+					(id) =>
+						mine.initialPaidParticipantIds.includes(id) !==
+						theirs.initialPaidParticipantIds.includes(id),
+				)
+			: [];
+		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]), payments);
 	}
 
 	const theirChanges = [

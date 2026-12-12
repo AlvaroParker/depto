@@ -146,6 +146,8 @@ export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 export interface DraftEdit {
 	id: string;
 	from: ExpenseDraft;
+	/** The payment choices this submission would confirm. */
+	reviewedPayments?: string[];
 	/** A field restored to its original value can be an intentional reversal of an uncertain write. */
 	fields: DraftField[];
 }

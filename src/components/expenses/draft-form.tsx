@@ -302,7 +302,8 @@ function DraftForm({
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
-	type Action = "review" | "save" | { base: ExpenseDraft; content: ExpenseDraftContent };
+	type Action =
+		"review" | "save" | { base: ExpenseDraft; content: ExpenseDraftContent; extras?: FormExtras };
 	const [busy, setBusy] = useState<Action | null>(null);
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
 	const attachToDraft = useRef<(file: File) => void>(null);
@@ -348,9 +349,7 @@ function DraftForm({
 		if (!dirty && !hasUnsent) return forgetUnsaved(base.id);
 		// During a merge the old fields are disabled. Only the submitted choice can
 		// survive a navigation, including discarding a malformed amount.
-		const kept = merging
-			? { ...merging, extras: carryExtras(current.extras, current.content, merging.content) }
-			: { base, ...current };
+		const kept = merging ?? { base, ...current };
 		keepUnsaved({
 			...kept,
 			conflict: merging ? undefined : (conflict ?? undefined),
@@ -413,6 +412,7 @@ function DraftForm({
 		const edit = {
 			id: previous?.from.version === from.version ? previous.id : createId(),
 			from,
+			reviewedPayments: fields.extras.reviewedPayments,
 			fields: [...new Set([...(previous?.fields ?? []), ...changed])],
 		};
 		setUnanswered(edit);
@@ -481,6 +481,13 @@ function DraftForm({
 		setComparison({ latest: error.draft, edit: unresolved, members: participants });
 	}
 
+	function acknowledge(saved: ExpenseDraft, edit?: DraftEdit) {
+		fields.draftSaved(edit?.reviewedPayments);
+		if (!sameField("shareAllocations", initial, saved.content)) setUnreviewed(null);
+		setUnanswered(undefined);
+		setBase(saved);
+	}
+
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict || mustResolve || readingReceipt) return;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
@@ -494,6 +501,7 @@ function DraftForm({
 			fields.dropUnusedReceipt();
 		}
 		begin(next);
+		if (dirty) fields.draftSubmitted(content);
 		const edit = dirty ? startEdit(confirmed, content, unanswered) : undefined;
 		startTransition(async () => {
 			if (edit) {
@@ -520,9 +528,7 @@ function DraftForm({
 					resume(saved, "Borrador guardado.");
 					return;
 				}
-				fields.draftSaved(saved.content);
-				if (!sameField("shareAllocations", initial, saved.content)) setUnreviewed(null);
-				setBase(saved);
+				acknowledge(saved, edit);
 				// The fields stay open while saving. Anything written since then is not stored yet.
 				if (later) {
 					setLaterEdits(true);
@@ -566,9 +572,10 @@ function DraftForm({
 	function saveMerged(
 		merged: ExpenseDraftContent,
 		latest: ExpenseDraft,
-		discard?: "edits" | "everything",
+		choice: "edits" | "everything" | { payments: string[] },
 	) {
-		const keepUnsent = discard !== "everything";
+		const discard = typeof choice === "string";
+		const keepUnsent = choice !== "everything";
 		if (!discard && fields.focusAmountError()) return;
 		if (
 			keepUnsent &&
@@ -586,7 +593,13 @@ function DraftForm({
 			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
 		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
 			return load(latest, keepUnsent);
-		begin({ base: latest, content: merged });
+		const extras = carryExtras(fields.extras, content, merged);
+		if (!discard && extras) {
+			extras.reviewedPayments = [...new Set([...extras.reviewedPayments, ...choice.payments])];
+		}
+		// A second conflict and Back must both start from exactly the submitted choice.
+		const selected = { base: latest, content: merged, extras };
+		begin(selected);
 		const from = attempt?.from ?? latest;
 		const edit = startEdit(from, merged, attempt);
 		startTransition(async () => {
@@ -598,8 +611,7 @@ function DraftForm({
 					// Reconcile the person's latest choice, including a discard, rather
 					// than the form values from before they made that choice.
 					onReload({
-						base: latest,
-						content: merged,
+						...selected,
 						conflict: error.draft,
 						unanswered: unresolved,
 					});
@@ -612,8 +624,7 @@ function DraftForm({
 				// Keep one editable version for both retry and Back. In particular, a
 				// later amount edit must never copy payment marks from the rejected split.
 				onReload({
-					base: latest,
-					content: merged,
+					...selected,
 					interrupted: error,
 					recovered: true,
 					unanswered: unresolved,
@@ -655,8 +666,7 @@ function DraftForm({
 		const error = result.val;
 		if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
 			if (holdsEdit(error.draft, unanswered)) {
-				setBase(error.draft);
-				setUnanswered(undefined);
+				acknowledge(error.draft, unanswered);
 				router.refresh();
 				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
 			}
@@ -870,7 +880,7 @@ function DraftForm({
 						mine={content}
 						note={conflictNote}
 						onDiscard={() => saveMerged(storedContent(conflict), conflict, "edits")}
-						onSave={(merged) => saveMerged(merged, conflict)}
+						onSave={(merged, payments) => saveMerged(merged, conflict, { payments })}
 						participants={people}
 						pending={Boolean(merging) || receiptPending}
 						reviewedPayments={fields.extras.reviewedPayments}
