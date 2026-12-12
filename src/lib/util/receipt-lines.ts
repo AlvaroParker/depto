@@ -181,6 +181,7 @@ export function unreadableFields(
 export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {}): boolean {
 	return (
 		!item.label.trim() &&
+		item.participantIds === undefined &&
 		linePrice(item) === null &&
 		item.lineDiscountMinor == null &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&

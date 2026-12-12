@@ -20,6 +20,18 @@ const line = (
 });
 
 describe("receipt lines being written", () => {
+	it("requires an assigned placeholder to be completed before publication", () => {
+		const placeholder = line("", null);
+		const bread = line("Pan", 1_000);
+		expect(itemizationProblem({ discountMinor: null, items: [bread, placeholder] })).toBeNull();
+		expect(
+			itemizationProblem({
+				discountMinor: null,
+				items: [bread, { ...placeholder, participantIds: ["ana"] }],
+			}),
+		).toMatch(/falta el nombre/i);
+	});
+
 	it("keeps an unfinished price and discount as they were typed", () => {
 		const noPrice = withLineAmounts(line("Café", null), null, 500);
 		expect([linePrice(noPrice), noPrice.lineDiscountMinor]).toEqual([null, 500]);

@@ -36,7 +36,10 @@ const PRICE = new RegExp(String.raw`(?:^|\s)\$?\s?${PESOS}$`);
 const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${PESOS}[-−–])$`);
 const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
 /** How tills name the discount printed under a product. */
-const OFFER = /^(oferta|promo|ahorro)/;
+const OFFER =
+	/^[\s•*·–-]*(?:(?:dcto|dscto|desc|descuento)s?\.?\s+(?:por\s+)?)?(?:oferta|promo|ahorro)/;
+/** A minus alone cannot tell us whether a price is missing or the whole purchase is cheaper. */
+const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|cupon|bonificacion)s?\b/;
 /** Words that make an offer look like one for the payment or the whole purchase. */
 const WHOLE_RECEIPT =
 	/\b(amex|banco\w*|bci|bco|boleta|cencosud|cmr|compra|credito|cupon|debito|falabella|itau|master\s?card|mercado pago|medio de pago|ripley|santander|scotiabank|tarj\w*|tenpo|total|visa)\b/;
@@ -108,23 +111,29 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 	)
 		return fail("El monto es demasiado grande. Revisa los dígitos de la línea.");
 	if (!price) {
-		if (discount && !charge) {
-			if (!rest) return fail("Falta el nombre antes del descuento.");
-			if (participantIds)
-				return fail("Un descuento no lleva personas. Indícalas en la línea del producto.");
-			return {
-				amount: discount.amount,
-				kind: "off",
-				label: rest.replaceAll(/\s+/g, " "),
-				source,
-			};
-		}
 		if (DECIMALS.test(rest))
 			return fail(
 				/[-−–]\$?\d[\d.,]*$/.test(rest)
 					? "Escribe el descuento en pesos enteros y con signo menos, como -1.000."
 					: "Escribe el precio en pesos enteros, como 1.290.",
 			);
+		if (discount && !charge) {
+			if (!rest) return fail("Falta el nombre antes del descuento.");
+			if (participantIds)
+				return fail("Un descuento no lleva personas. Indícalas en la línea del producto.");
+			const label = rest.replaceAll(/\s+/g, " ");
+			const name = fold(label);
+			if (!OFFER.test(name) && !GLOBAL_DISCOUNT.test(name))
+				return fail(
+					"Revisa el precio antes del descuento. Si es para toda la boleta, escribe «Descuento -1.000».",
+				);
+			return {
+				amount: discount.amount,
+				kind: "off",
+				label,
+				source,
+			};
+		}
 		return fail("Falta el precio al final, como 1.290.");
 	}
 	if (/\t/.test(price.rest) && takeAmount(price.rest, PRICE))
@@ -133,8 +142,11 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 		.replaceAll(/\s+/g, " ")
 		.replace(/[\s:.·−–-]+$/, "")
 		.trim();
-	if (/^total( a pagar)?$/.test(fold(label)))
+	if (/^total( a pagar)?$/.test(fold(label))) {
+		if (price.amount === 0) return fail("El total de la boleta debe ser mayor que cero.");
+		if (discount) return fail("Escribe el total final y el descuento en líneas separadas.");
 		return { amountMinor: price.amount, kind: "total", source };
+	}
 	if (!label) return fail("Falta el nombre antes del precio.");
 	if (label.length > 200) return fail("El nombre admite hasta 200 caracteres.");
 	if (discount && discount.amount > price.amount) return fail("El descuento supera el precio.");

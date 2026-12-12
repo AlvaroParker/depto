@@ -54,6 +54,9 @@ describe("parseReceiptText", () => {
 		["Pan; 1290", ["product", "Pan", 1_290]],
 		["Pan - 1.290", ["product", "Pan", 1_290]],
 		["Pan 1.290 90-", ["product", "Pan", 1_200, "1290-90"]],
+		["Queso 5.990 (Ana)\nDcto. oferta -1.000", ["product", "Queso", 4_990, "5990-1000", "p_0"]],
+		["Queso 5.990\n- Oferta -1.000", ["product", "Queso", 4_990, "5990-1000"]],
+		["Descuento tarjeta -1.000", ["discount", 1_000]],
 		["Huevos (30 un) 7.990 (todos)", ["product", "Huevos (30 un)", 7_990]],
 	])("accepts %j", (text, expected) => {
 		expect(read(text)).toEqual([expected]);
@@ -65,6 +68,7 @@ describe("parseReceiptText", () => {
 		["an offer without its minus", "Queso 5.990\nOferta 1.000", /oferta.*signo menos/],
 		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],
 		["a promotion that can be from the bank", "Queso 5.990\nPromo Banco Sur -1.000", /toda la/],
+		["a prefixed card promotion", "Queso 5.990\nDescuento promoción Visa -1.000", /toda la/],
 	])("holds a product and its offer back together for %s", (_, pair, message) => {
 		const [bread, held, tea, ...rest] = parseReceiptText(`Pan 1.000\n${pair}\nTé 990`, people);
 		expect([bread.kind, tea.kind, rest]).toEqual(["line", "line", []]);
@@ -84,6 +88,17 @@ describe("parseReceiptText", () => {
 		]);
 	});
 
+	it("keeps an unreadable inline price with its discount for correction", () => {
+		const text = "Queso 5,990 -1.000";
+		const entries = parseReceiptText(`Pan 10.000 (Luis)\n${text}\nTotal 14.990`, people);
+		expect(entries.map((entry) => entry.kind)).toEqual(["line", "error", "total"]);
+		const remaining = unreadText(entries);
+		expect(remaining).toBe(text);
+		expect(read(remaining.replace("5,990", "5.990"))).toEqual([
+			["product", "Queso", 4_990, "5990-1000"],
+		]);
+	});
+
 	it("never chooses between two different totals", () => {
 		expect(read("Pan 1.000\nTotal 1.000\nTotal a pagar 1.000")).not.toContainEqual([
 			"error",
@@ -100,6 +115,10 @@ describe("parseReceiptText", () => {
 		["Pan", /Falta el precio/],
 		["Pan 1.290,50", /pesos enteros/],
 		["Pan 12.5", /pesos enteros/],
+		["Queso 5.9.90 -1.000", /precio/],
+		["Queso -1.000", /precio/],
+		["Total 0", /mayor que cero/],
+		["Total 1.000 -500", /total.*descuento/i],
 		["Pan 9.007.199.254.740.993", /demasiado grande/],
 		["Pan; 1.290; 90", /signo menos/],
 		["Pan 500 -900", /supera el precio/],
