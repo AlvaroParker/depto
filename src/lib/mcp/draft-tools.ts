@@ -27,6 +27,7 @@ import {
 } from "@/lib/types/expense-draft";
 import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
+import { participantNames } from "@/lib/util/participant-names";
 import {
 	acquireFile,
 	connectedHousehold,
@@ -402,6 +403,7 @@ export async function listSplitPresetsTool(
 	const found = await readPresetCatalog(actor);
 	if (found.err) return storageError();
 	const { people, presets } = found.val;
+	const names = participantNames(people);
 	const { amountMinor, ...context } = query;
 	const suggested = suggestSplitPreset(found.val, {
 		// Absent facts match nothing, so a partial query only drops suggestions.
@@ -433,7 +435,7 @@ export async function listSplitPresetsTool(
 					const person = people.find((candidate) => candidate.id === participantId);
 					return {
 						active: person?.active ?? false,
-						name: person?.name ?? "Persona no encontrada",
+						name: names.get(participantId) ?? "Persona no encontrada",
 						participantId,
 						value,
 					};

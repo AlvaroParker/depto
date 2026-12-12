@@ -49,6 +49,7 @@ import {
 	unsettledMarks,
 } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 import {
 	createReceiptObjectKey,
 	validateReceiptMetadata,
@@ -133,22 +134,26 @@ async function findPaymentDoubt(
 	const { draft } = found.val;
 	if (draft.content.initialPaidParticipantIds.length === 0) return null;
 	const next = { ...draft.content, ...patch };
-	const people = await findDraftParticipants(database, actor.householdId, [
-		...new Set([...draftParticipantIds(draft.content), ...draftParticipantIds(next)]),
-	]);
+	const people = await findDraftParticipants(
+		database,
+		actor.householdId,
+		[...new Set([...draftParticipantIds(draft.content), ...draftParticipantIds(next)])],
+		{ includeActive: true },
+	);
 	const marks = unsettledMarks(
 		draft.content,
 		next,
 		people.map((person) => person.id),
 	);
 	if (marks.length === 0) return null;
-	const nameOf = (person: string | null) => people.find(({ id }) => id === person)?.name;
-	const payer = nameOf(next.paidByParticipantId);
-	const previousPayer = nameOf(draft.content.paidByParticipantId);
+	const names = participantNames(people);
+	const payer = next.paidByParticipantId && names.get(next.paidByParticipantId);
+	const previousPayer =
+		draft.content.paidByParticipantId && names.get(draft.content.paidByParticipantId);
 	const payerChanged = draft.content.paidByParticipantId !== next.paidByParticipantId;
 	const messages = marks.map(({ nextAmountMinor, participantId, previousAmountMinor }) => {
 		const paid = previousAmountMinor === null ? "" : ` (${formatMoney(previousAmountMinor)})`;
-		const before = `La parte de ${nameOf(participantId)}${paid} estaba marcada como pagada`;
+		const before = `La parte de ${names.get(participantId)}${paid} estaba marcada como pagada`;
 		if (payerChanged) {
 			const to = previousPayer ? ` a ${previousPayer}` : "";
 			if (next.paidByParticipantId === participantId)

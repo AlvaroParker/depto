@@ -107,20 +107,21 @@ function mapSummary(row: SummaryRow, actor: DraftActor): ExpenseDraftSummary {
 	};
 }
 
-/** People of this household among the given IDs. Anyone else is simply absent. */
+/** Only referenced people by default. Include all current members to number namesakes as in the editor. */
 export async function findDraftParticipants(
 	database: D1Database,
 	householdId: string,
 	ids: string[],
+	{ includeActive = false } = {},
 ): Promise<DraftParticipant[]> {
-	if (ids.length === 0) return [];
+	if (!includeActive && ids.length === 0) return [];
 	const rows = await database
 		.prepare(
 			`SELECT id, name, slug, sort_order, active FROM participants
-			 WHERE household_id = ?1 AND id IN (SELECT value FROM json_each(?2))
+			 WHERE household_id = ?1 AND (id IN (SELECT value FROM json_each(?2)) OR (?3 AND active = 1))
 			 ORDER BY sort_order`,
 		)
-		.bind(householdId, JSON.stringify(ids))
+		.bind(householdId, JSON.stringify(ids), Number(includeActive))
 		.all<{ active: number; id: string; name: string; slug: string; sort_order: number }>();
 	return rows.results.map((row) => ({
 		active: row.active === 1,

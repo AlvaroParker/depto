@@ -708,6 +708,11 @@ describe("MCP expense drafts and split presets", () => {
 
 	it("asks again about a payment when the lines give that person another part", async () => {
 		const camila = await connect("camila");
+		// A change of payer still needs to identify both people when they have the same name.
+		await bindings.database
+			.prepare("UPDATE participants SET name = 'Alvaro' WHERE id = ?")
+			.bind(TRINIDAD)
+			.run();
 		const line = (id: string, netAmountMinor: number | null, participantIds: string[]) => ({
 			id,
 			label: id,
@@ -747,8 +752,8 @@ describe("MCP expense drafts and split presets", () => {
 		]);
 		expect(await refused({ itemization: receipt(null) })).toHaveLength(2);
 		expect(await refused({ paidByParticipantId: TRINIDAD })).toEqual([
-			expect.stringMatching(/Camila.*Alvaro.*Trinidad/),
-			expect.stringContaining("Trinidad"),
+			expect.stringMatching(/Camila.*Alvaro \(1\).*Alvaro \(2\)/),
+			expect.stringContaining("Alvaro (2)"),
 		]);
 		// Leaving the lines splits the total equally.
 		expect(await refused({ itemization: null })).toHaveLength(2);
@@ -784,6 +789,11 @@ describe("MCP expense drafts and split presets", () => {
 	});
 
 	it("suggests a household's presets and calculates shares that a draft can copy", async () => {
+		// A namesake outside the preset still counts in the editor's numbering.
+		await bindings.database
+			.prepare("UPDATE participants SET name = 'Trinidad' WHERE id = ?")
+			.bind(CAMILA)
+			.run();
 		const admin = { householdId: HOME, participantId: ALVARO, userId: "alvaro" };
 		const preset = (
 			await changeSplitPreset(admin, {
@@ -810,7 +820,7 @@ describe("MCP expense drafts and split presets", () => {
 					id: preset.id,
 					members: [
 						{ name: "Alvaro", value: 2 },
-						{ name: "Trinidad", value: 1 },
+						{ name: "Trinidad (2)", participantId: TRINIDAD, value: 1 },
 					],
 					version: 1,
 				},
@@ -835,7 +845,16 @@ describe("MCP expense drafts and split presets", () => {
 		(await endHouseholdMembership(HOME, "trinidad")).unwrap();
 		const former = await call(camila, "list_split_presets", query);
 		expect(former).toMatchObject({
-			presets: [{ allocationError: expect.stringContaining("Trinidad"), available: false }],
+			presets: [
+				{
+					allocationError: expect.stringContaining("Trinidad"),
+					available: false,
+					members: [
+						{ name: "Alvaro" },
+						{ name: "Trinidad (ya no está en la casa)", participantId: TRINIDAD },
+					],
+				},
+			],
 		});
 		expect(former).not.toHaveProperty("presets.0.allocation");
 	});

@@ -365,6 +365,9 @@ includes an `allocation` with exact peso shares, or an `allocationError`. `avail
 split that names someone who left. `suggestion` gives the split that fits the purchase and the reason,
 or `null`. Nothing is applied until the shares are sent.
 
+The member names are display labels. They distinguish people with the same name and identify
+former members. Match people by `participantId` when copying a split or confirming who paid.
+
 To use a split, ask for the same `amountMinor` as the expense and copy the three fields of its
 `allocation` together, into a draft's `content` or the input of `create_expense`:
 
