@@ -29,11 +29,7 @@ test("a member can trace an undated payment without counting it as monthly cash"
 	expect(response.status()).toBe(201);
 	const { id } = await response.json();
 	await page.goto("/settings");
-	await page
-		.getByRole("button", { name: "Cerrar sesión" })
-		.filter({ visible: true })
-		.first()
-		.click();
+	await page.getByRole("button", { exact: true, name: "Cerrar sesión" }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await signIn(page, "camila");
 	await page.getByRole("link", { name: "Estado de cuenta" }).click();
