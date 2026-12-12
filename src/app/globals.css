@@ -58,8 +58,9 @@ html {
 	scroll-behavior: smooth;
 }
 
-/* A second keystroke can change focus before a long smooth scroll reaches its target. */
-html:has(:focus-visible) {
+/* Returning to the export shortcut after a pointer click can start scrolling before
+   the next keystroke. Keep both ends of that jump clear of the mobile navigation. */
+html:has(:focus-visible, a[href="#exportar"]:focus, #exportar:focus) {
 	scroll-behavior: auto;
 }
 
