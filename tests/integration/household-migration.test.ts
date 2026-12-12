@@ -265,8 +265,13 @@ describe("household migrations from a legacy installation", () => {
 	});
 
 	it("adds drafts to an installation with history without changing its ledger", async () => {
-		await applyMigrations(database, ["0028_expense_drafts.sql"]);
+		await applyMigrations(
+			database,
+			(await migrationFiles()).filter((file) => file >= "0024" && file < "0027"),
+		);
+		await applyMigrations(database, ["0027_expense_drafts.sql"]);
 		expect(await snapshot(database)).toEqual(before);
+		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 
 		const ana: SessionActor = {
 			displayName: "Ana",
