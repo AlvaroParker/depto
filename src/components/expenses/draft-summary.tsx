@@ -14,13 +14,16 @@ const editorAnchors: Record<string, string> = {
 	amountMinor: "amountMinor",
 	description: "description",
 	expenseDate: "expenseDate",
+	folio: "folio",
 	initialPaidParticipantIds: "initialPaidParticipantIds",
 	itemization: "itemization",
 	kindId: "kindId",
 	merchantName: "merchantName",
+	merchantRut: "merchantRut",
 	name: "name",
 	paidByParticipantId: "paidByParticipantId",
 	participantIds: "participantIds",
+	receiptType: "receiptType",
 	shareAllocations: "shareAllocations",
 	splitMode: "splitMode",
 };
@@ -126,10 +129,16 @@ function ReceiptLines({
 									.map((id) => names.get(id) ?? "Persona no disponible")
 									.join(", ") || "Nadie asignado"}
 							</span>
-							{item.lineDiscountMinor && item.originalAmountMinor != null ? (
+							{item.originalAmountMinor != null || item.lineDiscountMinor != null ? (
 								<span className="text-ink-muted block text-xs leading-5">
-									Precio {formatMoney(item.originalAmountMinor)}, oferta −
-									{formatMoney(item.lineDiscountMinor)}
+									Precio{" "}
+									{item.originalAmountMinor == null
+										? "sin indicar"
+										: formatMoney(item.originalAmountMinor)}
+									, descuento{" "}
+									{item.lineDiscountMinor == null
+										? "sin indicar"
+										: formatMoney(item.lineDiscountMinor)}
 								</span>
 							) : null}
 						</span>
@@ -168,6 +177,23 @@ export function DraftSummary({
 					<p className="mt-1 text-sm [overflow-wrap:anywhere]">
 						Comercio: {draft.content.merchantName}
 					</p>
+				) : null}
+				{draft.content.merchantRut || draft.content.receiptType || draft.content.folio ? (
+					<dl className="mt-3 grid gap-1 text-sm [overflow-wrap:anywhere]">
+						{[
+							["RUT del comercio", draft.content.merchantRut],
+							["Tipo de documento", draft.content.receiptType],
+							["Folio", draft.content.folio],
+						].map(
+							([label, value]) =>
+								value && (
+									<div className="flex flex-wrap gap-x-2" key={label}>
+										<dt className="text-ink-muted">{label}</dt>
+										<dd className="min-w-0 font-medium">{value}</dd>
+									</div>
+								),
+						)}
+					</dl>
 				) : null}
 				{review.ready ? (
 					<p className="text-ink-muted mt-1 text-sm">

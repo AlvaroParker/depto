@@ -43,6 +43,7 @@ import {
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
 import {
 	draftReceiptUrl,
 	removeDraftReceipt,
@@ -59,6 +60,7 @@ import {
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { receiptIdentityFields } from "@/lib/types/receipt-identity";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import { createId } from "@/lib/util/ids";
 
@@ -208,6 +210,10 @@ function DraftForm({
 		},
 		people,
 	);
+	const [merchantRut, setMerchantRut] = useState(initial.merchantRut ?? "");
+	const [receiptType, setReceiptType] = useState(initial.receiptType ?? "");
+	const [folio, setFolio] = useState(initial.folio ?? "");
+	const rut = receiptIdentityFields.merchantRut.safeParse(merchantRut.trim() || null);
 	const [unanswered, setUnanswered] = useState(loaded.unanswered);
 	// A retry can confirm our own write before its follow-up request is interrupted.
 	// Further writes and comparisons start there. Discard still restores the original choice.
@@ -215,10 +221,12 @@ function DraftForm({
 	const stored = storedContent(confirmed);
 	const written = draftContentFromFields(fields);
 	const content = {
-		// A recovered choice can have different receipt lines and split details from
-		// the stored version. Keep the values shown, including fields this form can't edit.
+		// A recovered choice can have different lines and split details from the stored version.
 		...initial,
 		...written,
+		merchantRut: merchantRut.trim() || null,
+		receiptType: receiptType.trim() || null,
+		folio: folio.trim() || null,
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
@@ -648,6 +656,49 @@ function DraftForm({
 			<ExpenseFields
 				draft
 				disabled={Boolean(merging)}
+				documentFields={
+					<details
+						className="border-line min-w-0 border-y sm:col-span-2"
+						open={Boolean(initial.merchantRut || initial.folio || initial.receiptType)}
+					>
+						<summary className="text-accent-strong focus-visible:outline-accent cursor-pointer py-3 text-sm font-semibold focus-visible:outline-2">
+							Datos de la boleta o factura (opcional)
+						</summary>
+						<div className="grid min-w-0 gap-4 pb-5 sm:grid-cols-2">
+							<p className="text-ink-muted text-sm leading-5 sm:col-span-2">
+								Usamos estos datos para detectar compras repetidas. Si un dato no aparece en el
+								documento, déjalo en blanco.
+							</p>
+							<div className="sm:col-span-2">
+								<Field
+									id="merchantRut"
+									label="RUT del comercio"
+									value={merchantRut}
+									onChange={(event) => setMerchantRut(event.target.value)}
+									maxLength={16}
+									error={rut.success ? errors.merchantRut?.[0] : rut.error.issues[0].message}
+									hint="Incluye el dígito verificador."
+								/>
+							</div>
+							<Field
+								id="receiptType"
+								label="Tipo de documento"
+								value={receiptType}
+								onChange={(event) => setReceiptType(event.target.value)}
+								maxLength={50}
+								error={errors.receiptType?.[0]}
+							/>
+							<Field
+								id="folio"
+								label="Folio"
+								value={folio}
+								onChange={(event) => setFolio(event.target.value)}
+								maxLength={64}
+								error={errors.folio?.[0]}
+							/>
+						</div>
+					</details>
+				}
 				errors={errors}
 				expenseKinds={expenseKinds}
 				fields={fields}

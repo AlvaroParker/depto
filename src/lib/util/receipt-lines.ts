@@ -127,7 +127,8 @@ export function reviseReceipt(
 
 /** The printed price: before the line's own discount when it has one. */
 export function linePrice(item: DraftItem): number | null {
-	return item.lineDiscountMinor == null ? item.netAmountMinor : (item.originalAmountMinor ?? null);
+	// An assistant can supply the printed price before the discount or net amount is known.
+	return item.originalAmountMinor ?? (item.lineDiscountMinor == null ? item.netAmountMinor : null);
 }
 
 /**
@@ -184,7 +185,8 @@ export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {})
 	return (
 		!item.label.trim() &&
 		item.participantIds === undefined &&
-		linePrice(item) === null &&
+		item.originalAmountMinor == null &&
+		item.netAmountMinor === null &&
 		item.lineDiscountMinor == null &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&
 		unreadable[amountFieldId(item.id!, "discount")] === undefined
@@ -207,12 +209,20 @@ const UNREADABLE_MESSAGES: Partial<Record<LineProblem, string>> = {
 
 export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): string {
 	const text = lineProblems(item, unreadable)
-		.map((problem) =>
-			(problem === "price" || problem === "discount") &&
-			unreadable[amountFieldId(item.id!, problem)] !== undefined
-				? UNREADABLE_MESSAGES[problem]
-				: LINE_PROBLEM_MESSAGES[problem],
-		)
+		.map((problem) => {
+			if (
+				(problem === "price" || problem === "discount") &&
+				unreadable[amountFieldId(item.id!, problem)] !== undefined
+			)
+				return UNREADABLE_MESSAGES[problem];
+			if (problem === "discount" && item.originalAmountMinor != null) {
+				if (item.lineDiscountMinor == null)
+					return "falta el descuento. Si no hubo oferta, escribe 0";
+				if (item.lineDiscountMinor <= item.originalAmountMinor)
+					return "revisa el precio y el descuento para calcular el importe de la línea";
+			}
+			return LINE_PROBLEM_MESSAGES[problem];
+		})
 		.join(", ");
 	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
@@ -220,12 +230,14 @@ export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts 
 export function lineProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): LineProblem[] {
 	const price = linePrice(item);
 	const unreadableDiscount = unreadable[amountFieldId(item.id!, "discount")] !== undefined;
-	const overDiscounted =
-		price !== null && item.lineDiscountMinor != null && item.lineDiscountMinor > price;
+	const inconsistentDiscount =
+		item.originalAmountMinor != null &&
+		(item.lineDiscountMinor == null ||
+			item.originalAmountMinor - item.lineDiscountMinor !== item.netAmountMinor);
 	return [
 		...(item.label.trim() ? [] : (["label"] as const)),
-		...(item.netAmountMinor === null && !overDiscounted ? (["price"] as const) : []),
-		...(overDiscounted || unreadableDiscount ? (["discount"] as const) : []),
+		...(price === null ? (["price"] as const) : []),
+		...(inconsistentDiscount || unreadableDiscount ? (["discount"] as const) : []),
 		...(item.participantIds?.length === 0 ? (["people"] as const) : []),
 	];
 }
@@ -438,7 +450,9 @@ export function applyReceiptEdits(
 	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed, order);
 	const discountMinor = (edits.discount ? mine : stored).itemization.discountMinor ?? 0;
 	return {
-		amountMinor: items.reduce((sum, item) => sum + item.netAmountMinor, 0) - discountMinor,
+		amountMinor: Number(
+			items.reduce((sum, item) => sum + BigInt(item.netAmountMinor), 0n) - BigInt(discountMinor),
+		),
 		itemization: { discountMinor, items },
 		participantIds: (edits.participants ? mine : stored).participantIds,
 	};

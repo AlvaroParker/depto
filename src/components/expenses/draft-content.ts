@@ -32,19 +32,11 @@ const manualSplit = ({ itemization, splitMode }: ExpenseDraftContent) =>
 
 /** A stored draft the way the form shows it, so opening one never looks like a change. */
 export function storedContent({ content }: ExpenseDraft): ExpenseDraftContent {
-	const amounts = new Map(
-		content.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-	);
 	return {
 		...content,
 		amountMinor: content.amountMinor || null,
-		shareAllocations:
-			content.splitMode === "equal"
-				? []
-				: content.participantIds.map((participantId) => ({
-						participantId,
-						shareAmountMinor: amounts.get(participantId) ?? 0,
-					})),
+		// An unfinished allocation needs an explicit amount, even when it will be zero.
+		shareAllocations: content.splitMode === "equal" ? [] : content.shareAllocations,
 	};
 }
 
@@ -135,7 +127,9 @@ export function draftPatch(
 
 export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 	return (
+		left.receipt?.uploadId === right.receipt?.uploadId &&
 		left.receipt?.filename === right.receipt?.filename &&
+		left.receipt?.contentType === right.receipt?.contentType &&
 		left.receipt?.sizeBytes === right.receipt?.sizeBytes
 	);
 }

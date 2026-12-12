@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compareDrafts, mergeDrafts } from "@/components/expenses/draft-content";
 import { type DraftItem, EMPTY_DRAFT_CONTENT } from "@/lib/types/expense-draft";
 import {
+	applyReceiptEdits,
 	itemizationProblem,
 	linePrice,
 	sumReceipt,
@@ -32,6 +33,18 @@ describe("receipt lines being written", () => {
 		).toMatch(/falta el nombre/i);
 	});
 
+	it("keeps a printed price visible and requires a consistent line before publishing", () => {
+		const partial = line("", null, { originalAmountMinor: 4_900 });
+		const problem = (item: DraftItem) =>
+			itemizationProblem({ discountMinor: null, items: [line("Pan", 6_700), item] });
+		expect(linePrice(partial)).toBe(4_900);
+		expect(problem(partial)).toMatch(/falta el nombre/i);
+		const item = { ...partial, label: "Leche", netAmountMinor: 4_000 };
+		expect(problem(item)).toMatch(/descuento/i);
+		expect(problem({ ...item, lineDiscountMinor: 500 })).toMatch(/descuento/i);
+		expect(problem({ ...item, lineDiscountMinor: 900 })).toBeNull();
+	});
+
 	it("keeps an unfinished price and discount as they were typed", () => {
 		const noPrice = withLineAmounts(line("Café", null), null, 500);
 		expect([linePrice(noPrice), noPrice.lineDiscountMinor]).toEqual([null, 500]);
@@ -52,6 +65,19 @@ describe("receipt lines being written", () => {
 		);
 		expect(totals.productsMinor).toBe(BigInt(limit) + 2n);
 		expect(totals.shares).toEqual({ ana: limit });
+		const original = {
+			participantIds: ["ana"],
+			itemization: {
+				discountMinor: 2,
+				items: [
+					{ id: "a", label: "Un producto", netAmountMinor: limit },
+					{ id: "b", label: "Otro", netAmountMinor: 2 },
+				],
+			},
+		};
+		const mine = structuredClone(original);
+		mine.itemization.items[1].label = "Pan";
+		expect(applyReceiptEdits(original, mine, original).amountMinor).toBe(limit);
 	});
 
 	it("adds up what each person owes before the receipt is complete", () => {

@@ -712,6 +712,12 @@ export function useExpenseFields(
 
 export type ExpenseFieldState = ReturnType<typeof useExpenseFields>;
 
+function hasDraftAmount(fields: ExpenseFieldState, id: string) {
+	if (fields.splitMode === "open" && id === fields.payerId) return true;
+	const value = fields.shareValues[id];
+	return typeof value === "number" || Boolean(value?.trim());
+}
+
 /** The fields as a draft stores them, finished or not. */
 export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftPatch {
 	return {
@@ -737,7 +743,9 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 				}
 			: {
 					itemization: null,
-					shareAllocations: fields.shareAllocations ?? [],
+					shareAllocations: (fields.shareAllocations ?? []).filter(({ participantId }) =>
+						hasDraftAmount(fields, participantId),
+					),
 					splitMode: fields.splitMode,
 				}),
 	};
@@ -753,6 +761,7 @@ interface ExpenseFieldsProps {
 	disabled?: boolean;
 	/** Unfinished work can be saved, so nothing is marked as mandatory until it is published. */
 	draft?: boolean;
+	documentFields?: ReactNode;
 	errors: Record<string, string[] | undefined>;
 	expenseKinds: ExpenseKind[];
 	fields: ExpenseFieldState;
@@ -778,6 +787,7 @@ export function ExpenseFields({
 	children,
 	disabled = false,
 	draft = false,
+	documentFields,
 	errors,
 	expenseKinds,
 	fields,
@@ -819,6 +829,7 @@ export function ExpenseFields({
 		fields.hasAmountErrors ||
 		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
 	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
+	const missingShare = draft && selectedParticipants.some(({ id }) => !hasDraftAmount(fields, id));
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -957,6 +968,7 @@ export function ExpenseFields({
 							value={fields.merchantName}
 						/>
 					</div>
+					{documentFields}
 					{canUsePresets && (presets === null || presets?.presets.length) ? (
 						<SplitPresetPicker
 							applied={fields.appliedPreset}
@@ -1196,7 +1208,7 @@ export function ExpenseFields({
 														? fields.hasAmountErrors || !amountMinor
 															? ""
 															: resolvedShareAmounts[participant.id]
-														: (fields.shareValues[participant.id] ?? 0)
+														: (fields.shareValues[participant.id] ?? (draft ? "" : 0))
 												}
 											/>
 											{invalid ? (
@@ -1217,6 +1229,10 @@ export function ExpenseFields({
 								>
 									{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
 										<span className="text-danger">Revisa los montos antes de continuar.</span>
+									) : missingShare ? (
+										<span className="text-pending-strong">
+											Completa los montos en blanco. Si alguien no paga, escribe 0.
+										</span>
 									) : !amountMinor ? (
 										<span className="text-ink-muted">
 											Indica el monto del gasto para revisar la división.

@@ -966,6 +966,59 @@ describe("editing a stored draft", () => {
 		checkMember();
 	});
 
+	it("lets a reviewer correct or clear the document details supplied with a draft", async () => {
+		const draft = draftWith(1, {
+			merchantRut: "12345678-0",
+			receiptType: "Boleta",
+			folio: "000317",
+		});
+		const review = render(
+			<DraftSummary
+				draft={draft}
+				names={participantNames(participants)}
+				review={{ ready: false, errors: { merchantRut: ["RUT del comercio inválido."] } }}
+			/>,
+		);
+		expect(screen.getByRole("link", { name: /RUT del comercio inválido/ })).toHaveAttribute(
+			"href",
+			"/expenses/drafts/draft-1/edit#merchantRut",
+		);
+		for (const detail of ["12345678-0", "Boleta", "000317"])
+			expect(review.container).toHaveTextContent(detail);
+		review.unmount();
+
+		const changes = { merchantRut: "12.345.678-5", receiptType: "Factura", folio: null };
+		const saves = serve(draftWith(2, changes));
+		const user = edit(draft);
+		const rut = screen.getByLabelText(/RUT del comercio/);
+		expect(rut).toHaveValue("12345678-0");
+		await user.clear(rut);
+		await user.type(rut, changes.merchantRut);
+		await user.clear(screen.getByLabelText(/Folio/));
+		const type = screen.getByLabelText(/Tipo de documento/);
+		await user.clear(type);
+		await user.type(type, changes.receiptType);
+		await user.click(save());
+		expect(saves[0]?.content).toEqual(changes);
+	});
+
+	it("keeps a missing manual amount separate from an explicit zero", async () => {
+		const first = { participantId: ALVARO, shareAmountMinor: 20_000 };
+		const draft = draftWith(1, { splitMode: "custom", shareAllocations: [first] });
+		const allocations = [first, { participantId: CAMILA, shareAmountMinor: 0 }];
+		const saves = serve(draftWith(2, { splitMode: "custom", shareAllocations: allocations }));
+		const user = edit(draft);
+		const share = screen.getByLabelText("Monto de Camila");
+		expect(share).toHaveValue("");
+		expect(save()).toBeDisabled();
+		await user.type(share, "1");
+		await user.clear(share);
+		expect(save()).toBeDisabled();
+		await user.type(share, "0");
+		await user.click(save());
+		expect(saves[0]?.content).toEqual({ shareAllocations: allocations });
+	});
+
 	it("keeps a newly selected manual share when the active roster refreshes after a save", async () => {
 		const draft = draftWith(1, {
 			participantIds: [ALVARO],

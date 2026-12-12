@@ -31,7 +31,10 @@ a normal expense exactly once.
   person is removed from it.
 - **Files.** The private R2 object belongs to the draft until publication hands it to the expense,
   without a copy. Replacing, removing, or discarding deletes an object only after D1 confirms that no
-  draft or expense uses it. If that check fails, the file stays.
+  draft or expense uses it. If that check fails, the file stays. If an upload's database write
+  times out, its new object may still be committed later. Keep it even when an immediate read finds
+  no reference. This can leave an unused object after a failed write. The editor compares opaque
+  upload IDs to distinguish replacements with identical file names and sizes.
 
 ## Editing on the web
 
@@ -161,6 +164,11 @@ never erases a field it does not know. Unknown fields are refused. The web edito
 marks along with any change to the division, because the form has already shown them next to the new
 amounts.
 
+The editor shows the merchant RUT, document type and folio when provided. You can correct or clear
+them under “Datos de la boleta o factura”. They help identify duplicate expenses. An invalid RUT
+can be saved in a draft but prevents publication. In a manual split an empty amount is unfinished.
+Enter zero explicitly for a person who owes nothing.
+
 `itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
 When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each
 line has:
@@ -173,7 +181,9 @@ line has:
   whole-receipt discount does not lower it.
 - `participantIds`: only when the line is not for everyone.
 
-Any of these may be missing or not add up until the draft is published.
+Any of these may be missing or not add up until the draft is published. A printed price alone
+counts as a started line. Complete the line or remove it before publishing. The printed price
+minus the line discount must equal the net amount.
 
 A line without an ID keeps the ID of an identical stored line when one exists. Repeated IDs are refused.
 
