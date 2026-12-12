@@ -1025,6 +1025,7 @@ paths:
         "403": { description: Not an active member of the household }
         "404": { description: Expense not found in the active household }
         "409": { description: The expense changed after it was reviewed (VERSION_CONFLICT) }
+        "422": { description: Only a CLP expense can be restored (UNSUPPORTED_CURRENCY) }
   /expenses/{expenseId}/receipt:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }

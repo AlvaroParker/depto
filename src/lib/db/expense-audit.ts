@@ -104,7 +104,7 @@ export async function readDeletionActors(
 	);
 }
 
-/** What each person owes each other person across the household's active expenses. */
+/** Only active CLP obligations contribute to the peso figures in a restoration review. */
 export async function readOutstandingDebts(database: D1Database, householdId: string) {
 	const rows = await database
 		.prepare(
@@ -112,7 +112,7 @@ export async function readOutstandingDebts(database: D1Database, householdId: st
 			        SUM(s.remaining_minor) AS amountMinor
 			 FROM expense_shares s
 			 JOIN expenses e ON e.id = s.expense_id
-			 WHERE e.household_id = ? AND e.deleted_at IS NULL AND s.remaining_minor > 0
+			 WHERE e.household_id = ? AND e.currency = 'CLP' AND e.deleted_at IS NULL AND s.remaining_minor > 0
 			 GROUP BY s.participant_id, s.paid_to_participant_id`,
 		)
 		.bind(householdId)

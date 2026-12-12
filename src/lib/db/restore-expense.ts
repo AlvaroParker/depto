@@ -29,7 +29,7 @@ export function restoreExpense(
 		const statements = [
 			db
 				.prepare(
-					"SELECT id,amount_minor,deleted_at,version FROM expenses WHERE household_id=? AND id=?",
+					"SELECT id,amount_minor,currency,deleted_at,version FROM expenses WHERE household_id=? AND id=?",
 				)
 				.bind(householdId, id),
 			db
@@ -51,7 +51,7 @@ export function restoreExpense(
 			statements.push(
 				db
 					.prepare(
-						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND deleted_at IS NOT NULL AND version=COALESCE(?,version)",
+						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND currency='CLP' AND deleted_at IS NOT NULL AND version=COALESCE(?,version)",
 					)
 					.bind(now, householdId, id, expectedVersion ?? null),
 			);
@@ -66,6 +66,8 @@ export function restoreExpense(
 				);
 		const expense = before.results[0];
 		if (!expense) return null;
+		if (expense.deleted_at !== null && expense.currency !== "CLP")
+			return { expenseId: id, status: "unsupported_currency" as const };
 		// Read in the same transaction as the update, so this tells whether the update applied.
 		const stale = expectedVersion !== undefined && expense.version !== expectedVersion;
 		const status =
@@ -84,6 +86,6 @@ export function restoreExpense(
 				obligations: owed.results,
 				inactiveParticipantIds: inactive.results.map((row) => row.id),
 			}),
-		};
+		} as const;
 	});
 }

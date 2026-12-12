@@ -303,6 +303,8 @@ la fecha de creación hasta que se registren nuevos cambios.
 gastos activos y cada deuda pendiente que se reincorpora al saldo. `inactiveParticipantIds` lista
 al pagador o deudores desactivados cuyas deudas vuelven a contar. Un segundo intento sobre un
 gasto activo tiene impacto cero. Los pagos, comprobantes, líneas e historial permanecen en el gasto.
+Si un gasto eliminado se registró en otra moneda, tanto la vista previa como la restauración
+devuelven `UNSUPPORTED_CURRENCY`. El historial se puede consultar y el gasto sigue eliminado.
 `state` solo existe en MCP. La API REST y la lista principal de la web muestran únicamente gastos
 activos. La web lista los eliminados en **Gastos eliminados** y, a diferencia de `restore_expense`,
 exige la versión revisada: si el gasto cambió desde la revisión, no lo restaura.

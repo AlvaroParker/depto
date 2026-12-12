@@ -190,6 +190,27 @@ describe("web expense history and restoration", () => {
 		]);
 	});
 
+	it("keeps other currencies out of the peso review and refuses to reactivate them", async () => {
+		const foreign = await create(30_000);
+		await database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(foreign.id).run();
+		const purchase = await create(9_000);
+		await remove(purchase.id);
+		const review = (await view(purchase.id)).restoration!;
+		expect(review.debts.map((debt) => debt.resultingMinor)).toEqual([3_000, 3_000]);
+		const confirmed = await confirm(purchase.id, { expectedVersion: review.version });
+		expect(confirmed).toMatchObject({ status: 200, body: { debts: review.debts } });
+
+		await remove(foreign.id);
+		const deleted = await view(foreign.id);
+		expect(deleted.restoration).toBeNull();
+		expect(await confirm(foreign.id, { expectedVersion: deleted.expense.version })).toMatchObject({
+			status: 422,
+			body: { code: "UNSUPPORTED_CURRENCY" },
+		});
+		expect((await view(foreign.id)).entries).toEqual(deleted.entries);
+		expect((await findExpenseById(HOME, foreign.id, database)).unwrap()).toBeNull();
+	});
+
 	it("rejects anyone without a session and an active membership in the expense's household", async () => {
 		const expense = await create();
 		await remove(expense.id);

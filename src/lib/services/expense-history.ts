@@ -148,7 +148,10 @@ function describeDebts(
 
 export type RestoreExpenseOutcome =
 	| ({ kind: "done" } & RestoreExpenseResponse)
-	| { kind: "forbidden" | "not_found" | "storage_error" | "version_conflict" };
+	| {
+			kind:
+				"forbidden" | "not_found" | "storage_error" | "unsupported_currency" | "version_conflict";
+	  };
 
 /** Restores only the version the person reviewed, and reports the balances that resulted. */
 export async function restoreExpenseForActor(
@@ -169,6 +172,7 @@ export async function restoreExpenseForActor(
 	if (restored.err)
 		return { kind: isExpenseActorForbidden(restored.val.cause) ? "forbidden" : "storage_error" };
 	if (!restored.val) return { kind: "not_found" };
+	if (restored.val.status === "unsupported_currency") return { kind: "unsupported_currency" };
 	const { balanceImpact, status } = restored.val;
 	if (status === "version_conflict") return { kind: "version_conflict" };
 	if (status !== "restored") return { debts: [], kind: "done", status: "already_active" };

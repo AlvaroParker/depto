@@ -5,6 +5,7 @@ import {
 	forbiddenResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
+import { UNSUPPORTED_RESTORATION_CURRENCY } from "@/lib/const/currencies";
 import { restoreExpenseForActor } from "@/lib/services/expense-history";
 import {
 	RestoreExpenseInputSchema,
@@ -40,6 +41,8 @@ export async function POST(request: Request, { params }: RestoreExpenseRouteCont
 			return databaseErrorResponse();
 		case "forbidden":
 			return forbiddenResponse();
+		case "unsupported_currency":
+			return NextResponse.json(UNSUPPORTED_RESTORATION_CURRENCY, { status: 422 });
 		case "not_found":
 			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
 		case "version_conflict":
