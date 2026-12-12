@@ -759,7 +759,7 @@ export async function listOAuthGrantsForUser(
 	return safeDbCall(async () => {
 		const rows = await database
 			.prepare(
-				`SELECT g.id, c.name AS client_name, g.scopes, g.created_at, g.last_used_at,
+				`SELECT g.id, g.client_id, c.name AS client_name, g.scopes, g.created_at, g.last_used_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_access_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL) AS access_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.rotated_at IS NULL) AS refresh_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_authorization_codes t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.consumed_at IS NULL) AS code_expires_at,
@@ -777,6 +777,7 @@ export async function listOAuthGrantsForUser(
 				refresh_expires_at: string | null;
 				code_expires_at: string | null;
 				refresh_reuse_detected: number;
+				client_id: string;
 				client_name: string;
 				created_at: string;
 				id: string;
@@ -795,6 +796,7 @@ export async function listOAuthGrantsForUser(
 						: row.code_expires_at && row.code_expires_at > now.toISOString()
 							? "awaiting_exchange"
 							: "expired",
+			clientId: row.client_id,
 			clientName: row.client_name,
 			createdAt: row.created_at,
 			householdName: row.household_name,

@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LocalDateTime } from "@/components/ui/local-date-time";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { apiRequest } from "@/lib/api/client";
 import type { OAuthGrantSummary } from "@/lib/types/oauth";
 
@@ -42,6 +43,26 @@ export function ConnectedApplications({
 	const [notice, setNotice] = useState<{ done: boolean; text: string } | null>(null);
 	const noticeRef = useRef<HTMLParagraphElement>(null);
 	const [pending, startTransition] = useTransition();
+	const gesture = useConfirmationGesture();
+	const detailsId = useId();
+	const pageGrants = useRef(initialGrants);
+	useEffect(() => {
+		pageGrants.current = initialGrants;
+	}, [initialGrants]);
+
+	/** Reads again if the page brought its own list meanwhile: either of the two could be older. */
+	async function readGrants() {
+		for (;;) {
+			const instead = pageGrants.current;
+			const result = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants", {
+				cache: "no-store",
+				signal: AbortSignal.timeout(8000),
+			});
+			if (pageGrants.current !== instead) continue;
+			const grants = result.ok && Array.isArray(result.val?.grants) ? result.val.grants : null;
+			return { grants, instead };
+		}
+	}
 
 	function disconnect() {
 		if (!disconnectingGrant) return;
@@ -50,35 +71,56 @@ export function ConnectedApplications({
 		startTransition(async () => {
 			const result = await apiRequest<null>(`/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
 				method: "DELETE",
+				signal: AbortSignal.timeout(8000),
 			});
-			// This connection ended before: by an attempt whose answer was lost, or because the application
-			// was connected again, which replaces it. Only the current list says whether it has access.
-			const alreadyInactive = result.err && result.val.code === "GRANT_NOT_FOUND";
-			if (result.err && !alreadyInactive) {
+			const failure = result.err ? result.val : null;
+			const alreadyInactive = failure?.code === "GRANT_NOT_FOUND";
+			const { httpStatus = 0 } = failure ?? {};
+			if (failure && !alreadyInactive && httpStatus >= 400 && httpStatus < 500) {
+				// Only this attempt is known to have changed nothing. An earlier one may have worked.
+				const reason =
+					httpStatus === 401
+						? "Tu sesión terminó o cambió de cuenta. Vuelve a cargar la página para ingresar."
+						: failure.message;
+				setError(`Este intento no desconectó ${grant.clientName}. ${reason}`);
+				return;
+			}
+
+			// The application may have been connected again before any answer arrived, even a successful
+			// one. Only a list read now says what has access.
+			const uncertain = Boolean(failure) && !alreadyInactive;
+			const current = await readGrants();
+			setReloaded(current);
+			if (current.grants?.some(({ id }) => id === grant.id)) {
+				setNotice(null);
 				setError(
-					result.val.code === "NETWORK_ERROR"
-						? `No pudimos desconectar ${grant.clientName}. Revisa tu conexión e inténtalo nuevamente.`
-						: `No pudimos desconectar ${grant.clientName}. Inténtalo nuevamente.`,
+					`No pudimos confirmar la desconexión de ${grant.clientName}. Esta conexión sigue en tu lista. Inténtalo nuevamente.`,
 				);
 				return;
 			}
-			if (alreadyInactive) {
-				const current = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants");
-				setReloaded({ grants: current.ok ? current.val.grants : null, instead: initialGrants });
+			if (uncertain && !current.grants) {
+				const unknown = `No pudimos confirmar si se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.`;
+				// Stays on the page if the person closes the dialog without retrying.
+				setNotice({ done: false, text: unknown });
+				setError(
+					`${unknown} ${failure?.code === "NETWORK_ERROR" ? "Revisa tu conexión a internet e inténtalo" : "Inténtalo"} nuevamente.`,
+				);
+				return;
 			}
-			setDisconnected((current) => [...current, grant.id]);
+			setDisconnected((ids) => [...ids, grant.id]);
 			setDisconnectingGrant(null);
-			setNotice(
-				alreadyInactive
-					? {
-							done: false,
-							text: `La conexión anterior de ${grant.clientName} con ${grant.householdName} ya no estaba activa. Revisa la lista de conexiones actuales.`,
-						}
-					: {
-							done: true,
-							text: `Se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.`,
-						},
-			);
+			if (failure) {
+				setNotice({
+					done: false,
+					text: `La conexión anterior de ${grant.clientName} con ${grant.householdName} ya no está activa.${current.grants ? " Revisa la lista de conexiones actuales." : ""}`,
+				});
+				return;
+			}
+			const stillConnected = current.grants?.some(({ clientId }) => clientId === grant.clientId);
+			setNotice({
+				done: true,
+				text: `Se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.${stillConnected ? " La aplicación tiene otra conexión, que sigue en la lista." : ""}`,
+			});
 		});
 	}
 
@@ -127,6 +169,12 @@ export function ConnectedApplications({
 									<p className="text-ink-muted mt-1 text-sm break-words">
 										Casa: {grant.householdName}
 									</p>
+									<p className="text-ink-muted mt-1 text-xs" id={`registration-${grant.id}`}>
+										Registro de la aplicación:{" "}
+										<code className="text-ink font-mono break-all" translate="no">
+											{grant.clientId}
+										</code>
+									</p>
 									<p className="mt-2 text-sm">{connectionStatusLabels[grant.status]}</p>
 									{grant.refreshReuseDetected ? (
 										<p className="text-ink-muted mt-1 text-sm">
@@ -172,10 +220,12 @@ export function ConnectedApplications({
 									aria-describedby={[
 										`connected-${grant.id}`,
 										...grant.scopes.map((scope) => `permission-${grant.id}-${scope}`),
+										`registration-${grant.id}`,
 									].join(" ")}
 									aria-label={`Desconectar aplicación ${grant.clientName} de ${grant.householdName}`}
 									disabled={pending}
-									onClick={() => {
+									onClick={(event) => {
+										gesture.remember(event);
 										setError(null);
 										setNotice(null);
 										setDisconnectingGrant(grant);
@@ -202,10 +252,18 @@ export function ConnectedApplications({
 				title="Desconectar aplicación"
 			>
 				{disconnectingGrant ? (
-					<p className="text-ink-muted mb-4 text-sm break-words">
-						Conectada el <LocalDateTime value={disconnectingGrant.createdAt} />.{" "}
-						{disconnectingGrant.scopes.map((scope) => scopeLabels[scope] ?? scope).join(" · ")}
-					</p>
+					<div className="text-ink-muted mb-4 space-y-2 text-sm break-words" id={detailsId}>
+						<p>
+							Conectada el <LocalDateTime value={disconnectingGrant.createdAt} />.{" "}
+							{disconnectingGrant.scopes.map((scope) => scopeLabels[scope] ?? scope).join(" · ")}
+						</p>
+						<p>
+							Registro de la aplicación:{" "}
+							<code className="text-ink font-mono break-all" translate="no">
+								{disconnectingGrant.clientId}
+							</code>
+						</p>
+					</div>
 				) : null}
 				{error ? (
 					<p className="text-danger mb-4 text-sm" role="alert">
@@ -216,7 +274,15 @@ export function ConnectedApplications({
 					<Button disabled={pending} onClick={closeDialog} variant="secondary">
 						Cancelar
 					</Button>
-					<Button disabled={pending} onClick={disconnect} variant="danger">
+					<Button
+						aria-describedby={detailsId}
+						disabled={pending}
+						variant="danger"
+						onPointerDown={gesture.onPointerDown}
+						onClick={(event) => {
+							if (gesture.accept(event)) disconnect();
+						}}
+					>
 						{pending ? "Desconectando aplicación…" : "Desconectar aplicación"}
 					</Button>
 				</div>

@@ -31,6 +31,8 @@ export interface OAuthGrantSummary {
 	refreshExpiresAt: string | null;
 	status: "active" | "refreshable" | "awaiting_exchange" | "expired";
 	refreshReuseDetected: boolean;
+	/** Public registration identifier. Names are chosen by the application and can repeat. */
+	clientId: string;
 	clientName: string;
 	createdAt: string;
 	householdName: string;
