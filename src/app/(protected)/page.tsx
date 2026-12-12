@@ -5,6 +5,8 @@ import { PersonalObligations } from "@/components/dashboard/personal-obligations
 import { PersonalSummaryCards } from "@/components/dashboard/personal-summary-cards";
 import { ExpenseList } from "@/components/expenses/expense-list";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { canManageHousehold } from "@/lib/const/roles";
+import { findActiveParticipants } from "@/lib/db/participants";
 import { findBankTransferDetailsByParticipantIds } from "@/lib/db/bank-accounts";
 import type { ExpenseSummary } from "@/lib/types/expense";
 
@@ -48,6 +50,10 @@ export default async function DashboardPage() {
 	});
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
+	const firstMembers =
+		!dashboard.recentExpenses.length && canManageHousehold(actor.householdRole)
+			? await findActiveParticipants(actor.householdId)
+			: null;
 	const bankTransferDetails = await findBankTransferDetailsByParticipantIds(
 		actor.householdId,
 		dashboard.debtsByParticipant
@@ -67,6 +73,14 @@ export default async function DashboardPage() {
 				<p className="text-ink-muted mt-3 max-w-xl text-sm leading-6">
 					Lo que debes, lo que te deben y cuánto has gastado hasta ahora.
 				</p>
+				{firstMembers?.ok && firstMembers.val.length === 1 ? (
+					<Link
+						className="text-accent-strong mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
+						href="/settings/users#household-invitations-title"
+					>
+						Invitar personas a la casa
+					</Link>
+				) : null}
 				<PersonalObligations summary={dashboard} />
 				<PersonalDebtOverview
 					bankTransferDetailsByParticipantId={bankTransferDetails.val}

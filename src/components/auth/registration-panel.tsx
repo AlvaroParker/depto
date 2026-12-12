@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { auth } from "@/auth";
-import { RegistrationForm } from "@/components/auth/new-household-form";
+import { AccountCreationForm } from "@/components/auth/account-creation-form";
 import { registrationAccess } from "@/lib/const/registration";
 import { getRegistrationMode } from "@/lib/db/bindings";
 import { findUsableCreationInvitation } from "@/lib/db/household-registration";
@@ -28,8 +28,8 @@ function Panel({
 	title: string;
 }) {
 	return (
-		<div className="flex min-h-screen items-center justify-center px-5 py-12">
-			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-xl rounded-[2rem] border p-7 sm:p-10">
+		<div className="flex min-h-screen items-center justify-center px-4 py-5 sm:py-12">
+			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-xl rounded-[2rem] border p-5 sm:p-10">
 				<h1 className="font-display text-4xl font-semibold tracking-[-0.03em] text-balance">
 					{title}
 				</h1>
@@ -54,6 +54,9 @@ function formatExpiry(expiresAt: string): string {
 	return new Intl.DateTimeFormat("es-CL", {
 		day: "numeric",
 		month: "long",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
 		timeZone: "America/Santiago",
 	}).format(new Date(expiresAt));
 }
@@ -142,14 +145,18 @@ export async function RegistrationPanel({ token }: { token?: string }) {
 		>
 			<p className="text-ink-muted mt-3 text-sm leading-6 text-pretty">
 				{invitation?.val
-					? `Esta invitación sirve una sola vez y vence el ${formatExpiry(invitation.val.expiresAt)}.`
-					: "¿Te invitaron a una casa que ya existe? No crees otra: abre el enlace que te enviaron."}
+					? `Esta invitación sirve una sola vez y vence el ${formatExpiry(invitation.val.expiresAt)} (hora de Santiago).`
+					: "¿Te invitaron a una casa? Abre el enlace que te enviaron para unirte."}
 			</p>
-			<div className="border-line mt-6 grid border-b pb-6">
+			<div className="border-line mt-3 grid border-b pb-4 sm:mt-6 sm:pb-6">
 				<LoginLink />
 			</div>
-			<div className="mt-6">
-				<RegistrationForm token={token} />
+			<div className="mt-4 sm:mt-6">
+				<AccountCreationForm
+					kind="create"
+					allowWithoutInvitation={mode === "public"}
+					token={token}
+				/>
 			</div>
 		</Panel>
 	);

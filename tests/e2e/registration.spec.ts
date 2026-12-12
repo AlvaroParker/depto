@@ -62,12 +62,33 @@ test("lets a visitor create a household, correcting a rejected form on the way",
 	await page.keyboard.press("Enter");
 	await page.waitForURL("/");
 	await expect(currentHouseholdLink(page, householdName)).toBeVisible();
+	await page.getByRole("link", { name: "Invitar personas a la casa" }).click();
+	await expect(page.getByRole("heading", { name: "Invitar con enlace" })).toBeInViewport();
 	await expectHouseholdAdmin(page, true);
 
 	await page.goto("/register");
 	await expect(page.getByRole("heading", { name: "Ya tienes una cuenta" })).toBeVisible();
 	await page.getByRole("link", { name: "Ir a Tus casas" }).click();
 	await expect(page).toHaveURL(/\/households$/);
+});
+
+test("explains how to sign in after registration succeeds but automatic login fails", async ({
+	page,
+}) => {
+	test.skip(!isPublic, "Needs REGISTRATION_MODE=public.");
+	await page.goto("/register");
+	await fillForm(page, uniqueName("Casa sin sesión"), `ingreso-${Date.now()}`);
+	await page.route(
+		(url) => url.pathname === "/api/auth/callback/credentials",
+		(route) => route.abort(),
+	);
+	await page.getByRole("button", { name: "Crear la casa" }).click();
+	const result = page
+		.getByRole("status")
+		.filter({ hasText: "Tu casa y tu cuenta ya están creadas" });
+	await expect(result).toBeFocused();
+	await expect(result.getByRole("link", { name: "Ingresar" })).toHaveAttribute("href", "/login");
+	await expect(page.getByRole("button", { name: "Crear la casa" })).toHaveCount(0);
 });
 
 test("spends an operator link once", async ({ browser, page }) => {

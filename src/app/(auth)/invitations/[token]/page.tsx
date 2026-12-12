@@ -26,8 +26,8 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 	if (existing?.err) throw new Error("Could not load the invitation.");
 	const alreadyMember = Boolean(existing?.val);
 	return (
-		<div className="flex min-h-screen items-center justify-center px-5 py-12">
-			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-lg rounded-[2rem] border p-7 sm:p-10">
+		<div className="flex min-h-screen items-center justify-center px-4 py-5 sm:py-12">
+			<section className="animate-rise border-line bg-paper/90 shadow-card w-full max-w-xl rounded-[2rem] border p-5 sm:p-10">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.2em]">INVITACIÓN</p>
 				{invitation?.status === "pending" && alreadyMember ? (
 					<>
@@ -49,7 +49,7 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 						<h1 className="font-display mt-3 text-4xl font-semibold tracking-[-0.03em] [overflow-wrap:anywhere]">
 							Únete a {invitation.householdName}
 						</h1>
-						<p className="text-ink-muted mt-3 mb-8 text-sm leading-6">
+						<p className="text-ink-muted mt-3 mb-4 text-sm leading-6 text-pretty sm:mb-6">
 							Participarás como {HOUSEHOLD_ROLE_LABELS[invitation.role].toLowerCase()}. Tus otras
 							casas no cambian.
 						</p>

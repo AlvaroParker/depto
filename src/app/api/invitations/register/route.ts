@@ -15,7 +15,11 @@ export async function POST(request: Request): Promise<Response> {
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "invalid" || result.val.kind === "already_member") {
 		return NextResponse.json(
-			{ message: "Esta invitación ya no es válida. Pide una nueva a quien administra la casa." },
+			{
+				code: "INVITATION_INVALID",
+				message:
+					"Esta invitación ya no es válida. Si ya creaste tu cuenta, ingresa con ella. Si no, pide otro enlace a quien administra la casa.",
+			},
 			{ status: 410 },
 		);
 	}

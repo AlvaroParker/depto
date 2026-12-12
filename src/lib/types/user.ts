@@ -36,7 +36,10 @@ const usernameSchema = z
 	.trim()
 	.min(3, "El usuario debe tener al menos 3 caracteres.")
 	.max(32, "El usuario no puede superar los 32 caracteres.")
-	.regex(/^[a-zA-Z0-9._-]+$/, "Usa solamente letras, números, puntos, guiones y guiones bajos.");
+	.regex(
+		/^[a-zA-Z0-9._-]+$/,
+		"Usa letras sin tildes ni ñ, números, puntos, guiones o guiones bajos.",
+	);
 
 const passwordSchema = z
 	.string()
