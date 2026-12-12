@@ -22,8 +22,10 @@ const focusableSelector = [
 	'[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-function focusFallback(): void {
+function focusFallback(preferred?: RefObject<HTMLElement | null>): void {
+	const target = preferred?.current;
 	const fallback =
+		(target?.isConnected ? target : null) ??
 		document.querySelector<HTMLElement>('[role="status"]:not(:empty)') ??
 		document.querySelector<HTMLElement>("main h1, h1");
 	if (!fallback) return;
@@ -120,8 +122,7 @@ export function Dialog({
 			}
 			document.body.style.overflow = previousBodyOverflow;
 			if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
-			else if (fallbackFocus?.current?.isConnected) fallbackFocus.current.focus();
-			else focusFallback();
+			else focusFallback(fallbackFocus);
 		};
 	}, [fallbackFocus, open]);
 

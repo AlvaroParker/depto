@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { LocalDateTime } from "@/components/ui/local-date-time";
 import type { OAuthGrantSummary } from "@/lib/types/oauth";
 
 const scopeLabels: Record<string, string> = {
@@ -93,22 +94,24 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 									{grant.refreshExpiresAt ? (
 										<p className="text-ink-muted mt-1 text-xs">
 											Puede renovar el acceso hasta el{" "}
-											{new Date(grant.refreshExpiresAt).toLocaleString("es-CL")}.
+											<LocalDateTime value={grant.refreshExpiresAt} />.
 										</p>
 									) : grant.status === "active" && grant.accessExpiresAt ? (
 										<p className="text-ink-muted mt-1 text-xs">
-											Acceso hasta el {new Date(grant.accessExpiresAt).toLocaleString("es-CL")}.
-											Esta conexión no tiene renovación automática.
+											Acceso hasta el <LocalDateTime value={grant.accessExpiresAt} />. Esta conexión
+											no tiene renovación automática.
 										</p>
 									) : null}
 									<p className="text-ink-muted mt-1 text-xs">
-										Conectada el {new Date(grant.createdAt).toLocaleString("es-CL")}
+										Conectada el <LocalDateTime value={grant.createdAt} />
 									</p>
 									<p className="text-ink-muted mt-1 text-xs">
 										Último uso:{" "}
-										{grant.lastUsedAt
-											? new Date(grant.lastUsedAt).toLocaleString("es-CL")
-											: "Aún no utilizada"}
+										{grant.lastUsedAt ? (
+											<LocalDateTime value={grant.lastUsedAt} />
+										) : (
+											"Aún no utilizada"
+										)}
 									</p>
 									<ul aria-label="Permisos concedidos" className="mt-3 flex flex-wrap gap-2">
 										{grant.scopes.map((scope) => (

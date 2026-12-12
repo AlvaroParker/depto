@@ -17,6 +17,10 @@ interface PasswordSettingsProps {
 	username: string;
 }
 
+function focusNotice(notice: HTMLDivElement | null) {
+	notice?.focus();
+}
+
 export function PasswordSettings({ remembered, username }: PasswordSettingsProps) {
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
@@ -66,7 +70,7 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 		return (
 			<div
 				className="mt-8 text-sm leading-6 outline-none"
-				ref={(notice) => notice?.focus()}
+				ref={focusNotice}
 				role={signInRequired === "uncertain" ? "alert" : "status"}
 				tabIndex={-1}
 			>
