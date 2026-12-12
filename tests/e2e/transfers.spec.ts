@@ -1,4 +1,4 @@
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 import { PNG_BYTES } from "../fixtures/files";
@@ -72,7 +72,21 @@ async function reviewOldestFirst(page: Page, amount: string): Promise<void> {
 	await page.getByRole("button", { name: "Ayer" }).click();
 	await page.getByRole("button", { name: "Revisar transferencia" }).click();
 	await expect(page.getByRole("heading", { name: "Revisa antes de registrar" })).toBeFocused();
+	await acknowledgeRepeatedAmount(page);
 }
+
+const confirmation = (page: Page) =>
+	page.getByRole("checkbox", { name: /Es otra transferencia|Revisé los cambios/ });
+
+/** Other tests pay Trinidad too, so an amount may already be recorded and need a confirmation. */
+async function acknowledgeRepeatedAmount(page: Page): Promise<void> {
+	await expect(page.getByRole("heading", { name: "Revisa antes de registrar" })).toBeVisible();
+	if (await confirmation(page).count()) await confirmation(page).check();
+}
+
+/** Where an element is in the page, however far it is scrolled. */
+const pageTop = (locator: Locator) =>
+	locator.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
 
 async function asTrinidad(browser: Browser, run: (page: Page) => Promise<void>): Promise<void> {
 	const context = await browser.newContext();
@@ -110,6 +124,7 @@ test("records a partial transfer once when the answer to the first attempt is lo
 		await route.fetch();
 		await route.abort();
 	});
+	await acknowledgeRepeatedAmount(page);
 	const record = page.getByRole("button", { name: "Registrar $7.000" });
 	await record.click();
 	await expect(
@@ -157,10 +172,10 @@ test("pays chosen expenses in order and asks again when the debt changes", async
 	await page.getByRole("radio", { name: /Elegir los gastos/ }).check();
 	const list = page.getByRole("list", { name: "Gastos pendientes" });
 	const third = list.getByRole("checkbox", { name: new RegExp(names[2]) });
-	const before = await third.boundingBox();
+	const before = await pageTop(third);
 	await list.getByRole("checkbox", { name: new RegExp(names[1]) }).check();
 	// Choosing an expense must not move the ones still to be chosen.
-	expect((await third.boundingBox())!.y - before!.y).toBeCloseTo(0, 0);
+	expect((await pageTop(third)) - before).toBeCloseTo(0, 0);
 	await third.check();
 
 	const order = page.getByRole("list", { name: "Orden en que se pagan" });
@@ -172,6 +187,7 @@ test("pays chosen expenses in order and asks again when the debt changes", async
 	await expect(order.getByRole("listitem").first()).toContainText(names[2]);
 	await expect(order.getByRole("listitem").nth(1)).toContainText("Paga $6.000, quedan $2.000");
 	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	await acknowledgeRepeatedAmount(page);
 	const record = page.getByRole("button", { name: "Registrar $9.000" });
 	await expect(record).toBeEnabled();
 
@@ -188,7 +204,7 @@ test("pays chosen expenses in order and asks again when the debt changes", async
 	await expect(changed).toContainText("quedan $1.000");
 	await expect(changed).toContainText("Actualizado");
 	await expect(record).toBeDisabled();
-	await page.getByRole("checkbox", { name: /Revisé los cambios/ }).check();
+	await confirmation(page).check();
 	await record.click();
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	await page.goto(urls[0]);
