@@ -82,7 +82,9 @@ export function SplitPresetPicker({
 				<strong>{suggestion ? suggestion.preset.name : "Divisiones guardadas"}</strong>
 				<p className="text-ink-muted mt-1">
 					{suggestion
-						? "Sugerida por " + suggestion.reason.toLowerCase()
+						? suggestion.reason === "Casa"
+							? "Sugerida para la casa"
+							: "Sugerida por " + suggestion.reason.toLowerCase()
 						: "Revisa un reparto antes de aplicarlo."}
 				</p>
 			</div>

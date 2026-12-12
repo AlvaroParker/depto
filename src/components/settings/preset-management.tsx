@@ -24,7 +24,7 @@ interface ManagementProps {
 
 const hints = {
 	equal: "El resto se distribuye de a un peso según el orden de la casa.",
-	percentage: "Usa hasta dos decimales. Los porcentajes deben sumar 100 %.",
+	percentage: "Usa hasta dos decimales. El total debe ser 100 %.",
 	weight: "Usa números enteros. Por ejemplo, 2 y 1 reparten dos tercios y un tercio.",
 	fixed: "Escribe los montos en CLP. Deja en blanco a quienes se reparten el resto por igual.",
 };
@@ -159,7 +159,7 @@ function PresetEditor({
 											aria-label={unit + " de " + person.name}
 											name={"part-" + person.id}
 											key={method}
-											className="border-line-strong bg-paper text-ink focus:ring-accent/25 min-h-11 w-28 min-w-0 rounded-xl border px-3 text-right text-base tabular-nums focus:ring-3 disabled:opacity-40"
+											className="border-line-strong bg-paper text-ink placeholder:text-ink-faint focus:ring-accent/25 min-h-11 w-28 min-w-0 rounded-xl border px-3 text-right text-base tabular-nums focus:ring-3 disabled:opacity-40"
 											inputMode={method === "percentage" ? "decimal" : "numeric"}
 											disabled={!checked}
 											placeholder={method === "fixed" && checked ? "Resto" : ""}
@@ -233,14 +233,14 @@ function PresetEditor({
 						Sugerir para toda la casa
 					</label>
 				</fieldset>
-				{validation || error ? (
-					<p role="alert" className="text-danger text-sm">
+				<div className="grid gap-2">
+					<p role="alert" className="text-danger min-h-10 text-sm">
 						{validation || error}
 					</p>
-				) : null}
-				<Button type="submit" disabled={pending}>
-					{pending ? "Guardando…" : "Guardar división"}
-				</Button>
+					<Button type="submit" disabled={pending}>
+						{pending ? "Guardando…" : "Guardar división"}
+					</Button>
+				</div>
 			</fieldset>
 		</form>
 	);
@@ -292,7 +292,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 					porcentaje, por peso relativo o con montos fijos.
 				</p>
 			) : null}
-			<ul className="divide-line border-line mt-6 divide-y border-y">
+			<ul className="divide-line border-line mt-6 divide-y border-y empty:hidden">
 				{catalog.presets.map((preset) => {
 					const { defaults } = preset;
 					const missing = unavailableMembers(preset, catalog.people);
@@ -302,7 +302,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 								"Regla inactiva"),
 						defaults.merchantName,
 						kinds.find((k) => k.id === defaults.kindId)?.name,
-						defaults.household && "Toda la casa",
+						defaults.household && "toda la casa",
 					].filter(Boolean);
 					return (
 						<li key={preset.id} className="flex flex-wrap items-center justify-between gap-3 py-5">
@@ -330,10 +330,15 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 								) : null}
 							</div>
 							<div className="flex flex-wrap gap-1">
-								<Button variant="secondary" onClick={() => show({ preset })}>
+								<Button
+									aria-label={`Editar ${preset.name}`}
+									variant="secondary"
+									onClick={() => show({ preset })}
+								>
 									Editar
 								</Button>
 								<Button
+									aria-label={`Eliminar ${preset.name}`}
 									variant="ghost"
 									className="text-danger"
 									onClick={() => show({ preset, deleting: true })}

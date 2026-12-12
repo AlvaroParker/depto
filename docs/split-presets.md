@@ -1,0 +1,36 @@
+# Divisiones guardadas
+
+Desde **Ajustes → Divisiones guardadas**, un administrador puede crear, cambiar o eliminar
+divisiones para su casa. Cada división combina personas con una forma de reparto. Puede tener
+una sugerencia por categoría, una por comercio, una por regla recurrente y una para la casa.
+Cada criterio funciona por separado. Para reasignar un criterio, quítalo primero de la división
+anterior. Dos divisiones de la misma casa no pueden reservar el mismo criterio ni el mismo nombre.
+
+En **Agregar gasto** o **Editar gasto**, abre **Ver divisiones**. Revisa los montos y elige
+**Aplicar división** para copiar las partes al formulario. Puedes corregirlas antes de guardar.
+Si cambias el total, ajusta las partes o vuelve a aplicar la división. Al reemplazar el reparto,
+vuelve a marcar los reembolsos iniciales que correspondan. Se conservan las confirmaciones
+habituales para corregir gastos con pagos. Los gastos con reparto por producto y las cuentas
+abiertas que el usuario no puede recalcular quedan fuera de este flujo.
+
+## Integración
+
+- Aplica `0029_split_presets.sql` antes de publicar. Solo añade una tabla y sus índices.
+  La versión anterior de la aplicación sigue leyendo y escribiendo los mismos gastos.
+- `readPresetCatalog(actor)` en `src/lib/db/split-presets.ts` obtiene las divisiones, las personas
+  en orden de reparto y las reglas habilitadas de la casa del actor. Para gestionar divisiones,
+  `changeSplitPreset` comprueba la administración, las referencias y la versión en la escritura.
+- `suggestSplitPreset(catalog, context)` en `src/lib/split-presets.ts` prioriza la regla recurrente,
+  el comercio, la categoría y la casa, en ese orden. Sin una regla explícita, usa la periodicidad
+  y los filtros de las reglas del mes. Entre varias coincidencias con división gana la menor
+  clave de regla en orden lexicográfico. Las comparaciones de texto conservan los acentos.
+- `allocateSplitPreset(preset, amountMinor, catalog.people)` devuelve `participantIds`,
+  `shareAllocations` y `splitMode: "custom"`. Rechaza personas ausentes o sin acceso.
+  Los porcentajes se expresan en puntos básicos que suman 10 000. Los pesos relativos son
+  enteros positivos. En montos fijos, cada valor entero está en CLP y las personas con valor
+  nulo se dividen el saldo por igual. En partes iguales todos los valores son nulos.
+  Los pesos sobrantes se asignan por mayor resto fraccional y, en empate, por orden de la casa.
+- Para reutilizar la vista previa, pasa el catálogo y los datos actuales a `SplitPresetPicker`.
+  Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
+  antes de copiar los montos. Al persistir, guarda las partes resultantes como cualquier reparto
+  manual. No recalcules desde la división al reabrir o publicar un borrador.

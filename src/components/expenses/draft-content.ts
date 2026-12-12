@@ -55,6 +55,7 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		initialPaidParticipantIds: content.initialPaidParticipantIds,
 		itemization: content.itemization,
 		kindId: content.kindId ?? "",
+		merchantName: content.merchantName ?? "",
 		name: content.name ?? "",
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",

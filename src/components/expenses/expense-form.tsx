@@ -212,6 +212,10 @@ export function ExpenseForm({
 
 	function submit(formData: FormData) {
 		if (!resetErrors()) return;
+		if (!Number.isSafeInteger(fields.amountMinor) || fields.amountMinor <= 0) {
+			setErrors({ amountMinor: ["Ingresa un monto válido en pesos enteros."] });
+			return;
+		}
 		// Lines nobody touched are not sent, so an older receipt that does not add up can be renamed.
 		const allowUnfinished = Boolean(expense?.itemization) && !linesChanged;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished })) return;

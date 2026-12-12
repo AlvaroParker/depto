@@ -62,7 +62,7 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await member.getByRole("link", { name: "Editar" }).click();
 		await expect(second).toHaveValue("5001");
 		await open.click();
-		await row.getByRole("button", { name: "Editar" }).click();
+		await row.getByRole("button", { name: `Editar ${preset}` }).click();
 		await page.getByLabel("Cómo se divide").selectOption("equal");
 		await page.getByRole("button", { name: "Guardar división" }).click();
 		await expect(row).toContainText("Partes iguales");
@@ -75,7 +75,7 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await expect(first).toHaveValue("5001");
 		await member.getByRole("button", { name: "Guardar cambios", exact: true }).click();
 		await expect(member.getByRole("heading", { name: expense })).toBeVisible();
-		await row.getByRole("button", { name: "Eliminar" }).click();
+		await row.getByRole("button", { name: `Eliminar ${preset}` }).click();
 		await page.getByRole("button", { name: "Eliminar división" }).click();
 		await expect(row).toHaveCount(0);
 	} finally {
