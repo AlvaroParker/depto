@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
-import { putReceiptFile } from "@/lib/api/receipts";
+import { putReceiptFile, uploadReceipt } from "@/lib/api/receipts";
 import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
@@ -889,38 +889,48 @@ describe("expense form with receipt lines", () => {
 		expect(Boolean(screen.queryByText("Cuadra con el total"))).toBe(balanced);
 		expect(Boolean(screen.queryByText("Las líneas superan el total por $100"))).toBe(!balanced);
 		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
-		const renamed = save();
-		expect(renamed).toMatchObject({
-			amountMinor: 1_001,
-			expectedVersion: 4,
-			paidByParticipantId: "participant_alvaro",
-			shareAllocations: [{ shareAmountMinor: 500 }, { shareAmountMinor: 501 }],
+		expect(save()).toEqual({
+			action: "correct",
+			changes: { details: { name: "Verduras" } },
 		});
-		expect(renamed).not.toHaveProperty("itemization");
 	});
 
-	it("does not claim that nothing was saved when an earlier answer was lost", async () => {
+	it("uploads the pending receipt once a retry confirms the earlier correction was saved", async () => {
+		const facts = {
+			amountMinor: expense.amountMinor,
+			payerName: expense.payer.name,
+			splitLabel: "Por productos",
+		};
 		const request = vi
 			.fn()
-			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockResolvedValueOnce(
-				Response.json({ code: "VERSION_CONFLICT", message: "" }, { status: 409 }),
-			);
+				Response.json({
+					after: { ...facts, name: "Verduras" },
+					before: { ...facts, name: expense.name },
+					input: { name: "Verduras" },
+					people: [],
+					version: expense.version,
+				}),
+			)
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockResolvedValueOnce(Response.json({ unchanged: true, version: 5 }));
+		vi.mocked(uploadReceipt).mockResolvedValueOnce(Ok(expense));
 		vi.stubGlobal("fetch", request);
 		const user = userEvent.setup();
 		const { container } = renderForm(expense);
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
 		const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
 		await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
 		const submit = screen.getByRole("button", { name: "Guardar cambios" });
 		await user.click(submit);
 		await screen.findByText(/No pudimos conectarnos/);
+		expect(uploadReceipt).not.toHaveBeenCalled();
 		await waitFor(() => expect(submit).toBeEnabled());
 		await user.click(submit);
-		const explanation = (await screen.findByText(/intento anterior quedó sin respuesta/)).closest(
-			'[role="alert"]',
+		await waitFor(() =>
+			expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, expect.any(Function)),
 		);
-		expect(explanation).toHaveTextContent("pueden estar ya guardados");
-		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
+		expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
 	});
 
 	it("keeps recorded shares when every product still names the same people", () => {
