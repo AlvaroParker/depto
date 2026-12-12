@@ -334,6 +334,9 @@ describe("expense form with saved divisions", () => {
 
 		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
 		expect(screen.getByLabelText("División guardada")).toHaveValue("internet");
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/Aplicada en este gasto/,
+		);
 		await user.keyboard("{Escape}");
 		await user.click(screen.getByRole("button", { name: "Ajustar montos" }));
 		expect(part(alvaro)).toHaveFocus();
@@ -345,8 +348,16 @@ describe("expense form with saved divisions", () => {
 		await user.clear(part(alvaro));
 		await user.type(part(alvaro), "9.000");
 		expect(screen.getByText("Aplicada y ajustada a mano.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/ajustaste los montos/i,
+		);
 
 		rerender(form(catalogOf(food, division("internet", "Wifi", [1_000, 9_000], 2))));
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/división guardada cambió/i,
+		);
+		await user.keyboard("{Escape}");
 		expect(amounts).toHaveAccessibleDescription("Copiados de «Internet» y ajustados a mano.");
 		expect(part(alvaro)).toHaveValue("9.000");
 		expect(part(camila)).toHaveValue("3000");

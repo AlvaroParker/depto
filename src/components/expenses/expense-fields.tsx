@@ -240,9 +240,7 @@ export function useExpenseFields(
 		})),
 	);
 	// Only says where the amounts came from. The amounts themselves are the ones in the fields.
-	const [appliedCopy, setAppliedCopy] = useState<
-		(Omit<AppliedPreset, "state"> & { shares: Shares }) | null
-	>(null);
+	const [appliedCopy, setAppliedCopy] = useState<Omit<AppliedPreset, "state"> | null>(null);
 	/** Marks taken back because what they settled changed. The person decides again. */
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
 	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
@@ -360,13 +358,12 @@ export function useExpenseFields(
 		splitMode !== "equal" &&
 		(hasAmountErrors || amountMinor <= 0 || allocatedTotal !== amountMinor);
 	const appliedPreset: AppliedPreset | null = appliedCopy && {
-		amountMinor: appliedCopy.amountMinor,
-		id: appliedCopy.id,
-		name: appliedCopy.name,
+		...appliedCopy,
 		state:
 			appliedCopy.amountMinor !== amountMinor && manualAllocationInvalid
 				? "stale"
-				: appliedCopy.amountMinor === amountMinor &&
+				: !manualAllocationInvalid &&
+					  appliedCopy.amountMinor === amountMinor &&
 					  selectedParticipantIds.length === Object.keys(appliedCopy.shares).length &&
 					  selectedParticipantIds.every((id) => shareAmounts[id] === appliedCopy.shares[id])
 					? "exact"
@@ -495,19 +492,20 @@ export function useExpenseFields(
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
 
-	function applyPreset(snapshot: PresetAllocation, { id, name }: SplitPreset) {
+	function applyPreset(snapshot: PresetAllocation, { id, name, version }: SplitPreset) {
 		const shares = Object.fromEntries(
 			snapshot.shareAllocations.map(({ participantId, shareAmountMinor }) => [
 				participantId,
 				shareAmountMinor,
 			]),
 		);
-		setAppliedCopy({ amountMinor, id, name, shares });
+		changeSplitChoice(snapshot.splitMode);
+		setAppliedCopy({ amountMinor, id, name, shares, version });
 		setParticipantIds(snapshot.participantIds);
 		setShareAmounts(shares);
-		setSplitMode(snapshot.splitMode);
 		setSharesEdited(true);
-		setInitialPaidParticipantIds([]);
+		setPaidMarks([]);
+		setReopenedMarks([]);
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
@@ -939,6 +937,7 @@ export function ExpenseFields({
 							catalog={presets}
 							amountMinor={amountMinor}
 							disabled={presetsDisabled}
+							openAccount={splitMode === "open"}
 							context={{
 								name: fields.name,
 								kindId,

@@ -10,6 +10,7 @@ export const splitMethods = {
 	fixed: "Montos fijos y resto",
 };
 
+export const MAX_PRESET_MEMBERS = 90;
 const id = z.string().trim().min(1).max(150);
 export const SplitPresetInputSchema = z
 	.strictObject({
@@ -24,7 +25,7 @@ export const SplitPresetInputSchema = z
 				}),
 			)
 			.min(1, "Selecciona al menos una persona.")
-			.max(90),
+			.max(MAX_PRESET_MEMBERS),
 		defaults: z.strictObject({
 			household: z.boolean().optional(),
 			kindId: id.optional(),

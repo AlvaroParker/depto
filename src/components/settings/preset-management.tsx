@@ -34,6 +34,13 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const current = catalog.presets.find((p) => p.id === editor?.preset?.id);
 
+	// A retry after a lost response can confirm that the deletion already took effect.
+	if (editor?.deleting && !current) {
+		setEditor(null);
+		setError(null);
+		setStatus("La división ya no está guardada.");
+	}
+
 	function show(next: typeof editor) {
 		if (pending) return;
 		dirty.current = false;
@@ -86,15 +93,13 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 	}, [catalog, status]);
 
 	function save(input?: SplitPresetInput) {
-		const preset = editor?.preset;
 		// After a refusal the page is refreshed and the editor explains what saving now replaces.
-		const target = current ?? (editor?.deleting ? preset : undefined);
-		const action = editor?.deleting ? "delete" : target ? "update" : "create";
+		const action = editor?.deleting ? "delete" : current ? "update" : "create";
 		setError(null);
 		startTransition(async () => {
 			const result = await apiRequest("/api/admin/split-presets", {
 				method: "POST",
-				body: JSON.stringify({ action, id: target?.id, version: target?.version, input }),
+				body: JSON.stringify({ action, id: current?.id, version: current?.version, input }),
 			});
 			if (result.err) {
 				setError({ message: result.val.message });
@@ -203,8 +208,8 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 					{editor?.deleting ? (
 						<div className="grid gap-5 text-sm">
 							<p className="leading-5 text-pretty [overflow-wrap:anywhere]">
-								Se eliminará «{(current ?? editor.preset)?.name}» y sus sugerencias. Los gastos
-								anteriores conservarán sus montos.
+								Se eliminará «{current?.name}» y sus sugerencias. Los gastos anteriores conservarán
+								sus montos.
 							</p>
 							{error ? (
 								<p

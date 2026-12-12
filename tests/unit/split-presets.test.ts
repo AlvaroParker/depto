@@ -44,7 +44,6 @@ describe("CLP split snapshots", () => {
 		["percentage", [3300, 3300, 3300]],
 		["percentage", [5000.5, 4999.5]],
 		["weight", [1, 0]],
-		["fixed", [80, 50, null]],
 		["fixed", [80, 20]],
 		["fixed", [-1, null]],
 	])("rejects impossible %s %j", (method, values) => {

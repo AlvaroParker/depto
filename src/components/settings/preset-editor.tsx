@@ -8,6 +8,7 @@ import { foldText } from "@/lib/db/text-fold";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import {
 	formatBasisPoints,
+	MAX_PRESET_MEMBERS,
 	type PresetCatalog,
 	type SplitPreset,
 	type SplitPresetInput,
@@ -106,30 +107,39 @@ function readValue(method: Method, text = ""): { error?: string; value: number |
 }
 
 /** The same total a person would add up by hand, and what is still wrong with it. */
-function summarize(method: Method, parts: Array<{ error?: string; value: number | null }>) {
-	const sum = parts.reduce((total, part) => total + (part.value ?? 0), 0);
+function summarize(
+	method: Method,
+	parts: Array<{ error?: string; value: number | null }>,
+	total: bigint,
+) {
 	const unread = parts.some((part) => part.error);
 	if (!parts.length) return { text: "Sin participantes", problem: "Marca al menos a una persona" };
+	if (parts.length > MAX_PRESET_MEMBERS)
+		return {
+			text: `${parts.length} personas`,
+			problem: `Elige hasta ${MAX_PRESET_MEMBERS} personas`,
+		};
 	if (method === "equal")
 		return { text: "Partes iguales", result: formatCount(parts.length, "persona", "personas") };
 	if (method === "percentage") {
+		const sum = Number(total);
 		const text = `Asignado ${formatBasisPoints(sum)} de ${formatBasisPoints(10_000)}`;
 		if (sum > 10_000) return { text, problem: `Excede por ${formatBasisPoints(sum - 10_000)}` };
 		if (sum < 10_000) return { text, problem: `Falta ${formatBasisPoints(10_000 - sum)}` };
 		return unread ? { text, problem: "Revisa los valores" } : { text, result: "Total completo" };
 	}
 	if (method === "weight") {
-		const text = `Los pesos suman ${integers.format(sum)}`;
+		const text = `Los pesos suman ${integers.format(total)}`;
 		return unread
 			? { text, problem: "Revisa los valores" }
 			: { text, result: formatCount(parts.length, "persona", "personas") };
 	}
 	const rest = parts.filter((part) => part.value === null && !part.error).length;
-	const text = `Montos fijos por ${formatMoney(sum)}`;
+	const text = `Montos fijos por ${formatMoney(total)}`;
 	if (unread) return { text, problem: "Revisa los valores" };
 	if (rest === parts.length) return { text, problem: "Falta un monto fijo" };
 	if (!rest) return { text, problem: "Nadie recibe el resto" };
-	if (!Number.isSafeInteger(sum)) return { text, problem: "Supera el máximo permitido" };
+	if (total > Number.MAX_SAFE_INTEGER) return { text, problem: "Supera el máximo permitido" };
 	return { text, result: `Resto para ${formatCount(rest, "persona", "personas")}` };
 }
 
@@ -167,6 +177,7 @@ export function PresetEditor({
 	/** Fields someone already left. Before that, a value being typed is not a mistake. */
 	const [visited, setVisited] = useState<Record<string, boolean>>({});
 	const [attempted, setAttempted] = useState(false);
+	const [invalidInput, setInvalidInput] = useState(false);
 	const root = useRef<HTMLFormElement>(null);
 	const alert = useRef<HTMLParagraphElement>(null);
 	const lastField = useRef<HTMLElement>(null);
@@ -180,8 +191,11 @@ export function PresetEditor({
 	});
 	const valueOf = (id: string) => (method === "equal" ? "" : (form.values[method][id] ?? ""));
 	const parts = members.map((person) => readValue(method, valueOf(person.id)));
-	const summary = summarize(method, parts);
-	const partsTotal = parts.reduce((sum, part) => sum + (part.value ?? 0), 0);
+	const partsTotal = parts.reduce((sum, part) => sum + BigInt(part.value ?? 0), 0n);
+	const summary = summarize(method, parts, partsTotal);
+	const inactiveRule =
+		!!form.ruleKey && !catalog.rules.some((rule) => rule.ruleKey === form.ruleKey);
+	const missingKind = !!form.kindId && !kinds.some((kind) => kind.id === form.kindId);
 	const clashes = findClashes(
 		form,
 		catalog.presets.filter((other) => other.id !== preset?.id),
@@ -197,8 +211,13 @@ export function PresetEditor({
 	}, [dirty, dirtyRef]);
 
 	useEffect(() => {
-		if (error) alert.current?.focus();
-	}, [error]);
+		if (invalidInput || error) alert.current?.focus();
+	}, [error, invalidInput]);
+
+	// A refresh can invalidate the rule after the server refused the save.
+	useEffect(() => {
+		if (error && inactiveRule && !pending) document.getElementById("rule")?.focus();
+	}, [error, inactiveRule, pending]);
 
 	useEffect(() => {
 		if (!confirming) return;
@@ -226,12 +245,13 @@ export function PresetEditor({
 	function firstInvalid(): string | undefined {
 		if (!form.name.trim() || clashes.name) return "presetName";
 		if (!members.length) return people[0] && `member-${people[0].id}`;
+		if (members.length > MAX_PRESET_MEMBERS) return `member-${members[MAX_PRESET_MEMBERS].id}`;
 		const broken = parts.findIndex((part) => part.error);
 		if (broken >= 0) return `part-${members[broken].id}`;
 		if (summary.problem) return `part-${members[0].id}`;
-		if (clashes.ruleKey) return "rule";
+		if (inactiveRule || clashes.ruleKey) return "rule";
 		if (clashes.merchantName) return "merchant";
-		if (clashes.kindId) return "kind";
+		if (missingKind || clashes.kindId) return "kind";
 		if (clashes.household) return "household";
 	}
 
@@ -254,6 +274,7 @@ export function PresetEditor({
 			},
 		});
 		if (input.success) onSave(input.data);
+		else setInvalidInput(true);
 	}
 
 	// Until every value is written, a missing part is only what is left to do.
@@ -263,6 +284,7 @@ export function PresetEditor({
 
 	return (
 		<form
+			onChange={() => setInvalidInput(false)}
 			className="flex h-[min(46rem,calc(100dvh-6rem))] min-h-80 min-w-0 flex-col sm:h-[min(46rem,calc(100dvh-9.5rem))]"
 			noValidate
 			onFocus={(event) => {
@@ -283,8 +305,8 @@ export function PresetEditor({
 					{replaced ? (
 						<p className="border-warning/25 bg-warning/8 rounded-xl border p-3 text-sm leading-5 text-pretty [overflow-wrap:anywhere]">
 							{current
-								? `Otra persona cambió esta división. Ahora dice «${current.name}», ${splitMethods[current.method].toLowerCase()} entre ${formatCount(current.members.length, "persona", "personas")}. Lo que escribiste sigue aquí y la reemplazará al guardar.`
-								: "Otra persona eliminó esta división. Lo que escribiste sigue aquí y se guardará como una nueva."}
+								? `Esta división cambió. Ahora dice «${current.name}», ${splitMethods[current.method].toLowerCase()} entre ${formatCount(current.members.length, "persona", "personas")}. Lo que escribiste sigue aquí y la reemplazará al guardar.`
+								: "Esta división ya no existe. Lo que escribiste sigue aquí y se guardará como una nueva."}
 						</p>
 					) : null}
 					<Field
@@ -357,6 +379,9 @@ export function PresetEditor({
 									<label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 text-sm font-medium [overflow-wrap:anywhere]">
 										<input
 											type="checkbox"
+											aria-describedby={
+												checked && members.length > MAX_PRESET_MEMBERS ? "preset-total" : undefined
+											}
 											className="accent-accent size-5 shrink-0"
 											checked={checked}
 											id={`member-${person.id}`}
@@ -440,17 +465,26 @@ export function PresetEditor({
 							Es opcional. Si varias coinciden, gana la regla recurrente, luego el comercio, la
 							categoría y al final la casa.
 						</p>
-						{catalog.rules.length || initial.ruleKey ? (
+						{catalog.rules.length || form.ruleKey || visited.rule ? (
 							<SelectField
-								error={clashes.ruleKey || undefined}
+								error={
+									inactiveRule
+										? "La regla está inactiva. Elige otra o selecciona Ninguna."
+										: clashes.ruleKey || undefined
+								}
 								id="rule"
 								label="Regla recurrente"
-								onChange={(event) => change({ ruleKey: event.target.value })}
+								onChange={(event) => {
+									setVisited((previous) => ({ ...previous, rule: true }));
+									change({ ruleKey: event.target.value });
+								}}
 								value={form.ruleKey}
 							>
 								<option value="">Ninguna</option>
-								{initial.ruleKey && !catalog.rules.some((r) => r.ruleKey === initial.ruleKey) ? (
-									<option value={initial.ruleKey}>Regla inactiva · elige otra o ninguna</option>
+								{inactiveRule ? (
+									<option disabled value={form.ruleKey}>
+										Regla inactiva
+									</option>
 								) : null}
 								{catalog.rules.map((r) => (
 									<option key={r.ruleKey} value={r.ruleKey}>
@@ -470,13 +504,22 @@ export function PresetEditor({
 							value={form.merchantName}
 						/>
 						<SelectField
-							error={clashes.kindId || undefined}
+							error={
+								missingKind
+									? "La categoría ya no existe. Elige otra o selecciona Ninguna."
+									: clashes.kindId || undefined
+							}
 							id="kind"
 							label="Categoría"
 							onChange={(event) => change({ kindId: event.target.value })}
 							value={form.kindId}
 						>
 							<option value="">Ninguna</option>
+							{missingKind ? (
+								<option disabled value={form.kindId}>
+									Categoría no disponible
+								</option>
+							) : null}
 							{kinds.map((k) => (
 								<option key={k.id} value={k.id}>
 									{k.name}
@@ -551,14 +594,16 @@ export function PresetEditor({
 								{summary.problem ?? summary.result}
 							</strong>
 						</div>
-						{error ? (
+						{invalidInput || error ? (
 							<p
 								className="text-danger leading-5 text-pretty outline-none"
 								ref={alert}
 								role="alert"
 								tabIndex={-1}
 							>
-								{error.message}
+								{invalidInput
+									? "No pudimos validar la división. Revisa el nombre, las personas y las sugerencias."
+									: error?.message}
 							</p>
 						) : null}
 						<Button disabled={pending} type="submit">

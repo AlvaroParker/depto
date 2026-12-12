@@ -24,6 +24,8 @@ export interface AppliedPreset {
 	amountMinor: number;
 	id: string;
 	name: string;
+	shares: Record<string, number>;
+	version: number;
 	/** `stale` when the total changed and the copied amounts no longer add up to it. */
 	state: "adjusted" | "exact" | "stale";
 }
@@ -36,6 +38,7 @@ interface PickerProps {
 	onApply: (snapshot: PresetAllocation, preset: SplitPreset) => void;
 	clearPayments: boolean;
 	disabled: boolean;
+	openAccount: boolean;
 	/** Everyone this form can show. A refreshed catalog may name someone who joined later. */
 	participantIds: string[];
 }
@@ -59,6 +62,21 @@ const appliedLabels: Record<AppliedPreset["state"], (total: string) => string> =
 	stale: (total) => `Se aplicó sobre ${total}. Vuelve a aplicarla o ajusta los montos.`,
 };
 
+function copyLabel(applied: AppliedPreset, preset: SplitPreset, snapshot?: PresetAllocation) {
+	if (applied.version !== preset.version) return "La división guardada cambió";
+	if (applied.state === "adjusted") return "Ajustaste los montos del gasto";
+	if (applied.state === "stale") return "Cambió el total del gasto";
+	if (
+		!snapshot ||
+		snapshot.shareAllocations.length !== Object.keys(applied.shares).length ||
+		snapshot.shareAllocations.some(
+			({ participantId, shareAmountMinor }) => applied.shares[participantId] !== shareAmountMinor,
+		)
+	)
+		return "El reparto cambió";
+	return "Aplicada en este gasto";
+}
+
 export function SplitPresetPicker({
 	applied,
 	catalog: loadedCatalog,
@@ -67,6 +85,7 @@ export function SplitPresetPicker({
 	onApply,
 	clearPayments,
 	disabled,
+	openAccount,
 	participantIds,
 }: PickerProps) {
 	const [open, setOpen] = useState(false);
@@ -244,7 +263,7 @@ export function SplitPresetPicker({
 								? [
 										splitMethods[selected.method],
 										selected.id === applied?.id
-											? "Aplicada en este gasto"
+											? copyLabel(applied, selected, snapshot)
 											: selected.id === suggestion?.preset.id
 												? suggestionLabel(suggestion.reason)
 												: "",
@@ -317,7 +336,9 @@ export function SplitPresetPicker({
 								</span>
 							</p>
 							<p className="text-ink-muted leading-5 text-pretty">
-								Reemplaza las personas y los montos del formulario.
+								{openAccount
+									? "La cuenta abierta pasará a montos específicos. Las demás personas ya no podrán ajustar su parte."
+									: "Reemplaza las personas y los montos del formulario."}
 								{clearPayments ? (
 									<strong className="text-ink"> Se desmarcarán los reembolsos iniciales.</strong>
 								) : null}

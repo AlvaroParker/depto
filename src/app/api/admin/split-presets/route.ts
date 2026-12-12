@@ -15,8 +15,8 @@ export async function POST(request: Request) {
 			{
 				message:
 					command.data.action === "delete"
-						? "No se eliminó. Otra persona cambió la división. Revísala e inténtalo de nuevo."
-						: "No se guardó. Cambió algo en la casa o en las divisiones. Revisa los avisos e inténtalo de nuevo.",
+						? "La división cambió o ya se eliminó. Revisa la lista actualizada."
+						: "Este intento no se guardó. Revisa los cambios en la casa y las divisiones guardadas.",
 			},
 			{ status: 409 },
 		);

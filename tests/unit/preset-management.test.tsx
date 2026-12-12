@@ -148,6 +148,60 @@ describe("saved division editor", () => {
 		await waitFor(() => expect(sent()).toMatchObject({ action: "update", version: 2 }));
 	});
 
+	it("lets an admin clear a recurring rule disabled during editing without losing the split", async () => {
+		const user = userEvent.setup();
+		const rule = {
+			ruleKey: "luz",
+			label: "Luz",
+			intervalMonths: 1,
+			startMonth: "2026-12",
+			endMonth: null,
+			kindId: null,
+			merchantName: null,
+			expenseName: null,
+			payerId: null,
+		};
+		const { rerender } = render(
+			<PresetManagement catalog={{ ...catalog(), rules: [rule] }} kinds={[]} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Nueva división" }));
+		await user.type(screen.getByLabelText("Nombre de la división"), "Casa");
+		await user.click(screen.getByRole("checkbox", { name: "Alvaro" }));
+		await user.selectOptions(screen.getByLabelText("Regla recurrente"), "luz");
+		fetcher.mockImplementationOnce(async () => answer(409, { message: "Revisa la división." }));
+		await user.click(save());
+		await screen.findByRole("alert");
+		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
+		const field = screen.getByLabelText("Regla recurrente");
+		expect(field).toHaveFocus();
+		expect(field).toHaveAccessibleDescription(/inactiva/i);
+		await user.click(save());
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		await user.selectOptions(field, "");
+		expect(field).toHaveFocus();
+		expect(field).toHaveValue("");
+		await user.click(save());
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(sent().input).toMatchObject({
+			name: "Casa",
+			members: [{ participantId: "a", value: null }],
+		});
+		expect(sent().input.defaults).not.toHaveProperty("ruleKey");
+	});
+
+	it("closes a refused deletion when the refreshed list confirms it is gone", async () => {
+		const user = userEvent.setup();
+		const { rerender } = render(<PresetManagement catalog={catalog(preset)} kinds={[]} />);
+		await user.click(screen.getByRole("button", { name: "Eliminar Internet" }));
+		fetcher.mockImplementationOnce(async () => answer(409, { message: "Revisa la lista." }));
+		await user.click(screen.getByRole("button", { name: "Eliminar división" }));
+		await screen.findByRole("alert");
+		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent(/ya no está guardada/);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+	});
+
 	it("names the division that already has a suggestion", async () => {
 		const { user } = await edit(preset, {
 			...preset,
