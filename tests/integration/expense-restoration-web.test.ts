@@ -106,7 +106,7 @@ describe("web expense history and restoration", () => {
 	}
 
 	async function remove(id: string) {
-		expect((await softDeleteExpense(HOME, id, "camila", database)).unwrap()).toBe(true);
+		expect((await softDeleteExpense(HOME, id, "camila", database)).unwrap().kind).toBe("deleted");
 	}
 
 	async function view(id: string, before?: number) {
