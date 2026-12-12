@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { pressHistoryButton, publishCurrentDraft, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import {
+	pressHistoryButton,
+	publishCurrentDraft,
+	selectExpenseParticipants,
+	signIn,
+	uniqueName,
+} from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 // Contrast is only meaningful once a transition ends, so the pages skip them.

@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { pressHistoryButton, publishCurrentDraft, saveNewExpense, signIn, uniqueName } from "./helpers";
+import {
+	pressHistoryButton,
+	publishCurrentDraft,
+	saveNewExpense,
+	signIn,
+	uniqueName,
+} from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
