@@ -62,8 +62,9 @@ function isOffer(text: string): boolean {
 /** A plain offer may have a receipt printer's prefix, e.g. «Dcto.;Oferta».
  * If that prefix introduces other words too, a global discount is also plausible. */
 function plainOffer(label: string): boolean {
-	const subject = fold(label).replace(GLOBAL_DISCOUNT, "");
-	return /^[\s.:•*·–-]*(?:(?:de|en|por)\s+)?(?:oferta|promo|promocion|ahorro)s?[.:]*$/.test(
+	// A coupon or a rebate carries meaning of its own, even in "Cupón de ahorro".
+	const subject = fold(label).replace(/^[\s•*·–-]*(?:dcto|dscto|desc|descuento)s?\b/, "");
+	return /^[\s.:•*·–-]*(?:(?:de|en|por)\s+)?(?:ofertas?|promos?|promocion(?:es)?|ahorros?)[.:]*$/.test(
 		subject,
 	);
 }
@@ -164,7 +165,9 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 	}
 	if (!label) return fail("Falta el nombre antes del precio.");
 	if (!discount && GLOBAL_DISCOUNT.test(fold(label)) && !isOffer(label))
-		return fail("Escribe el descuento con signo menos junto al monto, como «Descuento -500».");
+		return fail(
+			"Escribe el descuento con signo menos, como «Descuento -500». Si es un producto, ingrésalo con «Agregar producto».",
+		);
 	if (label.length > 200) return fail("El nombre admite hasta 200 caracteres.");
 	if (discount && discount.amount > price.amount) return fail("El descuento supera el precio.");
 	const item: DraftItem = {
@@ -208,7 +211,7 @@ function readOffer(
 		return null;
 	return {
 		error:
-			"Si es un descuento, escribe el signo menos junto al monto, como -1.000. Si es un producto, escribe su nombre y el precio sin guion.",
+			"Si es un descuento, escribe el signo menos junto al monto, como -1.000. Si es un producto, ingrésalo con «Agregar producto».",
 		unsure: false,
 	};
 }

@@ -79,6 +79,7 @@ describe("parseReceiptText", () => {
 		["a global promotion", "Queso 5.000\nDescuento global promoción -1.500", /toda la/],
 		["a loyalty discount", "Queso 5.990\nDescuento Club Ahorro -1.000", /toda la/],
 		["a points redemption", "Queso 5.000\nAhorro por puntos -1.000", /toda la/],
+		["a savings coupon", "Té 5.000 (Luis)\nCupón de ahorro -1.000", /toda la/],
 		["an unfamiliar promotion", "Queso 5.000\nPromoción Bienvenida -1.000", /toda la/],
 		["a loyalty offer without a minus", "Queso 5.000\nPromo Club 1.000", /signo menos/],
 		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],

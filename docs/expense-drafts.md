@@ -44,7 +44,7 @@ a normal expense exactly once.
   lines, discount, amount, and people that differ. Restoring a removed line puts it back in its
   original place because receipt order breaks rounding ties. If either editor reordered lines
   or inserted one in the middle, the whole receipt stays together. When the order differs,
-  each choice shows the moved lines and, for complete receipts, the resulting shares.
+  each choice shows which positions differ and, for complete receipts, the resulting shares.
   When another division hides lines, this tab remembers who "Todos" meant. If those people change,
   returning to the products asks whether to keep the original people or use the current selection.
   Only an explicit choice applies the new group to those lines.

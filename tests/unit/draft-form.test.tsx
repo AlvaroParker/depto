@@ -631,6 +631,18 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("withholds partial totals when a reordered product still needs recipients", () => {
+			const tea = { ...meat, label: "Té", netAmountMinor: 1_000, participantIds: [] };
+			const version = (number: number, items: (typeof bread)[]) =>
+				draftWith(number, { ...receipt(items), amountMinor: 2_000 });
+			const base = version(1, [bread, tea]);
+			keepUnsaved({ base, content: version(1, [{ ...bread, label: "Pan amasado" }, tea]).content });
+			edit(version(2, [tea, bread]));
+			expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+				/Posición 1:\s*Té.*Nadie.*Por persona:\s*Faltan datos/,
+			);
+		});
+
 		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {
 			const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };
 			const version = (owner: string) =>

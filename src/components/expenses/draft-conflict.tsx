@@ -22,7 +22,7 @@ import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { participantNames } from "@/lib/util/participant-names";
-import { isCharge, linePrice, withLineIds } from "@/lib/util/receipt-lines";
+import { isCharge, itemizationProblem, linePrice, withLineIds } from "@/lib/util/receipt-lines";
 
 interface Change {
 	label: string;
@@ -148,7 +148,11 @@ function describer(
 					value: item ? line(item, content) : "Sin línea",
 				});
 			}
-			const shares = draftShares(content, [...names.keys()]);
+			const complete =
+				content.itemization &&
+				!itemizationProblem(content.itemization) &&
+				items.every((item) => (item.participantIds ?? content.participantIds).length > 0);
+			const shares = complete ? draftShares(content, [...names.keys()]) : {};
 			changes.push({
 				label: "Por persona",
 				value:
