@@ -605,24 +605,31 @@ describe("editing a stored draft", () => {
 			);
 		});
 
-		it("shows which person receives the remainder when choosing between receipt orders", () => {
-			const tea = { ...meat, netAmountMinor: 1_000, label: "Té" };
-			const version = (number: number, items: (typeof bread)[]) =>
-				draftWith(number, {
-					...receipt(items),
-					amountMinor: 1_999,
-					itemization: { discountMinor: 1, items },
-				});
-			const base = version(1, [bread, tea]);
-			keepUnsaved({ base, content: version(1, [{ ...bread, label: "Pan amasado" }, tea]).content });
-			edit(version(2, [tea, bread]));
-			expect(screen.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
-				/Alvaro \$1\.000.*Camila \$999/,
-			);
-			expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
-				/Alvaro \$999.*Camila \$1\.000/,
-			);
-		});
+		it.each(["reorder", "independent insertions"])(
+			"shows who receives the remainder after %s",
+			(change) => {
+				const tea = { ...meat, netAmountMinor: 1_000, label: "Té" };
+				const version = (number: number, items: (typeof bread)[]) =>
+					draftWith(number, {
+						...receipt(items),
+						amountMinor: 1_999,
+						itemization: { discountMinor: 1, items },
+					});
+				const inserted = change === "independent insertions";
+				const base = version(1, inserted ? [bread] : [bread, tea]);
+				const mine = inserted
+					? [bread, { ...tea, id: "my-tea" }]
+					: [{ ...bread, label: "Pan amasado" }, tea];
+				keepUnsaved({ base, content: version(1, mine).content });
+				edit(version(2, [tea, bread]));
+				expect(screen.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
+					/Posición 1:\s*Pan.*Posición 2:\s*Té.*Alvaro \$1\.000.*Camila \$999/,
+				);
+				expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+					/Posición 1:\s*Té.*Posición 2:\s*Pan.*Alvaro \$999.*Camila \$1\.000/,
+				);
+			},
+		);
 
 		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {
 			const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };

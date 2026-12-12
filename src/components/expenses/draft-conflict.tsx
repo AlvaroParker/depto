@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import {
+	changedLineOrder,
 	compareRevisions,
 	type DraftEdit,
 	type DraftField,
@@ -121,30 +122,32 @@ function describer(
 	function receiptChanges(content: ExpenseDraftContent, other: ExpenseDraftContent): Change[] {
 		const own = receiptLines(content);
 		const rest = receiptLines(other);
-		const common = [...own.keys()].filter((id) => rest.has(id));
-		const otherOrder = [...rest.keys()].filter((id) => own.has(id));
-		const reordered = common.some((id, index) => id !== otherOrder[index]);
+		const reordered =
+			changedLineOrder(own.keys(), numbers) || changedLineOrder(rest.keys(), numbers);
 		const differing = [...numbers.keys()].filter(
 			(id) => !sameLineContent(own.get(id), rest.get(id)),
 		);
 		const discount = content.itemization?.discountMinor ?? 0;
 		const changes = [
-			...lineChanges(differing, content, other),
+			...(reordered ? [] : lineChanges(differing, content, other)),
 			...(discount === (other.itemization?.discountMinor ?? 0)
 				? []
 				: [{ label: "Descuento global", value: formatMoney(discount) }]),
 		];
 		if (reordered) {
-			// Order breaks ties when distributing pesos. Name the positions even if a
-			// missing price prevents calculating these shares yet.
-			const positions = new Map(otherOrder.map((id, index) => [id, index]));
-			const moved = common.filter((id, index) => positions.get(id) !== index);
-			changes.push({
-				label: "Orden de las líneas",
-				value: moved
-					.map((id) => `${numbers.get(id)}. ${own.get(id)!.label || "Sin nombre"}`)
-					.join(" → "),
-			});
+			// With two insertions even identical products can have distinct IDs. Show
+			// their actual positions in each option, including on an incomplete receipt.
+			const otherItems = [...rest.values()];
+			const items = [...own.values()];
+			for (let index = 0; index < Math.max(items.length, otherItems.length); index++) {
+				const item = items[index];
+				const alternative = otherItems[index];
+				if (item?.id === alternative?.id && sameLineContent(item, alternative)) continue;
+				changes.push({
+					label: `Posición ${index + 1}`,
+					value: item ? line(item, content) : "Sin línea",
+				});
+			}
 			const shares = draftShares(content, [...names.keys()]);
 			changes.push({
 				label: "Por persona",

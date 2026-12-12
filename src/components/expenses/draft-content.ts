@@ -259,6 +259,20 @@ export function lineNumbers(...versions: ExpenseDraftContent[]): Map<string, num
 	return numbers;
 }
 
+/** Moving a product or inserting it between existing ones can move a discount peso. */
+export function changedLineOrder(
+	ids: Iterable<string | undefined>,
+	numbers: ReadonlyMap<string, number>,
+) {
+	let previous = 0;
+	for (const id of ids) {
+		const position = id === undefined ? undefined : numbers.get(id);
+		if (position === undefined || position < previous) return true;
+		previous = position;
+	}
+	return false;
+}
+
 type RecordChange = (group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) => void;
 
 /** Keep whole splits together when changing modes or confirming who already paid. */
@@ -288,14 +302,8 @@ function compareReceipt(
 	const numbers = lineNumbers(base, theirs, mine);
 	// Receipt order breaks rounding ties. If a client reordered the receipt, keep that decision
 	// with the whole split rather than interleaving lines from two incompatible orders.
-	for (const { items } of [mine.itemization, theirs.itemization]) {
-		if (
-			items.some(
-				(item, index) => index > 0 && numbers.get(item.id!)! < numbers.get(items[index - 1].id!)!,
-			)
-		)
-			return false;
-	}
+	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
+		return false;
 	const changedIn = (version: typeof before, id: string) =>
 		!sameLineContent(before.get(id), version.get(id));
 	const withPeople = new Set<string>();
