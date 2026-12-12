@@ -85,17 +85,20 @@ describe("expense form amounts", () => {
 		const reason = "Camila ya no está en la casa. Revisa cómo se reparte su parte.";
 		vi.stubGlobal(
 			"fetch",
-			vi.fn().mockResolvedValue(
-				Response.json(
-					{
-						code: "VALIDATION_ERROR",
-						errors: { participantIds: [reason] },
-						message,
-						unavailable: { participantIds: [participants[2].id] },
-					},
-					{ status: 400 },
-				),
-			),
+			vi
+				.fn()
+				.mockResolvedValueOnce(
+					Response.json(
+						{
+							code: "VALIDATION_ERROR",
+							errors: { participantIds: [reason] },
+							message,
+							unavailable: { participantIds: [participants[2].id] },
+						},
+						{ status: 400 },
+					),
+				)
+				.mockRejectedValueOnce(new TypeError("offline")),
 		);
 		const user = userEvent.setup();
 		renderForm(undefined, undefined, [
@@ -110,6 +113,13 @@ describe("expense form amounts", () => {
 		await waitFor(() => expect(screen.getByText(message)).toHaveFocus());
 		await user.type(screen.getByLabelText("Nombre del gasto"), " libre");
 		const warning = /Camila \(2\) ya no está en la casa/;
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.clear(total());
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.type(total(), "3000");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		await screen.findByText(/No pudimos confirmar si el gasto se guardó/);
 		expect(screen.getByText(warning)).toBeVisible();
 		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
 		await user.click(within(recipients).getByRole("checkbox", { name: "Camila (1)" }));
@@ -938,6 +948,86 @@ describe("expense form with receipt lines", () => {
 		});
 	});
 
+	it("keeps a stale refusal on the assigned line when the person resumes editing", async () => {
+		const former = participants[2].id;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce(
+				Response.json(
+					{
+						code: "VERSION_CONFLICT",
+						message: "Revisa las personas.",
+						before: { ...expenseFacts(expense), name: "Feria libre" },
+						unavailable: { participantIds: [former] },
+						version: 5,
+					},
+					{ status: 409 },
+				),
+			),
+		);
+		const user = userEvent.setup();
+		renderForm(expense, undefined, [
+			participants[0],
+			participants[1],
+			{ ...participants[2], name: "Camila" },
+		]);
+		await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+		const done = screen.getByText("Listo");
+		const picker = within(done.closest<HTMLElement>('[role="dialog"]')!);
+		fireEvent.click(picker.getByLabelText("Camila (2)"));
+		fireEvent.click(done);
+		await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
+		const dialog = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+		const warning = /Línea 1 \(Pan\): Camila \(2\) ya no está/;
+		expect(dialog).toHaveTextContent(warning);
+		await user.click(within(dialog).getByRole("button", { name: "Seguir editando" }));
+		expect(screen.getByText(warning)).toBeVisible();
+	});
+
+	it("rechecks the original total when the person puts it back after a lost save", async () => {
+		const opened = {
+			...expense,
+			amountMinor: 1000,
+			itemization: null,
+			splitMode: "equal" as const,
+			shares: participants.slice(0, 2).map((person) => share(person, 500)),
+		};
+		const before = expenseFacts(opened);
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					after: { ...before, amountMinor: 2000, name: "Asado" },
+					attachment: null,
+					before,
+					input: { amountMinor: 2000, name: "Asado" },
+					people: [],
+					version: 4,
+				}),
+			)
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockRejectedValueOnce(new TypeError("offline"));
+		vi.stubGlobal("fetch", request);
+		const user = userEvent.setup();
+		renderForm(opened);
+		const total = screen.getByLabelText("Monto (CLP)");
+		fireEvent.change(total, { target: { value: "2000" } });
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Asado" } });
+		const save = screen.getByRole("button", { name: "Guardar cambios" });
+		save.focus();
+		await user.keyboard("{Enter}");
+		const dialog = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
+		await user.click(dialog.getByRole("button", { name: "Guardar cambios" }));
+		await dialog.findByText(/No pudimos confirmar si los cambios/);
+		await user.click(dialog.getByRole("button", { name: "Seguir editando" }));
+		fireEvent.change(total, { target: { value: "1000" } });
+		await user.click(save);
+		expect(JSON.parse(request.mock.calls.at(-1)![1].body).changes).toMatchObject({
+			details: { name: "Asado" },
+			division: { amountMinor: 1000 },
+		});
+	});
+
 	describe("with a new file", () => {
 		const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
 		const original: StoredReceipt = { filename: "original.pdf", id: "original", sizeBytes: 10 };
@@ -956,7 +1046,7 @@ describe("expense form with receipt lines", () => {
 		}
 
 		async function renameWithFile(request: Mock) {
-			vi.mocked(uploadReceipt).mockReset();
+			vi.mocked(uploadReceipt).mockReset().mockResolvedValue(Ok(expense));
 			vi.stubGlobal("fetch", request);
 			const user = userEvent.setup();
 			const { container } = renderForm(expense);
@@ -964,7 +1054,8 @@ describe("expense form with receipt lines", () => {
 				target: { value: "Verduras" },
 			});
 			await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
-			await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
 			return user;
 		}
 
@@ -980,7 +1071,8 @@ describe("expense form with receipt lines", () => {
 			await screen.findByText(/No pudimos confirmar si los cambios se guardaron/);
 			const submit = await screen.findByRole("button", { name: "Guardar cambios" });
 			await waitFor(() => expect(submit).toBeEnabled());
-			await user.click(submit);
+			submit.focus();
+			await user.keyboard("{Enter}");
 
 			const dialog = await screen.findByRole("dialog", { name: "El comprobante cambió" });
 			expect(dialog).toHaveTextContent("de-camila.pdf");
@@ -989,6 +1081,28 @@ describe("expense form with receipt lines", () => {
 			await user.click(within(dialog).getByRole("button", { name: "Reemplazar comprobante" }));
 			await waitFor(() =>
 				expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, newer, expect.any(Function)),
+			);
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("asks before attaching a first file after the recheck finds the correction already saved", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockResolvedValueOnce(
+					Response.json({ code: "VERSION_CONFLICT", message: "Cambió." }, { status: 409 }),
+				)
+				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
+			const user = await renameWithFile(request);
+			expect(uploadReceipt).not.toHaveBeenCalled();
+			const dialog = await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" });
+			expect(dialog).toHaveTextContent("boleta.pdf");
+			await user.click(within(dialog).getByRole("button", { name: "Adjuntar comprobante" }));
+			expect(uploadReceipt).toHaveBeenCalledExactlyOnceWith(
+				expense.id,
+				file,
+				null,
+				expect.any(Function),
 			);
 			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
 		});
@@ -1036,6 +1150,11 @@ describe("expense form with receipt lines", () => {
 				original,
 				expect.any(Function),
 			);
+			// The last action is at the same spot in both bottom sheets.
+			fireEvent.click(within(dialog).getByRole("button", { name: "Reemplazar comprobante" }), {
+				detail: 1,
+			});
+			expect(uploadReceipt).toHaveBeenCalledOnce();
 			await user.click(within(dialog).getByRole("button", { name: "Conservar el actual" }));
 			expect(screen.getByRole("alert")).toHaveTextContent(
 				"El gasto se guardó. Conserva el comprobante «de-camila.pdf» y no subimos «boleta.pdf».",

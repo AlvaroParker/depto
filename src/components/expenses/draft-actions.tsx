@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
 import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
+import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -37,6 +38,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
 	const duplicates = useDuplicateReview();
+	const trigger = useReviewTrigger();
 	const shared = draft.visibility === "household";
 	const unsaved = useUnsavedDraft(draft.id);
 
@@ -155,7 +157,8 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						<Button
 							aria-disabled={pending}
 							className="mt-4 w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
-							onClick={() => {
+							onClick={(event) => {
+								trigger.remember(event);
 								if (!pending) publish();
 							}}
 						>
@@ -217,16 +220,18 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 				) : null}
 			</div>
 
-			<DuplicateDialog
-				{...duplicates.dialog}
-				action="publish"
-				onClose={duplicates.close}
-				onConfirm={() => {
-					duplicates.acknowledge();
-					publish();
-				}}
-				pending={pending}
-			/>
+			<ReviewTaps value={trigger.lastTap}>
+				<DuplicateDialog
+					{...duplicates.dialog}
+					action="publish"
+					onClose={duplicates.close}
+					onConfirm={() => {
+						duplicates.acknowledge();
+						publish();
+					}}
+					pending={pending}
+				/>
+			</ReviewTaps>
 			<Dialog
 				description={
 					shared

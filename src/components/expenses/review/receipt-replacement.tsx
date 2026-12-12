@@ -16,7 +16,8 @@ export type ReceiptUploadStep =
 interface ReplacementQuestion {
 	/** The file is not the one the person had seen, so this is a new decision. */
 	changed: boolean;
-	current: StoredReceipt;
+	/** A rechecked correction can be saved without the file still waiting on this device. */
+	current: StoredReceipt | null;
 	expenseId: string;
 	file: File;
 }
@@ -55,9 +56,8 @@ export function useReceiptUpload() {
 		}
 		const { code, httpStatus = 0, message, receipt } = result.val;
 		if (code === "RECEIPT_CHANGED") {
-			// Someone removed the file in the meantime, so nothing is left to replace.
-			if (!receipt) return upload(expenseId, file, null);
-			ask({ changed: true, current: receipt, expenseId, file });
+			// Even a removal changes the decision. Never send a second PUT on a refusal.
+			ask({ changed: true, current: receipt ?? null, expenseId, file });
 			return { kind: "asking" };
 		}
 		const uncertain =
@@ -159,7 +159,8 @@ export function ReceiptReplacementDialog({
 	question: ReplacementQuestion | null;
 }) {
 	const comparison = useRef<HTMLDivElement>(null);
-	const changedUpload = question?.changed ? question.current.id : null;
+	const attaching = question !== null && !question.current;
+	const changedUpload = question?.changed ? (question.current?.id ?? "missing") : null;
 	useLayoutEffect(() => {
 		// A second Enter must not authorize replacement of a newly arrived file.
 		if (!changedUpload) return;
@@ -169,24 +170,34 @@ export function ReceiptReplacementDialog({
 	return (
 		<Dialog
 			description={
-				question?.changed
-					? "El gasto tiene un archivo distinto del que viste. Todavía no lo reemplazamos."
-					: "Este gasto ya tiene un archivo."
+				attaching
+					? "Ahora el gasto no tiene comprobante. Decide si quieres adjuntar tu archivo."
+					: question?.changed
+						? "El gasto tiene un archivo distinto del que viste. Todavía no lo reemplazamos."
+						: "Este gasto ya tiene un archivo."
 			}
 			onClose={() => {
 				if (!pending) onClose();
 			}}
 			open={question !== null}
 			scrollableReview
-			title={question?.changed ? "El comprobante cambió" : "¿Reemplazar el comprobante?"}
+			title={
+				attaching
+					? "¿Adjuntar el comprobante?"
+					: question?.changed
+						? "El comprobante cambió"
+						: "¿Reemplazar el comprobante?"
+			}
 		>
 			{question ? (
 				<div className="grid min-w-0 gap-5">
 					<div
 						aria-label={
-							changedUpload
-								? "El comprobante cambió. Revisa los dos archivos."
-								: "Archivos a comparar"
+							attaching
+								? "Archivo que puedes adjuntar"
+								: changedUpload
+									? "El comprobante cambió. Revisa los dos archivos."
+									: "Archivos a comparar"
 						}
 						className="focus-visible:outline-accent min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
 						data-dialog-initial-focus={changedUpload ? "" : undefined}
@@ -194,18 +205,38 @@ export function ReceiptReplacementDialog({
 						role="group"
 						tabIndex={-1}
 					>
-						<ReceiptReplacement {...question} key={question.current.id} />
+						{question.current ? (
+							<ReceiptReplacement
+								{...question}
+								current={question.current}
+								key={question.current.id}
+							/>
+						) : (
+							<dl className="min-w-0 text-sm leading-6">
+								<FileRow
+									filename={question.file.name}
+									label="Por adjuntar"
+									sizeBytes={question.file.size}
+								/>
+							</dl>
+						)}
 					</div>
 					<ReviewActions
 						// After a failure, which file is the current one may not be known.
-						cancelLabel={error ? "Cerrar" : "Conservar el actual"}
-						confirmLabel="Reemplazar comprobante"
+						cancelLabel={error ? "Cerrar" : attaching ? "No adjuntar" : "Conservar el actual"}
+						confirmLabel={attaching ? "Adjuntar comprobante" : "Reemplazar comprobante"}
 						error={error}
 						onCancel={onClose}
 						onConfirm={onConfirm}
 						pending={pending}
-						pendingLabel={progress === null ? "Reemplazando…" : `Subiendo ${progress}%`}
-						variant="danger"
+						pendingLabel={
+							progress === null
+								? attaching
+									? "Adjuntando…"
+									: "Reemplazando…"
+								: `Subiendo ${progress}%`
+						}
+						variant={attaching ? "primary" : "danger"}
 					>
 						{note}
 					</ReviewActions>

@@ -7,7 +7,9 @@ import {
 	ImpactList,
 	purchaseDescription,
 	ReviewActions,
+	ReviewTaps,
 	StaleNotice,
+	useReviewTrigger,
 } from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,7 +17,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { deleteExpenseVersion, reviewDeletion } from "@/lib/api/expense-review";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDeletionReview, ExpenseFacts } from "@/lib/types/expense-review";
-import { describeOutsideChanges, type FactChange } from "@/lib/util/expense-review";
+import {
+	describeOutsideChanges,
+	type FactChange,
+	reviewNames,
+	reviewImpacts,
+} from "@/lib/util/expense-review";
 
 /** Reserve the wrapped names and payment notes we already know about while balances load. */
 function ImpactSkeleton({ people }: { people: ExpenseFacts["people"] }) {
@@ -53,6 +60,7 @@ export function DeleteExpenseButton({
 }) {
 	const router = useRouter();
 	const [opened] = useState(initial);
+	const trigger = useReviewTrigger();
 	const request = useRef(0);
 	const panel = useRef<HTMLDivElement>(null);
 	const retrying = useRef(false);
@@ -94,12 +102,13 @@ export function DeleteExpenseButton({
 			fail(result.val);
 			return;
 		}
+		const names = reviewNames(new Map(), opened.before, previous.before, result.val.before);
 		setOutside(
 			previous.version !== result.val.version
-				? describeOutsideChanges(previous.before, result.val.before)
+				? describeOutsideChanges(previous.before, result.val.before, { names })
 				: null,
 		);
-		setReview(result.val);
+		setReview({ ...result.val, people: reviewImpacts(result.val, names) });
 	}
 
 	function start() {
@@ -127,8 +136,14 @@ export function DeleteExpenseButton({
 	const current = review?.before ?? opened.before;
 	const payments = current.people.some((person) => person.paidMinor > 0);
 	return (
-		<>
-			<Button onClick={start} variant="danger">
+		<ReviewTaps value={trigger.lastTap}>
+			<Button
+				onClick={(event) => {
+					trigger.remember(event);
+					start();
+				}}
+				variant="danger"
+			>
 				<Trash2 aria-hidden size={16} /> Eliminar gasto
 			</Button>
 			<Dialog
@@ -195,6 +210,6 @@ export function DeleteExpenseButton({
 					</ReviewActions>
 				</div>
 			</Dialog>
-		</>
+		</ReviewTaps>
 	);
 }

@@ -61,7 +61,9 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   positions for a changed line that moved. A line using the default group names its members.
 - **Competing edits.** Where both people changed the same thing, the review lists it under "Cambios
   que reemplazas" and the button says "Guardar mi versión". Names, prices, offers, charges, and the
-  people of each line are compared, even when every total stays the same.
+  people of each line are compared, even when every total stays the same. Assignments are
+  compared by ID. Namesakes keep the editor's numbers throughout the review. Repeated
+  products and charges show their local positions when merging moves them.
 - **Corrections that no longer fit.** When the expense changed since `openedVersion` and the
   correction is refused, the answer is `409 VERSION_CONFLICT` with the stored expense in `before`.
   The dialog links to it and offers to load it. Without `openedVersion` the original refusal is
@@ -81,12 +83,17 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   stay with those transfers.
 - **Lost answers.** The form says when it cannot confirm a save. A retry reviews the stored expense
   first, including from inside the dialog. A correction that went through is applied only once.
+  Returning to the original value is an edit if the unanswered attempt changed it. The form
+  resends those fields. For a receipt, `division.opened.revisit` names the affected `lineIds`
+  and flags changes to the `discount`, default `participants` and `payer`. This leaves a
+  collaborator's edits to other lines intact. If the purchase already matches, the person
+  still decides whether to upload a pending file.
 - **Departures during review.** If a new payer or recipient leaves before confirmation, the
   write fails with `400 PARTICIPANT_UNAVAILABLE`. The app requests a new review. When the
   person is still unavailable, the editor shows which selection or product needs changing.
 - **Repeated gestures.** A new decision needs its own confirmation. Updated evidence receives
-  keyboard focus. The same review button ignores a double click or a second tap within half
-  a second, even when the next review has already loaded.
+  keyboard focus. A double click or a second tap at the same spot within half a second cannot
+  confirm the next decision, even when a different dialog opens there.
 - **Permissions.** Any member can correct an expense. Only an admin, in the app, can recalculate an
   open one. Someone who left keeps their part, but cannot be added to an expense.
 

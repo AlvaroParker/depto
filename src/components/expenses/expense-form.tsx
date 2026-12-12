@@ -22,6 +22,7 @@ import {
 	type ReceiptUploadStep,
 	useReceiptUpload,
 } from "@/components/expenses/review/receipt-replacement";
+import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
@@ -160,9 +161,8 @@ export function ExpenseForm({
 			)
 		: {};
 	const invalidSelection = Object.keys(membership).length > 0;
-	const formError = invalidSelection
-		? "Revisa quién pagó y las personas que siguen en la casa."
-		: message;
+	const formError =
+		message || (invalidSelection ? "Revisa quién pagó y las personas que siguen en la casa." : "");
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
 	/** The record already exists, so this form must not save it a second time. */
@@ -175,13 +175,17 @@ export function ExpenseForm({
 	// What is sent is fixed when saving starts. Nothing written later would reach the saved record.
 	const locked = pending || leaving || saved !== null;
 	const alert = useRef<HTMLParagraphElement>(null);
+	const correction = useCorrectionReview(expense, fields.names);
+	const duplicates = useDuplicateReview();
+	const receiptUpload = useReceiptUpload();
+	const trigger = useReviewTrigger();
 
 	// Saving disables whatever had focus, which would leave a keyboard user nowhere.
 	useEffect(() => {
-		if (pending || !formError) return;
+		if (pending || !formError || correction.dialog.view) return;
 		if (invalidSelection || document.activeElement === document.body) alert.current?.focus();
 		if (invalidSelection) alert.current?.scrollIntoView?.({ block: "center" });
-	}, [formError, invalidSelection, pending]);
+	}, [formError, invalidSelection, pending, correction.dialog.view]);
 
 	function leaveTo(href: string) {
 		setLeaving(true);
@@ -189,9 +193,6 @@ export function ExpenseForm({
 		router.refresh();
 	}
 
-	const correction = useCorrectionReview(expense, fields.names);
-	const duplicates = useDuplicateReview();
-	const receiptUpload = useReceiptUpload();
 	/** The expense holds what is written here, and only its file is left to decide. */
 	const [fieldsSaved, setFieldsSaved] = useState(false);
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
@@ -215,7 +216,6 @@ export function ExpenseForm({
 	}
 
 	function resetErrors(): boolean {
-		setRefused(null);
 		setErrors({});
 		setFormError("");
 		if (fields.focusAmountError()) return false;
@@ -271,6 +271,7 @@ export function ExpenseForm({
 	 * file the person agreed to replace.
 	 */
 	async function finish(id: string, replaces: StoredReceipt | null = null, edited = true) {
+		setRefused(null);
 		correction.close();
 		duplicates.close();
 		setFieldsSaved(edited);
@@ -296,16 +297,23 @@ export function ExpenseForm({
 		const { current, expenseId, file } = receiptUpload.dialog.question!;
 		receiptUpload.close();
 		const message = receiptUpload.unconfirmed
-			? "No pudimos confirmar si el comprobante se reemplazó. Abre el gasto para revisar qué archivo tiene."
-			: `Conserva el comprobante «${current.filename}» y no subimos «${file.name}».`;
+			? "No pudimos confirmar si el comprobante se subió. Abre el gasto para revisar qué archivo tiene."
+			: current
+				? `Conserva el comprobante «${current.filename}» y no subimos «${file.name}».`
+				: `No subimos «${file.name}».`;
 		if (fieldsSaved) leaveReceiptFor(expenseId, message);
 		else if (receiptUpload.unconfirmed) setFormError(message);
 	}
 
 	async function continueCorrection(step: CorrectionStep) {
 		if (step.kind === "failed") return fail(step.error);
+		if (step.kind === "reviewing") {
+			setRefused(step.unavailable ?? null);
+			return;
+		}
 		if (step.kind === "saved") return finish(expense!.id, step.replaces, step.edited);
 		if (step.kind === "saved_unasked") {
+			setRefused(null);
 			correction.close();
 			setFieldsSaved(step.edited);
 			const { attachment: current, changed } = step;
@@ -326,7 +334,8 @@ export function ExpenseForm({
 			duplicates.handle(uncertain);
 			return fail(uncertain);
 		}
-		if (!duplicates.handle(error)) fail(error);
+		if (duplicates.handle(error)) setRefused(null);
+		else fail(error);
 	}
 
 	function submit() {
@@ -396,6 +405,7 @@ export function ExpenseForm({
 				return;
 			}
 			setDraftUnconfirmed(false);
+			setRefused(null);
 			const { draft, untouched } = result.val;
 			if (!untouched) {
 				const { message, record } = changedDraft(result.val, receipt);
@@ -558,6 +568,7 @@ export function ExpenseForm({
 						aria-disabled={pending}
 						className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55 sm:min-w-48"
 						disabled={leaving || Boolean(saved)}
+						onClick={trigger.remember}
 						type="submit"
 					>
 						<Save aria-hidden size={18} />{" "}
@@ -574,46 +585,48 @@ export function ExpenseForm({
 					) : null}
 				</div>
 			</ExpenseFields>
-			<ReceiptReplacementDialog
-				{...receiptUpload.dialog}
-				note={
-					fieldsSaved
-						? "Lo demás del gasto ya se guardó. Solo falta decidir qué pasa con el archivo."
-						: undefined
-				}
-				onClose={keepStoredReceipt}
-				onConfirm={() =>
-					startTransition(async () => {
-						const { expenseId } = receiptUpload.dialog.question!;
-						settleReceipt(expenseId, await receiptUpload.confirm(), fieldsSaved);
-					})
-				}
-				pending={pending}
-			/>
-			{expense ? (
-				<CorrectionDialog
-					{...correction.dialog}
-					expenseId={expense.id}
-					householdName={householdName}
-					onClose={correction.close}
-					onConfirm={() =>
-						startTransition(async () => continueCorrection(await correction.confirm()))
+			<ReviewTaps value={trigger.lastTap}>
+				<ReceiptReplacementDialog
+					{...receiptUpload.dialog}
+					note={
+						fieldsSaved
+							? "Lo demás del gasto ya se guardó. Solo falta decidir qué pasa con el archivo."
+							: undefined
 					}
-					onReload={() => window.location.reload()}
+					onClose={keepStoredReceipt}
+					onConfirm={() =>
+						startTransition(async () => {
+							const { expenseId } = receiptUpload.dialog.question!;
+							settleReceipt(expenseId, await receiptUpload.confirm(), fieldsSaved);
+						})
+					}
 					pending={pending}
 				/>
-			) : (
-				<DuplicateDialog
-					{...duplicates.dialog}
-					action="save"
-					onClose={duplicates.close}
-					onConfirm={() => {
-						duplicates.acknowledge();
-						submit();
-					}}
-					pending={pending}
-				/>
-			)}
+				{expense ? (
+					<CorrectionDialog
+						{...correction.dialog}
+						expenseId={expense.id}
+						householdName={householdName}
+						onClose={correction.close}
+						onConfirm={() =>
+							startTransition(async () => continueCorrection(await correction.confirm()))
+						}
+						onReload={() => window.location.reload()}
+						pending={pending}
+					/>
+				) : (
+					<DuplicateDialog
+						{...duplicates.dialog}
+						action="save"
+						onClose={duplicates.close}
+						onConfirm={() => {
+							duplicates.acknowledge();
+							submit();
+						}}
+						pending={pending}
+					/>
+				)}
+			</ReviewTaps>
 		</form>
 	);
 }
