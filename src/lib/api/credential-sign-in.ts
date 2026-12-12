@@ -36,7 +36,9 @@ export async function signInWithCredentials(
 			return "unavailable";
 		}
 		const url = new URL(result.url);
-		if (url.searchParams.get("error") === "CredentialsSignin") return "rejected";
+		if (url.searchParams.get("error") === "CredentialsSignin") {
+			return url.searchParams.get("code") === "unavailable" ? "unavailable" : "rejected";
+		}
 		return url.pathname === "/" && !url.searchParams.has("error") ? "signed_in" : "unavailable";
 	} catch {
 		return "unavailable";

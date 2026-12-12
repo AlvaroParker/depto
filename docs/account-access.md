@@ -33,8 +33,9 @@ Al ingresar, cada persona decide si marca **Recordar este dispositivo**.
 | Recordada  | 30 días después de ingresar, aunque se use todos los días                |
 | Sin marcar | Tras 8 horas sin uso y, como máximo, 24 horas después de haber ingresado |
 
-Puedes cambiar ambos plazos con variables del Worker, en `vars` de `wrangler.jsonc`. En desarrollo
-local, defínelas en `.env.local`.
+Puedes cambiar ambos plazos en `vars` de `wrangler.jsonc`. Escribe los valores entre comillas,
+por ejemplo `"SESSION_IDLE_HOURS": "4"` y `"SESSION_REMEMBERED_DAYS": "14"`. En desarrollo local,
+defínelos en `.env.local`.
 
 | Variable                  | Predeterminado | Rango  |
 | ------------------------- | -------------- | ------ |
@@ -42,7 +43,8 @@ local, defínelas en `.env.local`.
 | `SESSION_REMEMBERED_DAYS` | 30             | 1 a 90 |
 
 Un valor fuera del rango se ajusta al límite más cercano. Un plazo más corto también se aplica a las
-sesiones que ya están abiertas.
+sesiones que ya están abiertas. Si una sesión vence al consultar la cuenta o la lista de dispositivos,
+volver a alargar el plazo no la reactiva.
 
 En **Ajustes → Sesiones abiertas**, cada persona ve sus sesiones y puede cerrar una o todas las
 demás. Guardamos el navegador y el sistema, por ejemplo «Chrome en Windows», pero no la dirección IP

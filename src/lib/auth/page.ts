@@ -12,6 +12,7 @@ import type { SessionUser } from "@/lib/types/user";
 type SignedInContext = {
 	account: SessionUser;
 	recoveryEmailVerified: boolean;
+	remembered: boolean;
 	sessionId: string;
 } & (
 	| { kind: "no_household" }
@@ -38,6 +39,7 @@ export const getPageContext = cache(async (): Promise<PageContext> => {
 	const signedIn = {
 		account,
 		recoveryEmailVerified: session.recoveryEmailVerified,
+		remembered: session.remembered,
 		sessionId: session.sessionId,
 	};
 	const requested = (await cookies()).get(HOUSEHOLD_COOKIE)?.value;

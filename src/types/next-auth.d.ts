@@ -12,6 +12,7 @@ declare module "next-auth" {
 
 	interface Session {
 		recoveryEmailVerified: boolean;
+		remembered: boolean;
 		sessionId: string;
 		user: {
 			displayName: string;
@@ -25,6 +26,7 @@ declare module "next-auth/jwt" {
 	interface JWT {
 		displayName: string;
 		recoveryEmailVerified?: boolean;
+		remembered?: boolean;
 		/** Current idle expiry reported to the client, in epoch milliseconds. */
 		sessionExpiresAt?: number;
 		/** Fixed deadline set at sign-in, in epoch milliseconds. */

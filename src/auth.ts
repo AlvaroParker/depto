@@ -1,17 +1,18 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import { encode } from "next-auth/jwt";
 import Credentials from "next-auth/providers/credentials";
 import { z } from "zod";
 import { SESSION_REMEMBERED_DAYS } from "@/lib/const/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { getSecureCookieOverride } from "@/lib/auth/cookies";
-import {
-	endAccountSession,
-	resumeAccountSession,
-	startAccountSession,
-} from "@/lib/db/account-sessions";
+import { accountSessionToken } from "@/lib/auth/session-token";
+import { endAccountSession, startAccountSession } from "@/lib/db/account-sessions";
 import { describeDevice } from "@/lib/util/device-label";
 import { getClientAddress } from "@/lib/util/request";
+
+class SignInUnavailable extends CredentialsSignin {
+	code = "unavailable";
+}
 
 const signInSchema = z.object({
 	password: z.string().min(8).max(128),
@@ -21,31 +22,10 @@ const signInSchema = z.object({
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
 	callbacks: {
-		async jwt({ token, user }) {
-			if (user) {
-				token.displayName = user.displayName;
-				token.tokenExpiresAt = user.tokenExpiresAt;
-				token.sessionId = user.sessionId;
-				// Older Workers accept only the account's numeric version (missing means zero).
-				// They must reject these sessions because they cannot check device revocations.
-				token.sessionVersion = "revocable";
-				token.username = user.username;
-				return token;
-			}
-
-			// Cookies from releases without session records cannot be listed or ended, so they expire.
-			if (!token.sub || typeof token.sessionId !== "string") return null;
-			// A session ends with its record, a password change, or its account being disabled.
-			const current = await resumeAccountSession(token.sessionId, token.sub);
-			if (current.err || !current.val) return null;
-			token.displayName = current.val.displayName;
-			token.recoveryEmailVerified = current.val.emailVerified;
-			token.sessionExpiresAt = current.val.expiresAt.getTime();
-			token.username = current.val.username;
-			return token;
-		},
+		jwt: accountSessionToken,
 		session({ session, token }) {
 			session.recoveryEmailVerified = token.recoveryEmailVerified === true;
+			session.remembered = token.remembered === true;
 			session.sessionId = token.sessionId ?? "";
 			if (token.sessionExpiresAt) {
 				Object.assign(session, { expires: new Date(token.sessionExpiresAt).toISOString() });
@@ -91,7 +71,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 				});
 				if (result.err) {
 					console.error("Credentials authentication failed because storage is unavailable.");
-					return null;
+					throw new SignInUnavailable();
 				}
 				if (!result.val) return null;
 				const session = await startAccountSession({
@@ -102,7 +82,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 				});
 				if (session.err) {
 					console.error("Credentials authentication failed because storage is unavailable.");
-					return null;
+					throw new SignInUnavailable();
 				}
 				if (!session.val) return null;
 				return {

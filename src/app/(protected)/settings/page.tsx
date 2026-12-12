@@ -107,12 +107,12 @@ export default async function SettingsPage() {
 					mailAvailable={isAccountMailAvailable()}
 					verified={account.emailVerified}
 				/>
-				<PasswordSettings
-					remembered={sessions?.find(({ current }) => current)?.remembered ?? false}
-					username={account.username}
-				/>
+				<PasswordSettings remembered={context.remembered} username={account.username} />
 				<SessionSettings policy={getSessionPolicy()} sessions={sessions} />
-				<ConnectedApplications initialGrants={grantsResult.ok ? grantsResult.val : []} />
+				<ConnectedApplications
+					key={context.sessionId}
+					initialGrants={grantsResult.ok ? grantsResult.val : []}
+				/>
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">
 					<SignOutButton showLabel />
 				</div>

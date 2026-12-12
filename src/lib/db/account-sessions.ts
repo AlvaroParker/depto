@@ -49,6 +49,26 @@ function effectiveExpiry(row: SessionRow, policy: SessionPolicy): Date {
 	return stored < allowed ? stored : allowed;
 }
 
+/** Once a shorter policy has expired a device, lengthening it must not restore access.
+ * Match the observed activity so a concurrent valid touch is not overwritten. */
+async function endExpiredSessions(
+	database: D1Database,
+	userId: string,
+	rows: SessionRow[],
+	now: Date,
+) {
+	if (rows.length === 0) return;
+	const lastSeen = Object.fromEntries(rows.map((row) => [row.id, row.last_seen_at]));
+	await database
+		.prepare(
+			`UPDATE account_sessions SET ended_at = ?
+			 WHERE user_id = ? AND ended_at IS NULL
+			   AND (id, last_seen_at) IN (SELECT key, value FROM json_each(?))`,
+		)
+		.bind(now.toISOString(), userId, JSON.stringify(lastSeen))
+		.run();
+}
+
 interface StartSessionInput {
 	deviceLabel: string;
 	remembered: boolean;
@@ -96,6 +116,7 @@ interface ResumedSession {
 	displayName: string;
 	emailVerified: boolean;
 	expiresAt: Date;
+	remembered: boolean;
 	username: string;
 }
 
@@ -123,7 +144,10 @@ export async function resumeAccountSession(
 			>();
 		if (!row) return null;
 		let expiresAt = effectiveExpiry(row, policy);
-		if (expiresAt <= now) return null;
+		if (expiresAt <= now) {
+			await endExpiredSessions(database, userId, [row], now);
+			return null;
+		}
 		const touchCutoff = new Date(now.getTime() - SESSION_TOUCH_INTERVAL_MS);
 		if (new Date(row.last_seen_at) <= touchCutoff) {
 			if (row.remembered === 0) {
@@ -147,6 +171,7 @@ export async function resumeAccountSession(
 			displayName: row.display_name,
 			emailVerified: row.email_verified === 1,
 			expiresAt,
+			remembered: row.remembered === 1,
 			username: row.username,
 		};
 	});
@@ -172,10 +197,15 @@ export async function listAccountSessions(
 			)
 			.bind(now.toISOString(), userId, currentSessionId)
 			.all<SessionRow>();
-		return rows.results.flatMap((row) => {
+		const expired: SessionRow[] = [];
+		const active: AccountSession[] = [];
+		for (const row of rows.results) {
 			const expiresAt = effectiveExpiry(row, policy);
-			if (expiresAt <= now) return [];
-			return {
+			if (expiresAt <= now) {
+				expired.push(row);
+				continue;
+			}
+			active.push({
 				createdAt: row.created_at,
 				current: row.id === currentSessionId,
 				deviceLabel: row.device_label,
@@ -183,8 +213,10 @@ export async function listAccountSessions(
 				id: row.id,
 				lastSeenAt: row.last_seen_at,
 				remembered: row.remembered === 1,
-			};
-		});
+			});
+		}
+		await endExpiredSessions(database, userId, expired, now);
+		return active;
 	});
 }
 

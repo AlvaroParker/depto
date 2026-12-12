@@ -9,6 +9,7 @@ import { DELETE as endSession } from "@/app/api/profile/sessions/[id]/route";
 import { DELETE as endOtherSessions } from "@/app/api/profile/sessions/route";
 import { auth } from "@/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
+import { accountSessionToken } from "@/lib/auth/session-token";
 import { ACCOUNT_LINK_HOURLY_LIMIT, RECOVERY_IDENTIFIER_LIMIT } from "@/lib/const/auth";
 import {
 	issueEmailVerificationLink,
@@ -153,6 +154,24 @@ describe("account access", () => {
 	};
 
 	describe("sessions", () => {
+		it("requires a device record at upgrade and rejects its session on a legacy Worker", async () => {
+			const legacy = { displayName: "Ana", sub: "ana", username: "ana" };
+			expect(await accountSessionToken({ token: legacy })).toBeNull();
+			const device = (await start("ana", new Date(), true))!;
+			const current = await accountSessionToken({
+				token: legacy,
+				user: {
+					...legacy,
+					sessionId: device.id,
+					tokenExpiresAt: device.tokenExpiresAt.getTime(),
+				},
+			});
+			const resumed = await accountSessionToken({ token: current! });
+			expect(resumed).toMatchObject({ remembered: true, sessionId: device.id });
+			// A legacy Worker treats an omitted version as zero, a valid account version.
+			expect(typeof (resumed!.sessionVersion ?? 0)).not.toBe("number");
+		});
+
 		it("ends ordinary sessions when idle or after a day, and remembered ones on a fixed date", async () => {
 			const ordinary = await start("ana");
 			const remembered = await start("ana", NOW, true);
@@ -167,11 +186,28 @@ describe("account access", () => {
 			const idle = await start("ana");
 			expect(await resume(idle!.id, "ana", hoursLater(9))).toBeNull();
 
-			expect(await resume(remembered!.id, "ana", hoursLater(29 * 24))).not.toBeNull();
+			expect(await resume(remembered!.id, "ana", hoursLater(29 * 24))).toMatchObject({
+				remembered: true,
+			});
 			expect(await resume(remembered!.id, "ana", hoursLater(31 * 24))).toBeNull();
-			// Shortening the configured duration also reaches devices that are already signed in.
+		});
+
+		it("does not revive devices that expired under a shorter policy", async () => {
+			const phone = (await start("ana", NOW, true))!;
+			const tablet = (await start("ana", NOW, true))!;
+			const now = hoursLater(8 * 24);
+			const desktop = (await start("ana", now))!;
 			const shorter = { idleHours: 8, rememberedDays: 7 };
-			expect(await resume(remembered!.id, "ana", hoursLater(8 * 24), shorter)).toBeNull();
+			expect(await resume(phone.id, "ana", now, shorter)).toBeNull();
+			expect(await resume(phone.id, "ana", now)).toBeNull();
+			const visible = await listAccountSessions("ana", desktop.id, {
+				database,
+				now,
+				policy: shorter,
+			});
+			expect(visible.unwrap().map(({ id }) => id)).toEqual([desktop.id]);
+			// The tablet was only seen in the device list while the shorter policy applied.
+			expect(await resume(tablet.id, "ana", hoursLater(9 * 24))).toBeNull();
 		});
 
 		it("lists and ends only the account's own sessions", async () => {
