@@ -16,6 +16,7 @@ import {
 	PreviousPaymentProofs,
 } from "@/components/expenses/payment-proof-viewer";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
+import { UnappliedMoneyNotice } from "@/components/transfers/notice";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { ExpenseShare, ExpenseSplitMode, OpenShareAmountResponse } from "@/lib/types/expense";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import type { PreviousPaymentProof } from "@/lib/types/payment-proof";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
 
 interface ReimbursementListProps {
@@ -54,6 +56,8 @@ interface ReimbursementListProps {
 	payeeName: string;
 	previousProofs: PreviousPaymentProof[];
 	splitMode: ExpenseSplitMode;
+	/** Money the current user already sent to the payer that pays nothing. */
+	unapplied?: UnappliedMoney | null;
 }
 
 /** What the share still owes: zero once it is paid. */
@@ -73,6 +77,7 @@ export function ReimbursementList({
 	payeeName,
 	previousProofs,
 	splitMode,
+	unapplied = null,
 }: ReimbursementListProps) {
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
@@ -490,6 +495,9 @@ export function ReimbursementList({
 				title={paymentShare?.status === "paid" ? "Comprobante de pago" : "Registrar pago"}
 			>
 				<div className="grid gap-5">
+					{unapplied && paymentShare?.status === "pending" ? (
+						<UnappliedMoneyNotice money={unapplied} recipientName={payeeName} />
+					) : null}
 					<BankAccountCopyAction details={payeeBankTransferDetails} />
 					<AttachmentInput
 						accept={PAYMENT_PROOF_CONTENT_TYPES}

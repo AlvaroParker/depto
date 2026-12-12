@@ -1,0 +1,218 @@
+"use client";
+
+import { LoaderCircle } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
+import { Notice } from "@/components/transfers/notice";
+import { TransferLines } from "@/components/transfers/transfer-lines";
+import { Button } from "@/components/ui/button";
+import { applyTransfer, previewApplication } from "@/lib/api/transfers";
+import { TRANSFER_CHANGED_CODE } from "@/lib/const/transfers";
+import type { TransferApplicationPreview } from "@/lib/types/transfer";
+import type { PayableExpense } from "@/lib/util/allocate-transfer";
+import { formatMoney } from "@/lib/util/format";
+
+type Review = TransferApplicationPreview & { confirmationToken: string };
+
+/** Uses money that was already transferred to pay expenses that are pending now. */
+export function TransferApplicationForm({
+	expenses,
+	recipientName,
+	transferId,
+	unappliedMinor,
+}: {
+	/** What is owed to the recipient, oldest first. */
+	expenses: PayableExpense[];
+	recipientName: string;
+	transferId: string;
+	unappliedMinor: number;
+}) {
+	const router = useRouter();
+	const [choice, setChoice] = useState<ExpenseChoice>({ mode: "oldest", order: [] });
+	const [selectionError, setSelectionError] = useState("");
+	const [error, setError] = useState("");
+	const [review, setReview] = useState<Review | null>(null);
+	const [rejected, setRejected] = useState<{ message: string; previous: Review } | null>(null);
+	const [pending, startTransition] = useTransition();
+	const busy = useRef(false);
+	const heading = useRef<HTMLHeadingElement>(null);
+	const notice = useRef<HTMLDivElement>(null);
+	const stepChanged = useRef(false);
+
+	const owed = new Set(expenses.map(({ expenseId }) => expenseId));
+	const selectedIds =
+		choice.mode === "chosen" ? choice.order.filter((id) => owed.has(id)) : undefined;
+
+	useEffect(() => {
+		if (!stepChanged.current) return;
+		stepChanged.current = false;
+		heading.current?.focus({ preventScroll: true });
+		heading.current?.scrollIntoView({ block: "start" });
+	}, [review]);
+
+	useEffect(() => {
+		if (rejected) notice.current?.focus();
+	}, [rejected]);
+
+	function run(action: () => Promise<void>) {
+		if (busy.current) return;
+		busy.current = true;
+		setError("");
+		startTransition(async () => {
+			try {
+				await action();
+			} finally {
+				busy.current = false;
+			}
+		});
+	}
+
+	function showFields(message = "") {
+		stepChanged.current = true;
+		setReview(null);
+		setRejected(null);
+		setError("");
+		setSelectionError(message);
+	}
+
+	/** Loads what the money would pay now. After a rejection, `previous` shows what is different. */
+	async function load(previous: { message: string; review: Review } | null) {
+		const result = await previewApplication(transferId, selectedIds);
+		if (result.err) {
+			setError(result.val.message);
+			return;
+		}
+		const { confirmationToken } = result.val;
+		if (confirmationToken === null) {
+			showFields(
+				selectedIds
+					? "Uno de los gastos que elegiste ya no está pendiente. Revisa la selección."
+					: "No hay gastos pendientes que pagar con este dinero.",
+			);
+			router.refresh();
+			return;
+		}
+		setRejected(previous && { message: previous.message, previous: previous.review });
+		if (!previous) stepChanged.current = true;
+		setReview({ ...result.val, confirmationToken });
+	}
+
+	function submitFields(event: FormEvent) {
+		event.preventDefault();
+		if (selectedIds?.length === 0) {
+			setSelectionError("Elige al menos un gasto.");
+			return;
+		}
+		setSelectionError("");
+		run(() => load(null));
+	}
+
+	function apply(reviewed: Review) {
+		run(async () => {
+			const result = await applyTransfer(transferId, {
+				confirmationToken: reviewed.confirmationToken,
+				expenseIds: selectedIds,
+			});
+			if (result.ok) {
+				router.replace(`/transfers/${encodeURIComponent(transferId)}?aviso=aplicada`);
+				router.refresh();
+			} else if (result.val.code === TRANSFER_CHANGED_CODE) {
+				await load({ message: result.val.message, review: reviewed });
+			} else setError(`${result.val.message} Reintentar no aplicará el dinero dos veces.`);
+		});
+	}
+
+	const errorMessage = error ? (
+		<p className="text-danger text-sm" role="alert">
+			{error}
+		</p>
+	) : null;
+	const spinner = pending ? (
+		<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />
+	) : null;
+
+	if (review) {
+		return (
+			<section aria-labelledby="application-step" className="grid gap-6">
+				<h2
+					className="font-display scroll-mt-6 text-2xl font-semibold outline-none"
+					id="application-step"
+					ref={heading}
+					tabIndex={-1}
+				>
+					Revisa antes de aplicar
+				</h2>
+				{rejected ? (
+					<Notice noticeRef={notice} role="alert">
+						<p>{rejected.message} Así quedaría ahora.</p>
+					</Notice>
+				) : null}
+				<div className="min-w-0">
+					<TransferLines lines={review.lines} previous={rejected?.previous.lines ?? null} />
+					<p className="mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
+						{review.unappliedAfterMinor ? (
+							<>
+								Quedarán{" "}
+								<strong className="tabular-nums">{formatMoney(review.unappliedAfterMinor)}</strong>{" "}
+								sin aplicar, a favor de lo que le debas más adelante a {recipientName}.
+							</>
+						) : (
+							"Con esto todo el dinero de la transferencia queda aplicado."
+						)}
+					</p>
+				</div>
+				<div className="border-line grid gap-4 border-t pt-5">
+					{errorMessage}
+					<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+						<Button disabled={pending} onClick={() => showFields()} variant="ghost">
+							Volver a elegir
+						</Button>
+						<Button disabled={pending} onClick={() => apply(review)}>
+							{spinner}
+							Aplicar {formatMoney(review.amountMinor)}
+						</Button>
+					</div>
+				</div>
+			</section>
+		);
+	}
+
+	return (
+		<form
+			aria-labelledby="application-step"
+			className="grid gap-6"
+			noValidate
+			onSubmit={submitFields}
+		>
+			<h2
+				className="font-display scroll-mt-6 text-2xl font-semibold outline-none"
+				id="application-step"
+				ref={heading}
+				tabIndex={-1}
+			>
+				Usa el dinero que ya transferiste
+			</h2>
+			<ExpensePicker
+				amountMinor={unappliedMinor}
+				choice={choice}
+				disabled={pending}
+				error={selectionError || undefined}
+				expenses={expenses}
+				onChange={(next) => {
+					setSelectionError("");
+					setChoice(next);
+				}}
+			/>
+			<div className="border-line grid gap-3 border-t pt-5">
+				{errorMessage}
+				<div className="flex justify-end">
+					<Button className="max-sm:w-full" disabled={pending} type="submit">
+						{spinner}
+						Revisar
+					</Button>
+				</div>
+			</div>
+		</form>
+	);
+}

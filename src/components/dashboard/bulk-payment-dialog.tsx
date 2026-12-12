@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { BulkPaymentReview } from "@/components/dashboard/bulk-payment-review";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
+import { UnappliedMoneyNotice } from "@/components/transfers/notice";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
@@ -18,6 +19,7 @@ import {
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 import { expenseCountLabel, formatMoney } from "@/lib/util/format";
 
 interface BulkPaymentDialogProps {
@@ -25,6 +27,8 @@ interface BulkPaymentDialogProps {
 	debt: PersonalDebtByParticipant;
 	onClose: () => void;
 	onPaid: (payment: BulkPaymentResponse) => void;
+	/** Money already sent to this person that pays nothing. This payment would not use it. */
+	unapplied?: UnappliedMoney | null;
 }
 
 /** A payment rejected because the debt changed, with what the person had reviewed before. */
@@ -49,6 +53,7 @@ export function BulkPaymentDialog({
 	debt,
 	onClose,
 	onPaid,
+	unapplied = null,
 }: BulkPaymentDialogProps) {
 	const gesture = useConfirmationGesture();
 	const router = useRouter();
@@ -60,6 +65,7 @@ export function BulkPaymentDialog({
 	const [attempt, setAttempt] = useState(0);
 	const [rejected, setRejected] = useState<RejectedReview | null>(null);
 	const [changesReviewed, setChangesReviewed] = useState(false);
+	const [separateTransfer, setSeparateTransfer] = useState(false);
 	const [file, setFile] = useState<File | null>(null);
 	const [readingProof, setReadingProof] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
@@ -185,6 +191,9 @@ export function BulkPaymentDialog({
 				) : null}
 				{nothingPending ? null : (
 					<>
+						{unapplied ? (
+							<UnappliedMoneyNotice money={unapplied} recipientName={recipientName} />
+						) : null}
 						<BulkPaymentReview
 							error={loadError}
 							expectedCount={debt.amountOwedExpenseCount}
@@ -255,6 +264,24 @@ export function BulkPaymentDialog({
 						</span>
 					</label>
 				) : null}
+				{unapplied && !nothingPending ? (
+					<label className="border-warning/25 bg-warning/8 grid cursor-pointer grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm [overflow-wrap:anywhere]">
+						<input
+							checked={separateTransfer}
+							className="accent-accent mt-0.5 size-4"
+							disabled={pending}
+							onChange={(event) => setSeparateTransfer(event.target.checked)}
+							type="checkbox"
+						/>
+						<span className="leading-5">
+							Es otra transferencia, distinta de los{" "}
+							<strong className="text-ink tabular-nums">
+								{formatMoney(unapplied.amountMinor)}
+							</strong>{" "}
+							que ya estaban registrados.
+						</span>
+					</label>
+				) : null}
 				<div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:justify-end">
 					<Button
 						disabled={pending}
@@ -267,7 +294,7 @@ export function BulkPaymentDialog({
 						<Button
 							className="min-w-0 py-1 max-sm:px-3"
 							disabled={
-								pending || readingProof || !preview || (rejected !== null && !changesReviewed)
+								pending || readingProof || !preview || (rejected !== null && !changesReviewed) || (unapplied !== null && !separateTransfer)
 							}
 							onPointerDown={gesture.onPointerDown}
 							onClick={(event) => {

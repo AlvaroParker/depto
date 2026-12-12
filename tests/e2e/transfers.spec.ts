@@ -1,0 +1,262 @@
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { signIn, uniqueName } from "./helpers";
+import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
+import { PNG_BYTES } from "../fixtures/files";
+
+/** Alvaro owes Trinidad only what each test creates. */
+interface Debt {
+	creditorId: string;
+	names: string[];
+	urls: string[];
+}
+
+async function json<T>(page: Page, method: string, path: string, data?: object): Promise<T> {
+	const response = await page.request.fetch(path, { data, method });
+	expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true);
+	return response.json();
+}
+
+/** Signs Alvaro in, pays whatever Alvaro owed Trinidad, and adds an expense for each amount owed. */
+async function startDebt(page: Page, owed: number[]): Promise<Debt> {
+	await signIn(page, "alvaro");
+	const { users } = await json<{ users: { participantId: string; username: string }[] }>(
+		page,
+		"GET",
+		"/api/admin/users",
+	);
+	const id = (name: string) => users.find(({ username }) => username === name)!.participantId;
+	const creditorId = id("trinidad");
+	const { obligations } = await json<{
+		obligations: { shareId: string; remainingMinor: number }[];
+	}>(page, "GET", `/api/reimbursements/pay-all/${creditorId}`);
+	for (const { remainingMinor, shareId } of obligations) {
+		await json(page, "PATCH", `/api/expense-shares/${shareId}/status`, {
+			expectedRemainingMinor: remainingMinor,
+			status: "paid",
+		});
+	}
+	const { kinds } = await json<{ kinds: { id: string }[] }>(
+		page,
+		"GET",
+		"/api/admin/expense-kinds",
+	);
+	const debt: Debt = { creditorId, names: [], urls: [] };
+	for (const [index, amountMinor] of owed.entries()) {
+		const name = uniqueName(`Gasto ${index + 1}`);
+		const expense = await json<{ id: string }>(page, "POST", "/api/expenses", {
+			amountMinor: amountMinor * 2,
+			expenseDate: `2026-0${index + 1}-10`,
+			kindId: kinds[0].id,
+			name,
+			paidByParticipantId: creditorId,
+			participantIds: [id("alvaro"), creditorId],
+			sendEmailNotifications: false,
+		});
+		debt.names.push(name);
+		debt.urls.push(`/expenses/${expense.id}`);
+	}
+	return debt;
+}
+
+async function openForm(page: Page): Promise<void> {
+	await page.goto("/");
+	await page.getByRole("link", { name: "Registrar otro monto a Trinidad" }).click();
+	await expect(
+		page.getByRole("heading", { name: "¿Cuánto le transferiste a Trinidad?" }),
+	).toBeVisible();
+}
+
+async function reviewOldestFirst(page: Page, amount: string): Promise<void> {
+	await openForm(page);
+	await page.getByLabel("Monto transferido").fill(amount);
+	await page.getByRole("button", { name: "Ayer" }).click();
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	await expect(page.getByRole("heading", { name: "Revisa antes de registrar" })).toBeFocused();
+}
+
+async function asTrinidad(browser: Browser, run: (page: Page) => Promise<void>): Promise<void> {
+	const context = await browser.newContext();
+	const page = await context.newPage();
+	await signIn(page, "trinidad");
+	await run(page);
+	await context.close();
+}
+
+test("records a partial transfer once when the answer to the first attempt is lost", async ({
+	browser,
+	page,
+}) => {
+	const { names } = await startDebt(page, [5_000, 8_000]);
+	await openForm(page);
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	await expect(page.getByLabel("Monto transferido")).toBeFocused();
+	await page.getByLabel("Monto transferido").fill("7.000");
+	await page.getByRole("button", { name: "Ayer" }).click();
+	await page.getByLabel("Comprobante (opcional)").setInputFiles({
+		buffer: Buffer.from(PNG_BYTES),
+		mimeType: "image/png",
+		name: "transferencia.png",
+	});
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+
+	const lines = page.getByRole("listitem");
+	await expect(lines.filter({ hasText: names[0] })).toContainText("queda al día");
+	await expect(lines.filter({ hasText: names[1] })).toContainText("quedan $6.000");
+	await expect(page.getByText("Después le seguirás debiendo $6.000 a Trinidad.")).toBeVisible();
+	await expectNoAccessibilityViolations(page, "transfer review");
+
+	// The server records the transfer, but the browser never hears back.
+	await page.route("**/api/transfers", async (route) => {
+		await route.fetch();
+		await route.abort();
+	});
+	const record = page.getByRole("button", { name: "Registrar $7.000" });
+	await record.click();
+	await expect(
+		page.getByRole("alert").filter({ hasText: "no se registrará dos veces" }),
+	).toBeVisible();
+	await page.unroute("**/api/transfers");
+	await record.click();
+
+	await expect(page.getByRole("status")).toContainText("ya estaba registrada");
+	await expect(page.getByRole("heading", { name: /Transferiste a Trinidad/ })).toContainText(
+		"$7.000",
+	);
+	const detailUrl = page.url();
+	const proofUrl = await page
+		.getByRole("link", { name: /Ver comprobante transferencia\.png/ })
+		.getAttribute("href");
+	await page.goto("/transfers?filter=sent");
+	await expect(page.getByRole("listitem").filter({ hasText: names[0] })).toHaveCount(1);
+
+	await asTrinidad(browser, async (recipient) => {
+		await recipient.goto("/transfers?filter=received");
+		await recipient.getByRole("link").filter({ hasText: names[0] }).click();
+		await expect(recipient.getByRole("heading", { name: /Alvaro te transfirió/ })).toBeVisible();
+		await expect(recipient.getByRole("button", { name: /Dejar de aplicar|Anular/ })).toHaveCount(0);
+		expect((await recipient.request.get(proofUrl!)).status()).toBe(200);
+	});
+	const outsider = await browser.newContext();
+	const outsiderPage = await outsider.newPage();
+	await signIn(outsiderPage, "camila");
+	await outsiderPage.goto(detailUrl);
+	await expect(
+		outsiderPage.getByRole("heading", { name: "No encontramos lo que buscas" }),
+	).toBeVisible();
+	await outsider.close();
+});
+
+test("pays chosen expenses in order and asks again when the debt changes", async ({
+	browser,
+	page,
+}) => {
+	const { names, urls } = await startDebt(page, [5_000, 8_000, 3_000]);
+	await openForm(page);
+	await page.getByLabel("Monto transferido").fill("9000");
+	await page.getByRole("button", { name: "Hoy" }).click();
+	await page.getByRole("radio", { name: /Elegir los gastos/ }).check();
+	const list = page.getByRole("list", { name: "Gastos pendientes" });
+	const third = list.getByRole("checkbox", { name: new RegExp(names[2]) });
+	const before = await third.boundingBox();
+	await list.getByRole("checkbox", { name: new RegExp(names[1]) }).check();
+	// Choosing an expense must not move the ones still to be chosen.
+	expect((await third.boundingBox())!.y - before!.y).toBeCloseTo(0, 0);
+	await third.check();
+
+	const order = page.getByRole("list", { name: "Orden en que se pagan" });
+	await expect(order.getByRole("listitem").first()).toContainText(names[1]);
+	const raise = order.getByRole("button", { name: `Subir ${names[2]}` });
+	await raise.focus();
+	await page.keyboard.press("Enter");
+	await expect(raise).toBeFocused();
+	await expect(order.getByRole("listitem").first()).toContainText(names[2]);
+	await expect(order.getByRole("listitem").nth(1)).toContainText("Paga $6.000, quedan $2.000");
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	const record = page.getByRole("button", { name: "Registrar $9.000" });
+	await expect(record).toBeEnabled();
+
+	await asTrinidad(browser, async (creditor) => {
+		await creditor.goto(`${urls[1]}/edit`);
+		await creditor.getByLabel("Monto (CLP)").fill("14000");
+		await creditor.getByRole("button", { name: "Guardar cambios" }).click();
+		await creditor.waitForURL((url) => url.pathname === urls[1]);
+	});
+
+	await record.click();
+	await expect(page.getByRole("alert").filter({ hasText: "No registramos nada" })).toBeFocused();
+	const changed = page.getByRole("listitem").filter({ hasText: names[1] });
+	await expect(changed).toContainText("quedan $1.000");
+	await expect(changed).toContainText("Actualizado");
+	await expect(record).toBeDisabled();
+	await page.getByRole("checkbox", { name: /Revisé los cambios/ }).check();
+	await record.click();
+	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
+	await page.goto(urls[0]);
+	await expect(page.getByRole("button", { name: "Marcar pagado: Alvaro" })).toBeVisible();
+});
+
+test("reuses released money instead of paying twice, and voids with its consequences", async ({
+	page,
+}) => {
+	const { names, urls } = await startDebt(page, [5_000, 8_000]);
+	await reviewOldestFirst(page, "2000");
+	await page.getByRole("button", { name: "Registrar $2.000" }).click();
+	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
+	await reviewOldestFirst(page, "6000");
+	await page.getByRole("button", { name: "Registrar $6.000" }).click();
+	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
+	const detailUrl = page.url();
+
+	await page.getByRole("button", { name: `Dejar de aplicar a ${names[1]}` }).click();
+	await page
+		.getByRole("dialog", { name: "Dejar de aplicar a este gasto" })
+		.getByRole("button", { name: "Dejar de aplicar" })
+		.click();
+	await expect(page.getByRole("status")).toBeFocused();
+	await expect(page.getByRole("status")).toContainText("$3.000 quedaron sin aplicar");
+
+	// Every other way to pay warns first.
+	await page.goto("/");
+	await page.getByRole("button", { name: /^Registrar pago total a Trinidad:/ }).click();
+	const bulk = page.getByRole("dialog", { name: "Registrar pago a Trinidad" });
+	const payAll = bulk.getByRole("button", { name: /^Registrar pago de \$/ });
+	await expect(bulk.getByText(/\$3\.000 transferidos a Trinidad/)).toBeVisible();
+	await expect(payAll).toBeDisabled();
+	await bulk.getByRole("checkbox", { name: /Es otra transferencia/ }).check();
+	await expect(payAll).toBeEnabled();
+	await page.keyboard.press("Escape");
+	await page.goto(urls[1]);
+	await page.getByRole("button", { name: "Marcar pagado: Alvaro" }).click();
+	await page
+		.getByRole("dialog", { name: "Registrar pago" })
+		.getByRole("link", { name: "Aplicar ese dinero" })
+		.click();
+
+	await expect(page.getByRole("heading", { name: "Aplicar $3.000" })).toBeVisible();
+	await page.getByRole("button", { name: "Revisar" }).click();
+	await page.getByRole("button", { name: "Aplicar $3.000" }).click();
+	await expect(page.getByRole("status")).toContainText("Aplicamos el dinero");
+	expect(page.url()).toBe(detailUrl);
+
+	await page.getByRole("button", { name: "Anular transferencia" }).click();
+	const voiding = page.getByRole("dialog", { name: "Anular transferencia" });
+	// The first transfer also paid part of this expense, and that part stays.
+	await expect(voiding.getByRole("listitem").filter({ hasText: names[0] })).toContainText(
+		"Se mantienen $2.000 de otros pagos",
+	);
+	await voiding.getByRole("button", { name: "Anular transferencia" }).click();
+	await expect(page.getByRole("status")).toContainText("Transferencia anulada");
+	await page.getByText("Lo que pagó antes (3)").click();
+	await expect(page.getByText("Se anuló la transferencia")).toHaveCount(2);
+	await page.goto("/");
+	await expect(
+		page.getByRole("button", { name: "Registrar pago total a Trinidad: $11.000" }),
+	).toBeVisible();
+
+	await page.setViewportSize({ height: 800, width: 360 });
+	for (const path of ["/", "/transfers", "/transfers/new", new URL(detailUrl).pathname]) {
+		await page.goto(path);
+		await expectNoHorizontalOverflow(page, `${path} at 360px`);
+		await expectNoAccessibilityViolations(page, path);
+	}
+});
