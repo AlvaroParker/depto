@@ -601,7 +601,15 @@ export function ReceiptEditor({
 				.join(", ") || "Nadie elegido todavía",
 		[participantIds, participants],
 	);
-	const showInline = sharing.length <= 3;
+	// The smallest three-column summary leaves about 6rem per person. Longer
+	// amounts need the full-width list, including the old share when editing.
+	const showInline =
+		sharing.length <= 3 &&
+		sharing.every(
+			({ id }) =>
+				formatMoney(totals.shares[id] ?? 0).length <= 11 &&
+				formatMoney(previousShares?.[id] ?? 0).length <= 9,
+		);
 	const onlyCharges = chosen.length > 0 && chosen.every(isCharge);
 	// The first thing to fix, next to the status. Choosing it goes there.
 	const pendingFix = unfinished.length
@@ -914,8 +922,8 @@ export function ReceiptEditor({
 							{shownError}
 						</p>
 					) : null}
-					<div className="flex min-h-12 items-center gap-3 @max-[14rem]:flex-wrap">
-						<div className="min-w-0 flex-1 text-sm @max-[14rem]:basis-full">
+					<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1">
+						<div className="min-w-0 flex-[1_1_min-content] text-sm wrap-break-word @max-[14rem]:basis-full">
 							<p
 								className={cn(
 									"flex min-w-0 items-start gap-1.5 font-semibold",
@@ -941,10 +949,10 @@ export function ReceiptEditor({
 									{pendingFix}
 								</button>
 							) : (
-								<p className="text-ink-muted min-h-6 truncate text-xs leading-6">
+								<p className="text-ink-muted min-h-6 text-xs leading-5">
 									<span className="@max-sm:sr-only">Suma </span>
 									{formatMoney(totals.sumMinor)}
-									{amountMinor ? ` de ${formatMoney(amountMinor)}` : ""}
+									{amountMinor && difference !== 0n ? ` de ${formatMoney(amountMinor)}` : ""}
 								</p>
 							)}
 						</div>
@@ -961,7 +969,7 @@ export function ReceiptEditor({
 						<Button
 							aria-controls={peopleOpen ? "receipt-people" : undefined}
 							aria-expanded={peopleOpen}
-							className={cn("shrink-0 px-3 @sm:px-4", showInline && "@xl:hidden")}
+							className={cn("ml-auto shrink-0 px-3 @sm:px-4", showInline && "@xl:hidden")}
 							data-people-toggle
 							onClick={() => setPeopleOpen(!peopleOpen)}
 							variant="secondary"
@@ -1037,9 +1045,14 @@ function Total({
 	value: string;
 }) {
 	return (
-		<div className={cn("flex items-baseline justify-between gap-4", strong && "font-semibold")}>
-			<dt className="min-w-0">{label}</dt>
-			<dd className="shrink-0">{value}</dd>
+		<div
+			className={cn(
+				"flex flex-wrap items-baseline justify-between gap-x-4",
+				strong && "font-semibold",
+			)}
+		>
+			<dt className="min-w-0 wrap-break-word">{label}</dt>
+			<dd className="ml-auto min-w-0 wrap-break-word">{value}</dd>
 		</div>
 	);
 }
@@ -1072,16 +1085,24 @@ function PeopleTotals({
 				const before = previousShares?.[person.id] ?? 0;
 				return (
 					<div
-						className={cn("min-w-0", !inline && "flex items-baseline justify-between gap-4")}
+						className={cn(
+							"min-w-0",
+							!inline && "flex flex-wrap items-baseline justify-between gap-x-4",
+						)}
 						key={person.id}
 					>
 						<dt
-							className={cn("text-ink-muted min-w-0", inline && "truncate text-xs")}
+							className={cn("text-ink-muted min-w-0 wrap-break-word", inline && "truncate text-xs")}
 							title={person.name}
 						>
 							{person.name}
 						</dt>
-						<dd className={cn("font-semibold", !inline && "shrink-0 text-right")}>
+						<dd
+							className={cn(
+								"min-w-0 font-semibold wrap-break-word",
+								!inline && "ml-auto text-right",
+							)}
+						>
 							{amount === null ? "Por revisar" : formatMoney(amount)}
 							{previousShares && before !== amount ? (
 								<span className="text-ink-muted block text-xs font-normal">
