@@ -321,7 +321,8 @@ describe("expense form payer and share recipients", () => {
 			/>,
 		);
 		expect(screen.queryByRole("button", { name: "Ver divisiones" })).not.toBeInTheDocument();
-		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("50");
+		const totals = within(screen.getByLabelText("Lo que le toca a cada persona"));
+		expect(totals.getByRole("term", { name: "Camila" }).parentElement).toHaveTextContent("$50");
 	});
 
 	it("keeps an equal-split payer outside the recipients and auto-adds them for an open split", () => {
