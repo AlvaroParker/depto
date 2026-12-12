@@ -15,8 +15,9 @@ const unconfirmed = {
 	message: "No pudimos confirmar si el comprobante quedó guardado.",
 };
 
-/** Sends a receipt file with progress, which fetch cannot report. */
-export function putReceiptFile<T>(
+/** Sends a receipt or payment proof with progress, which fetch cannot report. */
+export function sendReceiptFile<T>(
+	method: "POST" | "PUT",
 	path: string,
 	file: File,
 	onProgress?: (percent: number) => void,
@@ -24,7 +25,7 @@ export function putReceiptFile<T>(
 ): Promise<Result<T, ApiError>> {
 	return new Promise((resolve) => {
 		const request = new XMLHttpRequest();
-		request.open("PUT", path);
+		request.open(method, path);
 		request.setRequestHeader("content-type", file.type);
 		for (const [name, value] of Object.entries({ ...householdRequestHeaders(), ...headers })) {
 			request.setRequestHeader(name, value);
@@ -72,7 +73,8 @@ export async function uploadReceipt(
 	replaces: StoredReceipt | null,
 	onProgress?: (percent: number) => void,
 ): Promise<Result<ExpenseDetail, ReceiptApiError>> {
-	const result = await putReceiptFile<ExpenseDetail>(
+	const result = await sendReceiptFile<ExpenseDetail>(
+		"PUT",
 		`/api/expenses/${expenseId}/receipt`,
 		file,
 		onProgress,

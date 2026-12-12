@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
-import { putReceiptFile, uploadReceipt } from "@/lib/api/receipts";
+import { sendReceiptFile, uploadReceipt } from "@/lib/api/receipts";
 import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
@@ -20,7 +20,7 @@ vi.mock("next/navigation", () => ({
 	useRouter: () => ({ back: vi.fn(), push: navigate, refresh: vi.fn() }),
 }));
 // jsdom cannot send a file. What matters here is whether the form decides to.
-vi.mock("@/lib/api/receipts", () => ({ putReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
+vi.mock("@/lib/api/receipts", () => ({ sendReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
 
 const CAMILA = "participant_camila";
 const participants: Participant[] = [
@@ -229,7 +229,7 @@ describe("saving a new draft", () => {
 	const save = () => screen.getByRole("button", { name: "Guardar borrador" });
 
 	beforeEach(() => {
-		vi.mocked(putReceiptFile)
+		vi.mocked(sendReceiptFile)
 			.mockReset()
 			.mockResolvedValue(Ok({ draft: uploadedDraft() }));
 		navigate.mockReset();
@@ -243,7 +243,7 @@ describe("saving a new draft", () => {
 		let answerCreation: (response: Response) => void = () => {};
 		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answerCreation = resolve)));
 		let finishUpload = () => {};
-		vi.mocked(putReceiptFile).mockReturnValue(
+		vi.mocked(sendReceiptFile).mockReturnValue(
 			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: uploadedDraft() })))),
 		);
 		const user = await writeDraft();
@@ -251,7 +251,7 @@ describe("saving a new draft", () => {
 		await user.click(save());
 		expect(name).toBeDisabled();
 		answerCreation(Response.json({ draft: storedDraft() }, { status: 201 }));
-		await waitFor(() => expect(putReceiptFile).toHaveBeenCalled());
+		await waitFor(() => expect(sendReceiptFile).toHaveBeenCalled());
 		expect(name).toBeDisabled();
 		finishUpload();
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
@@ -260,7 +260,7 @@ describe("saving a new draft", () => {
 
 	it("reports a refused file separately from the saved draft", async () => {
 		vi.stubGlobal("fetch", () => answer(201, { draft: storedDraft() }));
-		vi.mocked(putReceiptFile).mockResolvedValueOnce(
+		vi.mocked(sendReceiptFile).mockResolvedValueOnce(
 			Err({
 				httpStatus: 400,
 				message: "Archivo inválido.",
@@ -299,7 +299,8 @@ describe("saving a new draft", () => {
 			await waitFor(() => expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled());
 			await user.click(save());
 			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
-			expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
+			expect(sendReceiptFile).toHaveBeenCalledExactlyOnceWith(
+				"PUT",
 				expect.stringContaining("version=1"),
 				file,
 				expect.any(Function),
@@ -338,7 +339,7 @@ describe("saving a new draft", () => {
 		}
 		// One request: nothing was written over the draft and no file was sent.
 		expect(fetcher).toHaveBeenCalledOnce();
-		expect(putReceiptFile).not.toHaveBeenCalled();
+		expect(sendReceiptFile).not.toHaveBeenCalled();
 		expect(navigate).not.toHaveBeenCalled();
 
 		const button = await screen.findByRole("button", {
@@ -349,7 +350,7 @@ describe("saving a new draft", () => {
 			return;
 		}
 		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
-		vi.mocked(putReceiptFile).mockResolvedValueOnce(
+		vi.mocked(sendReceiptFile).mockResolvedValueOnce(
 			Ok({ draft: { ...uploadedDraft(), id: "draft-2" } }),
 		);
 		await user.click(button);

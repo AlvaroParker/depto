@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "ts-results";
 import { apiRequest } from "@/lib/api/client";
-import { putReceiptFile } from "@/lib/api/receipts";
+import { sendReceiptFile } from "@/lib/api/receipts";
 import {
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
@@ -143,7 +143,8 @@ export function uploadDraftReceipt(
 	onProgress?: (percent: number) => void,
 ): DraftResult<ExpenseDraftResponse> {
 	return checkedReceipt(
-		putReceiptFile<ExpenseDraftResponse>(
+		sendReceiptFile<ExpenseDraftResponse>(
+			"PUT",
 			`${draftReceiptUrl(id)}?version=${version}`,
 			file,
 			onProgress,

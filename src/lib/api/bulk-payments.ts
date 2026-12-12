@@ -1,6 +1,6 @@
-import { Err, Ok, type Result } from "ts-results";
-import { householdRequestHeaders } from "@/lib/api/household-header";
+import { Err, type Result } from "ts-results";
 import { apiRequest } from "@/lib/api/client";
+import { sendReceiptFile } from "@/lib/api/receipts";
 import { BULK_PAYMENT_CONFIRMATION_HEADER } from "@/lib/const/bulk-payments";
 import type { ApiError } from "@/lib/types/api";
 import type {
@@ -13,14 +13,6 @@ function bulkPaymentPath(paidToParticipantId: string): string {
 	return `/api/reimbursements/pay-all/${encodeURIComponent(paidToParticipantId)}`;
 }
 
-function parsePayload(request: XMLHttpRequest): unknown {
-	try {
-		return JSON.parse(request.responseText);
-	} catch {
-		return null;
-	}
-}
-
 export function fetchBulkPaymentPreview(
 	paidToParticipantId: string,
 ): Promise<Result<BulkPaymentPreview, ApiError>> {
@@ -30,54 +22,33 @@ export function fetchBulkPaymentPreview(
 }
 
 /** Retrying with the same confirmation never pays twice, so a lost connection is safe to retry. */
-export function payAllDebt(
+export async function payAllDebt(
 	paidToParticipantId: string,
 	confirmationToken: string,
 	file?: File | null,
 	onProgress?: (percent: number) => void,
 ): Promise<Result<BulkPaymentResponse, BulkPaymentError>> {
 	const path = bulkPaymentPath(paidToParticipantId);
-	if (!file) {
-		return apiRequest<BulkPaymentResponse>(path, {
-			headers: { [BULK_PAYMENT_CONFIRMATION_HEADER]: confirmationToken },
-			method: "POST",
-		});
-	}
-	return new Promise((resolve) => {
-		const request = new XMLHttpRequest();
-		request.open("POST", path);
-		request.setRequestHeader("content-type", file.type);
-		for (const [name, value] of Object.entries(householdRequestHeaders())) {
-			request.setRequestHeader(name, value);
-		}
-		request.setRequestHeader(BULK_PAYMENT_CONFIRMATION_HEADER, confirmationToken);
-		request.setRequestHeader("x-receipt-filename", encodeURIComponent(file.name));
-		request.setRequestHeader("x-receipt-size", String(file.size));
-		request.upload.addEventListener("progress", (event) => {
-			if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
-		});
-		request.addEventListener("load", () => {
-			const payload = parsePayload(request);
-			if (request.status >= 200 && request.status < 300) {
-				resolve(Ok(payload as BulkPaymentResponse));
-				return;
-			}
-			resolve(
-				Err(
-					typeof payload === "object" && payload && "message" in payload
-						? (payload as BulkPaymentError)
-						: { message: "No pudimos registrar el pago." },
-				),
-			);
-		});
-		request.addEventListener("error", () =>
-			resolve(
-				Err({
-					message:
-						"Se perdió la conexión durante la carga. Inténtalo otra vez: el pago no se duplicará.",
-				}),
-			),
-		);
-		request.send(file);
+	const headers = { [BULK_PAYMENT_CONFIRMATION_HEADER]: confirmationToken };
+	const result = file
+		? await sendReceiptFile<BulkPaymentResponse>("POST", path, file, onProgress, headers)
+		: await apiRequest<BulkPaymentResponse>(path, { headers, method: "POST" });
+	if (result.err && result.val.httpStatus && result.val.httpStatus < 500) return result;
+	// A truncated success can follow a committed payment. Keep the confirmation
+	// so the same request can fetch the original result, including its proof.
+	if (
+		result.ok &&
+		result.val?.paidToParticipant?.id === paidToParticipantId &&
+		typeof result.val.paidToParticipant.name === "string" &&
+		Number.isSafeInteger(result.val.amountPaidMinor) &&
+		Number.isSafeInteger(result.val.paidExpenseCount) &&
+		typeof result.val.proofAttached === "boolean" &&
+		typeof result.val.replayed === "boolean"
+	)
+		return result;
+	return Err({
+		code: "PAYMENT_UNCONFIRMED",
+		message:
+			"No pudimos confirmar si se registró el pago. Vuelve a intentarlo aquí con los mismos datos.",
 	});
 }
