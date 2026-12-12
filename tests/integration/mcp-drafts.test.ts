@@ -641,6 +641,36 @@ describe("MCP expense drafts and split presets", () => {
 			expect(closed).not.toHaveProperty("warning");
 		});
 
+		it("does not assume a matching filename or an unnamed descriptor identifies a replaced receipt", async () => {
+			const camila = await connect("camila");
+			const { draft } = DraftResult.parse(await call(camila, "create_expense_draft", request));
+			const other = { ...receiptInline, base64: btoa(atob(PNG_BASE64) + "otra") };
+			await call(camila, "update_expense_draft", {
+				draftId: draft.id,
+				version: draft.version,
+				receiptInline: other,
+			});
+			const unnamed = { file_id: "receipt", download_url: "https://example.invalid/boleta" };
+			const sameSize = { ...receiptInline, base64: btoa(atob(PNG_BASE64) + "casa") };
+			for (const file of [{ receiptInline }, { receiptInline: sameSize }, { receipt: unnamed }]) {
+				const replay = await call(camila, "create_expense_draft", {
+					content: request.content,
+					idempotencyKey: request.idempotencyKey,
+					...file,
+				});
+				expect(replay).toMatchObject({
+					replayed: true,
+					draft: {
+						id: draft.id,
+						receipt: { filename: "boleta.png", sizeBytes: atob(other.base64).length },
+						version: draft.version + 1,
+					},
+					warning: expect.stringContaining("Revisa el recibo"),
+				});
+			}
+			expect((await bindings.receipts.list()).objects).toHaveLength(1);
+		});
+
 		it("tells a storage failure from an unreadable file", async () => {
 			const camila = await connect("camila");
 			onUpload(() => Promise.reject(new Error("R2 is down")));
@@ -650,23 +680,27 @@ describe("MCP expense drafts and split presets", () => {
 			expect(failed.warning).not.toContain("JPG");
 
 			// The answer to the write is lost after it was committed.
-			state.receipts = bindings.receipts;
+			let uploading = false;
+			let lostResponse = false;
+			state.database = new Proxy(bindings.database, {
+				get(target, property) {
+					const value = Reflect.get(target, property) as unknown;
+					if (property !== "batch") return typeof value === "function" ? value.bind(target) : value;
+					return async (statements: D1PreparedStatement[]) => {
+						const result = await target.batch(statements);
+						if (!uploading || lostResponse) return result;
+						lostResponse = true;
+						throw new Error("The answer was lost.");
+					};
+				},
+			});
 			onUpload(() => {
-				state.database = new Proxy(bindings.database, {
-					get(target, property) {
-						const value = Reflect.get(target, property) as unknown;
-						if (property !== "batch")
-							return typeof value === "function" ? value.bind(target) : value;
-						return async (statements: D1PreparedStatement[]) => {
-							await target.batch(statements);
-							state.database = bindings.database;
-							throw new Error("The answer was lost.");
-						};
-					},
-				});
+				uploading = true;
 				return undefined;
 			});
 			const stored = await call(camila, "create_expense_draft", request);
+			expect(lostResponse).toBe(true);
+			expect((await bindings.receipts.list()).objects).toHaveLength(1);
 			expect(stored).toMatchObject({ draft: { receipt: { filename: "boleta.png" }, version: 2 } });
 			expect(stored).not.toHaveProperty("warning");
 		});

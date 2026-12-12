@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
+import { getBindings } from "@/lib/db/bindings";
 import { type DraftRefusal, findExpenseDraft, listExpenseDrafts } from "@/lib/db/expense-drafts";
 import { readPresetCatalog } from "@/lib/db/split-presets";
 import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
@@ -25,7 +26,7 @@ import {
 	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
 import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
-import { sanitizeReceiptFilename } from "@/lib/util/receipts";
+import type { ReceiptMetadata } from "@/lib/types/receipt";
 import {
 	acquireFile,
 	connectedHousehold,
@@ -131,22 +132,35 @@ async function draftResult(
 
 const INVALID_RECEIPT = "No pudimos leer el recibo. Adjunta JPG, PNG, WebP o PDF de hasta 10 MB.";
 
-/** Why a draft that changed after it was created does not hold the requested receipt, if so. */
-function missingReceiptWarning(
-	{ receipt: stored }: ExpenseDraft,
-	requested: McpFileInput,
+/** A filename, even together with a size, cannot identify the file that won a concurrent write. */
+async function receiptWarning(
+	stored: ReceiptMetadata | null,
 	file?: AcquiredMcpFile,
-): string | undefined {
+): Promise<string | undefined> {
 	if (!stored)
 		return "El borrador cambió después de crearse y no tiene el recibo de esta solicitud. Revisa la versión actual y agrégalo con update_expense_draft.";
-	const named =
-		"base64" in requested ? requested.filename : (requested.file_name ?? requested.filename);
-	const same = file
-		? stored.filename === file.filename && stored.sizeBytes === file.bytes.byteLength
-		: !named || stored.filename === sanitizeReceiptFilename(named);
-	return same
-		? undefined
-		: `El borrador ya tiene otro recibo (${stored.filename}) y no lo reemplazamos por el de esta solicitud. Si corresponde, cámbialo con update_expense_draft.`;
+	const review = `Revisa el recibo guardado (${stored.filename}) antes de publicar. Si corresponde, cámbialo con update_expense_draft.`;
+	const uncertain = `No pudimos confirmar que sea el mismo archivo. ${review}`;
+	if (!file) return uncertain;
+	if (
+		stored.filename === file.filename &&
+		stored.contentType === file.contentType &&
+		stored.sizeBytes === file.bytes.byteLength
+	) {
+		try {
+			const object = await getBindings().RECEIPTS.get(stored.objectKey);
+			if (!object) return uncertain;
+			const bytes = new Uint8Array(await object.arrayBuffer());
+			if (
+				bytes.length === file.bytes.length &&
+				bytes.every((value, index) => value === file.bytes[index])
+			)
+				return undefined;
+		} catch {
+			return uncertain;
+		}
+	}
+	return `El borrador tiene otro recibo y no lo reemplazamos. ${review}`;
 }
 
 /**
@@ -159,27 +173,28 @@ async function attachFirstReceipt(
 	receipt: McpFileInput,
 	actor: OAuthActor,
 ): Promise<{ draft: ExpenseDraft; warning?: string } | { failure: CallToolResult }> {
-	const untouched = (draft: ExpenseDraft) => draft.status === "open" && draft.version === 1;
-	let draft = created;
+	if (created.status !== "open") return { draft: created };
 	let file: AcquiredMcpFile | undefined;
-	if (untouched(draft)) {
+	// Never download an earlier remote URL again to compare it with a changed draft.
+	if (created.version === 1 || (created.receipt && "base64" in receipt)) {
 		try {
 			file = await acquireFile(receipt, receiptTypes);
 		} catch {
 			// The draft exists either way. The warning says how to attach the file.
 		}
-		if (file) {
-			const attached = await attachDraftReceipt(actor, draft.id, draft.version, file);
-			if (attached.kind === "updated") return { draft: attached.draft };
-		}
-		// A failed answer can follow a stored file, and someone may have changed the draft meanwhile.
-		const current = await findExpenseDraft(actor, draft.id);
-		if (current.err) return { failure: storageError() };
-		if (!current.val) return { failure: draftFailure({ kind: "not_found" }, actor) };
-		({ draft } = current.val);
 	}
+	if (created.version === 1 && file) {
+		const attached = await attachDraftReceipt(actor, created.id, created.version, file);
+		if (attached.kind === "updated") return { draft: attached.draft };
+	}
+	// A failed answer can follow a stored file. Read the current revision and its object together.
+	const current = await findExpenseDraft(actor, created.id);
+	if (current.err) return { failure: storageError() };
+	if (!current.val) return { failure: draftFailure({ kind: "not_found" }, actor) };
+	const { draft } = current.val;
 	if (draft.status !== "open") return { draft };
-	if (!untouched(draft)) return { draft, warning: missingReceiptWarning(draft, receipt, file) };
+	if (draft.version !== 1)
+		return { draft, warning: await receiptWarning(current.val.receipt, file) };
 	return {
 		draft,
 		warning: file

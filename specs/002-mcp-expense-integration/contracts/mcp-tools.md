@@ -20,8 +20,8 @@ migrations must already be applied. `initialize` reports `serverInfo.version` as
   the previous Worker:
   - Connections and registrations without draft scopes keep working.
   - An access token with a draft scope gets `503`, and refreshing it returns `invalid_scope`. A
-    refresh that names only earlier scopes works. Otherwise the person connects again, asking only
-    for earlier scopes.
+    refresh that names only earlier scopes works, but its replacement refresh token keeps that
+    narrower set even after rolling forward. Obtain fresh consent to restore draft permissions.
   - A client registered on 2.2.0 with a draft scope cannot open the consent screen, whatever it asks
     for. Omitting `scope` at registration includes them. It must register again to start a new
     connection. Tokens it already holds without draft scopes still work.
@@ -306,10 +306,11 @@ household, and grants no access by itself. After publication it opens the expens
   `content` to get the same draft with `replayed: true`. The same key with other content returns
   `IDEMPOTENCY_CONFLICT` with the existing draft.
 - Creating with a receipt stores the draft first. The answer always carries the current draft, even
-  when the same request was sent twice at once. `warning` appears only if that draft is still open and
-  lacks the requested file: the file was not readable, storage failed, or someone changed the draft
-  first. Repeating the same call attaches the file only while nobody has changed the draft. After
-  that, use `update_expense_draft`.
+  when the same request was sent twice at once. An open draft carries a `warning` if the receipt
+  is missing, different, or could not be verified. A retry can compare inline bytes with the saved
+  object. It never downloads a remote descriptor again after the draft changes. Show the warning
+  and inspect the saved receipt before publishing. Repeating the same call attaches the file only
+  while nobody has changed the draft. After that, use `update_expense_draft`.
 - `update_expense_draft` accepts one kind of change per call: `content` and/or `visibility`, a new
   receipt, or `removeReceipt: true`.
 - Only the creator can change `visibility`. `household` lets every member see, edit and publish the
