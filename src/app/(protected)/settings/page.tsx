@@ -1,4 +1,4 @@
-import { Building2, Download, KeyRound, type LucideIcon, Tags } from "lucide-react";
+import { Building2, Download, KeyRound, type LucideIcon, Split, Tags } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
@@ -90,6 +90,13 @@ export default async function SettingsPage() {
 								icon={Tags}
 								iconClassName="bg-positive/10 text-positive-strong"
 								title="Administrar categorías"
+							/>
+							<SettingsLink
+								description="Elige quién participa y cuándo sugerir cada división."
+								href="/settings/split-presets"
+								icon={Split}
+								iconClassName="bg-accent/10 text-accent-strong"
+								title="Divisiones guardadas"
 							/>
 						</>
 					) : null}
