@@ -1,0 +1,282 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import {
+	compareDrafts,
+	type DraftField,
+	type DraftFieldGroup,
+	mergeDrafts,
+	sameField,
+	storedContent,
+} from "@/components/expenses/draft-content";
+import { SavingLabel } from "@/components/expenses/draft-saving-label";
+import { Button } from "@/components/ui/button";
+import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import type { ExpenseKind } from "@/lib/types/expense-kind";
+import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+
+type Describe = (
+	group: DraftFieldGroup,
+	content: ExpenseDraftContent,
+	other: ExpenseDraftContent,
+) => Array<{ label: string; value: string }>;
+
+/** Writes a group the way a person would read it, leaving out what both versions share. */
+function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Describe {
+	const people = (ids: string[]) =>
+		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
+
+	function split({ itemization, shareAllocations, splitMode }: ExpenseDraftContent): string {
+		if (itemization) {
+			const { discountMinor, items } = itemization;
+			const total = items.reduce((sum, item) => sum + (item.netAmountMinor ?? 0), 0);
+			return `Boleta con ${items.length} ${items.length === 1 ? "línea" : "líneas"} por ${formatMoney(total - (discountMinor ?? 0))}`;
+		}
+		if (splitMode === "equal") return "Partes iguales";
+		const amounts = shareAllocations
+			.map((share) => `${people([share.participantId])} ${formatMoney(share.shareAmountMinor)}`)
+			.join(", ");
+		return `${splitMode === "open" ? "Cuenta abierta" : "Montos específicos"}: ${amounts || "sin montos"}`;
+	}
+
+	function value(field: DraftField, content: ExpenseDraftContent): string {
+		switch (field) {
+			case "amountMinor":
+				return content.amountMinor ? formatMoney(content.amountMinor) : "Sin monto";
+			case "expenseDate":
+				return content.expenseDate ? formatExpenseDate(content.expenseDate) : "Sin fecha";
+			case "initialPaidParticipantIds":
+			case "participantIds":
+				return people(content[field]);
+			case "kindId":
+				return content.kindId
+					? (expenseKinds.find((kind) => kind.id === content.kindId)?.name ?? "Otra categoría")
+					: "Sin categoría";
+			case "paidByParticipantId":
+				return content.paidByParticipantId ? people([content.paidByParticipantId]) : "Sin definir";
+			case "sendEmailNotifications":
+				return content.sendEmailNotifications ? "Enviar avisos" : "No enviar avisos";
+			case "itemization":
+			case "shareAllocations":
+			case "splitMode":
+				return split(content);
+			default:
+				return content[field] || "Vacío";
+		}
+	}
+
+	// Only a group that joins several decisions needs to name each one.
+	const labels: Partial<Record<DraftField, string>> = {
+		amountMinor: "Monto",
+		itemization: "División",
+		paidByParticipantId: "Pagó",
+		participantIds: "Participan",
+		shareAllocations: "División",
+		splitMode: "División",
+	};
+	return (group, content, other) => {
+		const combined = group.fields.includes("amountMinor") && group.fields.length > 1;
+		const rows = new Map<string, string>();
+		for (const field of group.fields) {
+			if (!sameField(field, content, other))
+				rows.set((combined && labels[field]) || group.label, value(field, content));
+		}
+		return [...rows].map(([label, text]) => ({ label, value: text }));
+	};
+}
+
+function ChangeList({
+	changes,
+	title,
+}: {
+	changes: Array<{ label: string; value: string }>;
+	title: string;
+}) {
+	if (changes.length === 0) return null;
+	return (
+		<div>
+			<p className="text-ink-muted">{title}</p>
+			<ul className="mt-1 grid gap-1">
+				{changes.map(({ label, value }) => (
+					<li className="line-clamp-3 [overflow-wrap:anywhere]" key={label}>
+						<strong className="font-semibold">{label}:</strong> {value}
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
+interface DraftConflictProps {
+	/** The version the edits started from. */
+	base: ExpenseDraft;
+	expenseKinds: ExpenseKind[];
+	/** Moves focus here, unless the page opened this way. */
+	focusOnMount: boolean;
+	latest: ExpenseDraft;
+	mine: ExpenseDraftContent;
+	names: Map<string, string>;
+	note?: string;
+	onDiscard: () => void;
+	onSave: (merged: ExpenseDraftContent) => void;
+	pending: boolean;
+	saving: boolean;
+}
+
+/**
+ * Two people edited the same draft. What only one of them changed is kept without asking. Where
+ * both changed the same thing, saving waits for a choice, because either answer drops a real edit.
+ */
+export function DraftConflict({
+	base,
+	expenseKinds,
+	focusOnMount,
+	latest,
+	mine,
+	names,
+	note,
+	onDiscard,
+	onSave,
+	pending,
+	saving,
+}: DraftConflictProps) {
+	const id = useId();
+	const panel = useRef<HTMLElement>(null);
+	const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
+	const [unanswered, setUnanswered] = useState(false);
+	const stored = storedContent(base);
+	const theirs = storedContent(latest);
+	const { mine: onlyMine, overlapping, theirs: onlyTheirs } = compareDrafts(stored, mine, theirs);
+	const describe = describer(expenseKinds, names);
+	const edited = onlyMine.length > 0 || overlapping.length > 0;
+	const other = latest.updatedByName;
+
+	useEffect(() => {
+		if (focusOnMount) panel.current?.focus();
+	}, [focusOnMount]);
+
+	function save() {
+		const missing = overlapping.findIndex((group) => !choices[group.label]);
+		if (missing >= 0) {
+			setUnanswered(true);
+			document.getElementById(`${id}-${missing}-theirs`)?.focus();
+			return;
+		}
+		const kept = overlapping.filter((group) => choices[group.label] === "mine");
+		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]));
+	}
+
+	const theirChanges = [
+		...onlyTheirs.flatMap((group) => describe(group, theirs, mine)),
+		...(latest.receipt?.filename === base.receipt?.filename &&
+		latest.receipt?.sizeBytes === base.receipt?.sizeBytes
+			? []
+			: [{ label: "Comprobante", value: latest.receipt?.filename ?? "Sin comprobante" }]),
+		...(latest.visibility === base.visibility
+			? []
+			: [
+					{
+						label: "Quién lo ve",
+						value: latest.visibility === "household" ? "Toda la casa" : "Solo quien lo creó",
+					},
+				]),
+	];
+	return (
+		<section
+			aria-labelledby={`${id}-title`}
+			className="border-pending/30 bg-pending/8 grid min-w-0 gap-5 rounded-2xl border p-4 text-sm leading-6 outline-none sm:p-5"
+			ref={panel}
+			tabIndex={-1}
+		>
+			<div>
+				<h2 className="text-base font-semibold [overflow-wrap:anywhere]" id={`${id}-title`}>
+					{other} guardó cambios mientras editabas
+				</h2>
+				<p className="text-ink-muted">
+					{overlapping.length > 0
+						? "Las dos versiones cambian lo mismo. Elige cuál guardar en cada caso."
+						: edited
+							? "Las dos versiones cambian cosas distintas, así que se pueden guardar juntas."
+							: "Carga la versión guardada para seguir."}
+				</p>
+				{note ? <p className="mt-1">{note}</p> : null}
+			</div>
+
+			{overlapping.map((group, index) => {
+				const missing = unanswered && !choices[group.label];
+				return (
+					<fieldset
+						aria-describedby={missing ? `${id}-${index}-error` : undefined}
+						className="min-w-0"
+						key={group.label}
+					>
+						<legend className="font-semibold">{group.label}</legend>
+						<div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
+							{(["theirs", "mine"] as const).map((side) => {
+								const selected = choices[group.label] === side;
+								const rows =
+									side === "mine" ? describe(group, mine, theirs) : describe(group, theirs, mine);
+								return (
+									<label
+										className={`bg-paper flex min-h-12 min-w-0 cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${selected ? "border-accent" : "border-line-strong hover:border-ink/40"}`}
+										key={side}
+									>
+										<input
+											checked={selected}
+											className="accent-accent focus-visible:outline-accent mt-1 size-4 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+											disabled={pending}
+											id={`${id}-${index}-${side}`}
+											name={`${id}-${index}`}
+											onChange={() =>
+												setChoices((current) => ({ ...current, [group.label]: side }))
+											}
+											type="radio"
+										/>
+										<span className="min-w-0">
+											<span className="text-ink-muted block [overflow-wrap:anywhere]">
+												{side === "mine" ? "Tu cambio" : `Guardado por ${other}`}
+											</span>
+											{rows.map(({ label, value }) => (
+												<span
+													className="line-clamp-4 font-semibold [overflow-wrap:anywhere]"
+													key={label}
+												>
+													{rows.length > 1 || label !== group.label ? `${label}: ` : ""}
+													{value}
+												</span>
+											))}
+										</span>
+									</label>
+								);
+							})}
+						</div>
+						{missing ? (
+							<p className="text-danger mt-1" id={`${id}-${index}-error`} role="alert">
+								Elige una opción para guardar.
+							</p>
+						) : null}
+					</fieldset>
+				);
+			})}
+
+			<ChangeList
+				changes={onlyMine.flatMap((group) => describe(group, mine, theirs))}
+				title="Se guardará lo que cambiaste tú:"
+			/>
+			<ChangeList changes={theirChanges} title={`Se mantendrá lo que cambió ${other}:`} />
+
+			<div className="flex flex-col gap-3 sm:flex-row">
+				{edited ? (
+					<Button disabled={pending} onClick={save}>
+						<SavingLabel saving={saving}>
+							{overlapping.length > 0 ? "Guardar lo elegido" : "Guardar mis cambios"}
+						</SavingLabel>
+					</Button>
+				) : null}
+				<Button disabled={pending} onClick={onDiscard} variant="secondary">
+					{edited ? "Descartar mis cambios" : "Cargar versión guardada"}
+				</Button>
+			</div>
+		</section>
+	);
+}

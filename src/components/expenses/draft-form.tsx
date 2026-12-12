@@ -1,32 +1,41 @@
 "use client";
 
-import { ExternalLink, FileCheck2, Save, Trash2 } from "lucide-react";
+import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { DraftConflict } from "@/components/expenses/draft-conflict";
+import {
+	carryLaterEdits,
+	changedFields,
+	compareDrafts,
+	fieldValues,
+	storedContent,
+} from "@/components/expenses/draft-content";
+import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
+import { SavingLabel } from "@/components/expenses/draft-saving-label";
+import {
+	forgetUnsaved,
+	keepUnsaved,
+	recoverUnsaved,
+	settleUnsaved,
+	useLeaveGuard,
+} from "@/components/expenses/draft-unsaved";
 import {
 	draftContentFromFields,
 	ExpenseFields,
 	useExpenseFields,
 } from "@/components/expenses/expense-fields";
-import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
-import {
-	draftReceiptUrl,
-	removeDraftReceipt,
-	saveDraft,
-	uploadDraftReceipt,
-} from "@/lib/api/expense-drafts";
-import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
+import { removeDraftReceipt, saveDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
 import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
-	type ExpenseDraftPatch,
+	type ExpenseDraftContent,
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
-import { receiptFileError } from "@/lib/util/receipt-file";
 
 interface DraftEditorProps {
 	draft: ExpenseDraft;
@@ -35,176 +44,239 @@ interface DraftEditorProps {
 	participants: Participant[];
 }
 
+interface LoadedDraft {
+	/** The stored draft the form compares against and saves on top of. */
+	base: ExpenseDraft;
+	/** A newer stored draft whose changes clash with these edits. */
+	conflict?: ExpenseDraft;
+	/** What the form starts with, when it is not simply the stored draft. */
+	content?: ExpenseDraftContent;
+	/** The field someone was typing in when the form started again. */
+	focusId?: string;
+	recovered?: boolean;
+	status?: string;
+}
+
 /** Starts the form again whenever a different stored draft replaces the one being edited. */
 export function DraftEditor({ draft, ...props }: DraftEditorProps) {
-	const [loaded, setLoaded] = useState({ draft, revision: 0 });
+	const [{ loaded, revision }, setEditor] = useState<{ loaded: LoadedDraft; revision: number }>(
+		() => ({ loaded: recoverUnsaved(draft), revision: 0 }),
+	);
 	return (
 		<DraftForm
-			draft={loaded.draft}
-			key={loaded.revision}
-			onReload={(next) => setLoaded((current) => ({ draft: next, revision: current.revision + 1 }))}
-			reloaded={loaded.revision > 0}
+			key={revision}
+			loaded={loaded}
+			onReload={(next) =>
+				setEditor((current) => ({ loaded: next, revision: current.revision + 1 }))
+			}
+			reloaded={revision > 0}
 			{...props}
 		/>
 	);
 }
 
-/** The top-level fields that differ, so saving never overwrites what someone else changed. */
-function changedFields(current: ExpenseDraftPatch, saved: ExpenseDraftPatch): ExpenseDraftPatch {
-	return Object.fromEntries(
-		Object.entries(current).filter(
-			([field, value]) =>
-				JSON.stringify(value) !== JSON.stringify(saved[field as keyof ExpenseDraftPatch]),
-		),
-	);
+/** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
+function isClosed({ code }: ExpenseDraftApiError): boolean {
+	return ["DRAFT_ALREADY_PUBLISHED", "DRAFT_DISCARDED", "DRAFT_NOT_FOUND"].includes(code ?? "");
 }
 
 function DraftForm({
-	draft,
 	expenseKinds,
+	loaded,
 	onReload,
 	participants,
 	reloaded,
-}: DraftEditorProps & { onReload: (draft: ExpenseDraft) => void; reloaded: boolean }) {
+}: Omit<DraftEditorProps, "draft"> & {
+	loaded: LoadedDraft;
+	onReload: (next: LoadedDraft) => void;
+	reloaded: boolean;
+}) {
 	const router = useRouter();
-	const { content } = draft;
+	const [base, setBase] = useState(loaded.base);
+	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
 	const people: Participant[] = [
 		...participants,
-		...draft.participants
+		...loaded.base.participants
 			.filter((person) => !participants.some((participant) => participant.id === person.id))
-			.map((person) => ({ ...person, name: `${person.name} (ya no está en la casa)` })),
+			.map((person) => ({
+				...person,
+				name: person.active ? person.name : `${person.name} (ya no está en la casa)`,
+			})),
 	];
 	const fields = useExpenseFields(
 		{
-			amountMinor: content.amountMinor,
-			description: content.description ?? "",
-			expenseDate: content.expenseDate ?? "",
-			initialPaidParticipantIds: content.initialPaidParticipantIds,
-			itemization: content.itemization,
-			kindId: expenseKinds.some((kind) => kind.id === content.kindId) ? content.kindId! : "",
-			name: content.name ?? "",
-			participantIds: content.participantIds,
-			payerId: content.paidByParticipantId ?? "",
-			sendEmailNotifications: content.sendEmailNotifications,
-			shareAmounts: Object.fromEntries(
-				content.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-			),
-			splitMode: content.splitMode,
+			...fieldValues(initial),
+			kindId: expenseKinds.some((kind) => kind.id === initial.kindId) ? initial.kindId! : "",
 		},
 		people,
 	);
-	const current = draftContentFromFields(fields);
-	const [saved, setSaved] = useState(current);
-	const [version, setVersion] = useState(draft.version);
-	const [receipt, setReceipt] = useState(draft.receipt);
-	const [progress, setProgress] = useState<number | null>(null);
-	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
-	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
-	const statusRef = useRef<HTMLParagraphElement>(null);
-	const [status, setStatus] = useState(reloaded ? "Estás viendo la última versión guardada." : "");
-	const [busy, setBusy] = useState<"receipt" | "review" | "save" | null>(null);
-	const [pending, startTransition] = useTransition();
-	const changes = changedFields(current, saved);
+	const stored = storedContent(base);
+	const written = draftContentFromFields(fields);
+	const content = {
+		...stored,
+		...written,
+		// A category that was deleted looks empty here, but nobody chose to clear it.
+		kindId: written.kindId ?? stored.kindId,
+	} as ExpenseDraftContent;
+	const changes = changedFields(content, stored);
 	const dirty = Object.keys(changes).length > 0;
 
+	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
+	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
+	const [conflict, setConflict] = useState(loaded.conflict ?? null);
+	const [conflictNote, setConflictNote] = useState("");
+	const [status, setStatus] = useState(loaded.status ?? "");
+	const [laterEdits, setLaterEdits] = useState(false);
+	const [busy, setBusy] = useState<"review" | "save" | null>(null);
+	const [pending, startTransition] = useTransition();
+	const [receiptPending, setReceiptPending] = useState(false);
+	const locked = pending || receiptPending;
+
+	const statusRef = useRef<HTMLParagraphElement>(null);
+	const mounted = useRef(true);
+	const latestContent = useRef(content);
+	const snapshot = JSON.stringify(content);
+
+	useLeaveGuard({ draftId: base.id, saving: locked, unsaved: dirty });
+
 	useEffect(() => {
-		if (!dirty) return;
-		const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-		// Links inside the app never reach `beforeunload`, so they ask before leaving.
-		const confirmLeaving = (event: MouseEvent) => {
-			const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-			const opensElsewhere =
-				link?.getAttribute("target") === "_blank" ||
-				event.button !== 0 ||
-				event.ctrlKey ||
-				event.metaKey ||
-				event.shiftKey;
-			if (!link || opensElsewhere) return;
-			if (window.confirm("Tienes cambios sin guardar. ¿Quieres salir y perderlos?")) return;
-			event.preventDefault();
-			event.stopPropagation();
-		};
-		window.addEventListener("beforeunload", warn);
-		window.addEventListener("click", confirmLeaving, true);
+		mounted.current = true;
 		return () => {
-			window.removeEventListener("beforeunload", warn);
-			window.removeEventListener("click", confirmLeaving, true);
+			mounted.current = false;
 		};
-	}, [dirty]);
+	}, []);
+
+	useEffect(() => {
+		const current = JSON.parse(snapshot) as ExpenseDraftContent;
+		latestContent.current = current;
+		if (dirty) keepUnsaved({ base, content: current });
+		else forgetUnsaved(base.id);
+	}, [base, dirty, snapshot]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
 		if (reloaded) {
-			statusRef.current?.focus();
+			const typing = loaded.focusId ? document.getElementById(loaded.focusId) : null;
+			(typing ?? statusRef.current)?.focus({ preventScroll: Boolean(typing) });
 			return;
 		}
 		const target = document.getElementById(window.location.hash.slice(1));
 		if (!target) return;
-		const control = target.matches("input, select, textarea")
-			? target
-			: target.querySelector<HTMLElement>("input:not([disabled]), button:not([disabled])");
+		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
-	}, [reloaded]);
+	}, [loaded.focusId, reloaded]);
 
-	function fail(error: ExpenseDraftApiError) {
-		setErrors(error.errors ?? {});
-		setFailure(error);
-		setStatus("");
-	}
+	// Saving disables the button that started it, which would leave a keyboard user nowhere.
+	useEffect(() => {
+		if (status && document.activeElement === document.body)
+			statusRef.current?.focus({ preventScroll: true });
+	}, [status]);
 
-	function save(next: "review" | "save", expectedVersion = version) {
+	function begin(next: "review" | "save") {
 		setBusy(next);
 		setErrors({});
 		setFailure(null);
-		startTransition(async () => {
-			if (dirty) {
-				const result = await saveDraft(draft.id, changes, expectedVersion);
-				if (result.err) return fail(result.val);
-				// The draft now also holds someone else's changes, so the form starts from it.
-				if (expectedVersion !== version) return onReload(result.val.draft);
-				setVersion(result.val.draft.version);
-				setSaved(current);
-			}
-			if (next === "save") {
-				setStatus("Borrador guardado.");
-				// Other pages keep a copy of the draft from before this change.
-				router.refresh();
-				return;
-			}
-			router.push(expenseDraftPath(draft.id));
-			router.refresh();
-		});
+		setStatus("");
+		setLaterEdits(false);
 	}
 
-	function changeReceipt(file: File | null) {
-		setErrors({});
-		setFailure(null);
-		setStatus("");
-		const receiptError = file && receiptFileError(file);
-		if (receiptError) {
-			setErrors({ receipt: [receiptError] });
+	function fail(error: ExpenseDraftApiError) {
+		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
+			setErrors(error.errors ?? {});
+			setFailure(error);
 			return;
 		}
-		setBusy("receipt");
+		const { mine, overlapping } = compareDrafts(
+			stored,
+			latestContent.current,
+			storedContent(error.draft),
+		);
+		if (mine.length === 0 && overlapping.length === 0) {
+			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
+			router.refresh();
+			return;
+		}
+		setConflictNote("");
+		setConflict(error.draft);
+	}
+
+	function save(next: "review" | "save") {
+		begin(next);
 		startTransition(async () => {
-			if (file) setProgress(0);
-			const result = file
-				? await uploadDraftReceipt(draft.id, file, version, setProgress)
-				: await removeDraftReceipt(draft.id, version);
-			setProgress(null);
-			if (result.err) return fail(result.val);
-			setVersion(result.val.draft.version);
-			setReceipt(result.val.draft.receipt);
-			setStatus(file ? "Comprobante guardado." : "Comprobante eliminado.");
+			if (dirty) {
+				const result = await saveDraft(base.id, changes, base.version);
+				if (result.err) return fail(result.val);
+				if (!mounted.current) {
+					settleUnsaved(base, content, result.val.draft);
+					router.refresh();
+					return;
+				}
+				setBase(result.val.draft);
+				// The fields stay open while saving. Anything written since then is not stored yet.
+				if (Object.keys(changedFields(latestContent.current, content)).length > 0) {
+					setLaterEdits(true);
+					router.refresh();
+					return;
+				}
+			}
+			if (next === "save") setStatus("Borrador guardado.");
+			else router.push(expenseDraftPath(base.id));
+			// Other pages keep a copy of the draft from before this change.
 			router.refresh();
 		});
 	}
 
-	const latest = failure?.code === "DRAFT_VERSION_CONFLICT" ? failure.draft : undefined;
-	const gone = Boolean(
-		failure?.code && ["DRAFT_DISCARDED", "DRAFT_NOT_FOUND"].includes(failure.code),
-	);
+	function load(next: ExpenseDraft) {
+		onReload({ base: next, status: "Estás viendo la última versión guardada." });
+		router.refresh();
+	}
+
+	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft) {
+		const patch = changedFields(merged, storedContent(latest));
+		// Every choice went to the stored version, so there is nothing left to save.
+		if (Object.keys(patch).length === 0) return load(latest);
+		begin("save");
+		startTransition(async () => {
+			const result = await saveDraft(base.id, patch, latest.version);
+			if (result.err) return fail(result.val);
+			const saved = result.val.draft;
+			router.refresh();
+			if (!mounted.current) return settleUnsaved(base, content, saved);
+			// The draft now also holds someone else's changes, so the form starts from it.
+			onReload({
+				base: saved,
+				content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
+				focusId: document.activeElement?.id,
+				status: `Borrador guardado. También incluye lo que guardó ${latest.updatedByName}.`,
+			});
+		});
+	}
+
+	async function changeReceipt(file: File | null, onProgress: (percent: number) => void) {
+		setReceiptPending(true);
+		setFailure(null);
+		const result = file
+			? await uploadDraftReceipt(base.id, file, base.version, onProgress)
+			: await removeDraftReceipt(base.id, base.version);
+		setReceiptPending(false);
+		if (result.ok) {
+			setBase(result.val.draft);
+			if (!mounted.current) settleUnsaved(base, stored, result.val.draft);
+			router.refresh();
+			return;
+		}
+		const error = result.val;
+		if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
+			setConflictNote("El comprobante no cambió. Cuando sigas, vuelve a intentarlo.");
+			setConflict(error.draft);
+			return "El comprobante no cambió.";
+		}
+		if (isClosed(error)) setFailure(error);
+		return error.errors?.receipt?.[0] ?? error.message;
+	}
+
+	const shared = base.visibility === "household";
 	return (
 		<form
 			className="grid max-w-full min-w-0 gap-7"
@@ -214,6 +286,29 @@ function DraftForm({
 				save("review");
 			}}
 		>
+			{loaded.recovered ? (
+				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between">
+					<p role="status">
+						{conflict
+							? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión. Al final del formulario puedes elegir cuál conservar.`
+							: dirty
+								? "Recuperamos los cambios que no habías guardado."
+								: "Los cambios recuperados ya están guardados."}
+					</p>
+					{/* It keeps its place after saving, so the form does not move. */}
+					{conflict ? null : (
+						<Button
+							className={`shrink-0 ${dirty ? "" : "invisible"}`}
+							disabled={locked}
+							onClick={() => load(base)}
+							variant="secondary"
+						>
+							Descartar cambios
+						</Button>
+					)}
+				</div>
+			) : null}
+
 			<ExpenseFields
 				draft
 				errors={errors}
@@ -223,121 +318,106 @@ function DraftForm({
 				payers={people.filter(
 					(person) =>
 						participants.some((participant) => participant.id === person.id) ||
-						person.id === content.paidByParticipantId,
+						person.id === initial.paidByParticipantId,
 				)}
 				receipt={
-					<div className="scroll-mt-4" id="receipt">
-						<AttachmentInput
-							accept={RECEIPT_CONTENT_TYPES}
-							chooseLabel={
-								progress !== null
-									? `Subiendo ${progress}%`
-									: receipt
-										? "Reemplazar archivo"
-										: "Elegir archivo"
-							}
-							disabled={pending}
-							hint="JPG, PNG, WebP o PDF · máximo 10 MB. Se guarda al elegirlo."
-							label="Comprobante (opcional)"
-							onChange={changeReceipt}
-						/>
-						{receipt ? (
-							<div className="border-line mt-3 flex min-w-0 flex-wrap items-center justify-between gap-x-4 border-t pt-2">
-								<a
-									className="text-accent-strong inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 text-sm font-semibold"
-									href={draftReceiptUrl(draft.id)}
-									rel="noreferrer"
-									target="_blank"
-								>
-									<FileCheck2 aria-hidden className="shrink-0" size={18} />
-									<span className="min-w-0 [overflow-wrap:anywhere]">Ver {receipt.filename}</span>
-									<ExternalLink aria-hidden className="shrink-0" size={14} />
-								</a>
-								<Button
-									className="-mr-3 px-3"
-									disabled={pending}
-									onClick={() => changeReceipt(null)}
-									variant="ghost"
-								>
-									<Trash2 aria-hidden size={16} /> Quitar comprobante
-								</Button>
-							</div>
-						) : null}
-					</div>
+					<DraftReceipt
+						disabled={locked || conflict !== null}
+						draftId={base.id}
+						onChange={changeReceipt}
+						receipt={base.receipt}
+						shared={shared}
+						unsavedFields={dirty}
+					/>
 				}
 			/>
 
-			{failure ? (
-				<div
-					className="border-danger/20 bg-danger/8 grid gap-3 rounded-2xl border p-4 text-sm leading-6"
-					role="alert"
-				>
-					{latest ? (
-						<>
-							<p>
-								<strong className="block">
-									{latest.updatedByName} guardó cambios mientras editabas
-								</strong>
-								{dirty
-									? "Puedes guardar los campos que cambiaste tú sobre esa versión, o descartar tus cambios y ver la suya."
-									: "Carga la versión guardada para seguir."}
-							</p>
-							<div className="flex flex-col gap-2 sm:flex-row">
-								{dirty ? (
-									<Button disabled={pending} onClick={() => save("save", latest.version)}>
-										Guardar mis cambios
-									</Button>
-								) : null}
-								<Button disabled={pending} onClick={() => onReload(latest)} variant="secondary">
-									{dirty ? "Descartar mis cambios" : "Cargar versión guardada"}
-								</Button>
-							</div>
-						</>
-					) : (
-						<p className="text-danger">
-							{failure.message}{" "}
-							{failure.expenseId ? (
-								<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
-									Ver el gasto
-								</Link>
-							) : gone ? (
-								<Link className="font-semibold underline" href="/expenses/drafts">
-									Ver tus borradores
-								</Link>
-							) : null}
-						</p>
-					)}
-				</div>
+			{conflict ? (
+				<DraftConflict
+					base={base}
+					expenseKinds={expenseKinds}
+					focusOnMount={conflict !== loaded.conflict}
+					key={conflict.version}
+					latest={conflict}
+					mine={content}
+					names={
+						new Map(
+							[...base.participants, ...conflict.participants, ...people].map((person) => [
+								person.id,
+								person.name,
+							]),
+						)
+					}
+					note={conflictNote}
+					onDiscard={() => load(conflict)}
+					onSave={(merged) => saveMerged(merged, conflict)}
+					pending={locked}
+					saving={pending}
+				/>
 			) : null}
 
-			<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+			{failure ? (
 				<p
-					className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
-					ref={statusRef}
-					role="status"
-					tabIndex={-1}
+					className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
+					role="alert"
 				>
-					{progress !== null
-						? `Subiendo comprobante: ${progress}%`
-						: pending
-							? ""
-							: dirty
-								? "Tienes cambios sin guardar."
-								: status}
+					{failure.message}{" "}
+					{failure.expenseId ? (
+						<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
+							Ver el gasto
+						</Link>
+					) : isClosed(failure) ? (
+						<Link className="font-semibold underline" href="/expenses/drafts">
+							Ver tus borradores
+						</Link>
+					) : null}
 				</p>
-				<div className="flex flex-col-reverse gap-3 sm:flex-row">
-					{/* After a conflict these would fail again, so the choice above comes first. */}
-					<Button
-						disabled={pending || !dirty || Boolean(latest)}
-						onClick={() => save("save")}
-						variant="secondary"
+			) : null}
+
+			<div className="border-line grid gap-4 border-t pt-5">
+				<p className="text-ink-muted flex items-start gap-2 text-sm leading-6">
+					{shared ? (
+						<UsersRound aria-hidden className="mt-1 shrink-0" size={16} />
+					) : (
+						<LockKeyhole aria-hidden className="mt-1 shrink-0" size={16} />
+					)}
+					<span>
+						<strong className="text-ink font-semibold">
+							{shared ? "Toda la casa verá lo que guardes." : "Solo tú verás lo que guardes."}
+						</strong>{" "}
+						No cambia los saldos hasta que se publique.
+					</span>
+				</p>
+				<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+					<p
+						className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
+						ref={statusRef}
+						role="status"
+						tabIndex={-1}
 					>
-						{pending && busy === "save" ? "Guardando…" : "Guardar"}
-					</Button>
-					<Button disabled={pending || Boolean(latest)} type="submit">
-						<Save aria-hidden size={18} />
-						{pending && busy === "review" ? "Guardando…" : "Guardar y revisar"}
-					</Button>
+						{pending
+							? ""
+							: !dirty
+								? status
+								: laterEdits
+									? "Borrador guardado. Lo que escribiste después sigue sin guardar."
+									: "Tienes cambios sin guardar."}
+					</p>
+					<div className="flex flex-col gap-3 sm:flex-row">
+						{/* After a conflict these would fail again, so the choice above comes first. */}
+						<Button
+							disabled={locked || !dirty || conflict !== null}
+							onClick={() => save("save")}
+							variant="secondary"
+						>
+							<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
+						</Button>
+						<Button disabled={locked || conflict !== null} type="submit">
+							<SavingLabel saving={pending && busy === "review"}>
+								<Save aria-hidden size={18} /> Guardar y revisar
+							</SavingLabel>
+						</Button>
+					</div>
 				</div>
 			</div>
 		</form>

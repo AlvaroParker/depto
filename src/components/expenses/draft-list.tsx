@@ -51,16 +51,16 @@ export function DraftList({ drafts }: { drafts: ExpenseDraftSummary[] }) {
 						href={expenseDraftPath(draft.id)}
 					>
 						<div className="min-w-0">
-							<div className="flex min-w-0 items-center gap-2">
+							<div className="flex min-w-0 items-start gap-2">
 								<h2
-									className={`truncate font-semibold ${draft.name ? "" : "text-ink-muted font-medium italic"}`}
+									className={`line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-1 ${draft.name ? "font-semibold" : "text-ink-muted font-medium italic"}`}
 								>
 									{draft.name ?? UNNAMED_DRAFT}
 								</h2>
 								{draft.hasReceipt ? (
 									<Paperclip
 										aria-label="Con comprobante"
-										className="text-accent-strong shrink-0"
+										className="text-accent-strong mt-1 shrink-0"
 										size={15}
 									/>
 								) : null}
