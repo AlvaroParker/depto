@@ -38,8 +38,9 @@ iniciales. Quien opera el sitio no necesita una cuenta en Depto y no obtiene acc
 2. Cambia `vars.REGISTRATION_MODE` en [`wrangler.jsonc`](../wrangler.jsonc) y publica. En local,
    defínelo en `.dev.vars` y reinicia el servidor.
 
-Con `public`, cualquiera que conozca la URL puede crear una cuenta. La aplicación todavía no verifica
-los correos y limita los registros a 10 intentos por hora desde una misma conexión.
+Con `public`, cualquiera que conozca la URL puede crear una cuenta. La aplicación limita los
+registros a 10 intentos por hora desde una misma conexión. La verificación del correo se solicita
+después, en **Ajustes → Correo**, y es necesaria para [recuperar la contraseña](account-access.md).
 
 ## Emitir y anular enlaces
 

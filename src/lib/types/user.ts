@@ -10,6 +10,8 @@ export interface AppUser {
 	passwordHash: string;
 	displayName: string;
 	email: string | null;
+	/** Whether the current address was confirmed through an emailed link. */
+	emailVerified: boolean;
 	disabledAt: string | null;
 	sessionVersion: number;
 }
@@ -94,7 +96,7 @@ export type AccountInput = z.infer<typeof AccountInputSchema>;
 /** Only the account owner edits its profile; it is shared by every household it belongs to. */
 export const ProfileInputSchema = z.object({
 	displayName: displayNameSchema,
-	email: emailSchema,
+	email: emailSchema.optional(),
 	username: usernameSchema,
 });
 
@@ -107,6 +109,33 @@ export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
 	message: "Las contraseñas no coinciden.",
 	path: ["passwordConfirmation"],
 });
+
+const accountLinkTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+export const EmailChangeInputSchema = z.object({
+	currentPassword: z.string().min(1, "Ingresa tu contraseña actual.").max(128),
+	email: emailSchema,
+	previousEmail: emailSchema.nullable().optional(),
+});
+
+export type EmailChangeInput = z.infer<typeof EmailChangeInputSchema>;
+
+export const PasswordRecoveryInputSchema = z.object({
+	identifier: z.string().trim().min(1, "Ingresa tu usuario o tu correo.").max(254),
+});
+
+export const AccountLinkInputSchema = z.object({ token: accountLinkTokenSchema });
+
+export const PasswordResetInputSchema = z
+	.object({
+		newPassword: passwordSchema,
+		newPasswordConfirmation: z.string(),
+		token: accountLinkTokenSchema,
+	})
+	.refine((input) => input.newPassword === input.newPasswordConfirmation, {
+		message: "Las contraseñas no coinciden.",
+		path: ["newPasswordConfirmation"],
+	});
 
 export const PasswordChangeInputSchema = z
 	.object({

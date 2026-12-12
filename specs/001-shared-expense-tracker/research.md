@@ -21,16 +21,19 @@ is less operational work and more runtime-faithful than substituting generic SQL
 
 ## Authentication session strategy
 
-**Decision**: Auth.js v5 Credentials with signed JWT cookie sessions and application users in D1.
+**Decision**: Auth.js v5 Credentials with application users in D1. The signed JWT cookie names one
+`account_sessions` row, and every request checks that the row, the account, and its session version
+are still current.
 
 **Rationale**: Credentials authentication supplies custom D1 lookup and password verification.
-JWT sessions avoid unrelated adapter tables and an extra database request on every page while the
-small household does not need server-side session administration. Disabled state is checked during
-new sign-ins; short session lifetime limits stale access.
+Requests already read the account from D1 to apply disabled state and password changes, so checking
+the session row in the same query lets people list and end individual sessions without another round
+trip. See [account access](../../docs/account-access.md) for durations and recovery.
 
 **Alternatives considered**:
 
-- Auth.js D1 adapter sessions: supported, but adds four tables without improving this fixed-user MVP.
+- Auth.js D1 adapter sessions: Credentials sign-in only supports the JWT strategy, and the adapter
+  adds four tables.
 - Bespoke cookies: rejected because Auth.js is explicitly required and provides established session
   and CSRF handling.
 

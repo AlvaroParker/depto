@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { signInAfterAccountChange } from "@/lib/api/credential-sign-in";
+import { signInWithCredentials } from "@/lib/api/credential-sign-in";
 import { registerHousehold, registerWithInvitation } from "@/lib/api/households";
 import { bootstrapInstallation } from "@/lib/api/users";
 import type { ApiError } from "@/lib/types/api";
@@ -68,7 +68,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 				return;
 			}
 			// The account is committed even if the automatic sign-in response is lost.
-			if (!(await signInAfterAccountChange(username, password))) {
+			if ((await signInWithCredentials(username, password)) !== "signed_in") {
 				setCreated(true);
 				return;
 			}
@@ -142,6 +142,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 					autoCapitalize="none"
 					autoComplete="email"
 					error={fieldErrors.email?.[0]}
+					hint="Si la recuperación por correo está disponible, verifica tu dirección en Ajustes."
 					id="email"
 					label="Correo"
 					name="email"

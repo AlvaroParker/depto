@@ -58,6 +58,19 @@ html {
 	scroll-behavior: smooth;
 }
 
+/* Keep focused controls clear of the fixed navigation, including when it wraps. */
+@media (width < 64rem) {
+	html:has([data-mobile-navigation]) {
+		scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+	}
+}
+
+@media (width < 300px) {
+	html:has([data-mobile-navigation]) {
+		scroll-padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+	}
+}
+
 body {
 	min-height: 100vh;
 	margin: 0;

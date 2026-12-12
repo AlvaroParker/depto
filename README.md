@@ -14,7 +14,8 @@ Depto es una aplicación privada para llevar los gastos compartidos de un hogar 
 
 Necesitas una cuenta de Cloudflare con Workers, D1 y R2 habilitados, Node.js 24 y pnpm 11. Workers
 ejecuta la aplicación Next.js mediante OpenNext, D1 guarda los datos del hogar y un bucket privado de
-R2 guarda los comprobantes. Resend es opcional y envía avisos por correo cuando se registra un gasto.
+R2 guarda los comprobantes. Resend es opcional. Envía avisos cuando se registra un gasto y los enlaces
+para verificar el correo y recuperar la contraseña.
 
 ### 1. Crea los recursos
 
@@ -43,7 +44,10 @@ Edita [`wrangler.jsonc`](wrangler.jsonc) para tu cuenta.
 - Si cambias el **nombre del Worker** en `name`, usa el mismo valor en `service` del binding
   `WORKER_SELF_REFERENCE`.
 - Para activar el **correo**, verifica tu dominio en Resend y configura `vars.RESEND_FROM_EMAIL`. Si
-  prescindes del correo, elimina `RESEND_API_KEY` de `secrets.required`.
+  prescindes del correo, elimina `RESEND_API_KEY` de `secrets.required`. Sin correo, nadie podrá
+  recuperar una contraseña olvidada.
+- Para cambiar **cuánto duran las sesiones**, ajusta `SESSION_IDLE_HOURS` o `SESSION_REMEMBERED_DAYS`
+  en `vars`. Consulta [Acceso a la cuenta](docs/account-access.md).
 
 ### 3. Aplica las migraciones y publica
 
@@ -74,7 +78,10 @@ propia contraseña.
 En despliegues posteriores, vuelve a aplicar las migraciones con `pnpm db:migrate:remote` antes de
 ejecutar `pnpm run deploy`. Usa `pnpm run`: `pnpm deploy` es otro comando de pnpm. El Worker conserva los secretos ya configurados. Si actualizas una
 instalación creada antes de las casas, lee primero la
-[nota de despliegue](docs/household-memberships-rollout.md).
+[nota de despliegue](docs/household-memberships-rollout.md). Si la actualización incluye la migración
+`0026`, todas las personas deberán ingresar de nuevo. Para recuperar su contraseña por correo,
+primero tendrán que verificar la dirección en Ajustes. Lee
+[Acceso a la cuenta](docs/account-access.md) antes de publicar.
 
 ## Casas y roles
 

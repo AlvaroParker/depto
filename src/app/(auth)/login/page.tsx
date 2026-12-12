@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { SessionUnavailable } from "@/components/auth/auth-card";
 import { LoginForm } from "@/components/auth/login-form";
+import { getSessionPolicy } from "@/lib/auth/session-policy";
 import { getRegistrationMode } from "@/lib/db/bindings";
 import { hasAnyAccount } from "@/lib/db/users";
 import { safeLocalPath } from "@/lib/util/request";
@@ -16,11 +18,12 @@ interface LoginPageProps {
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
 	const configured = await hasAnyAccount();
-	if (configured.err) throw new Error("Could not check bootstrap status.");
+	if (configured.err) return <SessionUnavailable />;
 	if (!configured.val) redirect("/setup");
 	const session = await auth();
-	if (session?.user) redirect("/");
+	if (session?.storageUnavailable) return <SessionUnavailable />;
 	const callbackUrl = safeLocalPath((await searchParams).callbackUrl);
+	if (session?.user) redirect(/^\/login\/*(?:[?#]|$)/.test(callbackUrl) ? "/" : callbackUrl);
 
 	return (
 		<div className="grid min-h-screen lg:grid-cols-[minmax(0,1.1fr)_minmax(28rem,0.9fr)]">
@@ -50,7 +53,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 					<p className="text-ink-muted mt-3 mb-5 text-sm leading-6 text-pretty sm:mb-8">
 						Ingresa con tu usuario para revisar los gastos compartidos.
 					</p>
-					<LoginForm callbackUrl={callbackUrl} />
+					<LoginForm callbackUrl={callbackUrl} sessionPolicy={getSessionPolicy()} />
 					<p className="text-ink-muted mt-5 text-sm leading-5 text-pretty">
 						¿Te invitaron a una casa? Abre el enlace que te enviaron para unirte.
 					</p>

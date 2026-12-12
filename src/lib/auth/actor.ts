@@ -41,7 +41,9 @@ export function isCrossOriginWrite(request: Request): boolean {
 }
 
 type AccountAuthenticationResult =
-	{ account: SessionUser; kind: "authenticated" } | { kind: "unauthenticated" };
+	| { account: SessionUser; kind: "authenticated"; sessionId: string }
+	| { kind: "storage_error" }
+	| { kind: "unauthenticated" };
 
 /**
  * Resolves who is acting and in which household. Bearer tokens act in the household bound to
@@ -126,6 +128,7 @@ export async function authenticateRequestAccount(
 		return { kind: "unauthenticated" };
 	}
 	const session = await auth();
+	if (session?.storageUnavailable) return { kind: "storage_error" };
 	const tabAccount = request.headers.get(ACCOUNT_HEADER);
 	if (!session?.user || (tabAccount !== null && tabAccount !== session.user.id)) {
 		return { kind: "unauthenticated" };
@@ -137,5 +140,6 @@ export async function authenticateRequestAccount(
 			username: session.user.username,
 		},
 		kind: "authenticated",
+		sessionId: session.sessionId,
 	};
 }

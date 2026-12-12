@@ -42,7 +42,7 @@ deja la parte pendiente. Este botón da por pagado todo el saldo restante.
   en gastos nuevos. Nadie podrá marcar sus partes pendientes como pagadas. Si la persona acepta
   una invitación con una cuenta nueva, sus deudas anteriores se quedan en el registro histórico.
 - El correo de cada cuenta pasa del participante a la cuenta. Las antiguas `root` y `admin` no
-  tenían correo: cada una lo agrega en **Ajustes → Tus datos** para recibir avisos.
+  tenían correo: cada una lo agrega en **Ajustes → Correo** para recibir avisos.
 - Los administradores ya no crean cuentas ni editan datos ajenos. Las personas nuevas entran con un
   enlace de invitación y eligen su propia contraseña; cada cuenta edita su nombre, usuario y correo.
 - Una instalación con datos que nunca completó la configuración inicial también queda como casa

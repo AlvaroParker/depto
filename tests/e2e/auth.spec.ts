@@ -31,12 +31,27 @@ test("signs in a managed active household user", async ({ page }) => {
 	await expect(page.getByText("Tu resumen", { exact: true })).toBeVisible();
 });
 
+test("keeps the device choice and login form available after a connection failure", async ({
+	page,
+}) => {
+	await page.goto("/login");
+	await page.getByLabel("Usuario").fill("invited-person");
+	await page.getByLabel("Contraseña").fill("fictional-local-value");
+	const remember = page.getByRole("checkbox", { name: "Recordar este dispositivo" });
+	await remember.check();
+	await page.route("**/api/auth/**", (route) => route.abort());
+	await page.getByRole("button", { name: "Ingresar" }).click();
+	await expect(page.getByRole("alert").filter({ hasText: "Revisa tu conexión" })).toBeVisible();
+	await expect(remember).toBeChecked();
+	await expect(page.getByRole("button", { name: "Ingresar" })).toBeEnabled();
+});
+
 test("signs out from account settings below the desktop breakpoint", async ({ page }) => {
 	await page.setViewportSize({ height: 1024, width: 768 });
 	await signIn(page, "camila");
 	await page.goto("/settings");
 
-	await page.getByRole("button", { name: "Cerrar sesión" }).click();
+	await page.getByRole("button", { exact: true, name: "Cerrar sesión" }).click();
 	await expect(page).toHaveURL(/\/login$/);
 });
 

@@ -33,3 +33,7 @@ export function formatDateTime(value: string): string {
 		timeStyle: "short",
 	}).format(new Date(value));
 }
+
+export function formatCount(count: number, singular: string, plural: string): string {
+	return `${count} ${count === 1 ? singular : plural}`;
+}

@@ -550,7 +550,7 @@ then archive it and verify it no longer appears in normal reads.
 ## Out of Scope
 
 - Multiple households or participant identities independent from regular users.
-- Public registration, password reset email, or push notifications.
+- Public registration or push notifications.
 - Multi-currency conversion, bank integration, settlement optimization, or accounting exports.
 - Receipt OCR, parsing, image enhancement, and offline-first or installable application behavior.
 - Household document uploads, secret storage, archive restoration, and manual card reordering.

@@ -1,5 +1,6 @@
 import type { ExpenseNotificationRecipient } from "@/lib/db/participants";
 import type { ExpenseDetail } from "@/lib/types/expense";
+import { escapeHtml } from "@/lib/util/escape-html";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 
 const RESEND_BATCH_URL = "https://api.resend.com/emails/batch";
@@ -14,15 +15,6 @@ export type ExpenseEmailResult =
 	| { kind: "sent"; count: number }
 	| { kind: "skipped"; reason: "missing_api_key" | "no_recipients" }
 	| { kind: "failed"; message: string; status?: number };
-
-function escapeHtml(value: string): string {
-	return value
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;")
-		.replaceAll("'", "&#039;");
-}
 
 function buildMessage(
 	householdId: string,

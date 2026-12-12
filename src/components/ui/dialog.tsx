@@ -1,7 +1,15 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 
 const focusableSelector = [
@@ -14,8 +22,10 @@ const focusableSelector = [
 	'[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-function focusFallback(): void {
+function focusFallback(preferred?: RefObject<HTMLElement | null>): void {
+	const target = preferred?.current;
 	const fallback =
+		(target?.isConnected ? target : null) ??
 		document.querySelector<HTMLElement>('[role="status"]:not(:empty)') ??
 		document.querySelector<HTMLElement>("main h1, h1");
 	if (!fallback) return;
@@ -35,10 +45,19 @@ interface DialogProps {
 	description?: string;
 	onClose: () => void;
 	open: boolean;
+	/** Preferred destination when the action removes the button that opened this dialog. */
+	fallbackFocus?: RefObject<HTMLElement | null>;
 	title: string;
 }
 
-export function Dialog({ children, description, onClose, open, title }: DialogProps) {
+export function Dialog({
+	children,
+	description,
+	fallbackFocus,
+	onClose,
+	open,
+	title,
+}: DialogProps) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const headingRef = useRef<HTMLDivElement>(null);
 	const [pinHeading, setPinHeading] = useState(false);
@@ -103,9 +122,9 @@ export function Dialog({ children, description, onClose, open, title }: DialogPr
 			}
 			document.body.style.overflow = previousBodyOverflow;
 			if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
-			else focusFallback();
+			else focusFallback(fallbackFocus);
 		};
-	}, [open]);
+	}, [fallbackFocus, open]);
 
 	return (
 		<dialog

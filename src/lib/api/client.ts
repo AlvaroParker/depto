@@ -38,6 +38,9 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<A
 		}
 		return Ok(payload as T);
 	} catch {
-		return Err({ message: "No pudimos conectarnos. Revisa tu conexión e inténtalo nuevamente." });
+		return Err({
+			code: "NETWORK_ERROR",
+			message: "No pudimos conectarnos. Revisa tu conexión e inténtalo nuevamente.",
+		});
 	}
 }
