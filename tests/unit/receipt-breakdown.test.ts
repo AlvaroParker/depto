@@ -78,11 +78,6 @@ describe("buildReceiptBreakdown", () => {
 		["alone", "Beto", "Camila"],
 		["next to the same first name", "camila Rojas", "Camila Eugenia"],
 		["next to the same first names", "Cámila Eugenia Soto", "Camila Eugenia de los Ángeles"],
-		[
-			"next to the same full name",
-			"Camila Eugenia de los Ángeles Montenegro",
-			"Camila Eugenia de los Ángeles Montenegro",
-		],
 	])("shortens a very long name %s without making it ambiguous", (_, other, shortName) => {
 		const { expense, itemization } = purchase();
 		const [camila, neighbor, ana] = expense.shares;
@@ -93,6 +88,18 @@ describe("buildReceiptBreakdown", () => {
 
 		expect(people[0]).toMatchObject({ name: camila.participant.name, shortName });
 		expect(people[2].shortName).toBe(ana.participant.name);
+	});
+
+	it("uses the same distinctive labels for namesakes on a product and in the totals", () => {
+		const { expense, itemization } = purchase();
+		expense.shares[0].participant.name = expense.shares[1].participant.name = "Camila";
+		const { lines, people } = buildReceiptBreakdown({ ...context, expense, itemization });
+		expect(people.map((person) => person.name)).toEqual(["Camila (1)", "Camila (2)", "Ana"]);
+		expect(lines[0].shares.map(({ person }) => person.shortName)).toEqual([
+			"Camila (1)",
+			"Camila (2)",
+			"Ana",
+		]);
 	});
 
 	it.each([

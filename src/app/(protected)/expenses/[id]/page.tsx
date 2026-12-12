@@ -45,6 +45,10 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 					viewerParticipantId: actor.participantId,
 				})
 			: null;
+	const participantNames = Object.fromEntries(
+		breakdown?.people.map(({ id, name }) => [id, name]) ?? [],
+	);
+	const payerName = participantNames[expense.payer.id] ?? expense.payer.name;
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<div className="flex items-center justify-between gap-4">
@@ -74,7 +78,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 							{expense.name}
 						</h1>
 						<p className="text-ink-muted mt-3 [overflow-wrap:anywhere]">
-							Pagó <strong className="text-ink">{expense.payer.name}</strong>
+							Pagó <strong className="text-ink">{payerName}</strong>
 							{expense.description ? ` · ${expense.description}` : ""}
 						</p>
 					</div>
@@ -90,9 +94,9 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				currentUser={{ participantId: actor.participantId }}
 				initialShares={expense.shares}
 				itemized={breakdown !== null}
-				key={expense.version}
+				participantNames={participantNames}
 				payeeBankTransferDetails={bankTransferDetails.val}
-				payeeName={expense.payer.name}
+				payeeName={payerName}
 				splitMode={expense.splitMode}
 			/>
 

@@ -58,8 +58,13 @@ function describeRounding(line: ReceiptLine, currency: string): string | null {
 	if (line.hasMissingShares || line.finalMinor % line.shares.length === 0) return null;
 	const amounts = line.shares.map((share) => share.amountMinor);
 	const most = Math.max(...amounts);
+	if (
+		most - Math.min(...amounts) !== 1 ||
+		amounts.reduce((sum, amount) => sum + amount, 0) !== line.finalMinor
+	)
+		return null;
 	const count = amounts.filter((amount) => amount === most).length;
-	const extra = formatMoney(most - Math.min(...amounts), currency);
+	const extra = formatMoney(1, currency);
 	return `${formatMoney(line.finalMinor, currency)} no se divide exacto: ${
 		count === 1 ? "una persona lleva" : `${count} personas llevan`
 	} ${extra}\u00a0más.`;
@@ -77,6 +82,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 	] as const;
 
 	function moveBetweenTabs(event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		const next = {
 			ArrowLeft: view === "whole" ? "mine" : "whole",
 			ArrowRight: view === "whole" ? "mine" : "whole",
@@ -143,7 +149,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 						);
 					})}
 				</div>
-			) : viewer?.itemCount ? null : (
+			) : viewer?.itemCount || !breakdown.reconciles ? null : (
 				<p className="text-ink-muted mt-3 text-sm">
 					Ningún producto de esta compra se dividió contigo.
 				</p>
@@ -184,7 +190,16 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 	const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
 	const [expanded, setExpanded] = useState(false);
 	const allOpen = lines.every((line) => openIds.has(line.id));
-	const hasDiscount = breakdown.discountMinor > 0;
+	const appliedDiscount = lines.reduce((total, line) => total + line.discountMinor, 0);
+	const hasDiscount = breakdown.discountMinor > 0 || appliedDiscount > 0;
+	// Use the compact layout for the whole receipt if a price cannot fit its column.
+	const columns =
+		hasDiscount &&
+		lines.every((line) =>
+			[line.beforeMinor, line.discountMinor, line.finalMinor].every(
+				(amount) => amount < 1_000_000_000,
+			),
+		);
 	const isLong = isLongList(lines);
 	const canOpenAll = lines.length > 1 && breakdown.people.length > 1;
 
@@ -202,8 +217,14 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 		<>
 			<p className="text-ink-muted mt-4 max-w-[70ch] text-xs leading-5">
 				{hasDiscount
-					? "«Antes» es el precio guardado de cada producto, con sus ofertas propias ya descontadas. El descuento global se reparte según ese precio."
+					? "«Antes» ya incluye las ofertas de cada producto. El descuento global se reparte según ese precio. Al redondear, dos productos del mismo precio pueden recibir un peso de diferencia."
 					: "Sin descuento global. Los precios guardados ya incluyen las ofertas propias de cada producto."}
+				{appliedDiscount !== breakdown.discountMinor ? (
+					<span className="text-danger mt-1 block">
+						Los descuentos de los productos suman {formatMoney(appliedDiscount, currency)}. El
+						descuento global registrado es {formatMoney(breakdown.discountMinor, currency)}.
+					</span>
+				) : null}
 			</p>
 
 			{canOpenAll || isLong ? (
@@ -248,7 +269,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 				</div>
 			) : null}
 
-			{hasDiscount ? (
+			{columns ? (
 				<div
 					aria-hidden
 					className={cn(
@@ -267,6 +288,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 			<ShortenedList expanded={expanded} lines={lines} setExpanded={setExpanded}>
 				{(line) => (
 					<LineDetails
+						columns={columns}
 						currency={currency}
 						hasDiscount={hasDiscount}
 						line={line}
@@ -324,12 +346,14 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 }
 
 function LineDetails({
+	columns,
 	currency,
 	hasDiscount,
 	line,
 	onToggle,
 	open,
 }: {
+	columns: boolean;
 	currency: string;
 	hasDiscount: boolean;
 	line: ReceiptLine;
@@ -340,14 +364,14 @@ function LineDetails({
 	const discount = `${line.discountMinor ? "−" : ""}${formatMoney(line.discountMinor, currency)}`;
 	return (
 		<ProductDisclosure
-			className={priceColumns}
+			className={columns ? priceColumns : undefined}
 			line={line}
 			note={describeSharing(line)}
 			onToggle={onToggle}
 			open={open}
 			prices={
 				<>
-					{hasDiscount ? (
+					{columns ? (
 						<>
 							<span className="text-ink-muted hidden text-right whitespace-nowrap md:block">
 								<span className="sr-only">Antes </span>
@@ -359,11 +383,16 @@ function LineDetails({
 							</span>
 						</>
 					) : null}
-					<span className={cn(rowAmount, "md:col-start-5")}>
+					<span className={cn(rowAmount, columns && "md:col-start-5")}>
 						{hasDiscount ? <span className="sr-only">Final </span> : null}
 						{formatMoney(line.finalMinor, currency)}
 						{hasDiscount ? (
-							<span className="text-ink-muted mt-0.5 block text-xs font-normal md:hidden">
+							<span
+								className={cn(
+									"text-ink-muted mt-0.5 block text-xs font-normal",
+									columns && "md:hidden",
+								)}
+							>
 								antes {before}
 							</span>
 						) : null}
@@ -372,7 +401,7 @@ function LineDetails({
 			}
 		>
 			{hasDiscount ? (
-				<dl className="border-line mb-3 grid gap-2 border-b pb-3 md:hidden">
+				<dl className={cn("border-line mb-3 grid gap-2 border-b pb-3", columns && "md:hidden")}>
 					<AmountRow label="Antes">{before}</AmountRow>
 					<AmountRow label="Descuento global">{discount}</AmountRow>
 					<AmountRow label="Final">{formatMoney(line.finalMinor, currency)}</AmountRow>

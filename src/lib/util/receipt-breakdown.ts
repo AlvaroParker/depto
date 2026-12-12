@@ -76,17 +76,24 @@ export function buildReceiptBreakdown({
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
 }): ReceiptBreakdown {
-	const people = expense.shares.map(({ participant }): ReceiptPerson => ({
+	// Two members can have the same display name. Number namesakes in the same
+	// household order as the split so all parts of this receipt identify them alike.
+	const participants = expense.shares.map(({ participant }) => participant);
+	const names = participants.map(({ id, name }) => {
+		const matches = participants.filter((other) => comparable(other.name) === comparable(name));
+		return matches.length > 1
+			? `${name} (${matches.findIndex((other) => other.id === id) + 1})`
+			: name;
+	});
+	const people = participants.map((participant, index): ReceiptPerson => ({
 		id: participant.id,
 		isViewer: participant.id === viewerParticipantId,
 		itemCount: 0,
 		leftHousehold: !activeParticipantIds.has(participant.id),
-		name: participant.name,
+		name: names[index],
 		shortName: shortenName(
-			participant.name,
-			expense.shares.flatMap((share) =>
-				share.participant.id === participant.id ? [] : [share.participant.name],
-			),
+			names[index],
+			names.filter((_, i) => i !== index),
 		),
 		totalMinor: 0,
 	}));

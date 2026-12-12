@@ -56,6 +56,8 @@ describe("ItemizedReceipt", () => {
 		const { rerender } = render(receipt(items, { discountMinor: 1_000 }));
 
 		await user.click(screen.getByRole("tab", { name: /Toda la compra/ }));
+		await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+		expect(screen.getByRole("tab", { name: /Toda la compra/ })).toHaveFocus();
 		await user.keyboard("{ArrowRight}");
 
 		expect(screen.getByRole("tab", { name: /Tu parte/ })).toHaveFocus();
@@ -89,10 +91,12 @@ describe("ItemizedReceipt", () => {
 		render(
 			receipt([{ label: "Té", netAmountMinor: 2_001, participantIds: ["p_beto"] }], {
 				omit: "p_beto",
+				viewer: "p_beto",
 			}),
 		);
 		await user.click(screen.getByText("Té"));
 		expect(screen.getByText(/Faltan asignaciones/)).toBeVisible();
+		expect(screen.queryByText(/Ningún producto/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/no se divide exacto/)).not.toBeInTheDocument();
 	});
 
