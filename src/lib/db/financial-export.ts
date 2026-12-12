@@ -77,8 +77,9 @@ function personalParticipants(data: FinancialExport["data"]) {
 	for (const row of data.gastos) ids.add(row.pagado_por);
 	for (const row of data.cuotas)
 		ids.add(row.participante_id).add(row.acreedor_id).add(row.marcada_por);
-	for (const row of data.transferencias) ids.add(row.deudor_id).add(row.acreedor_id);
-	for (const row of data.aplicaciones) ids.add(row.revertida_por);
+	for (const row of data.transferencias)
+		ids.add(row.deudor_id).add(row.acreedor_id).add(row.registrada_por).add(row.anulada_por);
+	for (const row of data.aplicaciones) ids.add(row.aplicada_por).add(row.revertida_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
 	for (const row of data.historial) {
 		ids.add(row.autor_id);
@@ -144,16 +145,26 @@ const tables = {
 		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
 		LEFT JOIN participants marker ON marker.household_id = e.household_id AND marker.user_id = s.marked_by_user_id
 		ORDER BY e.id, s.id`,
-	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
-		amount_minor AS monto_clp, created_at AS fecha
-		FROM selected_transfers ORDER BY created_at, id`,
-	aplicaciones: `SELECT r.id AS transferencia_id, t.expense_id AS gasto_id, t.share_id AS cuota_id,
+	transferencias: `SELECT r.id, r.debtor_id AS deudor_id, r.creditor_id AS acreedor_id,
+		r.amount_minor AS monto_clp, r.created_at AS fecha, r.paid_on AS fecha_pago,
+		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
+		t.applied_minor AS aplicado_clp, t.held_minor AS retenido_clp, t.unapplied_minor AS sin_aplicar_clp,
+		r.voided_at AS anulada, voider.id AS anulada_por
+		FROM selected_transfers r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+		LEFT JOIN participants recorder ON recorder.household_id = r.household_id AND recorder.user_id = r.user_id
+		LEFT JOIN participants voider ON voider.household_id = r.household_id AND voider.user_id = r.voided_by_user_id
+		ORDER BY r.created_at, r.id`,
+	aplicaciones: `SELECT t.id, r.id AS transferencia_id, t.expense_id AS gasto_id, t.share_id AS cuota_id,
 		t.amount_minor AS monto_clp, t.remaining_minor AS saldo_posterior_clp,
-		t.reversed_at AS revertida, p.id AS revertida_por
+		t.by_mark AS por_marca, COALESCE(t.applied_at, r.created_at) AS aplicada, applier.id AS aplicada_por,
+		t.reversed_at AS revertida, p.id AS revertida_por, t.release_reason AS motivo_reversion,
+		t.reversed_at IS NULL AND e.deleted_at IS NOT NULL AS retenida
 		FROM selected_transfers r JOIN reimbursement_allocations t ON t.reimbursement_id = r.id
 		JOIN expenses e ON e.id = t.expense_id AND e.household_id = r.household_id
+		LEFT JOIN participants applier ON applier.household_id = r.household_id
+			AND applier.user_id = CASE WHEN t.applied_at IS NULL THEN r.user_id ELSE t.applied_by_user_id END
 		LEFT JOIN participants p ON p.user_id = t.reversed_by_user_id AND p.household_id = e.household_id
-		ORDER BY r.created_at, r.id, t.rowid`,
+		ORDER BY r.created_at, r.id, t.id`,
 	historial: `SELECT h.id, h.expense_id AS gasto_id, p.id AS autor_id, h.occurred_at AS fecha,
 		h.action AS accion, h.before_json AS antes, h.after_json AS despues
 		FROM selected_expenses e JOIN expense_history h ON h.expense_id = e.id

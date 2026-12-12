@@ -5,6 +5,12 @@ import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expens
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { changeSplitPreset } from "@/lib/db/split-presets";
+import {
+	applyTransfer,
+	previewTransferApplication,
+	releaseAllocation,
+	voidTransfer,
+} from "@/lib/db/transfers";
 import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
@@ -136,6 +142,110 @@ describe("financial export snapshot", () => {
 		await expect(read(admin, "household")).rejects.toThrow("Only CLP");
 	});
 
+	it("counts redirected money once and keeps every application after a void", async () => {
+		const purchase = {
+			amountMinor: 6000,
+			currency: "CLP" as const,
+			kindId: "kind-other",
+			expenseDate: "2026-11-29",
+			name: "Feria",
+			paidByParticipantId: admin.participantId,
+			participantIds: [admin.participantId, member.participantId],
+		};
+		const first = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
+		const second = (
+			await createExpense(householdId, { ...purchase, amountMinor: 2000 }, admin.userId, db)
+		).unwrap();
+		const recorded = await recordReimbursement(
+			{
+				amountMinor: 3000,
+				expenseIds: [first.id],
+				paidToParticipantId: admin.participantId,
+				paidOn: "2026-11-30",
+				idempotencyKey: "private-retry",
+			},
+			member,
+			"private-hash",
+			null,
+			db,
+		);
+		if (recorded.kind !== "recorded") throw new Error("Expected payment");
+		const transferId = recorded.payment.id;
+		const allocationId = Number((await read(member, "personal"))!.data.aplicaciones[0].id);
+		expect((await releaseAllocation(member, { transferId, allocationId }, db)).unwrap().kind).toBe(
+			"done",
+		);
+		const released = (await read(admin, "personal"))!.data;
+		expect(released.transferencias).toMatchObject([
+			{ id: transferId, aplicado_clp: 0, sin_aplicar_clp: 3000 },
+		]);
+		expect(released.resumen).toMatchObject([{ recibido_clp: 0, por_cobrar_clp: 4000 }]);
+
+		const selection = { transferId, expenseIds: [second.id, first.id] };
+		const preview = (await previewTransferApplication(member, selection, db)).unwrap();
+		if (preview.kind !== "preview" || !preview.confirmationToken)
+			throw new Error("Expected preview");
+		const { confirmationToken } = preview;
+		const applied = (await applyTransfer(member, { ...selection, confirmationToken }, db)).unwrap();
+		if (applied.kind !== "done") throw new Error("Expected application");
+		const data = (await read(member, "personal"))!.data;
+		expect(data.transferencias).toMatchObject([
+			{
+				id: transferId,
+				origen: "exact",
+				evidencia: "recorded",
+				registrada_por: member.participantId,
+				fecha: recorded.payment.paidAt,
+				fecha_pago: "2026-11-30",
+				monto_clp: 3000,
+				aplicado_clp: 3000,
+				retenido_clp: 0,
+				sin_aplicar_clp: 0,
+			},
+		]);
+		expect(data.resumen).toMatchObject([{ enviado_clp: 3000, por_pagar_clp: 1000 }]);
+		expect(data.aplicaciones).toMatchObject([
+			{
+				id: allocationId,
+				gasto_id: first.id,
+				motivo_reversion: "released",
+				revertida_por: member.participantId,
+			},
+			{ gasto_id: second.id, monto_clp: 1000, aplicada_por: member.participantId },
+			{ gasto_id: first.id, monto_clp: 2000, aplicada: applied.transfer.allocations[2].appliedAt },
+		]);
+		expect(new Set(data.aplicaciones.map((row) => row.id)).size).toBe(3);
+		const activeAllocationIds = applied.transfer.allocations
+			.filter((a) => !a.releasedAt)
+			.map((a) => a.id);
+		expect(
+			(await voidTransfer(member, { transferId, activeAllocationIds }, db)).unwrap().kind,
+		).toBe("done");
+		const full = (await read(admin, "household"))!.data;
+		expect(full.transferencias).toMatchObject([
+			{
+				anulada: expect.any(String),
+				anulada_por: member.participantId,
+				aplicado_clp: 0,
+				sin_aplicar_clp: 0,
+			},
+		]);
+		expect(full.aplicaciones.map((row) => row.motivo_reversion)).toEqual([
+			"released",
+			"voided",
+			"voided",
+		]);
+		expect(full.resumen).toContainEqual(
+			expect.objectContaining({
+				participante_id: member.participantId,
+				enviado_clp: 0,
+				por_pagar_clp: 4000,
+			}),
+		);
+		for (const secret of [confirmationToken, "private-retry", "private-hash"])
+			expect(JSON.stringify([full, data])).not.toContain(secret);
+	});
+
 	it("keeps reversed payments interpretable and excludes files once the expense is deleted", async () => {
 		const purchase = {
 			amountMinor: 4500,
@@ -229,7 +339,7 @@ describe("financial export snapshot", () => {
 				db,
 			)
 		).unwrap();
-		await recordReimbursement(
+		const payment = await recordReimbursement(
 			{ paidToParticipantId: admin.participantId, amountMinor: 500, idempotencyKey: "transfer" },
 			member,
 			"private-hash",
@@ -273,7 +383,15 @@ describe("financial export snapshot", () => {
 		expect(JSON.stringify(household.historial)).toContain("trini-banco.png");
 		expect(JSON.stringify(otherData.historial)).toContain("trini-banco.png");
 		expect(JSON.stringify(personal)).not.toContain("trini-banco.png");
-		const transferId = household.transferencias[0].id;
+		if (payment.kind !== "recorded") throw new Error("Expected payment");
+		const transferId = payment.payment.id;
+		const bulk = household.transferencias.find((row) => row.deudor_id === other)!;
+		expect(bulk).toMatchObject({ origen: "bulk", fecha_pago: null, registrada_por: other });
+		expect(JSON.stringify(personal)).not.toContain(bulk.id);
+		expect(JSON.stringify(otherData.historial)).toContain(bulk.id);
+		expect(personal.historial.filter((row) => row.accion === "share_updated")).toMatchObject([
+			{ autor_id: member.participantId },
+		]);
 		expect(JSON.stringify(personal.historial)).toContain(transferId);
 		expect(JSON.stringify(otherData)).not.toContain(transferId);
 		expect(JSON.stringify([personal, household])).not.toContain(privateId);
@@ -283,12 +401,14 @@ describe("financial export snapshot", () => {
 			pago_grupal_clp: 3000,
 		});
 		expect(personal.cuotas.find((row) => row.participante_id === other)).toMatchObject({
+			pagado: null,
+			reembolsado_clp: null,
 			marcada_por: null,
 			pago_grupal_id: null,
 			pago_grupal_clp: null,
 		});
 
-		// Only the old share, not a transfer, connects Trinidad to this corrected purchase.
+		// Trinidad's former share and released transfer still explain this corrected purchase.
 		const updated = await updateExpense(
 			householdId,
 			expense.id,
