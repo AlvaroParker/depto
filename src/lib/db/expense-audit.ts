@@ -1,9 +1,8 @@
 import "server-only";
 
 import type { ExpenseKindIconKey } from "@/lib/const/expense-kinds";
-import type { Participant } from "@/lib/types/participant";
+import { type ParticipantRoster, readParticipantNames } from "@/lib/db/participants";
 import type { HistoryNames } from "@/lib/util/expense-history";
-import { participantNames } from "@/lib/util/participant-names";
 
 /** An expense that may be deleted, with only what its history and restoration need. */
 export interface AuditedExpense {
@@ -31,36 +30,6 @@ export function readAuditedExpense(database: D1Database, householdId: string, id
 		)
 		.bind(householdId, id)
 		.first<AuditedExpense>();
-}
-
-/** Labels and departures from one read of the roster, so they always describe the same people. */
-export interface ParticipantRoster {
-	actors: ReadonlyMap<string, string>;
-	inactiveIds: ReadonlySet<string>;
-	participants: ReadonlyMap<string, string>;
-}
-
-/** Everyone who ever took part in the household, so old values keep their names. */
-export async function readParticipantNames(
-	database: D1Database,
-	householdId: string,
-): Promise<ParticipantRoster> {
-	const rows = await database
-		.prepare(
-			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
-			 FROM participants WHERE household_id = ?`,
-		)
-		.bind(householdId)
-		.all<Participant & { userId: string | null; active: number }>();
-	const participants = participantNames(
-		rows.results.map((person) => ({ ...person, active: person.active === 1 })),
-	);
-	const actors = new Map<string, string>();
-	for (const { id, userId } of rows.results) {
-		if (userId) actors.set(userId, participants.get(id)!);
-	}
-	const inactiveIds = new Set(rows.results.filter(({ active }) => !active).map(({ id }) => id));
-	return { actors, inactiveIds, participants };
 }
 
 export async function readHistoryNames(

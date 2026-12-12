@@ -224,6 +224,44 @@ describe("bulk payments", () => {
 		]);
 	});
 
+	it("distinguishes two creditors with identical expenses through payment review and replay", async () => {
+		await sharedWithCamila("Feria", 6_000);
+		await expense("Feria", 6_000, "participant_trinidad", [
+			"participant_alvaro",
+			"participant_trinidad",
+		]);
+		await bindings.database
+			.prepare(
+				"UPDATE participants SET name='Camila', sort_order=CASE WHEN id='participant_camila' THEN 2 ELSE 3 END WHERE id IN ('participant_camila','participant_trinidad')",
+			)
+			.run();
+		const dashboard = await getDashboardSummary({
+			currentParticipantId: ALVARO_ACTOR.participantId,
+			database: bindings.database,
+			householdId: TEST_HOUSEHOLD_ID,
+		});
+		expect(
+			dashboard.unwrap().debtsByParticipant.map((d) => [d.participant.name, d.amountOwedMinor]),
+		).toEqual([
+			["Camila (1)", 3_000],
+			["Camila (2)", 3_000],
+		]);
+		const reviewed = await review();
+		expect(reviewed.paidToParticipant.name).toBe("Camila (1)");
+		for (const replayed of [false, true]) {
+			const result = await payAllActorDebt(
+				"participant_camila",
+				reviewed.confirmationToken!,
+				null,
+				ALVARO_ACTOR,
+			);
+			expect(result.unwrap()).toMatchObject({
+				kind: "paid",
+				payment: { paidToParticipant: { name: "Camila (1)" }, replayed },
+			});
+		}
+	});
+
 	it("stores one proof object and keeps it until its final share association is removed", async () => {
 		const first = await expense("Internet", 6_000, "participant_camila", [
 			"participant_alvaro",

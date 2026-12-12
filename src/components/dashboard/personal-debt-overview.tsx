@@ -88,7 +88,9 @@ export function PersonalDebtOverview({
 									>
 										{debt.participant.name.slice(0, 1)}
 									</span>
-									<p className="truncate font-semibold">{debt.participant.name}</p>
+									<p className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+										{debt.participant.name}
+									</p>
 								</div>
 								<DebtAmounts debt={debt} />
 							</div>
