@@ -19,6 +19,16 @@ import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 const member = { householdId, userId: "camila", participantId: "participant_camila" };
 const admin = { householdId, userId: "alvaro", participantId: "participant_alvaro" };
 
+async function archiveContents(files: ReturnType<typeof financialExportFiles>) {
+	const contents = new Map<string, string>();
+	for await (const { name, input } of files) {
+		if (typeof input === "string") contents.set(name, input);
+		else if (input instanceof ReadableStream) contents.set(name, await new Response(input).text());
+		else contents.set(name, (await Array.fromAsync(input)).join(""));
+	}
+	return contents;
+}
+
 describe("financial export snapshot", () => {
 	let bindings: TestBindings;
 	let db: D1Database;
@@ -188,7 +198,15 @@ describe("financial export snapshot", () => {
 		const { confirmationToken } = preview;
 		const applied = (await applyTransfer(member, { ...selection, confirmationToken }, db)).unwrap();
 		if (applied.kind !== "done") throw new Error("Expected application");
-		const data = (await read(member, "personal"))!.data;
+		const snapshot = (await read(member, "personal"))!;
+		const data = snapshot.data;
+		const contents = await archiveContents(financialExportFiles(snapshot));
+		const json = JSON.parse(contents.get("datos.json")!);
+		expect(json.transferencias).toEqual(data.transferencias);
+		expect(json.aplicaciones).toEqual(data.aplicaciones);
+		expect(contents.get("resumen.csv")).toContain(";3000;0;1000;0");
+		expect(contents.get("transferencias.csv")).toContain('"2026-11-30";"exact";"recorded"');
+		expect(contents.get("aplicaciones.csv")).toContain('"released"');
 		expect(data.transferencias).toMatchObject([
 			{
 				id: transferId,
@@ -208,11 +226,17 @@ describe("financial export snapshot", () => {
 			{
 				id: allocationId,
 				gasto_id: first.id,
+				reaplicada: 0,
 				motivo_reversion: "released",
 				revertida_por: member.participantId,
 			},
 			{ gasto_id: second.id, monto_clp: 1000, aplicada_por: member.participantId },
-			{ gasto_id: first.id, monto_clp: 2000, aplicada: applied.transfer.allocations[2].appliedAt },
+			{
+				gasto_id: first.id,
+				monto_clp: 2000,
+				reaplicada: 1,
+				aplicada: applied.transfer.allocations[2].appliedAt,
+			},
 		]);
 		expect(new Set(data.aplicaciones.map((row) => row.id)).size).toBe(3);
 		const activeAllocationIds = applied.transfer.allocations
@@ -283,9 +307,12 @@ describe("financial export snapshot", () => {
 			db,
 		);
 		expect(updated.unwrap().kind).toBe("updated");
-		const history = (await read(member, "personal"))!.data;
+		const unassigned = (await read(member, "personal"))!;
+		const history = unassigned.data;
+		expect(history.transferencias).toMatchObject([{ sin_aplicar_clp: 2250 }]);
+		expect(unassigned.files).toMatchObject([{ tipo: "transferencia", nombre: "pago.png" }]);
 		expect(history.aplicaciones).toMatchObject([
-			{ gasto_id: expense.id, revertida: expect.any(String) },
+			{ gasto_id: expense.id, revertida: expect.any(String), motivo_reversion: "expense_edited" },
 		]);
 		expect(history.gastos).toMatchObject([{ id: expense.id, nombre: "Feria" }]);
 		expect(
@@ -297,7 +324,9 @@ describe("financial export snapshot", () => {
 		).toBe(true);
 		expect(history.resumen).toMatchObject([{ consumo_clp: 0, enviado_clp: 0, por_pagar_clp: 0 }]);
 		(await softDeleteExpense(householdId, expense.id, admin.userId, db)).unwrap();
-		expect((await read(member, "personal"))?.files).toEqual([]);
+		const deleted = (await read(member, "personal"))!;
+		expect(deleted.files).toEqual([]);
+		expect(deleted.data.comprobantes).toMatchObject([{ nombre: "pago.png", descargable: 0 }]);
 		expect((await read(admin, "household"))?.files).toEqual([]);
 	});
 
@@ -433,9 +462,128 @@ describe("financial export snapshot", () => {
 			shareAmountMinor: 3000,
 			paidToParticipantId: admin.participantId,
 		});
+		expect(after.data.comprobantes).toMatchObject([
+			{ transferencia_id: bulk.id, cuota_id: otherShare.id, descargable: 0 },
+		]);
 		expect(JSON.stringify(after.data.historial)).toContain("trini-banco.png");
 		expect(after.files).toEqual([]);
 		expect(JSON.stringify((await read(member, "personal"))!.data)).not.toContain("trini-banco.png");
+	});
+
+	it("retains replacement proofs on their expense and keeps transfer files between the parties", async () => {
+		const creditor = { householdId, userId: "trinidad", participantId: "participant_trinidad" };
+		await insertTestUser(db, { id: creditor.userId, participantId: creditor.participantId });
+		const expense = (
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 6000,
+					currency: "CLP",
+					kindId: "kind-other",
+					expenseDate: "2026-11-29",
+					name: "Almacén",
+					paidByParticipantId: creditor.participantId,
+					participantIds: [admin.participantId, member.participantId, creditor.participantId],
+				},
+				creditor.userId,
+				db,
+			)
+		).unwrap();
+		const share = expense.shares.find((s) => s.participant.id === member.participantId)!;
+		const proof = (name: string) => ({
+			contentType: "image/png" as const,
+			filename: name + ".png",
+			objectKey: "private/" + name,
+			sizeBytes: 3,
+		});
+		// Two exact payments leave the share proof without a unique transfer.
+		for (const amountMinor of [500, 1500]) {
+			await recordReimbursement(
+				{
+					paidToParticipantId: creditor.participantId,
+					amountMinor,
+					idempotencyKey: String(amountMinor),
+				},
+				member,
+				"private-hash",
+				amountMinor === 500 ? proof("banco") : null,
+				db,
+			);
+		}
+		for (const name of ["anterior", "actual"]) {
+			const result = await attachSharePaymentProof(
+				householdId,
+				share.id,
+				proof(name),
+				{ id: member.userId, participantId: member.participantId },
+				db,
+			);
+			expect(result.unwrap().kind).toBe("updated");
+		}
+		const full = (await read(admin, "household"))!;
+		expect(full.data.transferencias).toHaveLength(2);
+		expect(full.data.comprobantes).toMatchObject([
+			{ nombre: "anterior.png", cuota_id: share.id, transferencia_id: null, vigente_en_cuota: 0 },
+			{ nombre: "actual.png", cuota_id: share.id, transferencia_id: null, vigente_en_cuota: 1 },
+		]);
+		expect(JSON.stringify(full)).not.toContain("banco.png");
+		const personal = (await read(admin, "personal"))!;
+		expect(personal.data.comprobantes).toEqual([]);
+		expect(personal.files).toEqual([]);
+		for (const actor of [member, creditor]) {
+			const snapshot = (await read(actor, "personal"))!;
+			expect(snapshot.data.comprobantes[0]).toMatchObject({
+				nombre: "banco.png",
+				subido_por: member.participantId,
+				gasto_id: null,
+				cuota_id: null,
+			});
+			expect(snapshot.files).toHaveLength(3);
+		}
+		for (const name of ["anterior", "actual"])
+			await bindings.receipts.put(proof(name).objectKey, "png");
+		const contents = await archiveContents(financialExportFiles(full, bindings.receipts));
+		expect([...contents.values()].join("")).not.toMatch(/private\/|banco\.png/);
+		const json = JSON.parse(contents.get("datos.json")!);
+		expect(json.comprobantes).toEqual(full.data.comprobantes);
+		expect(json.adjuntos).toMatchObject([
+			{ comprobante_id: json.comprobantes[0].id, ruta: "adjuntos/1.png" },
+			{ comprobante_id: json.comprobantes[1].id, ruta: "adjuntos/2.png" },
+		]);
+		expect(contents.get("comprobantes.csv")).toContain('"anterior.png"');
+		(await softDeleteExpense(householdId, expense.id, admin.userId, db)).unwrap();
+		const deleted = (await read(member, "personal"))!;
+		expect(deleted.files).toEqual([]);
+		expect(deleted.data.comprobantes).toHaveLength(3);
+		expect(deleted.data.aplicaciones).toMatchObject([{ retenida: 1 }, { retenida: 1 }]);
+		for (const row of deleted.data.transferencias) {
+			expect(row).toMatchObject({
+				retenido_clp: row.monto_clp,
+				aplicado_clp: 0,
+				sin_aplicar_clp: 0,
+			});
+		}
+		expect(deleted.data.resumen).toMatchObject([{ enviado_clp: 0, por_pagar_clp: 0 }]);
+	});
+
+	it("exports an unapplied transfer with its own proof even without an expense", async () => {
+		await db
+			.prepare(
+				`INSERT INTO reimbursements (id, household_id, user_id, debtor_id, creditor_id,
+					amount_minor, created_at, idempotency_key, request_hash, proof_key, proof_filename, proof_type, proof_size)
+				 VALUES ('pending', ?, ?, ?, ?, 900, '2026-11-29T10:00:00Z', 'retry', 'hash',
+					'private-proof', 'solo.png', 'image/png', 3)`,
+			)
+			.bind(householdId, member.userId, member.participantId, admin.participantId)
+			.run();
+		const snapshot = (await read(admin, "personal"))!;
+		expect(snapshot.data.gastos).toEqual([]);
+		expect(snapshot.data.transferencias).toMatchObject([{ sin_aplicar_clp: 900, aplicado_clp: 0 }]);
+		expect(snapshot.data.resumen).toMatchObject([{ recibido_clp: 0, por_cobrar_clp: 0 }]);
+		const contents = await archiveContents(financialExportFiles(snapshot));
+		expect(JSON.parse(contents.get("datos.json")!).adjuntos).toMatchObject([
+			{ referencia_id: "pending", nombre: "solo.png", estado: "no solicitado", ruta: null },
+		]);
 	});
 
 	it("keeps original values in JSON, escapes spreadsheet cells and streams a shared proof only once", async () => {
@@ -499,13 +647,7 @@ describe("financial export snapshot", () => {
 			},
 			bucket,
 		);
-		const contents = new Map<string, string>();
-		for await (const { name, input } of files) {
-			if (typeof input === "string") contents.set(name, input);
-			else if (input instanceof ReadableStream)
-				contents.set(name, await new Response(input).text());
-			else contents.set(name, (await Array.fromAsync(input)).join(""));
-		}
+		const contents = await archiveContents(files);
 		const json = contents.get("datos.json")!;
 		expect(json).not.toContain(key);
 		expect(JSON.parse(json)).toMatchObject({

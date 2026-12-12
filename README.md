@@ -158,13 +158,9 @@ enlace que emites desde la terminal. Con `public`, cualquiera puede registrarse.
 En **Ajustes → Exportar datos** puedes descargar un ZIP con tus movimientos de la casa seleccionada.
 Quien administra esa casa puede elegir la copia de toda la casa. Los adjuntos son opcionales.
 La copia personal incluye los gastos en que participaste antes de una corrección y los nombres
-que permiten interpretar tus movimientos. Puedes ver cómo se repartió cada gasto. Los pagos,
-sus comprobantes y su historial solo aparecen si pagaste o recibiste el reembolso.
-
-La copia de la casa incluye la lista completa de integrantes, sus fechas de ingreso y salida y
-los movimientos de toda la casa. Solo quien envió o recibió una transferencia puede ver su
-comprobante, incluso en esta copia o a través de un asistente. Los comprobantes adjuntos a una
-cuota siguen visibles para la casa. Ninguna copia incluye adjuntos de gastos eliminados.
+que permiten interpretar tus movimientos. Conserva el reparto de cada gasto y solo muestra los
+pagos donde enviaste o recibiste el dinero. La copia de la casa incluye todos los movimientos
+y la lista completa de integrantes con sus fechas de ingreso y salida.
 
 Abre `resumen.csv` para revisar los saldos en pesos chilenos. La copia incluye las planillas en
 UTF-8, con punto y coma como separador, y los datos originales en `datos.json`. Los gastos eliminados
@@ -172,8 +168,15 @@ aparecen en el historial y quedan fuera de los saldos. El resumen ya considera l
 que sumarles las transferencias por separado duplicaría esos montos. Si hay gastos históricos en
 otra moneda, la descarga se detiene para evitar que sus montos se sumen como pesos chilenos.
 
-Si pediste los archivos, revisa `adjuntos.csv` para relacionarlos con sus gastos y pagos. Si falta
-alguno, el ZIP incluye `ADJUNTOS_FALTANTES.txt`. Guarda la copia en un lugar privado.
+En `transferencias.csv` puedes distinguir el dinero aplicado, el retenido por gastos eliminados
+y el que queda sin aplicar. Allí también aparecen las anulaciones. En `aplicaciones.csv` puedes
+seguir cada monto cuando se libera o se vuelve a aplicar. [Registro de transferencias](docs/transfer-ledger.md)
+
+`comprobantes.csv` conserva el historial de los archivos, incluidos los reemplazados. Solo las
+dos partes ven los comprobantes adjuntos directamente a su transferencia, incluso en la copia de
+la casa. Ninguna copia descarga archivos vinculados únicamente a gastos eliminados. Si pediste los
+archivos, revisa `adjuntos.csv` para relacionarlos con sus gastos y pagos. Si falta alguno, el ZIP
+incluye `ADJUNTOS_FALTANTES.txt`. Guarda la copia en un lugar privado.
 
 ## Conectar un asistente por MCP
 
