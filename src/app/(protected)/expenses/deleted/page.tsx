@@ -38,7 +38,8 @@ export default async function DeletedExpensesPage({ searchParams }: DeletedExpen
 					Gastos eliminados
 				</h1>
 				<p className="text-ink-muted mt-2 max-w-prose text-sm leading-6">
-					No cuentan en los saldos. Abre uno para revisar sus cambios o restaurarlo.
+					No cuentan en los saldos.
+					{expenses.length ? " Abre uno para revisar sus cambios o restaurarlo." : null}
 				</p>
 			</header>
 			{expenses.length ? (
