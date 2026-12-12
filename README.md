@@ -116,7 +116,9 @@ enlace que emites desde la terminal. Con `public`, cualquiera puede registrarse.
 En **Ajustes → Exportar datos** puedes descargar un ZIP con tus movimientos de la casa seleccionada.
 Quien administra esa casa puede elegir la copia de toda la casa. Los adjuntos son opcionales.
 La copia personal incluye los gastos en que participaste antes de una corrección y los nombres
-que permiten interpretar tus movimientos. Solo la copia de la casa incluye la lista completa de
+que permiten interpretar tus movimientos. En el historial de la copia personal solo aparecen
+los comprobantes y las transferencias donde pagaste o recibiste el reembolso.
+Solo la copia de la casa incluye la lista completa de
 integrantes y sus fechas de ingreso y salida. Ninguna copia incluye adjuntos de gastos eliminados.
 
 Abre `resumen.csv` para revisar los saldos en pesos chilenos. La copia incluye las planillas en

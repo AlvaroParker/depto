@@ -24,7 +24,8 @@ export default {
 			ctx,
 		);
 		if (archive && result.status === 204) return archive;
-		await archive?.body?.cancel();
+		// client-zip may reject cancellation with the cancellation reason itself.
+		await archive?.body?.cancel().catch(() => undefined);
 		return result;
 	},
 	async scheduled(_controller, env) {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { attachSharePaymentProof } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { readFinancialExport, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
@@ -154,25 +155,20 @@ describe("financial export snapshot", () => {
 		expect((await read(admin, "household"))?.files).toEqual([]);
 	});
 
-	it("groups legacy payments without giving another participant a bulk confirmation or its total", async () => {
+	it("keeps other people's payment identifiers and proof names out of a shared purchase", async () => {
 		const other = "participant_trinidad";
 		await insertTestUser(db, { id: "trinidad", participantId: other });
-		const expense = (
-			await createExpense(
-				householdId,
-				{
-					amountMinor: 9000,
-					currency: "CLP",
-					kindId: "kind-other",
-					expenseDate: "2026-12-01",
-					name: "Almacén",
-					paidByParticipantId: admin.participantId,
-					participantIds: [admin.participantId, member.participantId, other],
-				},
-				admin.userId,
-				db,
-			)
-		).unwrap();
+		const third = { householdId, participantId: other, userId: "trinidad" };
+		const purchase = {
+			amountMinor: 9000,
+			currency: "CLP" as const,
+			kindId: "kind-other",
+			expenseDate: "2026-12-01",
+			name: "Almacén",
+			paidByParticipantId: admin.participantId,
+			participantIds: [admin.participantId, member.participantId, other],
+		};
+		const expense = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
 		const privateId = "v1.2.9900.opaque";
 		await db
 			.prepare(
@@ -182,17 +178,67 @@ describe("financial export snapshot", () => {
 			)
 			.bind(privateId, expense.id, other)
 			.run();
+		const otherShare = expense.shares.find((share) => share.participant.id === other)!;
+		(
+			await attachSharePaymentProof(
+				householdId,
+				otherShare.id,
+				{
+					objectKey: "private-proof",
+					contentType: "image/png",
+					filename: "trini-banco.png",
+					sizeBytes: 3,
+				},
+				{ id: "trinidad", participantId: other },
+				db,
+			)
+		).unwrap();
+		await recordReimbursement(
+			{ paidToParticipantId: admin.participantId, amountMinor: 500, idempotencyKey: "transfer" },
+			member,
+			"private-hash",
+			null,
+			db,
+		);
 		const household = (await read(admin, "household"))!.data;
 		const personal = (await read(member, "personal"))!.data;
+		const otherData = (await read(third, "personal"))!.data;
+		expect(JSON.stringify(household.historial)).toContain("trini-banco.png");
+		expect(JSON.stringify(otherData.historial)).toContain("trini-banco.png");
+		expect(JSON.stringify(personal)).not.toContain("trini-banco.png");
+		const transferId = household.transferencias[0].id;
+		expect(JSON.stringify(personal.historial)).toContain(transferId);
+		expect(JSON.stringify(otherData)).not.toContain(transferId);
 		expect(JSON.stringify([personal, household])).not.toContain(privateId);
 		expect(household.cuotas.find((row) => row.participante_id === other)).toMatchObject({
+			marcada_por: other,
 			pago_grupal_id: expect.any(Number),
 			pago_grupal_clp: 3000,
 		});
 		expect(personal.cuotas.find((row) => row.participante_id === other)).toMatchObject({
+			marcada_por: null,
 			pago_grupal_id: null,
 			pago_grupal_clp: null,
 		});
+
+		// Only the old share, not a transfer, connects Trinidad to this corrected purchase.
+		const updated = await updateExpense(
+			householdId,
+			expense.id,
+			{
+				...purchase,
+				participantIds: [admin.participantId, member.participantId],
+				resetPaidReimbursements: true,
+			},
+			{ userId: admin.userId, householdRole: "admin", source: "session" },
+			db,
+		);
+		expect(updated.unwrap().kind).toBe("updated");
+		const after = (await read(third, "personal"))!;
+		expect(after.data.gastos).toMatchObject([{ id: expense.id }]);
+		expect(JSON.stringify(after.data.historial)).toContain("trini-banco.png");
+		expect(after.files).toEqual([]);
+		expect(JSON.stringify((await read(member, "personal"))!.data)).not.toContain("trini-banco.png");
 	});
 
 	it("keeps original values in JSON, escapes spreadsheet cells and streams a shared proof only once", async () => {

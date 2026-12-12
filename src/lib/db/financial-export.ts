@@ -17,13 +17,41 @@ export interface FinancialExport {
 const visibleBulkPayment =
 	"s.bulk_payment_id IS NOT NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
 
+// A shared purchase can contain payments between other people. Proof events identify only
+// the share, so resolve both current and replaced shares before exposing their filenames.
+function personalHistory(data: FinancialExport["data"], participantId: string) {
+	const transfers = new Set(data.transferencias.map((transfer) => transfer.id));
+	const shares = new Set<string>();
+	for (const row of data.cuotas) {
+		if (row.participante_id === participantId || row.acreedor_id === participantId) {
+			shares.add(String(row.id));
+		}
+	}
+	for (const row of data.historial) {
+		if (row.accion !== "participant_removed" || typeof row.antes !== "string") continue;
+		const before = JSON.parse(row.antes);
+		if (before.participantId === participantId || before.paidToParticipantId === participantId) {
+			shares.add(before.shareId);
+		}
+	}
+	return data.historial.filter((row) => {
+		const action = String(row.accion);
+		if (!action.startsWith("proof_") && !action.startsWith("reimbursement_")) return true;
+		const detail = JSON.parse(String(row.despues ?? row.antes));
+		return action.startsWith("proof_")
+			? shares.has(detail?.shareId)
+			: transfers.has(detail?.reimbursementId);
+	});
+}
+
 // The personal archive needs names for historical counterparties too, but never
 // contains the unrelated roster or membership administration data.
 function personalParticipants(data: FinancialExport["data"]) {
 	const ids = new Set<ExportRow[string]>();
 	for (const row of data.casa) ids.add(row.participante_id);
 	for (const row of data.gastos) ids.add(row.pagado_por);
-	for (const row of data.cuotas) ids.add(row.participante_id).add(row.acreedor_id);
+	for (const row of data.cuotas)
+		ids.add(row.participante_id).add(row.acreedor_id).add(row.marcada_por);
 	for (const row of data.transferencias) ids.add(row.deudor_id).add(row.acreedor_id);
 	for (const row of data.aplicaciones) ids.add(row.revertida_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
@@ -81,11 +109,13 @@ const tables = {
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
 		s.status AS estado, s.paid_at AS pagado, s.reimbursed_minor AS reembolsado_clp,
 		s.remaining_minor AS pendiente_clp,
+		CASE WHEN ?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id) THEN marker.id END AS marcada_por,
 		CASE WHEN ${visibleBulkPayment} THEN
 			DENSE_RANK() OVER (ORDER BY CASE WHEN ${visibleBulkPayment} THEN s.bulk_payment_id END)
 		END AS pago_grupal_id,
 		CASE WHEN ${visibleBulkPayment} THEN COALESCE(s.bulk_paid_minor, s.share_amount_minor) END AS pago_grupal_clp
 		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
+		LEFT JOIN participants marker ON marker.household_id = e.household_id AND marker.user_id = s.marked_by_user_id
 		ORDER BY e.id, s.id`,
 	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
 		amount_minor AS monto_clp, created_at AS fecha
@@ -175,7 +205,10 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			Object.keys(tables).map((name, i) => [name, results[i].results]),
 		);
 		if (!data.casa.length) return null;
-		if (!household) data.participantes = personalParticipants(data);
+		if (!household) {
+			data.historial = personalHistory(data, actor.participantId);
+			data.participantes = personalParticipants(data);
+		}
 		for (const row of data.resumen) {
 			if (
 				Object.values(row).some(
