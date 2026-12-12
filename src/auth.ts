@@ -24,7 +24,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		async jwt({ token, user }) {
 			if (user) {
 				token.displayName = user.displayName;
-				token.sessionExpiresAt = user.sessionExpiresAt;
+				token.tokenExpiresAt = user.tokenExpiresAt;
 				token.sessionId = user.sessionId;
 				// Older Workers accept only the account's numeric version (missing means zero).
 				// They must reject these sessions because they cannot check device revocations.
@@ -65,14 +65,12 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		},
 	},
 	jwt: {
-		// Auth.js has one lifetime for every cookie, so each token carries its own session's expiry.
+		// Server component reads update activity in D1 without issuing another browser cookie.
+		// Keep the token usable until the fixed deadline. D1 enforces idle expiry on every read.
 		encode: (params) =>
 			encode({
 				...params,
-				maxAge: Math.max(
-					1,
-					Math.floor(((params.token?.sessionExpiresAt ?? 0) - Date.now()) / 1000),
-				),
+				maxAge: Math.max(1, Math.floor(((params.token?.tokenExpiresAt ?? 0) - Date.now()) / 1000)),
 			}),
 	},
 	pages: { signIn: "/login" },
@@ -111,7 +109,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 					displayName: result.val.displayName,
 					id: result.val.id,
 					name: result.val.displayName,
-					sessionExpiresAt: session.val.expiresAt.getTime(),
+					tokenExpiresAt: session.val.tokenExpiresAt.getTime(),
 					sessionId: session.val.id,
 					username: result.val.username,
 				};

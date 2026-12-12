@@ -37,14 +37,20 @@ export function getSessionPolicy(
 	};
 }
 
+export function sessionDeadline(
+	times: Pick<SessionTimes, "createdAt" | "remembered">,
+	policy: SessionPolicy,
+): Date {
+	const duration = times.remembered
+		? policy.rememberedDays * 24 * HOUR_MS
+		: SESSION_ABSOLUTE_MAX_MS;
+	return new Date(times.createdAt.getTime() + duration);
+}
+
 export function sessionExpiry(times: SessionTimes, policy: SessionPolicy): Date {
-	if (times.remembered) {
-		return new Date(times.createdAt.getTime() + policy.rememberedDays * 24 * HOUR_MS);
-	}
+	const deadline = sessionDeadline(times, policy);
+	if (times.remembered) return deadline;
 	return new Date(
-		Math.min(
-			times.lastSeenAt.getTime() + policy.idleHours * HOUR_MS,
-			times.createdAt.getTime() + SESSION_ABSOLUTE_MAX_MS,
-		),
+		Math.min(times.lastSeenAt.getTime() + policy.idleHours * HOUR_MS, deadline.getTime()),
 	);
 }

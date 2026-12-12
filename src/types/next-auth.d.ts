@@ -5,7 +5,7 @@ import type { DefaultSession } from "next-auth";
 declare module "next-auth" {
 	interface User {
 		displayName: string;
-		sessionExpiresAt: number;
+		tokenExpiresAt: number;
 		sessionId: string;
 		username: string;
 	}
@@ -25,8 +25,10 @@ declare module "next-auth/jwt" {
 	interface JWT {
 		displayName: string;
 		recoveryEmailVerified?: boolean;
-		/** Epoch milliseconds. */
+		/** Current idle expiry reported to the client, in epoch milliseconds. */
 		sessionExpiresAt?: number;
+		/** Fixed deadline set at sign-in, in epoch milliseconds. */
+		tokenExpiresAt?: number;
 		sessionId?: string;
 		sessionVersion?: "revocable";
 		username: string;

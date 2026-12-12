@@ -1,7 +1,12 @@
 import "server-only";
 
 import type { Result } from "ts-results";
-import { getSessionPolicy, sessionExpiry, type SessionPolicy } from "@/lib/auth/session-policy";
+import {
+	getSessionPolicy,
+	sessionDeadline,
+	sessionExpiry,
+	type SessionPolicy,
+} from "@/lib/auth/session-policy";
 import { SESSION_TOUCH_INTERVAL_MS } from "@/lib/const/auth";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
@@ -59,14 +64,12 @@ export async function startAccountSession(
 		now = new Date(),
 		policy = getSessionPolicy(),
 	}: SessionDependencies = {},
-): Promise<Result<{ expiresAt: Date; id: string } | null, DbError>> {
+): Promise<Result<{ id: string; tokenExpiresAt: Date } | null, DbError>> {
 	return safeDbCall(async () => {
 		const id = createId();
 		const timestamp = now.toISOString();
-		const expiresAt = sessionExpiry(
-			{ createdAt: now, lastSeenAt: now, remembered: input.remembered },
-			policy,
-		);
+		const times = { createdAt: now, lastSeenAt: now, remembered: input.remembered };
+		const expiresAt = sessionExpiry(times, policy);
 		const started = await database
 			.prepare(
 				`INSERT INTO account_sessions
@@ -85,7 +88,7 @@ export async function startAccountSession(
 				expiresAt.toISOString(),
 			)
 			.first();
-		return started ? { expiresAt, id } : null;
+		return started ? { id, tokenExpiresAt: sessionDeadline(times, policy) } : null;
 	});
 }
 

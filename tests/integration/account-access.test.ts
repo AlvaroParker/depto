@@ -156,6 +156,9 @@ describe("account access", () => {
 		it("ends ordinary sessions when idle or after a day, and remembered ones on a fixed date", async () => {
 			const ordinary = await start("ana");
 			const remembered = await start("ana", NOW, true);
+			// Server-rendered pages can record activity without replacing the original cookie.
+			expect(ordinary!.tokenExpiresAt).toEqual(hoursLater(24));
+			expect(remembered!.tokenExpiresAt).toEqual(hoursLater(30 * 24));
 			expect(await resume(ordinary!.id, "ana", hoursLater(7))).toMatchObject({ username: "ana" });
 			// Activity at hour 7 moved the idle limit.
 			expect(await resume(ordinary!.id, "ana", hoursLater(14))).not.toBeNull();
