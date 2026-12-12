@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import type { ExpenseDetail } from "@/lib/types/expense";
@@ -48,6 +49,78 @@ function share(participant: Participant, amount: number) {
 		status: "pending" as const,
 	};
 }
+
+describe("expense form amounts", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const total = () => screen.getByLabelText("Monto (CLP)");
+	const part = (name: string) => screen.getByLabelText(`Monto de ${name}`);
+
+	/** Alvaro paid and shares with Camila. */
+	async function startSplit() {
+		const user = userEvent.setup();
+		renderForm();
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_alvaro");
+		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
+		await user.click(within(recipients).getByRole("checkbox", { name: "Trinidad" }));
+		return user;
+	}
+
+	// The total is unreadable after each of these prefixes until the last digit arrives.
+	it.each([
+		["before the total", "", "30.000"],
+		["halfway through the total", "30.", "000"],
+		["over a pasted total that needs correcting", "30.000,00", "{Backspace>3/}"],
+	])("splits the whole total when the mode is chosen %s", async (_moment, before, after) => {
+		for (const mode of [/Cuenta abierta/, /Montos específicos/]) {
+			const user = await startSplit();
+			if (before) await user.type(total(), before);
+			await user.click(screen.getByRole("radio", { name: mode }));
+			await user.type(total(), after);
+			expect(total()).toHaveValue("30.000");
+			expect(part("Camila")).toHaveValue("15000");
+			expect(part("Alvaro")).toHaveValue("15000");
+			cleanup();
+		}
+	});
+
+	it("never replaces an amount someone wrote, even an unreadable one", async () => {
+		const user = await startSplit();
+		await user.type(total(), "10.000");
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
+		// The same amount the split had already worked out.
+		await user.clear(part("Camila"));
+		await user.type(part("Camila"), "5.000");
+		await user.clear(total());
+		await user.type(total(), "30.000");
+		expect(part("Camila")).toHaveValue("5.000");
+		expect(part("Alvaro")).toHaveValue("25000");
+
+		await user.type(part("Camila"), ",5");
+		await user.type(total(), "0");
+		expect(part("Camila")).toHaveValue("5.000,5");
+	});
+
+	it("asks to fix a paid mark that a lower total leaves at $0", async () => {
+		const fetcher = vi.fn();
+		vi.stubGlobal("fetch", fetcher);
+		const user = await startSplit();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(total(), "2");
+		const paid = screen.getByRole("group", { name: "¿Quién ya pagó su parte?" });
+		await user.click(within(paid).getByRole("checkbox", { name: /Camila/ }));
+		await user.clear(total());
+		await user.type(total(), "1");
+		expect(screen.getByText(/^Camila tiene \$0 en esta división/)).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(within(paid).getByRole("checkbox", { name: /Camila/ })).toHaveFocus();
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
 
 describe("expense form payer and share recipients", () => {
 	afterEach(cleanup);

@@ -103,6 +103,7 @@ export function ExpenseForm({
 			});
 			return;
 		}
+		if (fields.focusPaidError()) return;
 		const input: ExpenseInput = {
 			amountMinor: fields.amountMinor,
 			currency: "CLP",

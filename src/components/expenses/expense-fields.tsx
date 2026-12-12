@@ -18,11 +18,15 @@ import { Field, TextareaField } from "@/components/ui/field";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
 import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
-import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
+import {
+	equalShares,
+	paidWithoutAmountError,
+	receiptShares,
+	type Shares,
+} from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
-import { splitAmount } from "@/lib/util/split-amount";
 
 const splitModeOptions: Array<{
 	description: string;
@@ -50,52 +54,13 @@ const splitModeOptions: Array<{
 	},
 ];
 
-function equalAllocationMap(amountMinor: number, participantIds: string[]): Record<string, number> {
-	if (amountMinor <= 0 || participantIds.length === 0) {
-		return Object.fromEntries(participantIds.map((participantId) => [participantId, 0]));
-	}
-	const amounts = splitAmount(amountMinor, participantIds.length);
-	return Object.fromEntries(
-		participantIds.map((participantId, index) => [participantId, amounts[index]]),
-	);
-}
-
-function matchesEqualAllocation(
-	allocations: Record<string, number>,
-	amountMinor: number,
-	participantIds: string[],
-): boolean {
-	const equal = equalAllocationMap(amountMinor, participantIds);
-	return participantIds.every(
-		(participantId) => allocations[participantId] === equal[participantId],
-	);
-}
-
-/** What each person owes from the receipt lines, or nothing while the lines do not add up yet. */
-function itemizedShares(
-	amountMinor: number,
-	participantIds: string[],
-	{ discountMinor, items }: DraftItemization,
-): Record<string, number> {
-	try {
-		const { shareAllocations } = allocateReceipt({
-			amountMinor,
-			itemization: {
-				discountMinor: discountMinor ?? 0,
-				items: items.map((item) => ({ ...item, netAmountMinor: item.netAmountMinor ?? 0 })),
-			},
-			participantIds,
-		});
-		return Object.fromEntries(
-			shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-		);
-	} catch {
-		return {};
-	}
-}
+const paidInputId = (participantId: string) => `paid-${participantId}`;
+const paidErrorId = (participantId: string) => `paid-${participantId}-error`;
 
 /** Local text that cannot be represented by a stored peso amount. */
 export interface InvalidAmounts {
+	/** The last total that could be read, which is what the parts were split from. */
+	previousTotal?: number;
 	total?: string;
 	shares: Record<string, string>;
 }
@@ -135,7 +100,13 @@ export function useExpenseFields(
 	const [amountValue, setAmountValue] = useState(
 		initial.invalidAmounts?.total ?? (initial.amountMinor ? String(initial.amountMinor) : ""),
 	);
+	// "30.000" passes through "30." and "30.0" while it is typed. The parts keep following this total
+	// until the next one can be read.
+	const [readableTotal, setReadableTotal] = useState(
+		initial.invalidAmounts?.previousTotal ?? initial.amountMinor ?? 0,
+	);
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
+	const [sharesEdited, setSharesEdited] = useState(false);
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
 	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
 		...initial.shareAmounts,
@@ -167,7 +138,7 @@ export function useExpenseFields(
 	const hasAmountErrors = amountInvalid || invalidShares.size > 0;
 	const invalidAmounts: InvalidAmounts | undefined = hasAmountErrors
 		? {
-				total: amountInvalid ? amountValue : undefined,
+				...(amountInvalid ? { previousTotal: readableTotal, total: amountValue } : {}),
 				shares: Object.fromEntries([...invalidShares].map((id) => [id, String(shareValues[id])])),
 			}
 		: undefined;
@@ -177,20 +148,34 @@ export function useExpenseFields(
 		document.getElementById(id)?.focus();
 		return true;
 	}
+	function focusPaidError() {
+		if (paidWithoutAmount.length === 0) return false;
+		document.getElementById(paidInputId(paidWithoutAmount[0].id))?.focus();
+		return true;
+	}
 	const openNonPayerTotal = selectedParticipants.reduce(
 		(sum, participant) =>
 			participant.id === payerId ? sum : sum + (shareAmounts[participant.id] ?? 0),
 		0,
 	);
-	const openPayerAmount = Math.max(0, amountMinor - openNonPayerTotal);
-	const resolvedShareAmounts = (() => {
-		if (itemization) return itemizedShares(amountMinor, participantIds, itemization);
-		if (splitMode === "equal") return equalAllocationMap(amountMinor, selectedParticipantIds);
+	const openPayerAmount = (total: number) => Math.max(0, total - openNonPayerTotal);
+	const resolvedShareAmounts: Shares = (() => {
+		if (itemization) return receiptShares(amountMinor, participantIds, itemization);
+		if (splitMode === "equal") return equalShares(amountMinor, selectedParticipantIds);
 		if (splitMode === "open" && payerId) {
-			return { ...shareAmounts, [payerId]: openPayerAmount };
+			return { ...shareAmounts, [payerId]: openPayerAmount(amountMinor) };
 		}
 		return shareAmounts;
 	})();
+	const paidWithoutAmount =
+		hasAmountErrors || amountMinor <= 0
+			? []
+			: participants.filter(
+					({ id }) =>
+						id !== payerId &&
+						initialPaidParticipantIds.includes(id) &&
+						resolvedShareAmounts[id] === 0,
+				);
 	const allocatedTotal = selectedParticipants.reduce(
 		(sum, participant) => sum + (resolvedShareAmounts[participant.id] ?? 0),
 		0,
@@ -202,22 +187,28 @@ export function useExpenseFields(
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
 	const eligibleInitialPaidParticipants = participants.filter(
 		(participant) =>
-			participant.id !== payerId &&
-			(participantIds.includes(participant.id) || linePeople.includes(participant.id)),
+			// Someone already marked stays in the list, so the mark can always be removed.
+			initialPaidParticipantIds.includes(participant.id) ||
+			(participant.id !== payerId &&
+				(participantIds.includes(participant.id) || linePeople.includes(participant.id))),
 	);
 
+	/** Nobody wrote these parts: they are still the equal ones for the last readable total. */
+	function splitIsAutomatic() {
+		if (sharesEdited || invalidShares.size > 0) return false;
+		const equal = equalShares(readableTotal, selectedParticipantIds);
+		return selectedParticipantIds.every(
+			(id) => (splitMode === "open" && id === payerId) || shareAmounts[id] === equal[id],
+		);
+	}
+
 	function changeAmount(nextValue: string) {
-		const previousAmount = amountMinor;
-		const nextAmount = parseClpAmount(nextValue);
 		setAmountValue(nextValue);
-		if (
-			nextAmount !== null &&
-			!hasAmountErrors &&
-			splitMode !== "equal" &&
-			matchesEqualAllocation(resolvedShareAmounts, previousAmount, selectedParticipantIds)
-		) {
-			setShareAmounts(equalAllocationMap(nextAmount, selectedParticipantIds));
-		}
+		const nextAmount = parseClpAmount(nextValue);
+		if (nextAmount === null) return;
+		setReadableTotal(nextAmount);
+		if (splitMode !== "equal" && splitIsAutomatic())
+			setShareAmounts(equalShares(nextAmount, selectedParticipantIds));
 	}
 
 	function changeSplitMode(nextMode: ExpenseSplitMode) {
@@ -228,12 +219,15 @@ export function useExpenseFields(
 				: participantIds;
 		if (nextParticipantIds !== participantIds) setParticipantIds(nextParticipantIds);
 		if (splitMode === "equal" && nextMode !== "equal") {
-			setShareAmounts(equalAllocationMap(amountMinor, nextParticipantIds));
+			setShareAmounts(
+				equalShares(
+					readableTotal,
+					participants.map(({ id }) => id).filter((id) => nextParticipantIds.includes(id)),
+				),
+			);
+			setSharesEdited(false);
 		} else if (splitMode === "open" && nextMode === "custom" && payerId) {
-			setShareAmounts((current) => ({
-				...current,
-				[payerId]: resolvedShareAmounts[payerId] ?? 0,
-			}));
+			setShareAmounts((current) => ({ ...current, [payerId]: openPayerAmount(readableTotal) }));
 		}
 		setSplitMode(nextMode);
 	}
@@ -246,7 +240,7 @@ export function useExpenseFields(
 			if (payerId) {
 				setShareAmounts((current) => ({
 					...current,
-					[payerId]: resolvedShareAmounts[payerId] ?? 0,
+					[payerId]: openPayerAmount(readableTotal),
 					...(nextPayerId ? { [nextPayerId]: current[nextPayerId] ?? 0 } : {}),
 				}));
 			}
@@ -269,6 +263,7 @@ export function useExpenseFields(
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
+		setSharesEdited(true);
 		setShareAmounts((current) => ({ ...current, [participantId]: value }));
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
@@ -306,6 +301,7 @@ export function useExpenseFields(
 		expenseDate,
 		financialFieldsLocked,
 		focusAmountError,
+		focusPaidError,
 		hasAmountErrors,
 		initialPaidParticipantIds,
 		invalidAmounts,
@@ -314,6 +310,7 @@ export function useExpenseFields(
 		kindId,
 		manualAllocationInvalid,
 		name,
+		paidWithoutAmount,
 		participantIds,
 		participants,
 		payerId,
@@ -391,6 +388,7 @@ export function ExpenseFields({
 		itemization,
 		kindId,
 		manualAllocationInvalid,
+		paidWithoutAmount,
 		participantIds,
 		participants,
 		payerId,
@@ -770,6 +768,7 @@ export function ExpenseFields({
 							{eligibleInitialPaidParticipants.map((participant) => {
 								const paid = initialPaidParticipantIds.includes(participant.id);
 								const shareAmount = resolvedShareAmounts[participant.id] ?? 0;
+								const withoutAmount = paidWithoutAmount.includes(participant);
 								return (
 									<label
 										className={`flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 ${
@@ -778,9 +777,12 @@ export function ExpenseFields({
 										key={participant.id}
 									>
 										<input
+											aria-describedby={withoutAmount ? paidErrorId(participant.id) : undefined}
+											aria-invalid={withoutAmount}
 											checked={paid}
 											className="accent-positive size-4"
 											disabled={fields.hasAmountErrors || (shareAmount === 0 && !paid)}
+											id={paidInputId(participant.id)}
 											onChange={(event) => fields.togglePaid(participant.id, event.target.checked)}
 											type="checkbox"
 										/>
@@ -794,7 +796,16 @@ export function ExpenseFields({
 								);
 							})}
 						</div>
-						{errors.initialPaidParticipantIds?.[0] ? (
+						{paidWithoutAmount.map(({ id, name }) => (
+							<p
+								className="text-danger text-xs leading-5 [overflow-wrap:anywhere]"
+								id={paidErrorId(id)}
+								key={id}
+							>
+								{paidWithoutAmountError(name)}
+							</p>
+						))}
+						{errors.initialPaidParticipantIds?.[0] && paidWithoutAmount.length === 0 ? (
 							<span className="text-danger text-xs">{errors.initialPaidParticipantIds[0]}</span>
 						) : null}
 					</fieldset>
