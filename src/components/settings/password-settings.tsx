@@ -75,14 +75,27 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 				tabIndex={-1}
 			>
 				{signInRequired === "uncertain"
-					? "Se interrumpió la conexión. Es posible que tu contraseña haya cambiado. Intenta ingresar con la nueva. Si no funciona, prueba con la anterior."
+					? "Se interrumpió la conexión. Es posible que tu contraseña haya cambiado. Si te pedimos ingresar, usa la nueva. Si sigues en Ajustes, vuelve a hacer el cambio."
 					: "Tu contraseña fue actualizada. Ingresa con la nueva para continuar."}
-				<a
-					className="text-accent-strong ml-2 inline-flex min-h-11 items-center font-semibold underline"
-					href="/login"
-				>
-					Ingresar
-				</a>
+				{signInRequired === "uncertain" ? (
+					<Button
+						className="mt-4 block"
+						onClick={() => {
+							// Check the session on a fresh request even if the URL already has this fragment.
+							window.location.hash = "contrasena";
+							window.location.reload();
+						}}
+					>
+						Comprobar sesión
+					</Button>
+				) : (
+					<a
+						className="text-accent-strong ml-2 inline-flex min-h-11 items-center font-semibold underline"
+						href="/login"
+					>
+						Ingresar
+					</a>
+				)}
 			</div>
 		);
 	}

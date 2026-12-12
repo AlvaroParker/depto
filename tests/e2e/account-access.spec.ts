@@ -162,7 +162,7 @@ test("reconciles a saved email when the reply was lost", async ({ browser, page 
 	expect(mailTo(address, VERIFY_SUBJECT)).toHaveLength(1);
 });
 
-test("can return to sign in when the password changed but its response was lost", async ({
+test("recovers when the password change request or its response was lost", async ({
 	browser,
 	page,
 }) => {
@@ -170,27 +170,30 @@ test("can return to sign in when the password changed but its response was lost"
 	const nextPassword = `${password()}-nueva`;
 	await signIn(page, username);
 	await page.goto("/settings");
-	await page.getByLabel("Contraseña actual").fill(password());
-	await page.getByLabel("Contraseña nueva", { exact: true }).fill(nextPassword);
-	await page.getByLabel("Repetir contraseña nueva").fill(nextPassword);
-	await page.route(
-		"**/api/profile/password",
-		async (route) => {
-			expect((await route.fetch()).status()).toBe(204);
-			await route.abort();
-		},
-		{ times: 1 },
-	);
-	await page.getByRole("button", { name: "Cambiar contraseña" }).click();
-	const warning = page
-		.getByRole("alert")
-		.filter({ hasText: "Es posible que tu contraseña haya cambiado" });
-	await expect(warning).toBeFocused();
-	await warning.getByRole("link", { name: "Ingresar" }).click();
+	for (const committed of [false, true]) {
+		await page.getByLabel("Contraseña actual").fill(password());
+		await page.getByLabel("Contraseña nueva", { exact: true }).fill(nextPassword);
+		await page.getByLabel("Repetir contraseña nueva").fill(nextPassword);
+		await page.route(
+			"**/api/profile/password",
+			async (route) => {
+				if (committed) expect((await route.fetch()).status()).toBe(204);
+				await route.abort();
+			},
+			{ times: 1 },
+		);
+		await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+		const warning = page
+			.getByRole("alert")
+			.filter({ hasText: "Es posible que tu contraseña haya cambiado" });
+		await expect(warning).toBeFocused();
+		await warning.getByRole("button", { name: "Comprobar sesión" }).click();
+		if (!committed) await expect(page.locator("#contrasena")).toBeFocused();
+	}
 	await page.getByLabel("Usuario").fill(username);
 	await page.getByLabel("Contraseña").fill(nextPassword);
 	await page.getByRole("button", { name: "Ingresar" }).click();
-	await page.waitForURL("/");
+	await expect(page.getByRole("heading", { name: "Sesiones abiertas" })).toBeVisible();
 });
 
 test("lists open sessions and ends them from another device", async ({ browser, page }) => {

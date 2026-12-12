@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LocalDateTime } from "@/components/ui/local-date-time";
@@ -25,6 +25,7 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 	const [disconnectingGrant, setDisconnectingGrant] = useState<OAuthGrantSummary | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
+	const noticeRef = useRef<HTMLParagraphElement>(null);
 	const [pending, startTransition] = useTransition();
 
 	function disconnect() {
@@ -66,7 +67,12 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 				Estas aplicaciones pueden acceder a tu información según los permisos que aprobaste.
 			</p>
 			{notice ? (
-				<p className="text-positive-strong mt-4 text-sm" role="status">
+				<p
+					className="text-positive-strong mt-4 text-sm"
+					role="status"
+					ref={noticeRef}
+					tabIndex={-1}
+				>
 					{notice}
 				</p>
 			) : null}
@@ -142,6 +148,7 @@ export function ConnectedApplications({ initialGrants }: { initialGrants: OAuthG
 				</ul>
 			)}
 			<Dialog
+				fallbackFocus={noticeRef}
 				description={
 					disconnectingGrant
 						? `${disconnectingGrant.clientName} dejará de acceder a tu información y de actuar en tu nombre.`
