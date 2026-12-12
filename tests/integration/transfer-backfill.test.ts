@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bindingsModule from "@/lib/db/bindings";
 import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payments";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { findExpenseById, updateExpense } from "@/lib/db/expenses";
-import { getMonthlyStatement } from "@/lib/db/monthly-statement";
+import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { readFinancialExport, UnsupportedExportCurrency } from "@/lib/db/financial-export";
 import { findReimbursementProof } from "@/lib/db/reimbursements";
 import {
@@ -95,7 +95,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 
 	const rows = async (sql: string) => (await database.prepare(sql).all()).results;
 
-	beforeEach(async () => {
+	async function upgrade({ foreignAllocations = true, repeatedPayment = false } = {}) {
 		bindings = await createUnmigratedTestBindings();
 		database = bindings.database;
 		vi.spyOn(bindingsModule, "getDatabase").mockReturnValue(database);
@@ -130,7 +130,11 @@ describe("backfill of payments made before the transfer ledger", () => {
 				id: `user_${name}`,
 				participantId: `participant_${name}`,
 			});
-		for (const [id, share] of Object.entries(LEGACY)) await insertLegacyShare(id, share);
+		for (const [id, share] of Object.entries(LEGACY)) {
+			// Keep the reopened USD share in history even in a CLP-only ledger.
+			if (!foreignAllocations && id.startsWith("foreign-")) continue;
+			await insertLegacyShare(id, share);
+		}
 		await database.batch([
 			// Only the share history still ties the reopened foreign expense to this bulk payment.
 			database
@@ -198,9 +202,28 @@ describe("backfill of payments made before the transfer ledger", () => {
 				)
 				.bind(LATER),
 		]);
+		if (repeatedPayment) {
+			// The old app could not reapply the 500 after reopening the share. A later
+			// mark can mean the same bank transfer, even when both records survive.
+			await insertLegacyShare("again", { paidAt: "2026-03-01T02:30:00.000Z", shareMinor: 500 });
+			await database.batch([
+				database
+					.prepare(
+						`INSERT INTO reimbursements (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor, applied_minor, remaining_minor, created_at, household_id)
+					 VALUES ('first', 'user_alvaro', 'participant_alvaro', 'participant_camila', 'first-key', 'h', 500, 500, 0, ?, ?)`,
+					)
+					.bind(PAID, TEST_HOUSEHOLD_ID),
+				database
+					.prepare(
+						`INSERT INTO reimbursement_allocations (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, reversed_at, reversed_by_user_id)
+					 VALUES ('first', 'again', 'share-again', 500, 0, ?, 'user_alvaro')`,
+					)
+					.bind(LATER),
+			]);
+		}
 		before = await visibleState();
 		await applyMigrations(database, [LEDGER]);
-	});
+	}
 
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -297,6 +320,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	] as const)(
 		"requires a fresh decision after a pre-ledger correction to %s",
 		async (id, oldShareId, amount) => {
+			await upgrade();
 			// A replaced share needs its current ID. A reopened share still has the old ID.
 			expect(
 				(await setActorPaymentStatus(id, "paid", ALVARO, undefined, oldShareId)).unwrap().kind,
@@ -316,6 +340,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	);
 
 	it("keeps a proof replaced before the ledger safe from an old upload retry", async () => {
+		await upgrade();
 		const {
 			shares: [share],
 		} = (await findExpenseById(TEST_HOUSEHOLD_ID, "marked", database)).unwrap()!;
@@ -326,6 +351,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("gives every paid share its transfer, without changing anything people see", async () => {
+		await upgrade();
 		expect(await visibleState()).toEqual(before);
 		expect(await rows("SELECT id FROM reimbursements WHERE evidence = 'recorded'")).toEqual([
 			{ id: "exact" },
@@ -375,6 +401,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("records each later application of an older payment in the history, like a new one", async () => {
+		await upgrade();
 		const days = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
 		const at = days.map((day) => `${day}T10:00:00.000Z`);
 		// Camila recorded one of these payments. Álvaro is who reopens and applies both.
@@ -412,6 +439,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("records an older payment applied to another expense, next to a new payment", async () => {
+		await upgrade();
 		const [{ id }] = await rows(
 			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'marked'`,
 		);
@@ -471,6 +499,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("never treats an older payment in two currencies as pesos to use elsewhere", async () => {
+		await upgrade();
+		const statement = await getMonthlyStatement(ALVARO, "2026-02", database);
+		expect(statement.err && statement.val.cause).toBeInstanceOf(UnsupportedStatementCurrency);
 		const [{ id }] = await rows(
 			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'foreign-usd'`,
 		);
@@ -547,31 +578,71 @@ describe("backfill of payments made before the transfer ledger", () => {
 		});
 	});
 
-	it("keeps reconstructed payments out of dated cash and exposes uncertain balances", async () => {
-		const actor = {
-			householdId: TEST_HOUSEHOLD_ID,
-			participantId: "participant_camila",
-			userId: "user_camila",
-		};
+	it("reports documented pesos separately from historical confirmations and undated movements", async () => {
+		await upgrade({ foreignAllocations: false, repeatedPayment: true });
 		const read = async (month: string) =>
-			(await getMonthlyStatement(actor, month, database)).unwrap()!;
+			(await getMonthlyStatement(ALVARO, month, database)).unwrap()!;
 		const february = await read("2026-02");
-		expect(february).toMatchObject({
-			cash: [],
-			received: { datedMinor: 0, heldMinor: 600, undatedAmountIncomplete: true },
-			due: { opening: { amountMinor: 0 }, closing: { amountMinor: null } },
-		});
+		const march = await read("2026-03");
+		expect(february.cash).toEqual([]);
+		expect(february.owed.closing.amountMinor).toBeNull();
 		expect(
 			february.counterparties.flatMap((p) => p.lines).every((line) => line.uncoveredMinor === 0),
 		).toBe(true);
-		expect(february.undated.filter((p) => p.evidence === "reconstructed_unverified")).toHaveLength(
-			2,
+		expect(march.owed.opening).toEqual(february.owed.closing);
+		expect(march.undated).toEqual([]);
+		expect(march.sent).toMatchObject({ datedMinor: 0, undatedMinor: 0, unappliedMinor: 500 });
+		const records = (expense: string) =>
+			february.undated.filter((payment) =>
+				payment.allocations.some((a) => a.expenseId === expense),
+			);
+		expect(records("again")).toHaveLength(2);
+		expect(march.reserved.find((payment) => payment.id === "first")?.allocations[0]).toMatchObject({
+			releaseReason: null,
+			releasedAt: LATER,
+		});
+		expect(records("bulk-a")[0]).toMatchObject({ amountMinor: 700, appliedMinor: 700 });
+		expect(records("bulk-a")[0].allocations).toHaveLength(2);
+		expect(records("bulk-left")[0]).toMatchObject({
+			amountMinor: 500,
+			originalAmountMinor: 900,
+			appliedMinor: 500,
+			unappliedMinor: 0,
+		});
+		expect(records("bulk-old")[0]).toMatchObject({ originalAmountMinor: null });
+		expect(records("split-clp")[0]).toMatchObject({
+			amountMinor: 3000,
+			originalAmountMinor: null,
+			appliedMinor: 3000,
+		});
+		expect(JSON.stringify(february)).not.toMatch(
+			/idempotencyKey|bulkPaymentId|proofs|client-key|first-key|v1\./,
 		);
-		expect(february.undated.find((p) => p.amountMinor === 700)?.allocations).toHaveLength(2);
-		expect((await read("2026-03")).due.opening).toEqual(february.due.closing);
+	});
+
+	it("dates a new application of reconstructed money without inventing a cash movement", async () => {
+		await upgrade({ foreignAllocations: false });
+		const share = "share-bulk-left";
+		const reopened = "2026-03-03T12:00:00.000Z";
+		const reapplied = "2026-04-04T12:00:00.000Z";
+		expect((await setStatus(share, "pending", reopened)).kind).toBe("updated");
+		expect((await setStatus(share, "paid", reapplied)).kind).toBe("updated");
+		const april = (await getMonthlyStatement(ALVARO, "2026-04", database)).unwrap()!;
+		expect(april).toMatchObject({
+			cash: [],
+			owed: { appliedMinor: 500 },
+			adjustments: [
+				{
+					paidOn: null,
+					evidence: "reconstructed_unverified",
+					allocations: [{ releasedAt: reopened }, { appliedAt: reapplied }],
+				},
+			],
+		});
 	});
 
 	it("still recognizes an older bulk payment after all of it is reopened", async () => {
+		await upgrade();
 		for (const share of ["share-bulk-a", "share-bulk-b"]) await setStatus(share, "pending", LATER);
 		const found = await findRecordedBulkPayment(
 			ALVARO,
@@ -592,6 +663,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("tells what was confirmed apart from what is still known of an older bulk payment", async () => {
+		await upgrade();
 		const mixed = await findRecordedBulkPayment(
 			ALVARO,
 			"participant_camila",
@@ -637,6 +709,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("exports the confirmed total without adding undocumented money to the ledger", async () => {
+		await upgrade();
 		const mixed = await readFinancialExport(ALVARO, "personal", database);
 		expect(mixed.err && mixed.val.cause).toBeInstanceOf(UnsupportedExportCurrency);
 
@@ -689,6 +762,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 		).unwrap();
 
 	it("shows and compares what an older bulk payment was confirmed for, not what is left", async () => {
+		await upgrade();
 		const { transfers } = (
 			await listTransfers(ALVARO, { filter: "all", page: 1 }, database)
 		).unwrap();
@@ -745,6 +819,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("finds a similar payment behind many newer ones without a date", async () => {
+		await upgrade();
 		const [{ id: older }] = await rows(
 			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'bulk-left'`,
 		);
@@ -765,28 +840,5 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const dated = await similarTo(900, "2026-03-10");
 		expect(dated.similar.map(({ id }) => id)).toEqual(["newer-0"]);
 		expect((await similarTo(900, "2026-02-03")).similar.map(({ id }) => id)).toEqual([older]);
-	});
-
-	it("dates a new application of reconstructed money without inventing a cash movement", async () => {
-		const share = "share-bulk-left";
-		const reopened = new Date("2026-03-03T12:00:00Z");
-		const reapplied = new Date("2026-04-04T12:00:00Z");
-		await setStatus(share, "pending", reopened.toISOString());
-		await setStatus(share, "paid", reapplied.toISOString());
-		const april = (await getMonthlyStatement(ALVARO, "2026-04", database)).unwrap()!;
-		expect(april).toMatchObject({
-			cash: [],
-			owed: { appliedMinor: 500 },
-			adjustments: [
-				{
-					paidOn: null,
-					evidence: "reconstructed_unverified",
-					allocations: [
-						{ releasedAt: reopened.toISOString() },
-						{ appliedAt: reapplied.toISOString() },
-					],
-				},
-			],
-		});
 	});
 });
