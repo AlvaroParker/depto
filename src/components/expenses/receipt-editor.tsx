@@ -195,7 +195,8 @@ export function ReceiptEditor({
 	const charges = items.filter(isCharge);
 	const written = items.filter((item) => !isBlankLine(item, unreadable));
 	const unfinished = written.filter((item) => lineProblems(item, unreadable).length > 0);
-	const chosen = items.filter((item) => selected.has(item.id!));
+	const chosen = written.filter((item) => selected.has(item.id!));
+	const chosenIds = new Set(chosen.map((item) => item.id!));
 	const difference = BigInt(amountMinor) - totals.sumMinor;
 	const unreadableDiscount = unreadable[RECEIPT_DISCOUNT_ID];
 	const [discountLeft, setDiscountLeft] = useState(unreadableDiscount !== undefined);
@@ -339,7 +340,9 @@ export function ReceiptEditor({
 	);
 
 	const selectLine = useCallback((id: string, checked: boolean, range: boolean) => {
-		const lines = current.current.items;
+		const lines = current.current.items.filter(
+			(item) => !isBlankLine(item, current.current.unreadable),
+		);
 		const order = [...lines.filter((item) => !isCharge(item)), ...lines.filter(isCharge)].map(
 			(item) => item.id!,
 		);
@@ -481,7 +484,7 @@ export function ReceiptEditor({
 		const toCharge = chosen.some((item) => !isCharge(item));
 		const type = toCharge ? ("charge" as const) : undefined;
 		changeItems((lines) =>
-			lines.map((line) => (selected.has(line.id!) ? { ...line, type } : line)),
+			lines.map((line) => (chosenIds.has(line.id!) ? { ...line, type } : line)),
 		);
 		setSelected(new Set());
 		setAnnouncement(
@@ -584,7 +587,7 @@ export function ReceiptEditor({
 			}
 			peopleSummary={summarizePeople(item.participantIds, participants)}
 			pickerOpen={picker?.bulk === false && picker.ids[0] === item.id}
-			selected={selected.has(item.id!)}
+			selected={chosenIds.has(item.id!)}
 			selectionHintId="receipt-selection-hint"
 			unreadableDiscount={unreadable[amountFieldId(item.id!, "discount")]}
 			unreadablePrice={unreadable[amountFieldId(item.id!, "price")]}
@@ -662,14 +665,14 @@ export function ReceiptEditor({
 								checked={chosen.length > 0}
 								className="accent-accent size-4.5 cursor-pointer"
 								data-select-all
-								disabled={items.length === 0}
+								disabled={written.length === 0}
 								onChange={() => {
 									setRemoved([]);
-									setSelected(chosen.length ? new Set() : new Set(items.map((item) => item.id!)));
+									setSelected(chosen.length ? new Set() : new Set(written.map((item) => item.id!)));
 								}}
 								ref={(input) => {
 									if (input)
-										input.indeterminate = chosen.length > 0 && chosen.length < items.length;
+										input.indeterminate = chosen.length > 0 && chosen.length < written.length;
 								}}
 								type="checkbox"
 							/>
@@ -806,7 +809,7 @@ export function ReceiptEditor({
 					{paste.open ? (
 						<ReceiptPaste
 							capacity={MAX_RECEIPT_LINES - written.length}
-							currentDiscountMinor={discountMinor ?? 0}
+							currentDiscountMinor={unreadableDiscount === undefined ? (discountMinor ?? 0) : null}
 							currentTotalMinor={amountMinor}
 							focusOnMount={Boolean(paste.focus)}
 							onAdd={addPasted}

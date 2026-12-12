@@ -79,10 +79,14 @@ export function divisionKey({
 	participantIds: string[];
 }): string {
 	const people = (ids: string[]) => [...ids].sort();
+	// The ledger includes the defaults (even a zero share) plus everyone named on a line.
+	// Moving a person between those two sets is harmless if no effective assignment changes.
+	const participants = new Set(participantIds);
+	for (const item of items) for (const id of item.participantIds ?? []) participants.add(id);
 	return JSON.stringify([
 		amountMinor,
 		discountMinor ?? 0,
-		people(participantIds),
+		[...participants].sort(),
 		items.map((item) => [
 			item.netAmountMinor,
 			item.type === "charge",

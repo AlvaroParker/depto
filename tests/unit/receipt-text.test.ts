@@ -55,6 +55,9 @@ describe("parseReceiptText", () => {
 		["Pan - 1.290", ["product", "Pan", 1_290]],
 		["Pan 1.290 90-", ["product", "Pan", 1_200, "1290-90"]],
 		["Queso 5.990 (Ana)\nDcto. oferta -1.000", ["product", "Queso", 4_990, "5990-1000", "p_0"]],
+		["Queso;5.000 (Ana)\nDcto.;Oferta;-1.500", ["product", "Queso", 3_500, "5000-1500", "p_0"]],
+		["Pan 1.290\nDescuento: Oferta -90", ["product", "Pan", 1_200, "1290-90"]],
+		["Pan 1.290\nDescuentos de oferta -90", ["product", "Pan", 1_200, "1290-90"]],
 		["Queso 5.990\n- Oferta -1.000", ["product", "Queso", 4_990, "5990-1000"]],
 		["Descuento tarjeta -1.000", ["discount", 1_000]],
 		["Huevos (30 un) 7.990 (todos)", ["product", "Huevos (30 un)", 7_990]],
@@ -69,6 +72,7 @@ describe("parseReceiptText", () => {
 		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],
 		["a promotion that can be from the bank", "Queso 5.990\nPromo Banco Sur -1.000", /toda la/],
 		["a prefixed card promotion", "Queso 5.990\nDescuento promoción Visa -1.000", /toda la/],
+		["a bank offer with columns", "Queso;5.990\nDcto.;Oferta;Banco;-1.000", /toda la/],
 	])("holds a product and its offer back together for %s", (_, pair, message) => {
 		const [bread, held, tea, ...rest] = parseReceiptText(`Pan 1.000\n${pair}\nTé 990`, people);
 		expect([bread.kind, tea.kind, rest]).toEqual(["line", "line", []]);

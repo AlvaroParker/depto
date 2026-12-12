@@ -35,9 +35,6 @@ const PRICE = new RegExp(String.raw`(?:^|\s)\$?\s?${PESOS}$`);
 /** `-500`, and `500-` as some tills print it. The minus touches the number: `Pan - 500` is a price. */
 const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${PESOS}[-−–])$`);
 const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
-/** How tills name the discount printed under a product. */
-const OFFER =
-	/^[\s•*·–-]*(?:(?:dcto|dscto|desc|descuento)s?\.?\s+(?:por\s+)?)?(?:oferta|promo|ahorro)/;
 /** A minus alone cannot tell us whether a price is missing or the whole purchase is cheaper. */
 const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|cupon|bonificacion)s?\b/;
 /** Words that make an offer look like one for the payment or the whole purchase. */
@@ -51,6 +48,15 @@ export const PASTE_SEPARATOR = "\n\n";
 
 function fold(text: string): string {
 	return text.normalize("NFD").replaceAll(/\p{M}/gu, "").trim().toLowerCase();
+}
+
+/** Column separators and punctuation in «Dcto.: oferta» do not change who gets the offer. */
+function isOffer(text: string): boolean {
+	const name = fold(text).replaceAll(/[;\s]+/g, " ");
+	return (
+		/^[•*·–\s-]*(?:oferta|promo|ahorro)/.test(name) ||
+		(GLOBAL_DISCOUNT.test(name) && /\b(?:oferta|promo|ahorro)/.test(name))
+	);
 }
 
 function toPesos(digits: string): number {
@@ -122,8 +128,7 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 			if (participantIds)
 				return fail("Un descuento no lleva personas. Indícalas en la línea del producto.");
 			const label = rest.replaceAll(/\s+/g, " ");
-			const name = fold(label);
-			if (!OFFER.test(name) && !GLOBAL_DISCOUNT.test(name))
+			if (!isOffer(label) && !GLOBAL_DISCOUNT.test(fold(label)))
 				return fail(
 					"Revisa el precio antes del descuento. Si es para toda la boleta, escribe «Descuento -1.000».",
 				);
@@ -171,7 +176,7 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 function readOffer(
 	parsed: ParsedLine,
 ): { amount: number } | { error: string; unsure: boolean } | null {
-	if (!OFFER.test(fold(parsed.source))) return null;
+	if (!isOffer(parsed.kind === "off" ? parsed.label : parsed.source)) return null;
 	if (parsed.kind === "off") {
 		const amount = formatMoney(parsed.amount).replace("$", "-");
 		return WHOLE_RECEIPT.test(fold(parsed.label))

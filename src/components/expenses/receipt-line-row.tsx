@@ -9,6 +9,7 @@ import { formatMoney } from "@/lib/util/format";
 import {
 	amountFieldId,
 	describeProblems,
+	isBlankLine,
 	lineProblems,
 	linePrice,
 	withLineAmounts,
@@ -119,6 +120,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						checked={selected}
 						className={cn(CLEAR_OF_BARS, "peer accent-accent size-4.5 cursor-pointer")}
 						data-cell="select"
+						disabled={isBlankLine(item, unreadable)}
 						onChange={(event) =>
 							onSelect(id, event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)
 						}

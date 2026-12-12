@@ -365,6 +365,37 @@ describe("a new expense with pasted lines", () => {
 		expect(screen.getByLabelText("Descuento de la boleta")).toHaveValue("750");
 	});
 
+	it("keeps a pasted discount until the existing discount can be read", async () => {
+		const user = await start("Descuento tarjeta -1.000");
+		const discount = screen.getByLabelText("Descuento de la boleta");
+		await user.type(discount, "12,50");
+		const apply = screen.getByRole("button", { name: "Aplicar" });
+		expect(apply).toBeDisabled();
+		expect(paste()).toHaveValue("Descuento tarjeta -1.000");
+		expect(screen.getByText(/Corrige el descuento de la boleta antes de/)).toBeVisible();
+		await user.clear(discount);
+		await user.type(discount, "500");
+		await user.click(apply);
+		expect(discount).toHaveValue("1.500");
+	});
+
+	it("assigns all written products without claiming the empty row added by Enter", async () => {
+		const user = await start("Pan 1.000\nTotal 1.000");
+		await user.click(screen.getByRole("button", { name: "Agregar 1 línea" }));
+		await user.click(screen.getByLabelText("Precio del producto 1"));
+		await user.keyboard("{Enter}");
+		expect(screen.getByLabelText("Nombre del producto 2")).toHaveValue("");
+		await user.click(screen.getByLabelText("Seleccionar todas las líneas"));
+		await user.click(screen.getByRole("button", { name: /Asignar/ }));
+		const picker = within(
+			screen.getByText("1 línea para…").closest<HTMLElement>('[role="dialog"]')!,
+		);
+		await user.click(picker.getByLabelText("Camila"));
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(body().itemization.items).toMatchObject([{ label: "Pan", participantIds: [CAMILA] }]);
+	});
+
 	it("gives the same shares when a product and its offer are corrected after the rest", async () => {
 		const user = await start(
 			"Pan 10.000 (Trinidad)\nQueso 5,990 (Camila)\nOferta -1.000\nTotal 14.990",
@@ -506,6 +537,7 @@ describe("expense form with receipt lines", () => {
 		const renamed = save();
 		expect(renamed).toMatchObject({
 			amountMinor: 1_001,
+			expectedVersion: 4,
 			paidByParticipantId: "participant_alvaro",
 			shareAllocations: [{ shareAmountMinor: 500 }, { shareAmountMinor: 501 }],
 		});
@@ -536,20 +568,21 @@ describe("expense form with receipt lines", () => {
 		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
 	});
 
-	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
-		renderForm(expense);
-		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
-		const renamed = save();
-		expect(renamed).toMatchObject({
-			expectedVersion: 4,
-			shareAllocations: [
-				{ participantId: "participant_alvaro", shareAmountMinor: 500 },
-				{ participantId: "participant_camila", shareAmountMinor: 501 },
-			],
+	it("keeps recorded shares when every product still names the same people", () => {
+		const itemization = structuredClone(expense.itemization!);
+		itemization.items[0].participantIds = [...itemization.defaultParticipantIds!];
+		renderForm({ ...expense, itemization });
+		fireEvent.click(screen.getByLabelText("Camila"));
+		expect(screen.getByLabelText("Lo que le toca a cada persona")).toHaveTextContent(
+			"Alvaro$500Camila$501",
+		);
+		expect(save()).toMatchObject({
+			participantIds: ["participant_alvaro"],
+			itemization: { items: [{ participantIds: ["participant_alvaro", CAMILA] }] },
 		});
-		expect(renamed).not.toHaveProperty("itemization");
-		cleanup();
+	});
 
+	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
 		renderForm(expense);
 		const people = screen.getByLabelText("Lo que le toca a cada persona");
 		expect(people).toHaveTextContent("Alvaro$500Camila$501");

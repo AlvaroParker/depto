@@ -28,7 +28,8 @@ export interface PastedReceipt {
 interface ReceiptPasteProps {
 	/** How many more lines fit in this receipt. */
 	capacity: number;
-	currentDiscountMinor: number;
+	/** Null while the existing discount is unreadable. */
+	currentDiscountMinor: number | null;
 	/** The total written so far, which a pasted one would replace. */
 	currentTotalMinor: number;
 	/** The person just opened it, instead of coming back to what they had left here. */
@@ -98,14 +99,20 @@ export function ReceiptPaste({
 		(sum, entry) => (entry.kind === "discount" ? sum + entry.amountMinor : sum),
 		0,
 	);
-	const discountTooLarge = !Number.isSafeInteger(currentDiscountMinor + discountMinor);
+	const discountError =
+		discountMinor > 0 && currentDiscountMinor === null
+			? "Corrige el descuento de la boleta antes de sumar el que pegaste."
+			: !Number.isSafeInteger((currentDiscountMinor ?? 0) + discountMinor)
+				? "La suma de los descuentos de la boleta es demasiado grande. Revisa los montos."
+				: null;
+	const cannotAdd = valid.length === 0 || tooMany || Boolean(discountError);
 
 	useEffect(() => {
 		if (focusOnMount) textarea.current?.focus();
 	}, [focusOnMount]);
 
 	function add() {
-		if (valid.length === 0 || tooMany || discountTooLarge) return;
+		if (cannotAdd) return;
 		onAdd({
 			discountMinor,
 			items: lines,
@@ -213,17 +220,16 @@ export function ReceiptPaste({
 				<p
 					className={cn(
 						"min-h-5 flex-1 text-xs leading-5",
-						tooMany || discountTooLarge || errorCount ? "text-danger" : "text-ink-muted",
+						tooMany || discountError || errorCount ? "text-danger" : "text-ink-muted",
 					)}
 					role="status"
 				>
 					{tooMany
 						? `Una boleta admite 300 líneas. Aquí caben ${capacity} más.`
-						: discountTooLarge
-							? "La suma de los descuentos de la boleta es demasiado grande. Revisa los montos."
-							: errorCount
+						: (discountError ??
+							(errorCount
 								? `${errorCount === 1 ? "Hay algo por corregir" : `Hay ${errorCount} cosas por corregir`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
-								: ""}
+								: ""))}
 				</p>
 				<div className="flex flex-col-reverse gap-2 @xl:flex-row">
 					<Button
@@ -235,7 +241,7 @@ export function ReceiptPaste({
 					>
 						{text.trim() ? "Descartar" : "Cerrar"}
 					</Button>
-					<Button disabled={valid.length === 0 || tooMany || discountTooLarge} onClick={add}>
+					<Button disabled={cannotAdd} onClick={add}>
 						{valid.length > lines.length && lines.length === 0
 							? "Aplicar"
 							: lines.length === 1

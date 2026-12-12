@@ -183,14 +183,15 @@ describe("expense corrections", () => {
 			)
 		).unwrap();
 
-		async function correct(label: string, netAmountMinor: number) {
+		async function correct(label: string, netAmountMinor: number, defaults = people) {
 			const result = await updateExpense(
 				TEST_HOUSEHOLD_ID,
 				created.id,
 				{
 					...purchase,
 					amountMinor: netAmountMinor,
-					itemization: { items: [{ id: "pan", label, netAmountMinor }] },
+					participantIds: defaults,
+					itemization: { items: [{ id: "pan", label, netAmountMinor, participantIds: people }] },
 					resetPaidReimbursements: false,
 				},
 				EDITOR,
@@ -215,6 +216,17 @@ describe("expense corrections", () => {
 				],
 			},
 			kind: "updated",
+		});
+		// Changing unused defaults also leaves this explicit split alone.
+		expect(await correct("Pan amasado", 1_001, [people[0]])).toMatchObject({
+			kind: "updated",
+			expense: {
+				itemization: { defaultParticipantIds: [people[0]] },
+				shares: [
+					{ shareAmountMinor: older[0] },
+					{ id: created.shares[1].id, shareAmountMinor: older[1], status: "paid" },
+				],
+			},
 		});
 		// Another price is another division, so the payment needs a decision again.
 		expect(await correct("Pan amasado", 1_200)).toEqual({ kind: "paid_reset_required" });
