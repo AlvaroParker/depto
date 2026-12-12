@@ -92,8 +92,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 
 ### Payment currency
 
-Expense edit previews, updates, and individual status, proof, and open-share changes require a
-CLP expense. An edit never converts the recorded currency, even when only the name changes. Bulk reviews,
+Expense edit previews, updates, deletions, and individual status, proof, and open-share changes
+require a CLP expense. An edit never converts the recorded currency, even when only the name changes. Bulk reviews,
 bulk payments, and `record_reimbursement` require all pending balances between the two
 participants to be in CLP, in both directions, even with an explicit `expenseIds` selection.
 Otherwise the tool returns `UNSUPPORTED_CURRENCY` without a preview or changes. Ask the
@@ -274,8 +274,9 @@ previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su 
 
 `create_expense`, `get_expense` y `update_expense` admiten `merchantName`, `merchantRut`,
 `receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad
-fiscal normalizada, por comercio/fecha/total o solo por fecha/total. Devuelve el motivo y el ID
-para revisar cada candidato. Los candidatos débiles requieren comprobación humana. Un gasto que no
+fiscal normalizada, por comercio/fecha/total o solo por fecha/total. Devuelve el motivo, el ID, la
+moneda y la versión para revisar cada candidato. El total se busca en CLP: el mismo número en otra
+moneda no coincide, pero una identidad fiscal exacta sí, en cualquier moneda. Los candidatos débiles requieren comprobación humana. Un gasto que no
 registra comercio no se descarta: si su nombre no coincide, aparece como coincidencia de
 fecha/total.
 

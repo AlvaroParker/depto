@@ -8,7 +8,7 @@ import {
 	type ExpenseDetail,
 	type ShareStatus,
 } from "./expense";
-import { AcknowledgedDuplicateIdsSchema, type PossibleDuplicateApiError } from "./expense-review";
+import { AcknowledgedDuplicatesSchema, type PossibleDuplicateApiError } from "./expense-review";
 import { ExpenseItemSchema } from "./itemization";
 import type { Participant } from "./participant";
 import { itemizationProblem, toItemizationInput } from "@/lib/util/receipt-lines";
@@ -126,7 +126,7 @@ export const ShareDraftRequestSchema = z.strictObject({
 	visibility: ExpenseDraftVisibilitySchema,
 });
 export const PublishDraftRequestSchema = z.strictObject({
-	acknowledgedDuplicateIds: AcknowledgedDuplicateIdsSchema.default([]),
+	acknowledgedDuplicates: AcknowledgedDuplicatesSchema.default([]),
 	version: DraftVersionSchema,
 });
 

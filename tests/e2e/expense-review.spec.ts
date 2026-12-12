@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { ExpenseDetail } from "@/lib/types/expense";
 import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
@@ -52,6 +53,95 @@ test("keeps a concurrent rename under review even after dismissal", async ({ pag
 	await expect(dialog.getByRole("alert")).toContainText(renamed);
 	await expect(dialog).toHaveAccessibleDescription(new RegExp(renamed));
 	await expect(dialog).toHaveAccessibleDescription(/\$8\.730/);
+});
+
+const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+
+test("shows every newer file before replacing it", async ({ page }) => {
+	await signIn(page);
+	await fillPurchase(page, uniqueName("Ferretería"), "7410");
+	await saveNewExpense(page);
+	const expenseUrl = page.url();
+	const attachElsewhere = async (filename: string) => {
+		const response = await page.request.put(
+			`/api/expenses/${new URL(expenseUrl).pathname.split("/").at(-1)}/receipt`,
+			{
+				data: pdf,
+				headers: {
+					"content-type": "application/pdf",
+					"x-receipt-filename": filename,
+					"x-receipt-size": String(pdf.byteLength),
+				},
+			},
+		);
+		expect(response.status()).toBe(200);
+	};
+
+	await page.getByRole("link", { name: "Editar" }).click();
+	await page
+		.getByLabel("Comprobante (opcional)")
+		.setInputFiles({ buffer: pdf, mimeType: "application/pdf", name: "mio.pdf" });
+	await attachElsewhere("de-camila.pdf");
+	const save = page.getByRole("button", { name: "Guardar cambios" });
+	await save.click();
+	const dialog = page.getByRole("dialog", { name: "El comprobante cambió" });
+	await expect(dialog.getByText("de-camila.pdf")).toBeVisible();
+	await checkDialog(page, "changed receipt");
+
+	// Another file arrives after the review, so agreeing to lose the first one is not enough.
+	await attachElsewhere("de-trinidad.pdf");
+	await dialog.getByRole("button", { name: "Reemplazar comprobante" }).click();
+	await expect(dialog.getByText("de-trinidad.pdf")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).not.toBeVisible();
+	await expect(save).toBeFocused();
+	await page.goto(expenseUrl);
+	await expect(page.getByRole("link", { name: /Ver de-trinidad\.pdf/ })).toBeVisible();
+});
+
+test("offers the stored expense when a correction no longer fits it", async ({ page }) => {
+	await signIn(page);
+	await fillPurchase(page, uniqueName("Feria"), "6000");
+	await saveNewExpense(page);
+	const url = `/api/expenses/${new URL(page.url()).pathname.split("/").at(-1)}`;
+	const stored = (await (await page.request.get(url)).json()) as ExpenseDetail;
+	const people = stored.shares.map(({ participant }) => participant.id);
+	const correct = async (lines: string[]) => {
+		const response = await page.request.patch(url, {
+			data: {
+				amountMinor: lines.length * 3000,
+				expenseDate: stored.expenseDate,
+				itemization: {
+					items: lines.map((label) => ({ id: label, label, netAmountMinor: 3000 })),
+				},
+				kindId: stored.kind.id,
+				name: stored.name,
+				paidByParticipantId: stored.payer.id,
+				participantIds: people,
+			},
+		});
+		expect(response.status()).toBe(200);
+	};
+	await correct(["Pan", "Leche"]);
+
+	await page.getByRole("link", { name: "Editar" }).click();
+	const payer = page.getByLabel("¿Quién pagó?");
+	await payer.selectOption({ label: "Camila" });
+	await correct(["Pan", "Leche", "Queso"]);
+	await page.getByRole("button", { name: "Guardar cambios" }).click();
+	const dialog = page.getByRole("dialog", { name: "Revisa la corrección" });
+	const notice = dialog.getByRole("alert");
+	await expect(notice).toBeFocused();
+	await expect(notice).toContainText("Tu corrección ya no se puede aplicar al gasto actual.");
+	await expect(notice).toContainText("Línea «Queso»");
+	await checkDialog(page, "correction conflict");
+
+	await dialog.getByRole("button", { name: "Seguir editando" }).click();
+	await expect(payer.locator("option:checked")).toHaveText("Camila");
+	await page.getByRole("button", { name: "Guardar cambios" }).click();
+	await dialog.getByRole("button", { name: "Cargar la versión actual" }).click();
+	await expect(page.getByLabel("Nombre del producto 3")).toHaveValue("Queso");
+	await expect(payer.locator("option:checked")).toHaveText("Alvaro");
 });
 
 test("asks about a similar purchase before recording it or publishing its draft", async ({
@@ -134,9 +224,9 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	const notice = dialog.getByRole("alert");
 	await expect(notice).toBeFocused();
 	await expect(notice).toContainText(/Pagado por Camila.*\$3\.000/);
-	await expect(person(dialog, "Camila")).toContainText("Se anula su pago de $3.000.");
+	await expect(person(dialog, "Camila")).toContainText("Se anula lo pagado por su parte: $3.000.");
 	await checkDialog(page, "refreshed correction review");
-	await dialog.getByRole("button", { name: "Guardar y anular 1 pago" }).click();
+	await dialog.getByRole("button", { name: "Guardar y anular pagos de 1 parte" }).click();
 	await page.waitForURL(expenseUrl);
 	await expect(page.getByText("$4.000").first()).toBeVisible();
 

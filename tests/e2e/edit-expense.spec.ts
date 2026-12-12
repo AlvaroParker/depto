@@ -22,6 +22,9 @@ test("edits and deletes an expense with explicit confirmation", async ({ page })
 		name: "reemplazo.pdf",
 	});
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
+	const review = page.getByRole("dialog", { name: "Revisa la corrección" });
+	await expect(review.getByText("original.pdf")).toBeVisible();
+	await review.getByRole("button", { name: "Guardar y reemplazar archivo" }).click();
 	await expect(page.getByRole("heading", { name: `${name} editado` })).toBeVisible();
 	await expect(page.getByRole("link", { name: /ver reemplazo\.pdf/i })).toBeVisible();
 	await page.getByRole("link", { name: "Editar" }).click();

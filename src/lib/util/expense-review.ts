@@ -2,10 +2,13 @@ import type { ExpenseDetail, ExpenseInput, ExpenseSplitMode } from "@/lib/types/
 import type {
 	DuplicateField,
 	ExpenseCorrection,
+	ExpenseCorrectionReview,
 	ExpenseFacts,
 	PossibleDuplicate,
+	ReceiptLineFacts,
 } from "@/lib/types/expense-review";
-import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { formatCount, formatExpenseDate, formatFileSize, formatMoney } from "@/lib/util/format";
+import { type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
 
 const SPLIT_LABELS: Record<ExpenseSplitMode, string> = {
 	custom: "Montos específicos",
@@ -17,9 +20,28 @@ export function splitLabel(splitMode: ExpenseSplitMode, itemized: boolean): stri
 	return itemized ? "Por líneas del recibo" : SPLIT_LABELS[splitMode];
 }
 
+export function receiptLineFacts(version: ReceiptVersion): ExpenseFacts["receiptLines"] {
+	return {
+		discountMinor: version.itemization.discountMinor ?? 0,
+		lines: version.itemization.items.map((item) => ({
+			charge: item.type === "charge",
+			id: item.id!,
+			label: item.label,
+			lineDiscountMinor: item.lineDiscountMinor ?? 0,
+			priceMinor: item.netAmountMinor + (item.lineDiscountMinor ?? 0),
+			recipientIds: item.participantIds ?? null,
+		})),
+		recipientIds: version.participantIds,
+	};
+}
+
 export function expenseFacts(expense: ExpenseDetail): ExpenseFacts {
+	const receipt = receiptVersion(expense);
 	return {
 		amountMinor: expense.amountMinor,
+		attachment: expense.receiptFilename
+			? { filename: expense.receiptFilename, sizeBytes: expense.receiptSizeBytes ?? 0 }
+			: null,
 		currency: expense.currency,
 		description: expense.description,
 		expenseDate: expense.expenseDate,
@@ -33,6 +55,7 @@ export function expenseFacts(expense: ExpenseDetail): ExpenseFacts {
 			paidMinor: share.reimbursedMinor ?? 0,
 			shareMinor: share.shareAmountMinor,
 		})),
+		receiptLines: receipt && receiptLineFacts(receipt),
 		splitLabel: splitLabel(expense.splitMode, Boolean(expense.itemization)),
 	};
 }
@@ -40,33 +63,115 @@ export function expenseFacts(expense: ExpenseDetail): ExpenseFacts {
 export interface FactChange {
 	after: string;
 	before: string;
+	/** Identifies what changed, so the same thing can be found in another comparison. */
+	key: string;
 	label: string;
+}
+
+const listFormat = new Intl.ListFormat("es-CL", { type: "conjunction" });
+
+/** The receipt lines that differ, each with only the parts of it that are not the same. */
+function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
+	const [was, is] = [before.receiptLines, after.receiptLines];
+	if (!was && !is) return [];
+	if (!was || !is) {
+		const count = (receipt: ExpenseFacts["receiptLines"]) =>
+			receipt ? formatCount(receipt.lines.length, "línea", "líneas") : "Sin líneas";
+		return [{ after: count(is), before: count(was), key: "lines", label: "Líneas del recibo" }];
+	}
+	const money = (amount: number) => formatMoney(amount, after.currency);
+	const names = new Map([...before.people, ...after.people].map(({ id, name }) => [id, name]));
+	const people = (ids: string[] | null) =>
+		ids
+			? listFormat.format(ids.map((id) => names.get(id) ?? "Otra persona").sort())
+			: "Todas las personas del recibo";
+	const parts = (line: ReceiptLineFacts) => [
+		line.label,
+		money(line.priceMinor),
+		line.lineDiscountMinor ? `Oferta de ${money(line.lineDiscountMinor)}` : "Sin oferta",
+		line.charge ? "Cargo" : "Producto",
+		people(line.recipientIds),
+	];
+	/** The name is already the title of the row, and an offer or a charge is the exception. */
+	const summary = (line: ReceiptLineFacts) =>
+		parts(line)
+			.slice(1)
+			.filter((part) => part !== "Sin oferta" && part !== "Producto")
+			.join(" · ");
+	const previous = new Map(was.lines.map((line) => [line.id, line]));
+	const current = new Map(is.lines.map((line) => [line.id, line]));
+	const lines = [...new Set([...previous.keys(), ...current.keys()])].flatMap((id) => {
+		const [old, next] = [previous.get(id), current.get(id)];
+		const row = { key: `line:${id}`, label: `Línea «${(old ?? next)!.label}»` };
+		if (!old) return [{ ...row, after: summary(next!), before: "No estaba" }];
+		if (!next) return [{ ...row, after: "Se quita", before: summary(old) }];
+		const [oldParts, nextParts] = [parts(old), parts(next)];
+		const differs = oldParts.map((part, index) => part !== nextParts[index]);
+		const pick = (values: string[]) => values.filter((_, index) => differs[index]).join(" · ");
+		return differs.includes(true)
+			? [{ ...row, after: pick(nextParts), before: pick(oldParts) }]
+			: [];
+	});
+	return [
+		...lines,
+		{
+			after: money(is.discountMinor),
+			before: money(was.discountMinor),
+			key: "lines:discount",
+			label: "Descuento del recibo",
+		},
+		{
+			after: people(is.recipientIds),
+			before: people(was.recipientIds),
+			key: "lines:people",
+			label: "Personas del recibo",
+		},
+	];
 }
 
 /** The fields that differ, in the order people read an expense. People are compared separately. */
 export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
 	const money = (amount: number) => formatMoney(amount, after.currency);
+	const file = (attachment: ExpenseFacts["attachment"]) =>
+		attachment
+			? `${attachment.filename} · ${formatFileSize(attachment.sizeBytes)}`
+			: "Sin comprobante";
 	const rows: FactChange[] = [
-		{ after: after.name, before: before.name, label: "Nombre" },
-		{ after: money(after.amountMinor), before: money(before.amountMinor), label: "Total" },
+		{ after: after.name, before: before.name, key: "name", label: "Nombre" },
+		{
+			after: money(after.amountMinor),
+			before: money(before.amountMinor),
+			key: "amount",
+			label: "Total",
+		},
 		{
 			after: formatExpenseDate(after.expenseDate),
 			before: formatExpenseDate(before.expenseDate),
+			key: "date",
 			label: "Fecha",
 		},
-		{ after: after.payerName, before: before.payerName, label: "Pagó" },
-		{ after: after.splitLabel, before: before.splitLabel, label: "División" },
-		{ after: after.kindName, before: before.kindName, label: "Categoría" },
+		{ after: after.payerName, before: before.payerName, key: "payer", label: "Pagó" },
+		{ after: after.splitLabel, before: before.splitLabel, key: "split", label: "División" },
+		{ after: after.kindName, before: before.kindName, key: "kind", label: "Categoría" },
 		{
 			after: after.merchantName ?? "Sin comercio",
 			before: before.merchantName ?? "Sin comercio",
+			key: "merchant",
 			label: "Comercio",
 		},
 		{
 			after: after.description ?? "Sin descripción",
 			before: before.description ?? "Sin descripción",
+			key: "description",
 			label: "Descripción",
 		},
+		{
+			after: file(after.attachment),
+			before: file(before.attachment),
+			key: "attachment",
+			label: "Comprobante",
+		},
+		...describeLineChanges(before, after),
 	];
 	return rows.filter((row) => row.before !== row.after);
 }
@@ -84,17 +189,42 @@ export function describeOutsideChanges(before: ExpenseFacts, after: ExpenseFacts
 			rows.push({
 				after: is ? money(is.shareMinor) : "No participa",
 				before: was ? money(was.shareMinor) : "No participaba",
+				key: `share:${id}`,
 				label: `Parte de ${name}`,
 			});
 		if ((was?.paidMinor ?? 0) !== (is?.paidMinor ?? 0))
 			rows.push({
 				after: money(is?.paidMinor ?? 0),
 				before: money(was?.paidMinor ?? 0),
+				key: `paid:${id}`,
 				label: `Pagado por ${name}`,
 			});
 		return rows;
 	});
 	return [...describeFieldChanges(before, after), ...people];
+}
+
+/**
+ * The corrections that would replace something someone else changed since the expense was opened.
+ * A receipt's total and parts follow from its lines, which are compared one by one, so they are left
+ * out.
+ */
+export function competingChanges(
+	outside: FactChange[],
+	{ after, before }: Pick<ExpenseCorrectionReview, "after" | "before">,
+): FactChange[] {
+	const changed = new Set(outside.map((change) => change.key));
+	const mine = describeOutsideChanges(before, after);
+	const fromLines = before.receiptLines && after.receiptLines;
+	const isLine = (key: string) => /^lines?(:|$)/.test(key);
+	// Adding or removing the whole receipt competes with any change to its lines.
+	const wholeReceipt =
+		[...changed].some(isLine) && (changed.has("lines") || mine.some(({ key }) => key === "lines"));
+	return mine.filter(
+		({ key }) =>
+			(changed.has(key) || (wholeReceipt && isLine(key))) &&
+			!(fromLines && /^(amount$|share:)/.test(key)),
+	);
 }
 
 function sameAllocations(expense: ExpenseDetail, input: ExpenseInput): boolean {
@@ -144,12 +274,14 @@ export function correctionChanges(expense: ExpenseDetail, input: ExpenseInput): 
 		!sameAllocations(expense, input);
 	if (!divisionChanged) return { details };
 	const { amountMinor, currency, itemization, paidByParticipantId, participantIds } = input;
+	const opened = itemization ? receiptVersion(expense) : null;
 	return {
 		details,
 		division: {
 			amountMinor,
 			currency,
 			itemization,
+			...(opened ? { opened: { ...opened, paidByParticipantId: expense.payer.id } } : {}),
 			paidByParticipantId,
 			participantIds,
 			shareAllocations: input.shareAllocations,
@@ -167,8 +299,6 @@ const DUPLICATE_FIELD_LABELS: Record<DuplicateField, string> = {
 	name: "el nombre",
 	rut: "el RUT",
 };
-
-const listFormat = new Intl.ListFormat("es-CL", { type: "conjunction" });
 
 /** Says in words why an expense was flagged and, when known, what sets it apart. */
 export function explainDuplicate(duplicate: Pick<PossibleDuplicate, "different" | "matched">): {

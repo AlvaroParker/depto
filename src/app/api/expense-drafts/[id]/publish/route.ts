@@ -18,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 		(await params).id,
 		body.data.version,
 		undefined,
-		body.data.acknowledgedDuplicateIds,
+		body.data.acknowledgedDuplicates,
 	);
 	if (result.kind !== "published") return draftFailureResponse(result);
 	const { expense, expenseId, replayed } = result;

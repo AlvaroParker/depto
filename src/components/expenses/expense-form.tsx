@@ -17,11 +17,15 @@ import {
 	useCorrectionReview,
 } from "@/components/expenses/review/correction-review";
 import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
+import {
+	ReceiptReplacementDialog,
+	type ReceiptUploadStep,
+	useReceiptUpload,
+} from "@/components/expenses/review/receipt-replacement";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
 import { createReviewedExpense } from "@/lib/api/expense-review";
-import { uploadReceipt } from "@/lib/api/receipts";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
@@ -31,6 +35,7 @@ import type { ExpenseCreateInput, ExpenseDetail, ExpenseInput } from "@/lib/type
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import type { StoredReceipt } from "@/lib/types/receipt";
 import { createId } from "@/lib/util/ids";
 import { receiptFileError } from "@/lib/util/receipt-file";
 import { editableReceipt, toItemizationInput } from "@/lib/util/receipt-lines";
@@ -167,6 +172,9 @@ export function ExpenseForm({
 
 	const correction = useCorrectionReview(expense);
 	const duplicates = useDuplicateReview();
+	const receiptUpload = useReceiptUpload();
+	/** The expense holds what is written here, and only its file is left to decide. */
+	const [fieldsSaved, setFieldsSaved] = useState(false);
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
 	const content = draftContentFromFields(fields);
 	const [initialContent] = useState(content);
@@ -225,29 +233,57 @@ export function ExpenseForm({
 		setFormError(error.message);
 	}
 
-	/** The expense is saved. What is left is its file, which can fail without losing the expense. */
-	async function finish(id: string) {
+	/** Once the expense is saved, this form has nothing left to send. Its file is handled there. */
+	function leaveReceiptFor(id: string, message: string) {
+		setSaved({ href: `/expenses/${id}`, label: "Ir al gasto" });
+		setFormError(`El gasto se guardó. ${message}`);
+	}
+
+	/**
+	 * The expense is saved, so its file can fail without losing anything. `replaces` is the stored
+	 * file the person agreed to replace.
+	 */
+	async function finish(id: string, replaces: StoredReceipt | null = null, edited = true) {
 		correction.close();
 		duplicates.close();
-		const href = `/expenses/${id}`;
-		if (receipt) {
-			setReceiptProgress(0);
-			const upload = await uploadReceipt(id, receipt, setReceiptProgress);
-			setReceiptProgress(null);
-			if (upload.err) {
-				setSaved({ href, label: "Ir al gasto para subirlo" });
-				setFormError(
-					"El gasto se guardó sin el comprobante. Abre el gasto para volver a subir el archivo.",
-				);
-				return;
-			}
-		}
-		leaveTo(href);
+		setFieldsSaved(edited);
+		if (receipt) settleReceipt(id, await receiptUpload.upload(id, receipt, replaces), edited);
+		else leaveTo(`/expenses/${id}`);
+	}
+
+	function settleReceipt(id: string, step: ReceiptUploadStep, edited: boolean) {
+		if (step.kind === "attached") leaveTo(`/expenses/${id}`);
+		// While the question is open, the failure shows there and the person can try again.
+		if (step.kind !== "failed" || receiptUpload.dialog.question) return;
+		if (!edited) setFormError(step.message);
+		else
+			leaveReceiptFor(
+				id,
+				step.unconfirmed
+					? "No pudimos confirmar si el comprobante se subió. Abre el gasto y revisa qué archivo tiene antes de volver a subirlo."
+					: "El comprobante no se subió. Abre el gasto para volver a intentarlo.",
+			);
+	}
+
+	function keepStoredReceipt() {
+		const { current, expenseId, file } = receiptUpload.dialog.question!;
+		receiptUpload.close();
+		const message = receiptUpload.unconfirmed
+			? "No pudimos confirmar si el comprobante se reemplazó. Abre el gasto para revisar qué archivo tiene."
+			: `Conserva el comprobante «${current.filename}» y no subimos «${file.name}».`;
+		if (fieldsSaved) leaveReceiptFor(expenseId, message);
+		else if (receiptUpload.unconfirmed) setFormError(message);
 	}
 
 	async function continueCorrection(step: CorrectionStep) {
-		if (step.kind === "saved") await finish(expense!.id);
-		else if (step.kind === "failed") fail(step.error);
+		if (step.kind === "failed") return fail(step.error);
+		if (step.kind === "saved") return finish(expense!.id, step.replaces, step.edited);
+		if (step.kind === "saved_unasked") {
+			correction.close();
+			setFieldsSaved(step.edited);
+			const { attachment: current, changed } = step;
+			receiptUpload.ask({ changed, current, expenseId: expense!.id, file: receipt! });
+		}
 	}
 
 	async function create(input: ExpenseCreateInput) {
@@ -292,7 +328,7 @@ export function ExpenseForm({
 		};
 		setSaving("expense");
 		if (expense) {
-			startTransition(async () => continueCorrection(await correction.submit(input)));
+			startTransition(async () => continueCorrection(await correction.submit(input, receipt)));
 			return;
 		}
 		const purchase: ExpenseCreateInput = {
@@ -493,21 +529,39 @@ export function ExpenseForm({
 								? "Guardar cambios"
 								: "Guardar gasto"}
 					</Button>
-					{receiptProgress !== null ? (
+					{(receiptProgress ?? receiptUpload.progress) !== null ? (
 						<span className="text-ink-muted self-center text-sm">
-							Subiendo comprobante {receiptProgress}%
+							Subiendo comprobante {receiptProgress ?? receiptUpload.progress}%
 						</span>
 					) : null}
 				</div>
 			</ExpenseFields>
+			<ReceiptReplacementDialog
+				{...receiptUpload.dialog}
+				note={
+					fieldsSaved
+						? "Lo demás del gasto ya se guardó. Solo falta decidir qué pasa con el archivo."
+						: undefined
+				}
+				onClose={keepStoredReceipt}
+				onConfirm={() =>
+					startTransition(async () => {
+						const { expenseId } = receiptUpload.dialog.question!;
+						settleReceipt(expenseId, await receiptUpload.confirm(), fieldsSaved);
+					})
+				}
+				pending={pending}
+			/>
 			{expense ? (
 				<CorrectionDialog
 					{...correction.dialog}
+					expenseId={expense.id}
 					householdName={householdName}
 					onClose={correction.close}
 					onConfirm={() =>
 						startTransition(async () => continueCorrection(await correction.confirm()))
 					}
+					onReload={() => window.location.reload()}
 					pending={pending}
 				/>
 			) : (

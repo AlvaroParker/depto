@@ -6,6 +6,7 @@ import { ReviewActions } from "@/components/expenses/review/review-parts";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import type {
+	AcknowledgedDuplicate,
 	DuplicateConfidence,
 	PossibleDuplicate,
 	PossibleDuplicateApiError,
@@ -25,26 +26,31 @@ const CONFIDENCE: Record<DuplicateConfidence, { label: string; tone: "neutral" |
  * duplicates already reviewed, and any edit starts over, because it may match other expenses.
  */
 export function useDuplicateReview() {
-	const attempt = useRef({ acknowledgedDuplicateIds: [] as string[], content: "", key: "" });
+	const attempt = useRef({
+		acknowledgedDuplicates: [] as AcknowledgedDuplicate[],
+		content: "",
+		key: "",
+	});
 	const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
 	const [error, setError] = useState("");
-	/** The person already accepted some matches and these showed up afterwards. */
-	const [late, setLate] = useState(false);
+	/** The person already accepted some matches, and these showed up or changed afterwards. */
+	const [late, setLate] = useState<"changed" | "new" | null>(null);
 
 	return {
-		/** Accepts what is on screen as other purchases. */
+		/** Accepts what is on screen as other purchases, exactly as they are shown. */
 		acknowledge() {
-			const { acknowledgedDuplicateIds } = attempt.current;
-			attempt.current.acknowledgedDuplicateIds = [
-				...new Set([...acknowledgedDuplicateIds, ...duplicates.map((match) => match.expenseId)]),
+			const shown = new Set(duplicates.map((match) => match.expenseId));
+			attempt.current.acknowledgedDuplicates = [
+				...attempt.current.acknowledgedDuplicates.filter(({ expenseId }) => !shown.has(expenseId)),
+				...duplicates.map(({ expenseId, reason, version }) => ({ expenseId, reason, version })),
 			];
 			setError("");
 		},
 		begin(content: string) {
 			if (attempt.current.content !== content)
-				attempt.current = { acknowledgedDuplicateIds: [], content, key: createId() };
-			const { acknowledgedDuplicateIds, key } = attempt.current;
-			return { acknowledgedDuplicateIds, idempotencyKey: key };
+				attempt.current = { acknowledgedDuplicates: [], content, key: createId() };
+			const { acknowledgedDuplicates, key } = attempt.current;
+			return { acknowledgedDuplicates, idempotencyKey: key };
 		},
 		close() {
 			setDuplicates([]);
@@ -61,9 +67,18 @@ export function useDuplicateReview() {
 				return false;
 			}
 			const matches = failure.duplicates;
+			const accepted = new Set(
+				attempt.current.acknowledgedDuplicates.map(({ expenseId }) => expenseId),
+			);
 			startTransition(() => {
 				setError("");
-				setLate(attempt.current.acknowledgedDuplicateIds.length > 0);
+				setLate(
+					accepted.size === 0
+						? null
+						: matches.some(({ expenseId }) => accepted.has(expenseId))
+							? "changed"
+							: "new",
+				);
 				setDuplicates(matches);
 			});
 			return true;
@@ -80,7 +95,7 @@ function DuplicateItem({ duplicate }: { duplicate: PossibleDuplicate }) {
 			<div className="flex min-w-0 items-start justify-between gap-4">
 				<p className="min-w-0 leading-6 font-semibold [overflow-wrap:anywhere]">{name}</p>
 				<p className="shrink-0 leading-6 font-semibold tabular-nums">
-					{formatMoney(duplicate.amountMinor)}
+					{formatMoney(duplicate.amountMinor, duplicate.currency)}
 				</p>
 			</div>
 			<p className="text-ink-muted text-sm leading-6 [overflow-wrap:anywhere]">
@@ -129,7 +144,7 @@ export function DuplicateDialog({
 	action: "publish" | "save";
 	duplicates: PossibleDuplicate[];
 	error: string;
-	late: boolean;
+	late: "changed" | "new" | null;
 	onClose: () => void;
 	onConfirm: () => void;
 	pending: boolean;
@@ -144,9 +159,11 @@ export function DuplicateDialog({
 	return (
 		<Dialog
 			description={
-				late
-					? `Mientras revisabas ${one ? "apareció otro gasto parecido" : "aparecieron otros gastos parecidos"}. ${unsaved}.`
-					: `La casa ya registró ${one ? "un gasto parecido" : `${duplicates.length} gastos parecidos`}. ${unsaved}.`
+				late === "changed"
+					? `Mientras revisabas cambió algún gasto que ya habías visto. Revisa la coincidencia otra vez. ${unsaved}.`
+					: late === "new"
+						? `Mientras revisabas ${one ? "apareció otro gasto parecido" : "aparecieron otros gastos parecidos"}. ${unsaved}.`
+						: `La casa ya registró ${one ? "un gasto parecido" : `${duplicates.length} gastos parecidos`}. ${unsaved}.`
 			}
 			onClose={() => {
 				if (!pending) onClose();
@@ -156,7 +173,13 @@ export function DuplicateDialog({
 			title="¿Es la misma compra?"
 		>
 			<ul
-				aria-label={late ? "Gastos parecidos que aparecieron ahora" : "Gastos parecidos"}
+				aria-label={
+					late === "changed"
+						? "Gastos parecidos que cambiaron o aparecieron"
+						: late
+							? "Gastos parecidos que aparecieron ahora"
+							: "Gastos parecidos"
+				}
 				className="divide-line border-line focus-visible:outline-ink mb-4 divide-y border-y focus-visible:outline-2"
 				ref={list}
 				tabIndex={-1}

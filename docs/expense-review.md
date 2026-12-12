@@ -17,51 +17,89 @@ missing folio never counts as a difference.
 | Low        | Same day and total, and nothing known that tells them apart |
 
 Two receipts with different folios, or two expenses that name different merchants, are not reported.
+Totals are compared in CLP. The same number in another currency is not the same total, but an exact
+fiscal match is reported in any currency. Each match says its `currency`.
 
 - **Where it runs.** Publishing a draft always checks. `POST /api/expenses` checks when the request
-  carries `idempotencyKey` or `acknowledgedDuplicateIds`, as the browser form does. Clients that send
+  carries `idempotencyKey` or `acknowledgedDuplicates`, as the browser form does. Clients that send
   neither keep the earlier behavior. `create_expense` in MCP does not change.
 - **Deliberate repeats.** The answer is `409 POSSIBLE_DUPLICATE` with the matches. The client repeats
-  the request with the reviewed IDs in `acknowledgedDuplicateIds`. A match that was not on that list
-  stops the write again.
+  the request with what the person reviewed in `acknowledgedDuplicates`: the `expenseId`, `version`,
+  and `reason` of each match. The write stops again for a match that is not on that list, that was
+  edited since, or that now matches for another reason, such as the same folio.
 - **Concurrency.** The check is a statement inside the transaction that creates the expense. When two
   people record the same purchase at once, the second one sees the first.
 - **Retries.** The idempotency record is read before anything else, so a retry gets its own expense
-  back instead of finding it as a duplicate. The form keeps its key and its reviewed IDs while the
-  content stays the same, and starts over after any edit.
+  back instead of finding it as a duplicate. The form keeps its key and its reviewed matches while
+  the content stays the same, and starts over after any edit.
 
 ## Corrections
 
-`POST /api/expenses/:id/review` with `{ action: "correct", changes }` returns the reviewed `version`,
-the facts before and after, the affected `people`, and the `input` to save. The client sends that
-`input` to `PATCH /api/expenses/:id` with `expectedVersion`.
+`POST /api/expenses/:id/review` with `{ action: "correct", changes, openedVersion }` returns the
+reviewed `version`, the facts before and after, the affected `people`, the stored `attachment`, and
+the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` with
+`expectedVersion`.
 
 - **Only what changed.** `changes.details` holds the descriptive fields the person edited.
   `changes.division` holds the total, payer, people, and split, always together. The server applies
   them to the current expense, so saving a new name never restores an old total.
+- **Receipt lines.** `division.opened` is the receipt as the person opened it. When the expense
+  changed since `openedVersion`, only the lines, discount, people, and payer they edited replace the
+  stored ones. Lines are matched by ID. The total becomes the sum of the result.
+- **Competing edits.** Where both people changed the same thing, the review lists it under "Cambios
+  que reemplazas" and the button says "Guardar mi versión". Names, prices, offers, charges, and the
+  people of each line are compared, even when every total stays the same.
+- **Corrections that no longer fit.** When the expense changed since `openedVersion` and the
+  correction is refused, the answer is `409 VERSION_CONFLICT` with the stored expense in `before`.
+  The dialog links to it and offers to load it. Without `openedVersion` the original refusal is
+  returned.
 - **Same engine.** `previewExpenseUpdate` computes the shares and reversed payments. It is the plan
   `updateExpense` executes and the one MCP previews.
 - **Net balance.** What a person is owed minus what they owe, over every active expense of the
   household. Former members are included.
 - **When it asks.** The form opens the review when shares, balances, payments, the total, the payer, or
-  the split change, and whenever the expense changed since the page was opened. Other edits save
-  directly, still against the version on screen.
+  the split change, when a file would be replaced, and whenever the expense changed since the page
+  was opened. Other edits save directly, still against the version on screen.
 - **Stale reviews.** Recording a payment changes the version. If the write answers
   `409 VERSION_CONFLICT`, the client requests a new review, shows what changed, and asks again.
+  Closing a review accepts nothing: the next one is compared with the opened version again.
+- **Lost answers.** The form says when it cannot confirm a save. A retry reviews the stored expense
+  first, so a correction that went through is not applied twice.
 - **Permissions.** Any member can correct an expense. Only an admin, in the app, can recalculate an
   open one. Someone who left keeps their part, but cannot be added to an expense.
+
+## Receipt files
+
+A correction never carries the file. The browser uploads it afterwards to
+`PUT /api/expenses/:id/receipt` with `x-receipt-replaces`: the `id` of the stored file the person
+reviewed, or `none`. That ID is a hash, so storage keys stay on the server. The version is not used
+here, because a payment recorded during the upload would stop it for no reason.
+
+- **Nothing newer is lost.** The write checks the stored file in the same statement that replaces it.
+  If it is another one, the answer is `409 RECEIPT_CHANGED` with the current file and the person
+  decides again. The answer to a saved correction is never used to update what was reviewed.
+- **Cleanup.** The previous object is deleted only after D1 confirms that nothing uses it. If D1 does
+  not say whether the write happened, both objects stay and the answer is
+  `503 RECEIPT_UNCONFIRMED`. That can leave an unused object behind. `RECEIPT_NOT_SAVED` is certain.
+- **Other clients.** Without the header, the upload replaces any file, as before. MCP and the files
+  attached while creating an expense do not change.
 
 ## Deletions
 
 `{ action: "delete" }` returns the version and the affected people. `DELETE /api/expenses/:id?version=`
 deletes only that version. Repeating it after it went through answers `204` again. Without `version`
-the route works as before. Payments, receipts, and history stay stored, and payments stop counting.
+any version is deleted. Payments, receipts, and history stay stored, and payments stop counting.
+
+Expenses in another currency are read-only. `softDeleteExpense` refuses them for REST, with or
+without `version`, and for MCP, with `UNSUPPORTED_CURRENCY`. They can still be read and exported.
 
 Both review actions require a browser session.
 
 ## Building on reviews
 
-- A form calls `useCorrectionReview(expense).submit(input)` with a complete `ExpenseInput` and renders
-  `CorrectionDialog`. Send `itemization` only when the receipt lines changed.
+- A form calls `useCorrectionReview(expense).submit(input, file)` with a complete `ExpenseInput` and
+  renders `CorrectionDialog`. Send `itemization` only when the receipt lines changed.
+- Any screen that attaches a file to an expense uses `useReceiptUpload` and
+  `ReceiptReplacementDialog`.
 - Any screen that creates a purchase uses `useDuplicateReview` and `DuplicateDialog`.
 - A new server entry point calls `createReviewedExpenseForActor`.

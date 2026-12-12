@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Ok, type Result } from "ts-results";
 import {
 	attachExpenseReceipt,
 	attachExpenseReceiptIfMissing,
@@ -10,9 +11,14 @@ import {
 	countPaymentProofObjectReferences,
 	findShareByExpenseAndParticipant,
 } from "@/lib/db/expense-shares";
-import { getBindings } from "@/lib/db/bindings";
+import { getBindings, getDatabase } from "@/lib/db/bindings";
+import { isReceiptObjectReferenced } from "@/lib/db/expense-drafts";
+import { findExpenseById } from "@/lib/db/expenses";
+import type { DbError } from "@/lib/db/safe-db-call";
 import type { AcquiredMcpFile } from "@/lib/mcp/files";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { MemberActor } from "@/lib/types/actor";
+import { type ReceiptMetadata, REPLACES_NO_RECEIPT, type StoredReceipt } from "@/lib/types/receipt";
 import {
 	createPaymentProofObjectKey,
 	validatePaymentProofMetadata,
@@ -177,6 +183,99 @@ export async function attachMcpReceipt(
 		await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
 		return false;
 	}
+}
+
+/** What a person may see of the stored file, with an identity that does not reveal its key. */
+async function describeStoredReceipt(receipt: ReceiptMetadata | null) {
+	return (
+		receipt && {
+			filename: receipt.filename,
+			id: await sha256Base64Url(receipt.objectKey),
+			sizeBytes: receipt.sizeBytes,
+		}
+	);
+}
+
+export async function findStoredReceipt(
+	householdId: string,
+	expenseId: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<StoredReceipt | null, DbError>> {
+	const found = await findExpenseReceipt(householdId, expenseId, database);
+	return found.err ? found : Ok(await describeStoredReceipt(found.val));
+}
+
+/** Keeps the object unless the database confirms that nothing uses it. */
+async function deleteReceiptObjectIfUnreferenced(objectKey: string): Promise<void> {
+	const referenced = await isReceiptObjectReferenced(objectKey);
+	if (referenced.err || referenced.val) return;
+	await getBindings()
+		.RECEIPTS.delete(objectKey)
+		.catch(() => undefined);
+}
+
+export type ReviewedReceiptOutcome =
+	| { kind: "attached" | "failed" | "not_found" | "unconfirmed" }
+	| { kind: "changed"; receipt: StoredReceipt | null };
+
+/**
+ * Attaches a file only while the expense still has the one the person agreed to replace, or none.
+ * Nothing is deleted until the database has confirmed which of the two files it kept.
+ */
+export async function attachReviewedReceipt(
+	actor: MemberActor,
+	expenseId: string,
+	file: AcquiredMcpFile,
+	replaces: string,
+): Promise<ReviewedReceiptOutcome> {
+	const { RECEIPTS } = getBindings();
+	const metadata = validateReceiptMetadata({ ...file, sizeBytes: file.bytes.byteLength });
+	validateReceiptSignature(file.bytes, metadata.contentType);
+
+	const refuse = async (): Promise<ReviewedReceiptOutcome> => {
+		const expense = await findExpenseById(actor.householdId, expenseId);
+		const current = await findStoredReceipt(actor.householdId, expenseId);
+		if (expense.err || current.err) return { kind: "failed" };
+		// The same file is still there, so it was the person who lost access in the meantime.
+		if (!expense.val || (current.val?.id ?? REPLACES_NO_RECEIPT) === replaces)
+			return { kind: "not_found" };
+		return { kind: "changed", receipt: current.val };
+	};
+
+	const previous = await findExpenseReceipt(actor.householdId, expenseId);
+	if (previous.err) return { kind: "failed" };
+	const stored = await describeStoredReceipt(previous.val);
+	if ((stored?.id ?? REPLACES_NO_RECEIPT) !== replaces) return refuse();
+
+	const objectKey = createReceiptObjectKey(expenseId, metadata.contentType);
+	try {
+		await RECEIPTS.put(objectKey, file.bytes, {
+			httpMetadata: { contentType: metadata.contentType },
+		});
+	} catch {
+		await RECEIPTS.delete(objectKey).catch(() => undefined);
+		return { kind: "failed" };
+	}
+	const previousKey = previous.val?.objectKey ?? null;
+	const result = await attachExpenseReceipt(
+		actor,
+		expenseId,
+		{ ...metadata, objectKey },
+		undefined,
+		undefined,
+		previousKey,
+	);
+	if (result.err) {
+		// The write may have gone through, or may still do so. Only finding the new file in use
+		// settles it. Otherwise both stay, because a leftover file is safer than a lost one.
+		const referenced = await isReceiptObjectReferenced(objectKey);
+		if (referenced.err || !referenced.val) return { kind: "unconfirmed" };
+	} else if (!result.val.attached) {
+		await RECEIPTS.delete(objectKey).catch(() => undefined);
+		return refuse();
+	}
+	if (previousKey) await deleteReceiptObjectIfUnreferenced(previousKey);
+	return { kind: "attached" };
 }
 
 export async function deletePaymentProofObjectIfUnreferenced(objectKey: string): Promise<void> {

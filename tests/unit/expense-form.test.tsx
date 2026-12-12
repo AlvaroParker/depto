@@ -2,8 +2,8 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Ok } from "ts-results";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Err, Ok } from "ts-results";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { putReceiptFile, uploadReceipt } from "@/lib/api/receipts";
 import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
@@ -12,6 +12,8 @@ import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draf
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
+import type { StoredReceipt } from "@/lib/types/receipt";
+import { expenseFacts } from "@/lib/util/expense-review";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
@@ -892,45 +894,93 @@ describe("expense form with receipt lines", () => {
 		expect(save()).toEqual({
 			action: "correct",
 			changes: { details: { name: "Verduras" } },
+			openedVersion: 4,
 		});
 	});
 
-	it("uploads the pending receipt once a retry confirms the earlier correction was saved", async () => {
-		const facts = {
-			amountMinor: expense.amountMinor,
-			payerName: expense.payer.name,
-			splitLabel: "Por productos",
-		};
-		const request = vi
-			.fn()
-			.mockResolvedValueOnce(
-				Response.json({
-					after: { ...facts, name: "Verduras" },
-					before: { ...facts, name: expense.name },
-					input: { name: "Verduras" },
-					people: [],
-					version: expense.version,
-				}),
-			)
-			.mockRejectedValueOnce(new TypeError("offline"))
-			.mockResolvedValueOnce(Response.json({ unchanged: true, version: 5 }));
-		vi.mocked(uploadReceipt).mockResolvedValueOnce(Ok(expense));
-		vi.stubGlobal("fetch", request);
-		const user = userEvent.setup();
-		const { container } = renderForm(expense);
-		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
+	describe("with a new file", () => {
 		const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
-		await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
-		const submit = screen.getByRole("button", { name: "Guardar cambios" });
-		await user.click(submit);
-		await screen.findByText(/No pudimos conectarnos/);
-		expect(uploadReceipt).not.toHaveBeenCalled();
-		await waitFor(() => expect(submit).toBeEnabled());
-		await user.click(submit);
-		await waitFor(() =>
-			expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, expect.any(Function)),
-		);
-		expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		const original: StoredReceipt = { filename: "original.pdf", id: "original", sizeBytes: 10 };
+		const newer: StoredReceipt = { filename: "de-camila.pdf", id: "newer", sizeBytes: 20 };
+
+		function reviewed(attachment: StoredReceipt | null) {
+			const before = expenseFacts(expense);
+			return Response.json({
+				after: { ...before, name: "Verduras" },
+				attachment,
+				before,
+				input: { name: "Verduras" },
+				people: [],
+				version: expense.version,
+			});
+		}
+
+		async function renameWithFile(request: Mock) {
+			vi.mocked(uploadReceipt).mockReset();
+			vi.stubGlobal("fetch", request);
+			const user = userEvent.setup();
+			const { container } = renderForm(expense);
+			fireEvent.change(screen.getByLabelText("Nombre del gasto"), {
+				target: { value: "Verduras" },
+			});
+			await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
+			await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
+			return user;
+		}
+
+		it("asks about a file that arrived while an earlier save went unconfirmed", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(
+					Response.json({ attachment: newer, unchanged: true, version: expense.version! + 2 }),
+				);
+			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos confirmar si los cambios se guardaron/);
+			const submit = screen.getByRole("button", { name: "Guardar cambios" });
+			await waitFor(() => expect(submit).toBeEnabled());
+			await user.click(submit);
+
+			const dialog = await screen.findByRole("dialog", { name: "El comprobante cambió" });
+			expect(dialog).toHaveTextContent("de-camila.pdf");
+			expect(uploadReceipt).not.toHaveBeenCalled();
+			vi.mocked(uploadReceipt).mockResolvedValueOnce(Ok(expense));
+			await user.click(within(dialog).getByRole("button", { name: "Reemplazar comprobante" }));
+			await waitFor(() =>
+				expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, newer, expect.any(Function)),
+			);
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("replaces only the reviewed file, even if the saved correction names a newer one", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(original))
+				.mockResolvedValueOnce(Response.json({ ...expense, receiptFilename: newer.filename }));
+			const user = await renameWithFile(request);
+			vi.mocked(uploadReceipt).mockResolvedValueOnce(
+				Err({ code: "RECEIPT_CHANGED", httpStatus: 409, message: "Cambió.", receipt: newer }),
+			);
+			const review = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+			expect(review).toHaveTextContent("original.pdf");
+			await user.click(
+				within(review).getByRole("button", { name: "Guardar y reemplazar archivo" }),
+			);
+
+			const dialog = await screen.findByRole("dialog", { name: "El comprobante cambió" });
+			expect(uploadReceipt).toHaveBeenCalledExactlyOnceWith(
+				expense.id,
+				file,
+				original,
+				expect.any(Function),
+			);
+			await user.click(within(dialog).getByRole("button", { name: "Conservar el actual" }));
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"El gasto se guardó. Conserva el comprobante «de-camila.pdf» y no subimos «boleta.pdf».",
+			);
+			expect(screen.getByRole("link", { name: "Ir al gasto" })).toBeInTheDocument();
+		});
 	});
 
 	it("keeps recorded shares when every product still names the same people", () => {

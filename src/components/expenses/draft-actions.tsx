@@ -62,8 +62,8 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 
 	function publish() {
 		run("publish", async () => {
-			const { acknowledgedDuplicateIds } = duplicates.begin(`${draft.id}:${draft.version}`);
-			const result = await publishDraft(draft.id, draft.version, acknowledgedDuplicateIds);
+			const { acknowledgedDuplicates } = duplicates.begin(`${draft.id}:${draft.version}`);
+			const result = await publishDraft(draft.id, draft.version, acknowledgedDuplicates);
 			if (result.err) {
 				if (duplicates.handle(result.val)) return;
 				// The page underneath shows the draft as it is now, next to what went wrong.

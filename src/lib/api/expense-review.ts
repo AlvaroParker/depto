@@ -2,6 +2,8 @@ import type { Result } from "ts-results";
 import { apiRequest, type ApiResult } from "@/lib/api/client";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import type {
+	AcknowledgedDuplicate,
+	CorrectionConflictApiError,
 	ExpenseCorrection,
 	ExpenseCorrectionReview,
 	ExpenseDeletionReview,
@@ -15,7 +17,7 @@ function expenseUrl(id: string, suffix = ""): string {
 /** Repeating the request with the same key and content returns the expense already created. */
 export function createReviewedExpense(
 	input: ExpenseCreateInput,
-	review: { acknowledgedDuplicateIds: string[]; idempotencyKey: string },
+	review: { acknowledgedDuplicates: AcknowledgedDuplicate[]; idempotencyKey: string },
 ): Promise<Result<ExpenseDetail, PossibleDuplicateApiError>> {
 	return apiRequest("/api/expenses", {
 		body: JSON.stringify({ ...input, ...review }),
@@ -26,9 +28,10 @@ export function createReviewedExpense(
 export function reviewCorrection(
 	id: string,
 	changes: ExpenseCorrection,
-): Promise<ApiResult<ExpenseCorrectionReview>> {
+	openedVersion: number | undefined,
+): Promise<Result<ExpenseCorrectionReview, CorrectionConflictApiError>> {
 	return apiRequest(expenseUrl(id, "/review"), {
-		body: JSON.stringify({ action: "correct", changes }),
+		body: JSON.stringify({ action: "correct", changes, openedVersion }),
 		method: "POST",
 	});
 }

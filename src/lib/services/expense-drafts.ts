@@ -34,7 +34,7 @@ import {
 	type ExpenseDraftContent,
 	type ExpenseDraftReview,
 } from "@/lib/types/expense-draft";
-import type { PossibleDuplicate } from "@/lib/types/expense-review";
+import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
 import { withLineIds } from "@/lib/util/draft-lines";
 import { draftShares, paidWithoutAmountError } from "@/lib/util/expense-shares";
 import {
@@ -238,7 +238,7 @@ export async function publishDraftForActor(
 	id: string,
 	version: number,
 	dependencies: DraftDependencies = boundDependencies(),
-	acknowledgedDuplicateIds: string[] = [],
+	acknowledgedDuplicates: AcknowledgedDuplicate[] = [],
 ): Promise<PublishDraftOutcome> {
 	const { database, email } = dependencies;
 	const found = await findExpenseDraft(actor, id, database);
@@ -259,7 +259,7 @@ export async function publishDraftForActor(
 		evaluated.input,
 		actor,
 		{ idempotencyKey: id, requestHash: `version:${version}`, toolName: "publish_expense_draft" },
-		acknowledgedDuplicateIds,
+		acknowledgedDuplicates,
 		{ database, email },
 		{
 			receipt,

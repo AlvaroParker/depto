@@ -10,6 +10,7 @@ import {
 	type ExpenseDraftVisibility,
 	type PublishDraftResponse,
 } from "@/lib/types/expense-draft";
+import type { AcknowledgedDuplicate } from "@/lib/types/expense-review";
 
 type DraftResult<T> = Promise<Result<T, ExpenseDraftApiError>>;
 
@@ -97,10 +98,10 @@ export function setDraftVisibility(
 export function publishDraft(
 	id: string,
 	version: number,
-	acknowledgedDuplicateIds: string[] = [],
+	acknowledgedDuplicates: AcknowledgedDuplicate[] = [],
 ): DraftResult<PublishDraftResponse> {
 	return apiRequest(draftUrl(id, "/publish"), {
-		body: JSON.stringify({ acknowledgedDuplicateIds, version }),
+		body: JSON.stringify({ acknowledgedDuplicates, version }),
 		method: "POST",
 	});
 }

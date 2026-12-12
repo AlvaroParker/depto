@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { deleteExpenseVersion, reviewDeletion } from "@/lib/api/expense-review";
+import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDeletionReview, ExpenseFacts } from "@/lib/types/expense-review";
 import { describeOutsideChanges, type FactChange } from "@/lib/util/expense-review";
 
@@ -57,14 +58,22 @@ export function DeleteExpenseButton({
 	const [review, setReview] = useState<ExpenseDeletionReview | null>(null);
 	const [outside, setOutside] = useState<FactChange[] | null>(null);
 	const [error, setError] = useState("");
+	/** Nothing is gained by asking again, for example because someone else already deleted it. */
+	const [final, setFinal] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [pending, startTransition] = useTransition();
+
+	function fail({ httpStatus = 0, message }: ApiError) {
+		setError(message);
+		setFinal(httpStatus >= 400 && httpStatus < 500);
+	}
 
 	/** Every opening asks again, because balances move with any payment in the household. */
 	async function load(previous = opened) {
 		const current = ++request.current;
 		setLoading(true);
 		setError("");
+		setFinal(false);
 		const result = await reviewDeletion(expenseId);
 		// Closing and reopening the dialog may have started a more recent review.
 		if (current !== request.current) return;
@@ -72,7 +81,7 @@ export function DeleteExpenseButton({
 		if (result.err) {
 			setReview(null);
 			setOutside(null);
-			setError(result.val.message);
+			fail(result.val);
 			return;
 		}
 		setOutside(
@@ -96,7 +105,7 @@ export function DeleteExpenseButton({
 			const result = await deleteExpenseVersion(expenseId, reviewed.version);
 			if (result.err) {
 				if (result.val.code === "VERSION_CONFLICT") await load(reviewed);
-				else setError(result.val.message);
+				else fail(result.val);
 				return;
 			}
 			router.replace("/expenses");
@@ -122,7 +131,7 @@ export function DeleteExpenseButton({
 			>
 				<div className="grid min-w-0 gap-5">
 					{outside ? (
-						<StaleNotice changes={outside}>
+						<StaleNotice changes={outside} expenseId={expenseId}>
 							Todavía no se elimina. Revisa el gasto actual antes de confirmar.
 						</StaleNotice>
 					) : null}
@@ -140,8 +149,8 @@ export function DeleteExpenseButton({
 						<ImpactSkeleton people={opened.before.people} />
 					) : null}
 					<ReviewActions
-						cancelLabel="Cancelar"
-						confirmLabel={review || loading ? "Eliminar gasto" : "Reintentar"}
+						cancelLabel={final ? "Cerrar" : "Cancelar"}
+						confirmLabel={final ? null : review || loading ? "Eliminar gasto" : "Reintentar"}
 						disabled={loading}
 						error={error}
 						onCancel={() => setOpen(false)}
@@ -153,11 +162,13 @@ export function DeleteExpenseButton({
 						pendingLabel="Eliminando gasto…"
 						variant={review || loading ? "danger" : "primary"}
 					>
-						El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su
-						historial.
-						{payments
-							? " Si hubo una transferencia, tendrán que devolver el dinero fuera de Depto."
-							: null}
+						{final
+							? null
+							: `El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su historial.${
+									payments
+										? " Depto no mueve dinero. Si hay algo que devolver, acuérdenlo entre ustedes."
+										: ""
+								}`}
 					</ReviewActions>
 				</div>
 			</Dialog>

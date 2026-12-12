@@ -129,7 +129,8 @@ These routes require a browser session. Bearer tokens are refused.
 | `PUT /api/expense-drafts/:id/receipt?version=`                     | `{ draft }`; same body and headers as expense files    |
 | `DELETE /api/expense-drafts/:id/receipt?version=`                  | `{ draft }`                                            |
 
-Publishing also accepts `acknowledgedDuplicateIds`, the similar expenses the person has reviewed.
+Publishing also accepts `acknowledgedDuplicates`, the similar expenses the person has reviewed, each
+with its `expenseId`, `version`, and `reason`. See [Expense reviews](expense-review.md).
 
 `review` is either `{ ready: true, shares }`, with the exact amounts publishing would record, or
 `{ ready: false, errors }`, with Spanish messages by field.

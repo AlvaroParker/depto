@@ -1,4 +1,4 @@
-import { ArrowRight, LoaderCircle, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowRight, ExternalLink, LoaderCircle, TriangleAlert, Undo2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,8 +66,8 @@ function ChangeRow({ after, before, label }: { after: string; before?: string; l
 export function FieldChanges({ changes }: { changes: FactChange[] }) {
 	return (
 		<dl className="grid min-w-0 gap-2 text-sm leading-6">
-			{changes.map((change) => (
-				<ChangeRow key={change.label} {...change} />
+			{changes.map(({ key, ...change }) => (
+				<ChangeRow key={key} {...change} />
 			))}
 		</dl>
 	);
@@ -96,9 +96,9 @@ function PaymentConsequence({
 			<Undo2 aria-hidden className="mt-0.5 shrink-0" size={16} />
 			<span className="min-w-0">
 				{action === "delete"
-					? `${person.isViewer ? "Tu" : "Su"} pago de ${amount} deja de contar. Sigue en el historial.`
+					? `Lo pagado por ${whose} parte (${amount}) deja de contar. Sigue en el historial.`
 					: person.paymentMinor > 0
-						? `Se anula ${whose} pago de ${amount}${person.proofRemoved ? " y se quita su comprobante" : ""}.`
+						? `Se anula lo pagado por ${whose} parte: ${amount}${person.proofRemoved ? ". También se quita su comprobante" : ""}.`
 						: `Se quita ${whose} comprobante de pago.`}
 				{action === "correct" && !person.active && person.paymentMinor > 0
 					? " Como ya no está en la casa, no podrá registrarlo otra vez."
@@ -171,7 +171,15 @@ export function ImpactList({
  * Says what someone else changed since the person last looked. It takes focus, because the figures
  * below are new and confirming the old ones is no longer possible.
  */
-export function StaleNotice({ changes, children }: { changes: FactChange[]; children: ReactNode }) {
+export function StaleNotice({
+	changes,
+	children,
+	expenseId,
+}: {
+	changes: FactChange[];
+	children: ReactNode;
+	expenseId: string;
+}) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		ref.current?.focus();
@@ -194,15 +202,27 @@ export function StaleNotice({ changes, children }: { changes: FactChange[]; chil
 					<FieldChanges changes={changes} />
 				</div>
 			) : (
-				<p className="text-ink-muted mt-1">
-					Cambió otro detalle del gasto, como un comprobante o una línea del recibo.
+				<p className="mt-1">
+					Cambió un detalle que no aparece aquí, como el folio o un comprobante de pago.
 				</p>
 			)}
+			<a
+				className="text-warning-strong focus-visible:outline-ink -mb-2 inline-flex min-h-11 items-center gap-1.5 font-semibold underline-offset-4 hover:underline focus-visible:outline-2"
+				href={`/expenses/${expenseId}`}
+				rel="noreferrer"
+				target="_blank"
+			>
+				Ver el gasto guardado <ExternalLink aria-hidden size={14} />
+				<span className="sr-only">Se abre en otra pestaña</span>
+			</a>
 		</div>
 	);
 }
 
-/** Keep payment consequences visible during retries. */
+/**
+ * Keep payment consequences visible during retries. Without a `confirmLabel` only the way out is
+ * left, for a failure that trying again cannot fix.
+ */
 export function ReviewActions({
 	cancelLabel,
 	children,
@@ -217,7 +237,7 @@ export function ReviewActions({
 }: {
 	cancelLabel: string;
 	children?: ReactNode;
-	confirmLabel: string;
+	confirmLabel: string | null;
 	disabled?: boolean;
 	error: string;
 	onCancel: () => void;
@@ -227,12 +247,17 @@ export function ReviewActions({
 	variant?: "danger" | "primary";
 }) {
 	const blocked = pending || disabled;
+	const alert = useRef<HTMLParagraphElement>(null);
+	// Removing the confirm button would otherwise leave keyboard focus outside the dialog.
+	useEffect(() => {
+		if (error && document.activeElement === document.body) alert.current?.focus();
+	}, [confirmLabel, error]);
 	return (
 		<div className="min-w-0">
 			<div className="grid gap-2 text-sm leading-5">
 				{children ? <p className="text-ink-muted">{children}</p> : null}
 				{error ? (
-					<p className="text-danger" role="alert">
+					<p className="text-danger outline-none" ref={alert} role="alert" tabIndex={-1}>
 						{error}
 					</p>
 				) : null}
@@ -242,18 +267,20 @@ export function ReviewActions({
 					{cancelLabel}
 				</Button>
 				{/* Not `disabled`, which would drop keyboard focus just before a retry. */}
-				<Button
-					aria-busy={pending}
-					aria-disabled={blocked}
-					className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
-					onClick={() => {
-						if (!blocked) onConfirm();
-					}}
-					variant={variant}
-				>
-					{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-					{pending ? pendingLabel : confirmLabel}
-				</Button>
+				{confirmLabel ? (
+					<Button
+						aria-busy={pending}
+						aria-disabled={blocked}
+						className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
+						onClick={() => {
+							if (!blocked) onConfirm();
+						}}
+						variant={variant}
+					>
+						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
+						{pending ? pendingLabel : confirmLabel}
+					</Button>
+				) : null}
 			</div>
 		</div>
 	);

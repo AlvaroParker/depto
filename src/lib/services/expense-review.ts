@@ -1,5 +1,6 @@
 import "server-only";
 
+import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import { getDatabase } from "@/lib/db/bindings";
 import {
 	findDuplicateExpenses,
@@ -20,6 +21,7 @@ import {
 	createIdempotentExpenseForActor,
 	type ExpenseServiceDependencies,
 } from "@/lib/services/expenses";
+import { findStoredReceipt } from "@/lib/services/files";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import {
 	type ExpenseCreateInput,
@@ -28,6 +30,7 @@ import {
 	ExpensePatchSchema,
 } from "@/lib/types/expense";
 import type {
+	AcknowledgedDuplicate,
 	DuplicateConfidence,
 	DuplicateField,
 	ExpenseCorrection,
@@ -37,8 +40,10 @@ import type {
 	PersonImpact,
 	PossibleDuplicate,
 } from "@/lib/types/expense-review";
+import type { StoredReceipt } from "@/lib/types/receipt";
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
-import { expenseFacts, splitLabel } from "@/lib/util/expense-review";
+import { expenseFacts, receiptLineFacts, splitLabel } from "@/lib/util/expense-review";
+import { applyReceiptEdits, receiptVersion } from "@/lib/util/receipt-lines";
 
 type StorageError = { kind: "storage_error" };
 
@@ -46,10 +51,10 @@ type StorageError = { kind: "storage_error" };
 export async function findPossibleDuplicates(
 	householdId: string,
 	input: ExpenseCreateInput,
-	acknowledgedIds: string[] = [],
+	acknowledged: AcknowledgedDuplicate[] = [],
 	database: D1Database = getDatabase(),
 ): Promise<PossibleDuplicate[] | null> {
-	const found = await findDuplicateExpenses(householdId, input, database, acknowledgedIds);
+	const found = await findDuplicateExpenses(householdId, input, database, acknowledged);
 	if (found.err) return null;
 	const { matches } = found.val;
 	if (matches.length === 0) return [];
@@ -76,7 +81,11 @@ export async function findPossibleDuplicates(
 			["documentType", identity.receiptType, match.receiptType],
 			["folio", identity.folio, match.folio],
 			["date", input.expenseDate, match.expenseDate],
-			["amount", input.amountMinor, match.amountMinor],
+			[
+				"amount",
+				`${DEFAULT_CURRENCY} ${input.amountMinor}`,
+				`${match.currency} ${match.amountMinor}`,
+			],
 		];
 		const known = facts.filter(([, mine, theirs]) => mine && theirs);
 		const matched = known.filter(([, mine, theirs]) => mine === theirs).map(([field]) => field);
@@ -92,6 +101,7 @@ export async function findPossibleDuplicates(
 		return {
 			amountMinor: match.amountMinor,
 			confidence,
+			currency: match.currency,
 			different: known.filter(([, mine, theirs]) => mine !== theirs).map(([field]) => field),
 			expenseDate: match.expenseDate,
 			expenseId: match.expenseId,
@@ -99,7 +109,9 @@ export async function findPossibleDuplicates(
 			merchantName: match.merchantName,
 			name: match.name,
 			payerName: person?.payerName ?? "",
+			reason: match.reason,
 			registeredByName: person?.registeredByName ?? null,
+			version: match.version,
 		};
 	});
 }
@@ -118,7 +130,7 @@ export async function createReviewedExpenseForActor(
 	input: ExpenseCreateInput,
 	actor: Pick<AuthenticatedActor, "displayName" | "householdId" | "userId">,
 	idempotency: Parameters<typeof createIdempotentExpenseForActor>[2],
-	acknowledgedDuplicateIds: string[],
+	acknowledgedDuplicates: AcknowledgedDuplicate[],
 	dependencies: ExpenseServiceDependencies = {},
 	extras: ExpenseCreationExtras = {},
 ): Promise<ReviewedCreationResult> {
@@ -135,7 +147,7 @@ export async function createReviewedExpenseForActor(
 				prepareDuplicateGuard(
 					actor.householdId,
 					input,
-					acknowledgedDuplicateIds,
+					acknowledgedDuplicates,
 					expenseId,
 					database,
 				),
@@ -147,7 +159,7 @@ export async function createReviewedExpenseForActor(
 	const duplicates = await findPossibleDuplicates(
 		actor.householdId,
 		input,
-		acknowledgedDuplicateIds,
+		acknowledgedDuplicates,
 		database,
 	);
 	return duplicates?.length ? { duplicates, kind: "possible_duplicate" } : created;
@@ -223,8 +235,32 @@ function describeImpact(
 	});
 }
 
+/**
+ * A division is saved whole, except for a receipt that also changed since it was opened. Then only
+ * the lines the person changed replace the stored ones.
+ */
+function resolveDivision(
+	expense: ExpenseDetail,
+	{ opened, ...mine }: NonNullable<ExpenseCorrection["division"]>,
+	stale: boolean,
+) {
+	const stored = receiptVersion(expense);
+	const { itemization, paidByParticipantId, participantIds } = mine;
+	if (!stale || !opened || !stored || !itemization?.items.every((item) => item.id)) return mine;
+	return {
+		...mine,
+		...applyReceiptEdits(opened, { itemization, participantIds }, stored),
+		paidByParticipantId:
+			paidByParticipantId === opened.paidByParticipantId ? expense.payer.id : paidByParticipantId,
+	};
+}
+
 /** Puts the person's changes on top of the current expense, so nobody else's correction is lost. */
-function applyCorrection(expense: ExpenseDetail, { details, division }: ExpenseCorrection) {
+function applyCorrection(
+	expense: ExpenseDetail,
+	{ details, division }: ExpenseCorrection,
+	stale: boolean,
+) {
 	return ExpensePatchSchema.safeParse({
 		description: expense.description,
 		expenseDate: expense.expenseDate,
@@ -235,20 +271,22 @@ function applyCorrection(expense: ExpenseDetail, { details, division }: ExpenseC
 		name: expense.name,
 		receiptType: expense.receiptType,
 		...details,
-		...(division ?? {
-			amountMinor: expense.amountMinor,
-			currency: expense.currency,
-			paidByParticipantId: expense.payer.id,
-			participantIds: expense.shares.map((share) => share.participant.id),
-			shareAllocations:
-				expense.splitMode === "equal"
-					? undefined
-					: expense.shares.map((share) => ({
-							participantId: share.participant.id,
-							shareAmountMinor: share.shareAmountMinor,
-						})),
-			splitMode: expense.splitMode,
-		}),
+		...(division
+			? resolveDivision(expense, division, stale)
+			: {
+					amountMinor: expense.amountMinor,
+					currency: expense.currency,
+					paidByParticipantId: expense.payer.id,
+					participantIds: expense.shares.map((share) => share.participant.id),
+					shareAllocations:
+						expense.splitMode === "equal"
+							? undefined
+							: expense.shares.map((share) => ({
+									participantId: share.participant.id,
+									shareAmountMinor: share.shareAmountMinor,
+								})),
+					splitMode: expense.splitMode,
+				}),
 	});
 }
 
@@ -263,8 +301,10 @@ function factsAfter(
 	const paid = new Map(
 		expense.shares.map((share) => [share.participant.id, share.reimbursedMinor ?? 0]),
 	);
+	const { attachment, receiptLines } = expenseFacts(expense);
 	return {
 		amountMinor: input.amountMinor,
+		attachment,
 		currency: input.currency,
 		description: input.description || null,
 		expenseDate: input.expenseDate,
@@ -285,6 +325,12 @@ function factsAfter(
 						},
 					];
 		}),
+		receiptLines: input.itemization
+			? receiptLineFacts({
+					itemization: input.itemization,
+					participantIds: input.participantIds,
+				})
+			: receiptLines,
 		splitLabel: splitLabel(
 			input.splitMode ?? expense.splitMode,
 			Boolean(input.itemization ?? expense.itemization),
@@ -292,27 +338,67 @@ function factsAfter(
 	};
 }
 
-export type CorrectionReviewResult =
-	| StorageError
+/** Why a correction cannot be applied, which may be because the expense is no longer the same. */
+type CorrectionRefusal =
 	| { errors: Record<string, string[]>; kind: "invalid" }
-	| { kind: "forbidden" | "itemization_required" | "not_found" | "unsupported_currency" }
+	| { kind: "forbidden" | "itemization_required" };
+
+type PlannedCorrection =
+	| CorrectionRefusal
+	| StorageError
+	| { kind: "not_found" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseCorrectionReview };
 
-/** Shows what a correction does to everyone involved, against the expense as it is right now. */
+export type CorrectionReviewResult =
+	| PlannedCorrection
+	| { before: ExpenseFacts; kind: "version_conflict"; refusal: CorrectionRefusal; version: number };
+
+/**
+ * Shows what a correction does to everyone involved, against the expense as it is right now. With
+ * the version the person opened, a correction that no longer fits is reported as a conflict with
+ * the current expense and not as a mistake in what they wrote.
+ */
 export async function reviewExpenseCorrection(
 	actor: AuthenticatedActor,
 	expenseId: string,
 	correction: ExpenseCorrection,
 	database: D1Database = getDatabase(),
+	openedVersion?: number,
 ): Promise<CorrectionReviewResult> {
-	const { householdId } = actor;
-	const found = await findExpenseById(householdId, expenseId, database);
+	const found = await findExpenseById(actor.householdId, expenseId, database);
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
-	if (expense.currency !== "CLP") return { kind: "unsupported_currency" };
+	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
+	const attachment = await findStoredReceipt(actor.householdId, expenseId, database);
+	if (attachment.err) return { kind: "storage_error" };
+	const stale = openedVersion !== undefined && openedVersion !== expense.version;
+	const planned = await planCorrection(actor, expense, attachment.val, correction, stale, database);
+	if (
+		stale &&
+		(planned.kind === "forbidden" ||
+			planned.kind === "invalid" ||
+			planned.kind === "itemization_required")
+	)
+		return {
+			before: expenseFacts(expense),
+			kind: "version_conflict",
+			refusal: planned,
+			version: expense.version!,
+		};
+	return planned;
+}
 
-	const parsed = applyCorrection(expense, correction);
+async function planCorrection(
+	actor: AuthenticatedActor,
+	expense: ExpenseDetail,
+	attachment: StoredReceipt | null,
+	correction: ExpenseCorrection,
+	stale: boolean,
+	database: D1Database,
+): Promise<PlannedCorrection> {
+	const { householdId } = actor;
+	const parsed = applyCorrection(expense, correction, stale);
 	if (!parsed.success) {
 		const errors: Record<string, string[]> = {};
 		for (const { message, path } of parsed.error.issues)
@@ -398,6 +484,7 @@ export async function reviewExpenseCorrection(
 		kind: "review",
 		review: {
 			after: factsAfter(expense, input, changes, kind?.val?.name ?? expense.kind.name, household),
+			attachment,
 			before: expenseFacts(expense),
 			input: { ...input, resetPaidReimbursements: preview.requiresPaidReset },
 			people: describeImpact(
@@ -429,7 +516,7 @@ export async function reviewExpenseDeletion(
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
-	if (expense.currency !== "CLP") return { kind: "unsupported_currency" };
+	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
 	let household: HouseholdBalance[];
 	try {
 		household = await listHouseholdBalances(actor.householdId, database);

@@ -45,9 +45,9 @@ export async function POST(request: Request): Promise<NextResponse> {
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const options = CreateExpenseOptionsSchema.safeParse(body);
 	if (!options.success) return validationErrorResponse(options.error);
-	const { acknowledgedDuplicateIds, idempotencyKey } = options.data;
+	const { acknowledgedDuplicates, idempotencyKey } = options.data;
 	const result =
-		acknowledgedDuplicateIds || idempotencyKey
+		acknowledgedDuplicates || idempotencyKey
 			? await createReviewedExpenseForActor(
 					parsed.data,
 					authenticated.actor,
@@ -56,7 +56,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 						requestHash: await sha256Base64Url(JSON.stringify(parsed.data)),
 						toolName: "web_create_expense",
 					},
-					acknowledgedDuplicateIds ?? [],
+					acknowledgedDuplicates ?? [],
 				)
 			: await createExpenseForActor(parsed.data, authenticated.actor);
 	if (result.kind === "possible_duplicate") return possibleDuplicateResponse(result.duplicates);

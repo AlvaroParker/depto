@@ -2,24 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { auth } from "@/auth";
 import { POST as createExpense } from "@/app/api/expenses/route";
 import { DELETE as deleteExpense, PATCH as patchExpense } from "@/app/api/expenses/[id]/route";
+import { GET as getReceipt, PUT as putReceipt } from "@/app/api/expenses/[id]/receipt/route";
 import { POST as reviewExpense } from "@/app/api/expenses/[id]/review/route";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpenseDraft } from "@/lib/db/expense-drafts";
 import { findExpenseById } from "@/lib/db/expenses";
 import { endHouseholdMembership } from "@/lib/db/households";
 import { recordReimbursement } from "@/lib/db/reimbursements";
+import { deleteExpenseTool } from "@/lib/mcp/tools";
 import { publishDraftForActor } from "@/lib/services/expense-drafts";
 import { findPossibleDuplicates } from "@/lib/services/expense-review";
-import type { SessionActor } from "@/lib/types/actor";
+import type { OAuthActor, SessionActor } from "@/lib/types/actor";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT } from "@/lib/types/expense-draft";
 import type {
+	AcknowledgedDuplicate,
 	ExpenseCorrectionReview,
 	ExpenseDeletionReview,
+	PossibleDuplicate,
 	PossibleDuplicateApiError,
 } from "@/lib/types/expense-review";
-import { correctionChanges } from "@/lib/util/expense-review";
+import {
+	competingChanges,
+	correctionChanges,
+	describeOutsideChanges,
+	expenseFacts,
+} from "@/lib/util/expense-review";
 import { TEST_HOUSEHOLD_ID as HOME } from "../fixtures/constants";
+import { PNG_BYTES } from "../fixtures/files";
 import {
 	insertTestHousehold,
 	prepareTestAccount,
@@ -132,12 +142,22 @@ async function reviewCorrection(expense: ExpenseDetail, changes: Partial<Expense
 		name: expense.name,
 		paidByParticipantId: expense.payer.id,
 		participantIds: expense.shares.map((share) => share.participant.id),
+		...(expense.itemization
+			? {
+					shareAllocations: expense.shares.map(({ participant, shareAmountMinor }) => ({
+						participantId: participant.id,
+						shareAmountMinor,
+					})),
+				}
+			: {}),
 		splitMode: expense.splitMode,
+		...(changes.itemization ? { shareAllocations: undefined, splitMode: undefined } : {}),
 	};
 	const response = await reviewExpense(
 		call("POST", {
 			action: "correct",
 			changes: correctionChanges(expense, { ...current, ...changes }),
+			openedVersion: expense.version,
 		}),
 		at(expense.id),
 	);
@@ -146,6 +166,13 @@ async function reviewCorrection(expense: ExpenseDetail, changes: Partial<Expense
 
 const save = (id: string, review: ExpenseCorrectionReview) =>
 	patchExpense(call("PATCH", { ...review.input, expectedVersion: review.version }), at(id));
+
+const accept = (duplicates: PossibleDuplicate[]): AcknowledgedDuplicate[] =>
+	duplicates.map(({ expenseId, reason, version }) => ({ expenseId, reason, version }));
+
+/** No client can record another currency, but older expenses may have one. */
+const useDollars = (id: string) =>
+	state.database!.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?").bind(id).run();
 
 async function activeExpenses(): Promise<number | null> {
 	return state
@@ -190,7 +217,8 @@ describe("expense reviews", () => {
 
 			const stopped = await post(request);
 			expect(stopped.status).toBe(409);
-			expect((await stopped.json()) as PossibleDuplicateApiError).toMatchObject({
+			const { code, duplicates } = (await stopped.json()) as PossibleDuplicateApiError;
+			expect({ code, duplicates }).toMatchObject({
 				code: "POSSIBLE_DUPLICATE",
 				duplicates: [
 					{
@@ -206,13 +234,14 @@ describe("expense reviews", () => {
 
 			// Someone records the same purchase while the person decides. Only that one is new to them.
 			const meanwhile = await record({ name: "Verduras" });
-			const reviewed = { ...request, acknowledgedDuplicateIds: [first.id] };
+			const seen = accept(duplicates!);
+			const reviewed = { ...request, acknowledgedDuplicates: seen };
 			const again = (await (await post(reviewed)).json()) as PossibleDuplicateApiError;
 			expect(again.duplicates?.map(({ expenseId }) => expenseId)).toEqual([meanwhile.id]);
 
 			const confirmed = {
 				...request,
-				acknowledgedDuplicateIds: [first.id, meanwhile.id],
+				acknowledgedDuplicates: [...seen, ...accept(again.duplicates!)],
 			};
 			const created = await post(confirmed);
 			expect(created.status).toBe(201);
@@ -269,7 +298,7 @@ describe("expense reviews", () => {
 			const content = { ...EMPTY_DRAFT_CONTENT, ...FAIR, itemization: null };
 			const created = (await createExpenseDraft(actor("camila"), content, null)).unwrap();
 			if (!("draft" in created)) throw new Error("fixture failed");
-			const publish = (acknowledged: string[] = []) =>
+			const publish = (acknowledged: AcknowledgedDuplicate[] = []) =>
 				publishDraftForActor(
 					actor("camila"),
 					created.draft.id,
@@ -277,16 +306,69 @@ describe("expense reviews", () => {
 					{ database: bindings.database, receipts: bindings.receipts },
 					acknowledged,
 				);
-			expect(await publish()).toMatchObject({
-				duplicates: [{ expenseId: existing.id }],
-				kind: "possible_duplicate",
-			});
+			const stopped = await publish();
+			if (stopped.kind !== "possible_duplicate") throw new Error("expected a similar expense");
+			expect(stopped.duplicates.map(({ expenseId }) => expenseId)).toEqual([existing.id]);
 			expect(await activeExpenses()).toBe(1);
-			const published = await publish([existing.id]);
+			const published = await publish(accept(stopped.duplicates));
 			expect(published).toMatchObject({ kind: "published", replayed: false });
 			// The retry carries no review and must not stop at the expense it already created.
 			expect(await publish()).toMatchObject({ kind: "published", replayed: true });
 			expect(await activeExpenses()).toBe(2);
+		});
+
+		it("asks again when a weak match someone accepted turns out to be the same receipt", async () => {
+			const invoice = { folio: "45", merchantRut: "76.123.456-0", receiptType: "boleta" };
+			const existing = await record({ name: "Verduras" });
+			const purchase = { ...FAIR, ...invoice };
+			const weak = (await findPossibleDuplicates(HOME, purchase))!;
+			expect(weak).toMatchObject([{ confidence: "low", expenseId: existing.id }]);
+			const accepted = accept(weak);
+
+			const { amountMinor, expenseDate, kindId, name, participantIds, splitMode } = FAIR;
+			const content = { ...EMPTY_DRAFT_CONTENT, ...purchase, itemization: null };
+			const draft = (await createExpenseDraft(actor("camila"), content, null)).unwrap();
+			if (!("draft" in draft)) throw new Error("fixture failed");
+			const identified = await patchExpense(
+				call("PATCH", {
+					amountMinor,
+					expenseDate,
+					kindId,
+					name: `${name} completa`,
+					paidByParticipantId: ALVARO,
+					participantIds,
+					splitMode,
+					...invoice,
+				}),
+				at(existing.id),
+			);
+			expect(identified.status).toBe(200);
+
+			const again = { duplicates: [{ confidence: "high", expenseId: existing.id }] };
+			const created = await createExpense(
+				call("POST", { ...purchase, acknowledgedDuplicates: accepted, idempotencyKey: "weak" }),
+			);
+			expect(created.status).toBe(409);
+			expect(await created.json()).toMatchObject(again);
+			const published = await publishDraftForActor(
+				actor("camila"),
+				draft.draft.id,
+				1,
+				{ database: bindings.database, receipts: bindings.receipts },
+				accepted,
+			);
+			expect(published).toMatchObject({ ...again, kind: "possible_duplicate" });
+			expect(await activeExpenses()).toBe(1);
+		});
+
+		it("never takes the same number in another currency for the same total", async () => {
+			const invoice = { folio: "45", merchantRut: "76.123.456-0", receiptType: "boleta" };
+			const dollars = await record(invoice);
+			await useDollars(dollars.id);
+			expect(await findPossibleDuplicates(HOME, FAIR)).toEqual([]);
+			expect(await findPossibleDuplicates(HOME, { ...FAIR, ...invoice })).toMatchObject([
+				{ confidence: "high", currency: "USD", different: ["amount"], expenseId: dollars.id },
+			]);
 		});
 	});
 
@@ -399,16 +481,213 @@ describe("expense reviews", () => {
 			const foreign = call("POST", { action: "delete" }, "", CABIN);
 			expect((await reviewExpense(foreign, at(expense.id))).status).toBe(404);
 
-			await bindings.database
-				.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?")
-				.bind(expense.id)
-				.run();
+			await useDollars(expense.id);
 			const rename = await reviewCorrection(expense, { name: "Feria libre" });
 			const deletion = await reviewExpense(call("POST", { action: "delete" }), at(expense.id));
 			expect(rename).toMatchObject({ status: 422, body: { code: "UNSUPPORTED_CURRENCY" } });
 			expect(deletion.status).toBe(422);
 			expect(await deletion.json()).toMatchObject({ code: "UNSUPPORTED_CURRENCY" });
 		});
+	});
+
+	describe("receipt lines changed by two people", () => {
+		type Line = NonNullable<ExpenseInput["itemization"]>["items"][number];
+		const line = (id: string, label: string, person: string): Line => ({
+			id,
+			label,
+			netAmountMinor: 3000,
+			participantIds: [person],
+		});
+		const bought = [
+			line("pan", "Pan", ALVARO),
+			line("leche", "Leche", CAMILA),
+			line("queso", "Queso", TRINIDAD),
+		];
+		const withLines = (items: Line[]): Partial<ExpenseInput> => ({
+			amountMinor: items.reduce((sum, item) => sum + item.netAmountMinor, 0),
+			itemization: { discountMinor: 0, items },
+			participantIds: FAIR.participantIds,
+			splitMode: undefined,
+		});
+		async function openThenCorrect(theirs: Partial<ExpenseInput>) {
+			const opened = await read((await record(withLines(bought))).id);
+			const { body } = await reviewCorrection(opened, theirs);
+			expect((await save(opened.id, body)).status).toBe(200);
+			return opened;
+		}
+		const storedLines = async (id: string) =>
+			(await read(id)).itemization?.items.map(({ id, label, participantIds }) => [
+				id,
+				label,
+				participantIds,
+			]);
+
+		it("keeps equally priced lines that someone else reassigned while a product was renamed", async () => {
+			// Every total stays the same, so only the lines themselves show the difference.
+			const opened = await openThenCorrect(
+				withLines([
+					line("pan", "Pan", ALVARO),
+					line("leche", "Leche", TRINIDAD),
+					line("queso", "Queso", CAMILA),
+				]),
+			);
+			const [pan, ...others] = bought;
+			const { body: review } = await reviewCorrection(
+				opened,
+				withLines([{ ...pan, label: "Pan integral" }, ...others]),
+			);
+			const outside = describeOutsideChanges(expenseFacts(opened), review.before);
+			expect(outside.map(({ key }) => key)).toEqual(["line:leche", "line:queso"]);
+			expect((await save(opened.id, review)).status).toBe(200);
+			expect(await storedLines(opened.id)).toEqual([
+				["pan", "Pan integral", [ALVARO]],
+				["leche", "Leche", [TRINIDAD]],
+				["queso", "Queso", [CAMILA]],
+			]);
+		});
+
+		it("names the line it would put back when both changed it, and only that one", async () => {
+			const [pan, leche, queso] = bought;
+			const opened = await openThenCorrect(
+				withLines([
+					{ ...pan, participantIds: [CAMILA] },
+					{ ...leche, participantIds: [ALVARO] },
+					{ ...queso, lineDiscountMinor: 500, originalAmountMinor: 3500, type: "charge" },
+				]),
+			);
+			const { body: review } = await reviewCorrection(
+				opened,
+				withLines([{ ...pan, label: "Pan integral" }, leche, queso]),
+			);
+			const outside = describeOutsideChanges(expenseFacts(opened), review.before);
+			expect(outside).toMatchObject([
+				{ after: "Camila", before: "Alvaro", key: "line:pan" },
+				{ after: "Alvaro", before: "Camila", key: "line:leche" },
+				{
+					after: "$3.500 · Oferta de $500 · Cargo",
+					before: "$3.000 · Sin oferta · Producto",
+					key: "line:queso",
+				},
+			]);
+			expect(competingChanges(outside, review)).toMatchObject([
+				{ after: "Pan integral · Alvaro", before: "Pan · Camila", key: "line:pan" },
+			]);
+		});
+
+		it("reports a conflict when a new payer no longer fits the corrected lines", async () => {
+			const payer = { paidByParticipantId: CAMILA };
+			const opened = await openThenCorrect(withLines([...bought, line("té", "Té", CAMILA)]));
+			const { body, status } = await reviewCorrection(opened, payer);
+			const current = await read(opened.id);
+			expect(status).toBe(409);
+			expect(body).toMatchObject({
+				before: { amountMinor: 12_000 },
+				code: "VERSION_CONFLICT",
+				version: current.version,
+			});
+			expect((await reviewCorrection(current, payer)).status).toBe(200);
+		});
+	});
+
+	describe("the attached file", () => {
+		const upload = (id: string, filename: string, replaces = "none") =>
+			putReceipt(
+				new Request(`https://expenses.example/api/expenses/${id}/receipt`, {
+					body: PNG_BYTES,
+					headers: {
+						"content-type": "image/png",
+						cookie: `depto-household=${HOME}`,
+						"x-receipt-filename": filename,
+						"x-receipt-replaces": replaces,
+						"x-receipt-size": String(PNG_BYTES.byteLength),
+					},
+					method: "PUT",
+				}),
+				at(id),
+			);
+		const attached = async (id: string) =>
+			(await reviewCorrection(await read(id), {})).body.attachment;
+		const files = async () => (await bindings.receipts.list()).objects.length;
+
+		it("lets only one of two simultaneous replacements through and keeps its file", async () => {
+			const { id } = await record();
+			expect((await upload(id, "original.png")).status).toBe(200);
+			const reviewed = (await attached(id))!;
+			const names = ["camila.png", "trinidad.png"];
+			const responses = await Promise.all(names.map((name) => upload(id, name, reviewed.id)));
+			expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+			const refused = responses.find(({ status }) => status === 409)!;
+			const stored = (await attached(id))!;
+			expect(names).toContain(stored.filename);
+			expect(await refused.json()).toMatchObject({ code: "RECEIPT_CHANGED", receipt: stored });
+			expect(await files()).toBe(1);
+			const file = await getReceipt(call("GET"), at(id));
+			expect(new Uint8Array(await file.arrayBuffer())).toEqual(PNG_BYTES);
+			// A first file is just as careful: it never replaces one that arrived before it.
+			expect((await upload(id, "tarde.png")).status).toBe(409);
+			expect(await attached(id)).toEqual(stored);
+		});
+
+		it("never deletes a file that a lost answer may have attached", async () => {
+			const { id } = await record();
+			await upload(id, "original.png");
+			const reviewed = (await attached(id))!;
+			const loseAnswer = (commits: boolean) => {
+				state.database = new Proxy(bindings.database, {
+					get(target, key) {
+						const value = Reflect.get(target, key);
+						if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+						return (sql: string) => {
+							const statement = target.prepare(sql);
+							if (!/UPDATE expenses SET receipt_object_key = \?/.test(sql)) return statement;
+							return {
+								bind: (...values: unknown[]) => ({
+									run: async () => {
+										if (commits) await statement.bind(...values).run();
+										throw new Error("response lost");
+									},
+								}),
+							};
+						};
+					},
+				});
+			};
+			loseAnswer(false);
+			const unconfirmed = await upload(id, "perdido.png", reviewed.id);
+			state.database = bindings.database;
+			expect(unconfirmed.status).toBe(503);
+			expect(await attached(id)).toEqual(reviewed);
+			expect(await files()).toBe(2);
+
+			loseAnswer(true);
+			expect((await upload(id, "guardado.png", reviewed.id)).status).toBe(200);
+			state.database = bindings.database;
+			expect(await attached(id)).toMatchObject({ filename: "guardado.png" });
+			expect((await getReceipt(call("GET"), at(id))).status).toBe(200);
+		});
+	});
+
+	it("refuses to delete an expense in another currency from every interface", async () => {
+		const expense = await record();
+		await useDollars(expense.id);
+		const { version } = await read(expense.id);
+		for (const query of ["", `?version=${version}`, "?version=1"]) {
+			const response = await deleteExpense(call("DELETE", undefined, query), at(expense.id));
+			expect(response.status).toBe(422);
+			expect(await response.json()).toMatchObject({ code: "UNSUPPORTED_CURRENCY" });
+		}
+		const oauth: OAuthActor = {
+			...actor("camila"),
+			clientId: "client",
+			grantId: "grant",
+			householdName: "Casa",
+			scopes: new Set(["expenses:write"]),
+			source: "oauth",
+		};
+		expect((await deleteExpenseTool(expense.id, oauth)).structuredContent).toMatchObject({
+			code: "UNSUPPORTED_CURRENCY",
+		});
+		expect(await read(expense.id)).toMatchObject({ currency: "USD", version });
 	});
 
 	it("deletes only the reviewed version, once, and leaves balances as the review said", async () => {

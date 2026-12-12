@@ -6,10 +6,16 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { reviewExpenseCorrection, reviewExpenseDeletion } from "@/lib/services/expense-review";
-import { ExpenseReviewRequestSchema } from "@/lib/types/expense-review";
+import {
+	type CorrectionConflictApiError,
+	ExpenseReviewRequestSchema,
+} from "@/lib/types/expense-review";
 
 /** Balances of the whole household travel here, so no cache may keep a copy. */
 const noStore = { "cache-control": "private, no-store" };
+
+const OPEN_SPLIT_FORBIDDEN =
+	"En una cuenta abierta, solo quien administra la casa puede cambiar el total, quién pagó o la división.";
 
 /**
  * Computes what a correction or a deletion would do, without writing anything. The answer names the
@@ -34,10 +40,34 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 	const result =
 		parsed.data.action === "delete"
 			? await reviewExpenseDeletion(actor, id)
-			: await reviewExpenseCorrection(actor, id, parsed.data.changes);
+			: await reviewExpenseCorrection(
+					actor,
+					id,
+					parsed.data.changes,
+					undefined,
+					parsed.data.openedVersion,
+				);
 	switch (result.kind) {
 		case "review":
 			return NextResponse.json(result.review, { headers: noStore });
+		case "version_conflict": {
+			const { before, refusal, version } = result;
+			const reason =
+				refusal.kind === "invalid"
+					? [...new Set(Object.values(refusal.errors).flat())].join(" ")
+					: refusal.kind === "forbidden"
+						? OPEN_SPLIT_FORBIDDEN
+						: "Las partes ya no coinciden con las líneas del recibo.";
+			return NextResponse.json(
+				{
+					before,
+					code: "VERSION_CONFLICT",
+					message: `Tu corrección ya no se puede aplicar al gasto actual. ${reason}`,
+					version,
+				} satisfies CorrectionConflictApiError,
+				{ headers: noStore, status: 409 },
+			);
+		}
 		case "storage_error":
 			return databaseErrorResponse();
 		case "unsupported_currency":
@@ -48,13 +78,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				{ status: 404 },
 			);
 		case "forbidden":
-			return NextResponse.json(
-				{
-					message:
-						"En una cuenta abierta, solo quien administra la casa puede cambiar el total, quién pagó o la división.",
-				},
-				{ status: 403 },
-			);
+			return NextResponse.json({ message: OPEN_SPLIT_FORBIDDEN }, { status: 403 });
 		case "itemization_required":
 			return NextResponse.json(
 				{ message: "Modifica las líneas del recibo para cambiar sus partes." },

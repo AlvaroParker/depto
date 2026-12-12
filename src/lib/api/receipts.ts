@@ -1,19 +1,27 @@
 import { Err, Ok, type Result } from "ts-results";
+import { isApiError } from "@/lib/api/client";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDetail } from "@/lib/types/expense";
+import {
+	type ReceiptApiError,
+	REPLACES_NO_RECEIPT,
+	REPLACES_RECEIPT_HEADER,
+	type StoredReceipt,
+} from "@/lib/types/receipt";
 
 /** Sends a receipt file with progress, which fetch cannot report. */
 export function putReceiptFile<T>(
 	path: string,
 	file: File,
 	onProgress?: (percent: number) => void,
+	headers: Record<string, string> = {},
 ): Promise<Result<T, ApiError>> {
 	return new Promise((resolve) => {
 		const request = new XMLHttpRequest();
 		request.open("PUT", path);
 		request.setRequestHeader("content-type", file.type);
-		for (const [name, value] of Object.entries(householdRequestHeaders())) {
+		for (const [name, value] of Object.entries({ ...householdRequestHeaders(), ...headers })) {
 			request.setRequestHeader(name, value);
 		}
 		request.setRequestHeader("x-receipt-filename", encodeURIComponent(file.name));
@@ -31,24 +39,31 @@ export function putReceiptFile<T>(
 			if (request.status >= 200 && request.status < 300) resolve(Ok(payload as T));
 			else
 				resolve(
-					Err(
-						typeof payload === "object" && payload && "message" in payload
-							? (payload as ApiError)
-							: { message: "No pudimos subir el comprobante." },
-					),
+					Err({
+						...(isApiError(payload) ? payload : { message: "No pudimos subir el comprobante." }),
+						httpStatus: request.status,
+					}),
 				);
 		});
 		request.addEventListener("error", () =>
-			resolve(Err({ message: "Se perdió la conexión durante la carga." })),
+			resolve(Err({ code: "NETWORK_ERROR", message: "Se perdió la conexión durante la carga." })),
 		);
 		request.send(file);
 	});
 }
 
+/**
+ * Attaches a file to an expense. It only replaces `replaces`, the file the person saw there, or
+ * attaches a first one when it is null. Any other file stays and the request fails with
+ * `RECEIPT_CHANGED`.
+ */
 export function uploadReceipt(
 	expenseId: string,
 	file: File,
+	replaces: StoredReceipt | null,
 	onProgress?: (percent: number) => void,
-): Promise<Result<ExpenseDetail, ApiError>> {
-	return putReceiptFile(`/api/expenses/${expenseId}/receipt`, file, onProgress);
+): Promise<Result<ExpenseDetail, ReceiptApiError>> {
+	return putReceiptFile(`/api/expenses/${expenseId}/receipt`, file, onProgress, {
+		[REPLACES_RECEIPT_HEADER]: replaces?.id ?? REPLACES_NO_RECEIPT,
+	});
 }

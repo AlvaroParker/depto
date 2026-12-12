@@ -101,12 +101,17 @@ export async function attachExpenseReceiptIfMissing(
 	});
 }
 
+/**
+ * Attaches a file, replacing the one there. With `replaces`, the write itself checks that the
+ * expense still has that file, or none for null, so a newer one is never lost.
+ */
 export async function attachExpenseReceipt(
 	{ householdId, userId }: MemberActor,
 	expenseId: string,
 	receipt: ReceiptMetadata,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	replaces?: string | null,
 ): Promise<Result<ReceiptAttachment, DbError>> {
 	return safeDbCall(async () => {
 		const previous = await readReceiptRow(database, householdId, expenseId);
@@ -116,6 +121,7 @@ export async function attachExpenseReceipt(
 				`UPDATE expenses SET receipt_object_key = ?, receipt_filename = ?, receipt_content_type = ?,
 				 receipt_size_bytes = ?, updated_at = ?
 				 WHERE household_id = ?6 AND id = ?7 AND deleted_at IS NULL
+				   AND (?9 = 0 OR receipt_object_key IS ?10)
 				   AND EXISTS (${activeParticipantIdSql("?6", "?8")})`,
 			)
 			.bind(
@@ -127,10 +133,12 @@ export async function attachExpenseReceipt(
 				householdId,
 				expenseId,
 				userId,
+				Number(replaces !== undefined),
+				replaces ?? null,
 			)
 			.run();
 		if (!update.meta.changes) return { attached: false, previousObjectKey: null };
-		return { attached: true, previousObjectKey: previous.receipt_object_key };
+		return { attached: true, previousObjectKey: replaces ?? previous.receipt_object_key };
 	});
 }
 

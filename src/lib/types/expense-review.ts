@@ -1,10 +1,19 @@
 import { z } from "zod";
 import type { ApiError } from "./api";
 import { ExpenseFieldsSchema, type ExpensePatch } from "./expense";
+import { ItemizationSchema, ParticipantIdsSchema } from "./itemization";
+import type { StoredReceipt } from "./receipt";
 
 /** What two expenses can have in common. Only facts both of them record are ever compared. */
 export type DuplicateField =
 	"amount" | "date" | "documentType" | "folio" | "merchant" | "name" | "rut";
+
+/** The rule that found the match, as the database applies it. */
+export const DuplicateReasonSchema = z.enum([
+	"fiscal_identity",
+	"merchant_date_total",
+	"date_total",
+]);
 
 /**
  * high: same RUT, document type, and folio, which identifies one receipt.
@@ -17,6 +26,7 @@ export type DuplicateConfidence = "high" | "low" | "medium";
 export interface PossibleDuplicate {
 	amountMinor: number;
 	confidence: DuplicateConfidence;
+	currency: string;
 	different: DuplicateField[];
 	expenseDate: string;
 	expenseId: string;
@@ -24,21 +34,33 @@ export interface PossibleDuplicate {
 	merchantName: string | null;
 	name: string;
 	payerName: string;
+	reason: z.infer<typeof DuplicateReasonSchema>;
 	registeredByName: string | null;
+	version: number;
 }
 
 /**
- * The similar expenses the person has seen and decided are other purchases. Any other match stops
- * the write, so a purchase someone else records meanwhile is still shown.
+ * The similar expenses the person has seen and decided are other purchases, as they were when shown.
+ * Any other match stops the write: one recorded meanwhile, one that was edited, or one that now
+ * matches for a different reason.
  */
-export const AcknowledgedDuplicateIdsSchema = z.array(z.string().trim().min(1)).max(500);
+export const AcknowledgedDuplicatesSchema = z
+	.array(
+		z.strictObject({
+			expenseId: z.string().trim().min(1),
+			reason: DuplicateReasonSchema,
+			version: z.number().int().positive(),
+		}),
+	)
+	.max(500);
+export type AcknowledgedDuplicate = z.infer<typeof AcknowledgedDuplicatesSchema>[number];
 
 /**
  * Sent next to the expense by clients that can show a review. Either field turns the check for
  * similar expenses on. Without them, creating an expense works as it always did.
  */
 export const CreateExpenseOptionsSchema = z.object({
-	acknowledgedDuplicateIds: AcknowledgedDuplicateIdsSchema.optional(),
+	acknowledgedDuplicates: AcknowledgedDuplicatesSchema.optional(),
 	/** Repeating a request with the same key returns the expense already created. */
 	idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
@@ -70,18 +92,50 @@ export const ExpenseCorrectionSchema = z.strictObject({
 		participantIds: true,
 		shareAllocations: true,
 		splitMode: true,
-	}).optional(),
+	})
+		.extend({
+			/**
+			 * The receipt as the person opened it. It tells the lines they changed from the ones someone
+			 * else changed since, so both can be kept.
+			 */
+			opened: z
+				.strictObject({
+					itemization: ItemizationSchema,
+					paidByParticipantId: z.string().trim().min(1),
+					participantIds: ParticipantIdsSchema,
+				})
+				.optional(),
+		})
+		.optional(),
 });
 export type ExpenseCorrection = z.infer<typeof ExpenseCorrectionSchema>;
 
 export const ExpenseReviewRequestSchema = z.discriminatedUnion("action", [
-	z.strictObject({ action: z.literal("correct"), changes: ExpenseCorrectionSchema }),
+	z.strictObject({
+		action: z.literal("correct"),
+		changes: ExpenseCorrectionSchema,
+		/** The version on the person's screen when they started editing. */
+		openedVersion: z.number().int().positive().optional(),
+	}),
 	z.strictObject({ action: z.literal("delete") }),
 ]);
+
+export interface ReceiptLineFacts {
+	charge: boolean;
+	id: string;
+	label: string;
+	/** The line's own offer, already subtracted from what it costs. */
+	lineDiscountMinor: number;
+	/** The printed price, before the offer. */
+	priceMinor: number;
+	/** Null when the line goes to everyone on the receipt. */
+	recipientIds: string[] | null;
+}
 
 /** What an expense says at one point in time, ready to compare with another version of it. */
 export interface ExpenseFacts {
 	amountMinor: number;
+	attachment: Omit<StoredReceipt, "id"> | null;
 	currency: string;
 	description: string | null;
 	expenseDate: string;
@@ -90,6 +144,12 @@ export interface ExpenseFacts {
 	name: string;
 	payerName: string;
 	people: Array<{ id: string; name: string; paidMinor: number; shareMinor: number }>;
+	/** Receipt lines, when they decide the split. */
+	receiptLines: {
+		discountMinor: number;
+		lines: ReceiptLineFacts[];
+		recipientIds: string[];
+	} | null;
 	splitLabel: string;
 }
 
@@ -115,6 +175,8 @@ export interface PersonImpact {
 
 export interface ExpenseCorrectionReview {
 	after: ExpenseFacts;
+	/** The stored file, to name it when a replacement is uploaded. A correction never changes it. */
+	attachment: StoredReceipt | null;
 	before: ExpenseFacts;
 	/** Exactly what to send back to save what was reviewed, together with `version`. */
 	input: ExpensePatch;
@@ -123,6 +185,15 @@ export interface ExpenseCorrectionReview {
 	/** The current version already says this, for example after a retry whose answer was lost. */
 	unchanged: boolean;
 	version: number;
+}
+
+/**
+ * `VERSION_CONFLICT` from a correction review: the expense changed since it was opened and what the
+ * person wrote can no longer be applied to it. `before` is the expense as it is stored now.
+ */
+export interface CorrectionConflictApiError extends ApiError {
+	before?: ExpenseFacts;
+	version?: number;
 }
 
 export interface ExpenseDeletionReview {

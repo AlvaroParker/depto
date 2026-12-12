@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
-import { correctionChanges } from "@/lib/util/expense-review";
+import type { ExpenseFacts } from "@/lib/types/expense-review";
+import {
+	competingChanges,
+	correctionChanges,
+	describeOutsideChanges,
+	expenseFacts,
+} from "@/lib/util/expense-review";
 
 const people = ["ana", "beto"].map((id, sortOrder) => ({ id, name: id, slug: id, sortOrder }));
 
@@ -48,6 +54,36 @@ const untouched: ExpenseInput = {
 	participantIds: ["beto", "ana"],
 	splitMode: "equal",
 };
+
+it("names the receipt lines as competing when both people added or removed them all", () => {
+	const plain = expenseFacts(stored);
+	const itemized = (label: string): ExpenseFacts => ({
+		...plain,
+		receiptLines: {
+			discountMinor: 0,
+			lines: [
+				{
+					charge: false,
+					id: label,
+					label,
+					lineDiscountMinor: 0,
+					priceMinor: 1001,
+					recipientIds: null,
+				},
+			],
+			recipientIds: ["ana", "beto"],
+		},
+	});
+	const competing = (opened: ExpenseFacts, theirs: ExpenseFacts, mine: ExpenseFacts) =>
+		competingChanges(describeOutsideChanges(opened, theirs), { after: mine, before: theirs }).map(
+			({ key }) => key,
+		);
+	expect(competing(plain, itemized("pan"), itemized("té"))).toEqual(["line:pan", "line:té"]);
+	expect(competing(itemized("pan"), itemized("té"), plain)).toEqual(["lines"]);
+	// Only their name changed, and the correction keeps it.
+	const renamed = { name: "Queso" };
+	expect(competing(plain, { ...plain, ...renamed }, { ...itemized("té"), ...renamed })).toEqual([]);
+});
 
 describe("correction changes", () => {
 	it("sends only the fields the person changed", () => {

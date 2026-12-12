@@ -3,7 +3,9 @@ import { z } from "zod";
 import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
 import { foldSql, foldText } from "./text-fold";
+import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import { ExpenseDateSchema } from "@/lib/types/expense";
+import { type AcknowledgedDuplicate, DuplicateReasonSchema } from "@/lib/types/expense-review";
 import { normalizeReceiptIdentity, receiptIdentityFields } from "@/lib/types/receipt-identity";
 
 export const DuplicateExpenseQuery = z.object({
@@ -17,22 +19,25 @@ export const DuplicateExpenseMatch = z.object({
 	name: z.string(),
 	expenseDate: z.string(),
 	amountMinor: z.number(),
+	currency: z.string(),
 	merchantName: z.string().nullable(),
 	merchantRut: z.string().nullable(),
 	receiptType: z.string().nullable(),
 	folio: z.string().nullable(),
-	reason: z.enum(["fiscal_identity", "merchant_date_total", "date_total"]),
+	reason: DuplicateReasonSchema,
+	version: z.number(),
 });
 type DuplicateProbe = z.infer<typeof DuplicateExpenseQuery>;
 
 const merchantSql = foldSql("coalesce(e.merchant_name,e.name)");
 
 // A fact only one of the two expenses records says nothing, so only known differences rule a match
-// out. Takes the eight parameters of `probeBindings`.
+// out. The searched total is always in the default currency, and the same number in another one is
+// not the same total. Takes the eight parameters of `probeBindings`.
 const MATCHES_CTE = `
 	WITH probe(rut,doc,folio,merchant,day,total,excluded,household) AS (VALUES (?1,?2,?3,?4,?5,?6,?7,?8)),
 	matches AS (
-		SELECT e.id AS expenseId,e.name,e.expense_date AS expenseDate,e.amount_minor AS amountMinor,
+		SELECT e.id AS expenseId,e.version,e.name,e.expense_date AS expenseDate,e.amount_minor AS amountMinor,e.currency,
 			e.merchant_name AS merchantName,e.merchant_rut AS merchantRut,e.receipt_type AS receiptType,e.receipt_folio AS folio,
 			CASE
 				WHEN e.merchant_rut=p.rut AND e.receipt_type=p.doc AND e.receipt_folio=p.folio THEN 'fiscal_identity'
@@ -41,13 +46,22 @@ const MATCHES_CTE = `
 		FROM expenses e CROSS JOIN probe p
 		WHERE e.household_id = p.household AND e.deleted_at IS NULL AND e.id IS NOT p.excluded AND (
 			(e.merchant_rut=p.rut AND e.receipt_type=p.doc AND e.receipt_folio=p.folio) OR
-			(e.expense_date=p.day AND e.amount_minor=p.total
+			(e.expense_date=p.day AND e.amount_minor=p.total AND e.currency='${DEFAULT_CURRENCY}'
 			 AND (p.rut IS NULL OR e.merchant_rut IS NULL OR e.merchant_rut=p.rut)
 			 AND (p.doc IS NULL OR e.receipt_type IS NULL OR e.receipt_type=p.doc)
 			 AND (p.folio IS NULL OR e.receipt_folio IS NULL OR e.receipt_folio=p.folio)
 			 AND (p.merchant IS NULL OR e.merchant_name IS NULL OR ${merchantSql}=p.merchant OR e.merchant_rut=p.rut))
 		)
 	)`;
+
+// A match counts as reviewed only as it was shown. Editing it, or learning that it is the same
+// receipt, makes it a different question. Takes the acknowledged matches as the ninth parameter.
+const NOT_ACKNOWLEDGED = `NOT EXISTS (
+	SELECT 1 FROM json_each(?9) seen
+	WHERE json_extract(seen.value,'$.expenseId')=matches.expenseId
+	  AND json_extract(seen.value,'$.version')=matches.version
+	  AND json_extract(seen.value,'$.reason')=matches.reason
+)`;
 
 function probeBindings(householdId: string, input: DuplicateProbe) {
 	const identity = normalizeReceiptIdentity(input);
@@ -63,22 +77,22 @@ function probeBindings(householdId: string, input: DuplicateProbe) {
 	];
 }
 
-/** `acknowledgedIds` are matches someone already reviewed, so they are left out. */
+/** Leaves out the matches someone already reviewed. */
 export function findDuplicateExpenses(
 	householdId: string,
 	input: DuplicateProbe,
 	database = getDatabase(),
-	acknowledgedIds: string[] = [],
+	acknowledged: AcknowledgedDuplicate[] = [],
 ) {
 	return safeDbCall(async () => {
 		const candidates = await database
 			.prepare(
 				`${MATCHES_CTE}
-			SELECT * FROM matches WHERE expenseId NOT IN (SELECT value FROM json_each(?9))
+			SELECT * FROM matches WHERE ${NOT_ACKNOWLEDGED}
 			ORDER BY CASE reason WHEN 'fiscal_identity' THEN 0 WHEN 'merchant_date_total' THEN 1 ELSE 2 END,expenseDate DESC,expenseId LIMIT 51
 		`,
 			)
-			.bind(...probeBindings(householdId, input), JSON.stringify(acknowledgedIds))
+			.bind(...probeBindings(householdId, input), JSON.stringify(acknowledged))
 			.all<z.infer<typeof DuplicateExpenseMatch>>();
 		return { matches: candidates.results.slice(0, 50), truncated: candidates.results.length > 50 };
 	});
@@ -92,7 +106,7 @@ export function findDuplicateExpenses(
 export function prepareDuplicateGuard(
 	householdId: string,
 	input: DuplicateProbe,
-	acknowledgedIds: string[],
+	acknowledged: AcknowledgedDuplicate[],
 	expenseId: string,
 	database: D1Database,
 ): D1PreparedStatement {
@@ -100,12 +114,12 @@ export function prepareDuplicateGuard(
 		.prepare(
 			`UPDATE expenses SET amount_minor = 0 WHERE id = ?7 AND EXISTS (
 				${MATCHES_CTE}
-				SELECT 1 FROM matches WHERE expenseId NOT IN (SELECT value FROM json_each(?9))
+				SELECT 1 FROM matches WHERE ${NOT_ACKNOWLEDGED}
 			)`,
 		)
 		.bind(
 			...probeBindings(householdId, { ...input, excludeExpenseId: expenseId }),
-			JSON.stringify(acknowledgedIds),
+			JSON.stringify(acknowledged),
 		);
 }
 

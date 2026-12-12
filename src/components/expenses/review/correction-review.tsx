@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useRef, useState } from "react";
+import { ReceiptReplacement } from "@/components/expenses/review/receipt-replacement";
 import {
 	FieldChanges,
 	ImpactList,
@@ -12,17 +13,41 @@ import { Dialog } from "@/components/ui/dialog";
 import { reviewCorrection, saveCorrection } from "@/lib/api/expense-review";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
-import type { ExpenseCorrection, ExpenseCorrectionReview } from "@/lib/types/expense-review";
+import type {
+	ExpenseCorrection,
+	ExpenseCorrectionReview,
+	ExpenseFacts,
+} from "@/lib/types/expense-review";
+import type { StoredReceipt } from "@/lib/types/receipt";
 import {
+	competingChanges,
 	correctionChanges,
 	describeFieldChanges,
 	describeOutsideChanges,
 	expenseFacts,
 	type FactChange,
 } from "@/lib/util/expense-review";
+import { formatCount } from "@/lib/util/format";
 
 export type CorrectionStep =
-	{ error: ApiError; kind: "failed" } | { kind: "reviewing" } | { kind: "saved" };
+	| { error: ApiError; kind: "failed" }
+	| { kind: "reviewing" }
+	/** The expense says what the person wrote. `edited` is false when they only chose a file. */
+	| { edited: boolean; kind: "saved"; replaces: StoredReceipt | null }
+	/** As above, but its file was not part of any review yet. */
+	| { attachment: StoredReceipt; changed: boolean; edited: boolean; kind: "saved_unasked" };
+
+/** What the dialog shows: a correction to confirm, or why it no longer fits the expense. */
+type CorrectionView =
+	| { kind: "conflict"; before: ExpenseFacts; message: string; outside: FactChange[] }
+	| {
+			file: File | null;
+			kind: "review";
+			outside: FactChange[] | null;
+			/** An earlier attempt may already be among the outside changes. */
+			retried: boolean;
+			review: ExpenseCorrectionReview;
+	  };
 
 /** Renaming an expense or fixing its date moves no money, so only the rest asks for a review. */
 function changesMoney({ after, before, people }: ExpenseCorrectionReview): boolean {
@@ -35,133 +60,255 @@ function changesMoney({ after, before, people }: ExpenseCorrectionReview): boole
 }
 
 /**
- * Saves a correction against the version the person has seen. When money moves, or when someone else
- * changed the expense in the meantime, it stops and shows the current figures first.
+ * Saves a correction against the version the person has seen. When money moves, when a file would be
+ * replaced, or when someone else changed the expense in the meantime, it stops and shows the
+ * current figures first.
  */
 export function useCorrectionReview(expense: ExpenseDetail | undefined) {
-	const changes = useRef<ExpenseCorrection>({ details: {} });
-	const [review, setReview] = useState<ExpenseCorrectionReview | null>(null);
-	const [outside, setOutside] = useState<FactChange[] | null>(null);
+	const correction = useRef<{ changes: ExpenseCorrection; file: File | null }>({
+		changes: { details: {} },
+		file: null,
+	});
+	/** A save went out and its answer never arrived. */
+	const unconfirmed = useRef(false);
+	const [view, setView] = useState<CorrectionView | null>(null);
 	const [error, setError] = useState("");
+
+	function wasEdited(): boolean {
+		const { details, division } = correction.current.changes;
+		return Boolean(division) || Object.keys(details).length > 0;
+	}
 
 	async function save(id: string, next: ExpenseCorrectionReview): Promise<CorrectionStep> {
 		const result = await saveCorrection(id, next);
-		if (result.ok) return { kind: "saved" };
-		return result.val.code === "VERSION_CONFLICT"
-			? check(id)
-			: { error: result.val, kind: "failed" };
+		// The answer may already name a newer file. Only the reviewed one can be replaced.
+		if (result.ok) return { edited: wasEdited(), kind: "saved", replaces: next.attachment };
+		const { code, httpStatus = 0 } = result.val;
+		if (code === "VERSION_CONFLICT") return check(id);
+		if (code !== "NETWORK_ERROR" && httpStatus < 500) return { error: result.val, kind: "failed" };
+		unconfirmed.current = true;
+		return {
+			error: {
+				message:
+					"No pudimos confirmar si los cambios se guardaron. Al reintentar, revisaremos primero cómo quedó el gasto.",
+			},
+			kind: "failed",
+		};
 	}
 
 	async function check(id: string): Promise<CorrectionStep> {
-		const result = await reviewCorrection(id, changes.current);
-		if (result.err) return { error: result.val, kind: "failed" };
+		const { changes, file } = correction.current;
+		const result = await reviewCorrection(id, changes, expense?.version);
+		const outside = (before: ExpenseFacts) =>
+			describeOutsideChanges(expenseFacts(expense!), before);
+		if (result.err) {
+			const { before, code, message } = result.val;
+			if (code !== "VERSION_CONFLICT" || !before) return { error: result.val, kind: "failed" };
+			startTransition(() => {
+				setError("");
+				setView({ before, kind: "conflict", message, outside: outside(before) });
+			});
+			return { kind: "reviewing" };
+		}
 		const next = result.val;
-		// Also the case when an earlier save went through but its answer was lost.
-		if (next.unchanged) return { kind: "saved" };
+		// Also the case when an earlier save went through but its answer was lost. Nobody has agreed
+		// to lose the stored file yet, so replacing it is still a question.
+		if (next.unchanged) {
+			const { attachment } = next;
+			const edited = wasEdited();
+			if (!file || !attachment) return { edited, kind: "saved", replaces: null };
+			const changed =
+				attachment.filename !== expense?.receiptFilename ||
+				attachment.sizeBytes !== expense.receiptSizeBytes;
+			return { attachment, changed, edited, kind: "saved_unasked" };
+		}
 		// Dismissing a review does not accept the values shown in it.
 		const stale = next.version !== expense?.version;
-		if (!stale && !changesMoney(next)) return save(id, next);
+		const replaces = Boolean(file && next.attachment);
+		if (!stale && !replaces && !changesMoney(next)) return save(id, next);
 		// Open with the completed preview so Escape and the decisions work from the first frame.
 		startTransition(() => {
-			setOutside(
-				stale && expense ? describeOutsideChanges(expenseFacts(expense), next.before) : null,
-			);
 			setError("");
-			setReview(next);
+			setView({
+				file,
+				kind: "review",
+				outside: stale ? outside(next.before) : null,
+				retried: unconfirmed.current,
+				review: next,
+			});
 		});
 		return { kind: "reviewing" };
 	}
 
 	return {
 		close() {
-			setReview(null);
+			setView(null);
 			setError("");
 		},
 		async confirm(): Promise<CorrectionStep> {
+			if (view?.kind !== "review") return { kind: "reviewing" };
 			setError("");
-			const step = await save(expense!.id, review!);
+			const step = await save(expense!.id, view.review);
 			if (step.kind === "failed") setError(step.error.message);
 			return step;
 		},
-		dialog: { error, outside, review },
-		submit(input: ExpenseInput): Promise<CorrectionStep> {
-			changes.current = correctionChanges(expense!, input);
+		dialog: { error, view },
+		submit(input: ExpenseInput, file: File | null): Promise<CorrectionStep> {
+			correction.current = { changes: correctionChanges(expense!, input), file };
 			return check(expense!.id);
 		},
 	};
 }
 
+function confirmLabel(payments: number, competing: boolean, replaces: boolean): string {
+	if (payments > 0) return `Guardar y anular pagos de ${formatCount(payments, "parte", "partes")}`;
+	if (competing) return "Guardar mi versión";
+	return replaces ? "Guardar y reemplazar archivo" : "Guardar cambios";
+}
+
+function ReviewedCorrection({
+	error,
+	expenseId,
+	onClose,
+	onConfirm,
+	pending,
+	view: { file, outside, retried, review },
+}: {
+	error: string;
+	expenseId: string;
+	onClose: () => void;
+	onConfirm: () => void;
+	pending: boolean;
+	view: Extract<CorrectionView, { kind: "review" }>;
+}) {
+	const competing = outside ? competingChanges(outside, review) : [];
+	const named = new Set(competing.map((change) => change.key));
+	const fields = describeFieldChanges(review.before, review.after).filter(
+		(change) => !named.has(change.key),
+	);
+	const payments = review.people.filter((person) => person.paymentMinor > 0).length;
+	const replaces = Boolean(file && review.attachment);
+	return (
+		<>
+			{outside ? (
+				<StaleNotice changes={outside} expenseId={expenseId}>
+					Tu corrección todavía no se guarda. Abajo ves cómo quedaría sobre la versión actual.
+					{retried
+						? " Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
+						: null}
+				</StaleNotice>
+			) : null}
+			{competing.length > 0 ? (
+				<section aria-labelledby="competing-title" className="min-w-0">
+					<h3 className="font-semibold" id="competing-title">
+						Cambios que reemplazas
+					</h3>
+					<p className="mb-2 text-sm leading-6">
+						Esto también cambió mientras editabas. Si guardas, queda tu versión.
+					</p>
+					<FieldChanges changes={competing} />
+				</section>
+			) : null}
+			{fields.length > 0 ? (
+				<section aria-labelledby="correction-title" className="min-w-0">
+					<h3 className="mb-1 font-semibold" id="correction-title">
+						Lo que corriges
+					</h3>
+					<FieldChanges changes={fields} />
+				</section>
+			) : null}
+			{file && review.attachment ? (
+				<section aria-labelledby="receipt-title" className="min-w-0">
+					<h3 className="mb-1 font-semibold" id="receipt-title">
+						Reemplazas el comprobante
+					</h3>
+					<ReceiptReplacement current={review.attachment} expenseId={expenseId} file={file} />
+				</section>
+			) : null}
+			{review.people.length > 0 ? (
+				<ImpactList action="correct" currency={review.after.currency} people={review.people} />
+			) : (
+				<p className="text-sm leading-6">Las partes, los pagos y los saldos quedan igual.</p>
+			)}
+			<ReviewActions
+				cancelLabel="Seguir editando"
+				confirmLabel={confirmLabel(payments, competing.length > 0, replaces)}
+				error={error}
+				onCancel={onClose}
+				onConfirm={onConfirm}
+				pending={pending}
+				pendingLabel="Guardando cambios…"
+				variant={payments > 0 || replaces ? "danger" : "primary"}
+			>
+				{payments > 0
+					? "Depto solo cambia el registro: no mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si el pago sigue siendo válido, pueden registrarlo otra vez."
+					: null}
+			</ReviewActions>
+		</>
+	);
+}
+
 export function CorrectionDialog({
 	error,
+	expenseId,
 	householdName,
 	onClose,
 	onConfirm,
-	outside,
+	onReload,
 	pending,
-	review,
+	view,
 }: {
 	error: string;
+	expenseId: string;
 	householdName?: string;
 	onClose: () => void;
 	onConfirm: () => void;
-	outside: FactChange[] | null;
+	/** Discards what is written and opens the editor again with the stored expense. */
+	onReload: () => void;
 	pending: boolean;
-	review: ExpenseCorrectionReview | null;
+	view: CorrectionView | null;
 }) {
-	const fields = review ? describeFieldChanges(review.before, review.after) : [];
-	const payments = review?.people.filter((person) => person.paymentMinor > 0).length ?? 0;
+	const before = view?.kind === "review" ? view.review.before : view?.before;
 	return (
 		<Dialog
-			description={review ? purchaseDescription(review.before, householdName) : undefined}
+			description={before ? purchaseDescription(before, householdName) : undefined}
 			onClose={() => {
 				if (!pending) onClose();
 			}}
-			open={Boolean(review)}
+			open={view !== null}
 			scrollableReview
 			title="Revisa la corrección"
 		>
-			{review ? (
-				<div className="grid min-w-0 gap-5">
-					{outside ? (
-						<StaleNotice changes={outside}>
-							Tu corrección todavía no se guarda. Abajo ves cómo quedaría sobre la versión actual.
-						</StaleNotice>
-					) : null}
-					{fields.length > 0 ? (
-						<section aria-labelledby="correction-title" className="min-w-0">
-							<h3 className="mb-1 font-semibold" id="correction-title">
-								Lo que corriges
-							</h3>
-							<FieldChanges changes={fields} />
-						</section>
-					) : null}
-					{review.people.length > 0 ? (
-						<ImpactList action="correct" currency={review.after.currency} people={review.people} />
-					) : (
-						<p className="text-sm leading-6">Las partes, los pagos y los saldos quedan igual.</p>
-					)}
-					<ReviewActions
-						cancelLabel="Seguir editando"
-						confirmLabel={
-							payments === 0
-								? "Guardar cambios"
-								: payments === 1
-									? "Guardar y anular 1 pago"
-									: `Guardar y anular ${payments} pagos`
-						}
+			<div className="grid min-w-0 gap-5">
+				{view?.kind === "review" ? (
+					<ReviewedCorrection
 						error={error}
-						onCancel={onClose}
+						expenseId={expenseId}
+						onClose={onClose}
 						onConfirm={onConfirm}
 						pending={pending}
-						pendingLabel="Guardando cambios…"
-						variant={payments > 0 ? "danger" : "primary"}
-					>
-						{payments > 0
-							? "Depto anula el registro, pero no devuelve dinero. Si la transferencia se hizo, habrá que registrarla otra vez."
-							: null}
-					</ReviewActions>
-				</div>
-			) : null}
+						view={view}
+					/>
+				) : view ? (
+					<>
+						<StaleNotice changes={view.outside} expenseId={expenseId}>
+							{view.message}
+						</StaleNotice>
+						<ReviewActions
+							cancelLabel="Seguir editando"
+							confirmLabel="Cargar la versión actual"
+							error=""
+							onCancel={onClose}
+							onConfirm={onReload}
+							pending={false}
+							pendingLabel=""
+						>
+							No guardamos nada. Si cargas la versión actual, se descarta lo que escribiste en este
+							formulario.
+						</ReviewActions>
+					</>
+				) : null}
+			</div>
 		</Dialog>
 	);
 }
