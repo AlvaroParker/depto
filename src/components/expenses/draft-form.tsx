@@ -23,6 +23,11 @@ import {
 	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
+import {
+	decidePayments,
+	decisionIds,
+	pendingDecisions,
+} from "@/components/expenses/draft-payments";
 import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import {
@@ -293,6 +298,7 @@ function DraftForm({
 	const dirty =
 		Boolean(conflict) ||
 		Boolean(unanswered) ||
+		fields.extras.reviewedPayments.length > 0 ||
 		fields.hasAmountErrors ||
 		Object.keys(changedFields(content, stored)).length > 0;
 	/** Pasted text, and lines behind another split, are never saved, but leaving would lose them. */
@@ -345,8 +351,7 @@ function DraftForm({
 			extras: FormExtras;
 			invalidAmounts?: InvalidAmounts;
 		};
-		// Preserve the decision's identity across Back. A later edit creates a new
-		// array even when the same people are confirmed a second time.
+		// Keep the original decisions so Back can recognize which ones a late reply confirms.
 		current.extras.reviewedPayments = reviewedPayments;
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
@@ -473,7 +478,7 @@ function DraftForm({
 			latestContent.current,
 			error.draft,
 			unresolved,
-			latestExtras.current.reviewedPayments,
+			decisionIds(latestExtras.current.reviewedPayments),
 			people,
 		);
 		const asks =
@@ -527,6 +532,8 @@ function DraftForm({
 				dropLeftOut();
 				const later =
 					Boolean(latestInvalid.current) ||
+					pendingDecisions(latestExtras.current.reviewedPayments, edit.reviewedPayments).length >
+						0 ||
 					latestExtras.current.pastedText !== pastedText ||
 					latestExtras.current.unusedReceipt !== undefined ||
 					Object.keys(changedFields(latestContent.current, content)).length > 0;
@@ -609,7 +616,7 @@ function DraftForm({
 			return load(latest, keepUnsent);
 		const extras = carryExtras(fields.extras, content, merged, [...people, ...latest.participants]);
 		if (!discard && extras) {
-			extras.reviewedPayments = [...new Set([...extras.reviewedPayments, ...choice.payments])];
+			extras.reviewedPayments = decidePayments(extras.reviewedPayments, choice.payments);
 		}
 		// A second conflict and Back must both start from exactly the submitted choice.
 		const selected = { base: latest, content: merged, extras };
@@ -897,7 +904,7 @@ function DraftForm({
 						onSave={(merged, payments) => saveMerged(merged, conflict, { payments })}
 						participants={people}
 						pending={Boolean(merging) || receiptPending}
-						reviewedPayments={fields.extras.reviewedPayments}
+						reviewedPayments={decisionIds(fields.extras.reviewedPayments)}
 						saving={Boolean(merging)}
 					/>
 				) : null}

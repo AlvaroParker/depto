@@ -12,6 +12,11 @@ import {
 	UsersRound,
 } from "lucide-react";
 import { type ReactNode, type Ref, useCallback, useMemo, useState } from "react";
+import {
+	decidePayments,
+	type PaymentDecision,
+	pendingDecisions,
+} from "@/components/expenses/draft-payments";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import {
 	type PendingPaste,
@@ -131,7 +136,7 @@ export interface FormExtras {
 	/** Payment marks taken back because what they settled changed. */
 	reopenedMarks: PaidMark[];
 	/** People whose payment decision was revisited during this edit. Never sent to the server. */
-	reviewedPayments: string[];
+	reviewedPayments: PaymentDecision[];
 	/** Waits in «Por productos» while another split is chosen. */
 	unusedReceipt?: UnusedReceipt;
 }
@@ -272,7 +277,7 @@ export function useExpenseFields(
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
 	const [reviewedPayments, setReviewedPayments] = useState(initial.extras?.reviewedPayments ?? []);
 	function rememberPayments(ids: string[]) {
-		setReviewedPayments((current) => [...new Set([...current, ...ids])]);
+		setReviewedPayments((current) => decidePayments(current, ids));
 	}
 	function draftSubmitted(content: ExpenseDraftContent) {
 		if (content.itemization) return;
@@ -292,7 +297,7 @@ export function useExpenseFields(
 	function draftSaved(sent = reviewedPayments) {
 		// The answer can arrive with a later receipt request. Only settle choices
 		// from the submitted edit, never what the person typed in the meantime.
-		setReviewedPayments((current) => (current === sent ? [] : current));
+		setReviewedPayments((current) => pendingDecisions(current, sent));
 	}
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
@@ -582,7 +587,8 @@ export function useExpenseFields(
 			marks.filter((mark) => mark.participantId !== participantId);
 		const amount = paymentAmount(participantId);
 		if (paid && !amount) return;
-		if (paid) rememberPayments([participantId]);
+		if (paid || initialPaidParticipantIds.includes(participantId))
+			rememberPayments([participantId]);
 		setPaidMarks((current) => [
 			...others(current),
 			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),

@@ -14,6 +14,7 @@ import {
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
+import { decisionIds, pendingDecisions } from "@/components/expenses/draft-payments";
 import type {
 	FormExtras,
 	InvalidAmounts,
@@ -95,22 +96,25 @@ function withoutOverlap(
 	stored: ExpenseDraft,
 ) {
 	const theirs = storedContent(stored);
-	const { mine, overlapping } = compareRevisions(
+	const { mine, local, overlapping } = compareRevisions(
 		base,
 		content,
 		stored,
 		unanswered,
-		extras?.reviewedPayments,
+		decisionIds(extras?.reviewedPayments ?? []),
 		roster?.people,
 	);
-	return overlapping.length === 0 ? mergeDrafts(content, theirs, mine) : null;
+	return overlapping.length === 0 ? mergeDrafts(local, theirs, mine) : null;
 }
 
 /** An acknowledgement settles only the choices that went with that request. */
 function acknowledgedExtras({ extras, unanswered }: UnsavedDraft) {
-	return extras && extras.reviewedPayments === unanswered?.reviewedPayments
-		? { ...extras, reviewedPayments: [] }
-		: extras;
+	return (
+		extras && {
+			...extras,
+			reviewedPayments: pendingDecisions(extras.reviewedPayments, unanswered?.reviewedPayments),
+		}
+	);
 }
 
 /** How to open the form for a stored draft, with any edits left behind on it. */
@@ -156,6 +160,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		...stored.participants,
 	]);
 	const pending =
+		extras?.reviewedPayments.length ||
 		hasUnsentReceipt(extras) ||
 		Object.keys(changedFields(content, storedContent(stored))).length > 0;
 	return pending
@@ -182,6 +187,7 @@ export function settleUnsaved(
 		carried && isLeftOut(carried, leftOut) ? { ...carried, unusedReceipt: undefined } : carried;
 	if (
 		!unsaved.invalidAmounts &&
+		!extras?.reviewedPayments.length &&
 		!hasUnsentReceipt(extras) &&
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)

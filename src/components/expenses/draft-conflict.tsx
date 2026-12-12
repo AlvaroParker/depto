@@ -53,6 +53,7 @@ function describer(
 	expenseKinds: ExpenseKind[],
 	participants: Participant[],
 	numbers: Map<string, number>,
+	paymentChoices: string[],
 ): Describe {
 	const names = participantNames(participants);
 	const people = (ids: string[]) =>
@@ -247,6 +248,21 @@ function describer(
 				const named = combined || label !== labels[field];
 				rows.set((named && label) || group.label, text);
 			}
+			if (settled && paymentChoices.length) {
+				// Both versions can say “Nadie” but leave a different amount to pay.
+				const shares = draftShares(content, [...names.keys()]);
+				const pending = paymentChoices.filter(
+					(id) =>
+						id !== content.paidByParticipantId &&
+						!content.initialPaidParticipantIds.includes(id) &&
+						shares[id] > 0,
+				);
+				if (pending.length)
+					rows.set(
+						"Pendiente",
+						pending.map((id) => `${people([id])} ${formatMoney(shares[id])}`).join(", "),
+					);
+			}
 		}
 		return [
 			...[...rows].map(([label, text]) => ({ label, value: text })),
@@ -312,7 +328,7 @@ export function DraftConflict({
 	expenseKinds,
 	focusOnMount,
 	latest,
-	mine,
+	mine: written,
 	note,
 	onDiscard,
 	onSave,
@@ -327,11 +343,13 @@ export function DraftConflict({
 	const [unanswered, setUnanswered] = useState(false);
 	const theirs = storedContent(latest);
 	const {
+		local: mine,
 		mine: onlyMine,
 		overlapping,
 		paymentChoices,
+		renamed,
 		theirs: onlyTheirs,
-	} = compareRevisions(base, mine, latest, edit, reviewedPayments, participants);
+	} = compareRevisions(base, written, latest, edit, reviewedPayments, participants);
 	// A namesake added in the competing version must not take a number already
 	// shown in the form. Keep household order for remainder pesos in both splits.
 	const known = new Set(participants.map(({ id }) => id));
@@ -343,11 +361,8 @@ export function DraftConflict({
 				? { ...person, name: `${person.name} (solo en la versión guardada)` }
 				: person,
 		);
-	const describe = describer(
-		expenseKinds,
-		[...participants, ...others],
-		lineNumbers(storedContent(edit?.from ?? base), theirs, mine),
-	);
+	const numbers = lineNumbers(storedContent(edit?.from ?? base), theirs, mine);
+	const describe = describer(expenseKinds, [...participants, ...others], numbers, paymentChoices);
 	const edited = onlyMine.length > 0 || overlapping.length > 0;
 	const other = latest.updatedByName;
 
@@ -369,6 +384,10 @@ export function DraftConflict({
 	}
 
 	const theirChanges = [
+		...[...(renamed ?? [])].map(([lineId, value]) => ({
+			label: `Nombre de la línea ${numbers.get(lineId)}`,
+			value: value || "Sin nombre",
+		})),
 		...onlyTheirs.flatMap((group) => describe(group, theirs, mine)),
 		...(sameReceipt(latest, base)
 			? []
