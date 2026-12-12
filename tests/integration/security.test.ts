@@ -21,7 +21,6 @@ const sessionOnlyRoutes = [
 	"src/app/api/household-information/[id]/route.ts",
 	"src/app/api/oauth/grants/route.ts",
 	"src/app/api/oauth/grants/[id]/route.ts",
-	"src/app/api/profile/telegram/route.ts",
 ];
 
 describe("security gates", () => {
@@ -36,7 +35,7 @@ describe("security gates", () => {
 	it("keeps privileged and grant-management routes session-only", async () => {
 		for (const route of sessionOnlyRoutes) {
 			const source = await readFile(path.join(process.cwd(), route), "utf8");
-			if (route.includes("/oauth/grants") || route.includes("/profile/telegram")) {
+			if (route.includes("/oauth/grants")) {
 				expect(source, route).toMatch(/await authenticateRequestAccount\(request\)/);
 				expect(source, route).toMatch(/unauthorizedResponse\(\)/);
 			} else {
@@ -54,10 +53,5 @@ describe("security gates", () => {
 		expect(actor).toMatch(
 			/authenticateRequestAccount[\s\S]*?if \(request\.headers\.get\("authorization"\) !== null \|\| isCrossOriginWrite\(request\)\) \{\s*return \{ kind: "unauthenticated" \};/,
 		);
-		const telegramRoute = await readFile(
-			path.join(process.cwd(), "src/app/api/profile/telegram/route.ts"),
-			"utf8",
-		);
-		expect(telegramRoute).not.toMatch(/export async function GET/);
 	});
 });

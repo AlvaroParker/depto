@@ -3,43 +3,42 @@ import "server-only";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type { TelegramDebtDirection } from "@/lib/telegram/conversation-contract";
 
-interface TelegramDebtAggregateRow {
+interface DebtAggregateRow {
 	total_amount_minor: number;
 	total_expense_count: number;
 }
 
-interface TelegramDebtExpenseRow {
+interface DebtExpenseRow {
 	expense_date: string;
 	id: string;
 	name: string;
 	share_amount_minor: number;
 }
 
-export interface TelegramDebtBreakdownRecord {
-	expenses: TelegramDebtExpenseRecord[];
+export interface DebtBreakdown {
+	expenses: DebtExpense[];
 	totalAmountMinor: number;
 	totalExpenseCount: number;
 }
 
-export interface TelegramDebtExpenseRecord {
+interface DebtExpense {
 	expenseDate: string;
 	id: string;
 	name: string;
 	shareAmountMinor: number;
 }
 
-export interface FindTelegramDebtBreakdownInput {
+interface DebtBreakdownInput {
 	callerParticipantId: string;
 	counterpartyId: string;
-	direction: TelegramDebtDirection;
+	direction: "due_to_caller" | "owed_by_caller";
 	householdId: string;
 	page: number;
 	pageSize: number;
 }
 
-const TELEGRAM_DEBT_FILTER = `FROM expense_shares s
+const DEBT_FILTER = `FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
 				 WHERE e.household_id = ?
 				   AND e.deleted_at IS NULL
@@ -48,13 +47,13 @@ const TELEGRAM_DEBT_FILTER = `FROM expense_shares s
 				   AND s.participant_id = ?
 				   AND s.paid_to_participant_id = ?`;
 
-export async function findTelegramDebtBreakdown(
-	input: FindTelegramDebtBreakdownInput,
+export async function findDebtBreakdown(
+	input: DebtBreakdownInput,
 	database: D1Database = getDatabase(),
-): Promise<Result<TelegramDebtBreakdownRecord, DbError>> {
+): Promise<Result<DebtBreakdown, DbError>> {
 	return safeDbCall(async () => {
 		const offset = (input.page - 1) * input.pageSize;
-		if (!Number.isSafeInteger(offset)) throw new Error("Telegram debt page offset is unsafe.");
+		if (!Number.isSafeInteger(offset)) throw new Error("Debt page offset is unsafe.");
 		const debtorId =
 			input.direction === "due_to_caller" ? input.counterpartyId : input.callerParticipantId;
 		const creditorId =
@@ -64,19 +63,19 @@ export async function findTelegramDebtBreakdown(
 				.prepare(
 					`SELECT COALESCE(SUM(s.remaining_minor), 0) AS total_amount_minor,
 					        COUNT(*) AS total_expense_count
-					 ${TELEGRAM_DEBT_FILTER}`,
+					 ${DEBT_FILTER}`,
 				)
 				.bind(input.householdId, debtorId, creditorId),
 			database
 				.prepare(
 					`SELECT e.id, e.name, e.expense_date, s.remaining_minor AS share_amount_minor
-					 ${TELEGRAM_DEBT_FILTER}
+					 ${DEBT_FILTER}
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC
 					 LIMIT ? OFFSET ?`,
 				)
 				.bind(input.householdId, debtorId, creditorId, input.pageSize, offset),
 		]);
-		const aggregate = aggregateResult.results[0] as unknown as TelegramDebtAggregateRow | undefined;
+		const aggregate = aggregateResult.results[0] as unknown as DebtAggregateRow | undefined;
 		if (
 			!aggregate ||
 			!Number.isSafeInteger(aggregate.total_amount_minor) ||
@@ -84,12 +83,12 @@ export async function findTelegramDebtBreakdown(
 			!Number.isSafeInteger(aggregate.total_expense_count) ||
 			aggregate.total_expense_count < 0
 		) {
-			throw new Error("Telegram debt aggregate is invalid.");
+			throw new Error("Debt aggregate is invalid.");
 		}
-		const expenses = (expensesResult.results as unknown as TelegramDebtExpenseRow[]).map(
-			(row): TelegramDebtExpenseRecord => {
+		const expenses = (expensesResult.results as unknown as DebtExpenseRow[]).map(
+			(row): DebtExpense => {
 				if (!Number.isSafeInteger(row.share_amount_minor) || row.share_amount_minor <= 0) {
-					throw new Error("Telegram debt share is invalid.");
+					throw new Error("Debt share is invalid.");
 				}
 				return {
 					expenseDate: row.expense_date,

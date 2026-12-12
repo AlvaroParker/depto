@@ -47,8 +47,7 @@ import { hashPassword } from "@/lib/util/password";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
 import { attachPaymentProofToShare } from "@/lib/services/files";
-import { getTelegramBalance, getTelegramDebtBreakdown } from "@/lib/telegram/conversation-service";
-import { createTelegramExpense } from "@/lib/telegram/expense-service";
+import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
@@ -156,13 +155,11 @@ describe("households, memberships, and roles", () => {
 				displayName: "Ana",
 				email: "ana@example.com",
 				id: "ana",
-				telegramUserId: "1001",
 			}),
 			prepareTestAccount(database, {
 				displayName: "Bruno",
 				email: "bruno@example.com",
 				id: "bruno",
-				telegramUserId: "1002",
 			}),
 			prepareTestAccount(database, {
 				displayName: "Carla",
@@ -597,19 +594,18 @@ describe("households, memberships, and roles", () => {
 		);
 		expect((await createExpense(HOME, expenseInput(), "ana", database)).err).toBe(true);
 		// Ana can still review what the former member owes her.
-		const owed = await getTelegramDebtBreakdown(
+		const owed = await findDebtBreakdown(
 			{
+				callerParticipantId: ACCOUNTS.ana.home,
 				counterpartyId: ACCOUNTS.bruno.home,
 				direction: "due_to_caller",
 				householdId: HOME,
 				page: 1,
 				pageSize: 10,
-				telegramUserId: "1001",
-				version: 1,
 			},
-			{ database },
+			database,
 		);
-		expect(owed).toMatchObject({ data: { totalAmountMinor: 4500 }, kind: "ok" });
+		expect(owed.unwrap().totalAmountMinor).toBe(4500);
 	});
 
 	it("binds MCP grants to the consented household and ends them when membership ends", async () => {
@@ -789,49 +785,6 @@ describe("households, memberships, and roles", () => {
 			.run();
 		expect(await principal(carlaToken)).toBeNull();
 		expect((await previewInvitation(link.token, database)).unwrap()?.status).toBe("revoked");
-	});
-
-	it("records Telegram expenses in the household a multi-household user chooses", async () => {
-		const telegramExpense = {
-			amountMinor: 3000,
-			description: null,
-			expenseDate: "2026-11-06",
-			kindId: "cabin-kind-other",
-			name: "Pan",
-			paidByParticipantId: ACCOUNTS.ana.cabin,
-			participantIds: [ACCOUNTS.ana.cabin, ACCOUNTS.carla.cabin],
-			shareAllocations: [],
-			splitMode: "equal" as const,
-		};
-		const dependencies = {
-			appBaseUrl: origin,
-			database,
-			receipts: bindings.receipts,
-			resendFromEmail: "",
-		};
-		const recorded = await createTelegramExpense(
-			{
-				expense: telegramExpense,
-				householdId: CABIN,
-				telegramUserId: "1001",
-				updateId: 1,
-				version: 1,
-			},
-			undefined,
-			dependencies,
-		);
-		expect(recorded.kind).toBe("created");
-		const cabinPage = await listExpenses({}, { database, householdId: CABIN });
-		expect(cabinPage.unwrap().total).toBe(1);
-
-		// Bruno has a single household and keeps working without choosing.
-		expect(
-			(await getTelegramBalance({ telegramUserId: "1002", version: 1 }, { database })).kind,
-		).toBe("ok");
-		await endHouseholdMembership(HOME, "bruno", database);
-		expect(
-			(await getTelegramBalance({ telegramUserId: "1002", version: 1 }, { database })).kind,
-		).toBe("unauthorized");
 	});
 
 	it("refuses writes from a tab whose household the browser has switched away from", async () => {

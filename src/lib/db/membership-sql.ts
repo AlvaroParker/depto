@@ -1,6 +1,6 @@
 /**
  * A membership grants access only while it is active, its household is open, and its account is
- * enabled. Every access check (web, REST, MCP, Telegram) uses this predicate on a `participants`
+ * enabled. Every access check (web, REST, MCP) uses this predicate on a `participants`
  * alias so the rule cannot drift between entry points.
  */
 export function activeMembershipSql(alias: string): string {

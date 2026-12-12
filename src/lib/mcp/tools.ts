@@ -17,7 +17,7 @@ import {
 	ExpenseTrendsInputSchema,
 	MySpendingInputSchema,
 } from "@/lib/types/spending-insights";
-import { findTelegramDebtBreakdown } from "@/lib/db/telegram-debts";
+import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import {
 	findSharePaymentProof,
@@ -728,7 +728,7 @@ export async function getMyDebtBreakdownTool(input: unknown, actor: OAuthActor) 
 	if (denied) return denied;
 	const parsed = DebtInputSchema.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await findTelegramDebtBreakdown({
+	const result = await findDebtBreakdown({
 		...parsed.data,
 		callerParticipantId: actor.participantId,
 		householdId: actor.householdId,

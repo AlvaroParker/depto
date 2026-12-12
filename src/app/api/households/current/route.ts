@@ -10,7 +10,7 @@ import { findActiveMembership } from "@/lib/db/households";
 import { HouseholdSelectionSchema } from "@/lib/types/household";
 
 /**
- * Switches the browser's working household. This never affects OAuth or Telegram connections,
+ * Switches the browser's working household. This never affects OAuth connections,
  * which stay bound to the household they were set up for.
  */
 export async function PUT(request: Request): Promise<Response> {

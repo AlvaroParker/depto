@@ -387,6 +387,47 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ total: 0, results: [] });
 	});
 
+	it("keeps reciprocal debts separate and totals independent of the requested page", async () => {
+		const client = await connect();
+		const deleted = await call(client, "create_expense", expenseInput());
+		await call(client, "delete_expense", {
+			expenseId: z.object({ expense: ExpenseSchema }).parse(deleted.structuredContent).expense.id,
+		});
+		await call(client, "create_expense", { ...expenseInput(), amountMinor: 2000 });
+		await call(client, "create_expense", {
+			...expenseInput(),
+			expenseDate: "2026-09-01",
+			name: "Agua",
+		});
+		await call(client, "create_expense", {
+			...expenseInput(),
+			amountMinor: 800,
+			paidByParticipantId: "participant_alvaro",
+		});
+
+		const counterpartyId = "participant_camila";
+		const outgoing = await call(client, "get_my_debt_breakdown", {
+			counterpartyId,
+			direction: "owed_by_caller",
+			page: 2,
+			pageSize: 1,
+		});
+		expect(outgoing.structuredContent).toMatchObject({
+			debt: {
+				expenses: [{ name: "Agua", shareAmountMinor: 1500 }],
+				totalAmountMinor: 2500,
+				totalExpenseCount: 2,
+			},
+		});
+		const incoming = await call(client, "get_my_debt_breakdown", {
+			counterpartyId,
+			direction: "due_to_caller",
+		});
+		expect(incoming.structuredContent).toMatchObject({
+			debt: { totalAmountMinor: 400, totalExpenseCount: 1 },
+		});
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {
@@ -452,7 +493,7 @@ describe("Authenticated MCP SDK workflows", () => {
 					direction: "owed_by_caller",
 				})
 			).structuredContent,
-		).toMatchObject({ debt: { totalAmountMinor: 850 } });
+		).toMatchObject({ debt: { totalAmountMinor: 850, totalExpenseCount: 2 } });
 		await call(client, "set_my_payment_status", { expenseId: second.id, status: "pending" });
 		const spending = await call(client, "get_my_spending_report", {
 			dateFrom: "2026-09-01",
