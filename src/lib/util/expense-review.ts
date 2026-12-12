@@ -5,6 +5,7 @@ import type {
 	ExpenseCorrection,
 	ExpenseCorrectionReview,
 	ExpenseFacts,
+	PersonImpact,
 	PossibleDuplicate,
 	ReceiptLineFacts,
 	UnavailableSelection,
@@ -15,7 +16,7 @@ import {
 	participantNames,
 	withoutDepartureNote,
 } from "@/lib/util/participant-names";
-import { type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
+import { receiptEdits, type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
 
 const SPLIT_LABELS: Record<ExpenseSplitMode, string> = {
 	custom: "Montos específicos",
@@ -59,6 +60,7 @@ export function expenseFacts(
 		kindName: expense.kind.name,
 		merchantName: expense.merchantName ?? null,
 		name: expense.name,
+		payerId: expense.payer.id,
 		payerName: names.get(expense.payer.id) ?? expense.payer.name,
 		people: expense.shares.map((share) => ({
 			id: share.participant.id,
@@ -103,7 +105,7 @@ export function requiresCorrectionReview({
 	return (
 		people.length > 0 ||
 		after.amountMinor !== before.amountMinor ||
-		after.payerName !== before.payerName ||
+		after.payerId !== before.payerId ||
 		after.splitLabel !== before.splitLabel ||
 		lineAssignments(after.receiptLines) !== lineAssignments(before.receiptLines)
 	);
@@ -167,8 +169,69 @@ export function selectionErrors(
 	return errors;
 }
 
+export interface ReviewComparison {
+	/** The editor may still display a namesake who is absent from the stored expense. */
+	names?: ReadonlyMap<string, string>;
+	/** Local positions can differ from both stored and merged receipts. */
+	local?: Pick<ReceiptLineFacts, "charge" | "id">[];
+}
+
+/** Preserve the editor's numbers. Give anyone new a distinct label, even if they have taken
+ * a departing person's place in the household's numbering. */
+export function reviewNames(
+	editor: ReadonlyMap<string, string>,
+	...versions: ExpenseFacts[]
+): ReadonlyMap<string, string> {
+	const names = new Map(editor);
+	const used = new Set([...names.values()].map(comparableName));
+	for (const version of versions) {
+		for (const { id, name } of [
+			...version.people,
+			{ id: version.payerId, name: version.payerName },
+		]) {
+			if (!id || names.has(id)) continue;
+			let label = name;
+			for (let i = 1; used.has(comparableName(label)); i++) {
+				label =
+					i === 1
+						? `${name} (solo en la versión guardada)`
+						: `${name} (solo en la versión guardada, ${i})`;
+			}
+			names.set(id, label);
+			used.add(comparableName(label));
+		}
+	}
+	return names;
+}
+
+/** Use the same identities for the balance and creditor rows as for the assignments above them. */
+export function reviewImpacts(
+	{ before, after, people }: { before: ExpenseFacts; after?: ExpenseFacts; people: PersonImpact[] },
+	names: ReadonlyMap<string, string>,
+): PersonImpact[] {
+	return people.map((person) => ({
+		...person,
+		name: names.get(person.id) ?? person.name,
+		creditorChange:
+			person.creditorChange && after
+				? {
+						after: names.get(after.payerId) ?? person.creditorChange.after,
+						before:
+							person.creditorChange.before === null
+								? null
+								: (names.get(before.payerId) ?? person.creditorChange.before),
+					}
+				: person.creditorChange,
+	}));
+}
+
 /** The receipt lines that differ, each with only the parts of it that are not the same. */
-function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
+function describeLineChanges(
+	before: ExpenseFacts,
+	after: ExpenseFacts,
+	names: ReadonlyMap<string, string>,
+	local: ReviewComparison["local"],
+): FactChange[] {
 	const [was, is] = [before.receiptLines, after.receiptLines];
 	if (!was && !is) return [];
 	if (!was || !is) {
@@ -177,7 +240,8 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 		return [{ after: count(is), before: count(was), key: "lines", label: "Líneas del recibo" }];
 	}
 	const money = (amount: number) => formatMoney(amount, after.currency);
-	const names = new Map([...before.people, ...after.people].map(({ id, name }) => [id, name]));
+	const samePeople = (left: string[], right: string[]) =>
+		JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 	const people = (ids: string[]) =>
 		listFormat.format(ids.map((id) => names.get(id) ?? "Otra persona").sort());
 	const parts = (line: ReceiptLineFacts, defaults: string[]) => [
@@ -196,6 +260,8 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
 	const labels = new Map<string, Set<string>>();
+	const localPositions = receiptLineTitles(local?.map((line) => line.charge) ?? []);
+	const localTitles = new Map(local?.map((line, index) => [line.id, localPositions[index]]));
 	const [oldTitles, newTitles] = [was, is].map(({ lines }) => {
 		const positions = receiptLineTitles(lines.map((line) => line.charge));
 		return new Map(
@@ -221,40 +287,53 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	const moved = new Set(
 		oldOrder.filter((line, i) => line.id !== newOrder[i].id).map((line) => line.id),
 	);
-	const lines = [...new Set([...previous.keys(), ...current.keys()])].flatMap((id) => {
-		const [old, next] = [previous.get(id), current.get(id)];
-		const line = (old ?? next)!;
-		const repeated = labels.get(comparableName(line.label))!.size > 1;
-		const title = repeated ? position(id) : "Línea";
-		const row = { key: `line:${id}`, label: `${title} «${line.label}»` };
-		if (!old) return [{ ...row, after: summary(next!, is.recipientIds), before: "No estaba" }];
-		if (!next) return [{ ...row, after: "Se quita", before: summary(old, was.recipientIds) }];
-		const [oldParts, nextParts] = [parts(old, was.recipientIds), parts(next, is.recipientIds)];
-		if (moved.has(id)) {
-			oldParts.push(`Orden en la boleta: ${was.lines.indexOf(old) + 1}`);
-			nextParts.push(`Orden en la boleta: ${is.lines.indexOf(next) + 1}`);
-		}
-		const differs = oldParts.map((part, index) => part !== nextParts[index]);
-		const pick = (values: string[]) => values.filter((_, index) => differs[index]).join(" · ");
-		return differs.includes(true)
-			? [{ ...row, after: pick(nextParts), before: pick(oldParts) }]
-			: [];
-	});
-	return [
-		...lines,
-		{
+	const lines: FactChange[] = [...new Set([...previous.keys(), ...current.keys()])].flatMap(
+		(id) => {
+			const [old, next] = [previous.get(id), current.get(id)];
+			const line = (old ?? next)!;
+			const repeated = [old, next].some(
+				(item) => item && labels.get(comparableName(item.label))!.size > 1,
+			);
+			const editor = localTitles.get(id);
+			const shifted = editor && editor !== (newTitles.get(id) ?? oldTitles.get(id));
+			const title = repeated || shifted ? position(id) : "Línea";
+			const location = shifted ? ` (${editor.toLowerCase()} en tu edición)` : "";
+			const row = { key: `line:${id}`, label: `${title} «${line.label}»${location}` };
+			if (!old) return [{ ...row, after: summary(next!, is.recipientIds), before: "No estaba" }];
+			if (!next) return [{ ...row, after: "Se quita", before: summary(old, was.recipientIds) }];
+			const [oldParts, nextParts] = [parts(old, was.recipientIds), parts(next, is.recipientIds)];
+			const differs = oldParts.map((part, index) => part !== nextParts[index]);
+			// Membership can change the display numbers between reads. Compare identities, including
+			// whether a line follows the defaults, independently of the formatted sentence.
+			differs[differs.length - 1] =
+				Boolean(old.recipientIds) !== Boolean(next.recipientIds) ||
+				!samePeople(old.recipientIds ?? was.recipientIds, next.recipientIds ?? is.recipientIds);
+			if (moved.has(id)) {
+				oldParts.push(`Orden para el redondeo: ${was.lines.indexOf(old) + 1}`);
+				nextParts.push(`Orden para el redondeo: ${is.lines.indexOf(next) + 1}`);
+				differs.push(true);
+			}
+			const pick = (values: string[]) => values.filter((_, index) => differs[index]).join(" · ");
+			return differs.includes(true)
+				? [{ ...row, after: pick(nextParts), before: pick(oldParts) }]
+				: [];
+		},
+	);
+	if (is.discountMinor !== was.discountMinor)
+		lines.push({
 			after: money(is.discountMinor),
 			before: money(was.discountMinor),
 			key: "lines:discount",
 			label: "Descuento del recibo",
-		},
-		{
+		});
+	if (!samePeople(was.recipientIds, is.recipientIds))
+		lines.push({
 			after: people(is.recipientIds),
 			before: people(was.recipientIds),
 			key: "lines:people",
 			label: "Personas del recibo",
-		},
-	];
+		});
+	return lines;
 }
 
 function fileChange(before: ExpenseFacts["attachment"], after: ExpenseFacts["attachment"]) {
@@ -268,7 +347,11 @@ function fileChange(before: ExpenseFacts["attachment"], after: ExpenseFacts["att
 }
 
 /** The fields that differ, in the order people read an expense. People are compared separately. */
-export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
+export function describeFieldChanges(
+	before: ExpenseFacts,
+	after: ExpenseFacts,
+	{ names = reviewNames(new Map(), before, after), local }: ReviewComparison = {},
+): FactChange[] {
 	const money = (amount: number) => formatMoney(amount, after.currency);
 	const rows: FactChange[] = [
 		{ after: after.name, before: before.name, key: "name", label: "Nombre" },
@@ -284,7 +367,12 @@ export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts):
 			key: "date",
 			label: "Fecha",
 		},
-		{ after: after.payerName, before: before.payerName, key: "payer", label: "Pagó" },
+		{
+			after: names.get(after.payerId) ?? after.payerName,
+			before: names.get(before.payerId) ?? before.payerName,
+			key: "payer",
+			label: "Pagó",
+		},
 		{ after: after.splitLabel, before: before.splitLabel, key: "split", label: "División" },
 		{ after: after.kindName, before: before.kindName, key: "kind", label: "Categoría" },
 		{
@@ -304,43 +392,52 @@ export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts):
 			key: "attachment",
 			label: "Comprobante",
 		},
-		...describeLineChanges(before, after),
 	];
-	return rows.filter((row) => row.before !== row.after);
+	return [
+		...rows.filter((row) => row.before !== row.after),
+		...describeLineChanges(before, after, names, local),
+	];
 }
 
 /** What someone else changed between two versions, including parts and recorded payments. */
-export function describeOutsideChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
+export function describeOutsideChanges(
+	before: ExpenseFacts,
+	after: ExpenseFacts,
+	{ names = reviewNames(new Map(), before, after), local }: ReviewComparison = {},
+): FactChange[] {
 	const money = (amount: number) => formatMoney(amount, after.currency);
 	const previous = new Map(before.people.map((person) => [person.id, person]));
 	const current = new Map(after.people.map((person) => [person.id, person]));
-	const people = [...new Map([...previous, ...current]).values()].flatMap(({ id, name }) => {
-		const was = previous.get(id);
-		const is = current.get(id);
-		const rows: FactChange[] = [];
-		if (was?.shareMinor !== is?.shareMinor)
-			rows.push({
-				after: is ? money(is.shareMinor) : "No participa",
-				before: was ? money(was.shareMinor) : "No participaba",
-				key: `share:${id}`,
-				label: `Parte de ${name}`,
-			});
-		if ((was?.paidMinor ?? 0) !== (is?.paidMinor ?? 0))
-			rows.push({
-				after: money(is?.paidMinor ?? 0),
-				before: money(was?.paidMinor ?? 0),
-				key: `paid:${id}`,
-				label: `Pagado por ${name}`,
-			});
-		if (was?.proof?.id !== is?.proof?.id)
-			rows.push({
-				...fileChange(was?.proof ?? null, is?.proof ?? null),
-				key: `proof:${id}`,
-				label: `Comprobante de pago de ${name}`,
-			});
-		return rows;
-	});
-	return [...describeFieldChanges(before, after), ...people];
+	const people = [...new Map([...previous, ...current]).values()].flatMap(
+		({ id, name: fallback }) => {
+			const name = names.get(id) ?? fallback;
+			const was = previous.get(id);
+			const is = current.get(id);
+			const rows: FactChange[] = [];
+			if (was?.shareMinor !== is?.shareMinor)
+				rows.push({
+					after: is ? money(is.shareMinor) : "No participa",
+					before: was ? money(was.shareMinor) : "No participaba",
+					key: `share:${id}`,
+					label: `Parte de ${name}`,
+				});
+			if ((was?.paidMinor ?? 0) !== (is?.paidMinor ?? 0))
+				rows.push({
+					after: money(is?.paidMinor ?? 0),
+					before: money(was?.paidMinor ?? 0),
+					key: `paid:${id}`,
+					label: `Pagado por ${name}`,
+				});
+			if (was?.proof?.id !== is?.proof?.id)
+				rows.push({
+					...fileChange(was?.proof ?? null, is?.proof ?? null),
+					key: `proof:${id}`,
+					label: `Comprobante de pago de ${name}`,
+				});
+			return rows;
+		},
+	);
+	return [...describeFieldChanges(before, after, { names, local }), ...people];
 }
 
 /**
@@ -351,9 +448,10 @@ export function describeOutsideChanges(before: ExpenseFacts, after: ExpenseFacts
 export function competingChanges(
 	outside: FactChange[],
 	{ after, before }: Pick<ExpenseCorrectionReview, "after" | "before">,
+	comparison?: ReviewComparison,
 ): FactChange[] {
 	const changed = new Set(outside.map((change) => change.key));
-	const mine = describeOutsideChanges(before, after);
+	const mine = describeOutsideChanges(before, after, comparison);
 	const fromLines = before.receiptLines && after.receiptLines;
 	const isLine = (key: string) => /^lines?(:|$)/.test(key);
 	// Adding or removing the whole receipt competes with any change to its lines.
@@ -388,7 +486,11 @@ function sameAllocations(expense: ExpenseDetail, input: ExpenseInput): boolean {
  * Keeps only what the person changed, so saving never puts back an old value someone else has
  * already corrected. Receipt lines in the input always count as a change of the division.
  */
-export function correctionChanges(expense: ExpenseDetail, input: ExpenseInput): ExpenseCorrection {
+export function correctionChanges(
+	expense: ExpenseDetail,
+	input: ExpenseInput,
+	unconfirmed?: ExpenseCorrection | null,
+): ExpenseCorrection {
 	const stored = {
 		description: expense.description,
 		expenseDate: expense.expenseDate,
@@ -402,10 +504,15 @@ export function correctionChanges(expense: ExpenseDetail, input: ExpenseInput): 
 	const details = Object.fromEntries(
 		Object.entries(stored).flatMap(([field, value]) => {
 			const next = input[field as keyof typeof stored];
-			return next === undefined || (next || null) === (value || null) ? [] : [[field, next]];
+			if (next === undefined) return [];
+			return (next || null) === (value || null) && !(unconfirmed && field in unconfirmed.details)
+				? []
+				: [[field, next]];
 		}),
 	) as ExpenseCorrection["details"];
+	const attempted = unconfirmed?.division;
 	const divisionChanged =
+		Boolean(attempted) ||
 		Boolean(input.itemization) ||
 		input.amountMinor !== expense.amountMinor ||
 		input.paidByParticipantId !== expense.payer.id ||
@@ -413,18 +520,37 @@ export function correctionChanges(expense: ExpenseDetail, input: ExpenseInput): 
 		!sameAllocations(expense, input);
 	if (!divisionChanged) return { details };
 	const { amountMinor, currency, itemization, paidByParticipantId, participantIds } = input;
-	const opened = itemization ? receiptVersion(expense) : null;
+	// Untouched lines normally travel as their recorded shares. If the previous attempt changed
+	// lines and the editor is back at its starting point, those original lines are now deliberate.
+	const opened = itemization || attempted?.itemization ? receiptVersion(expense) : null;
+	const receipt = itemization ? { itemization, participantIds } : opened;
+	const revisit =
+		opened && attempted
+			? {
+					...receiptEdits(
+						opened,
+						attempted.itemization
+							? { itemization: attempted.itemization, participantIds: attempted.participantIds }
+							: opened,
+						attempted.opened?.revisit,
+					),
+					payer:
+						Boolean(attempted.opened?.revisit?.payer) ||
+						attempted.paidByParticipantId !== expense.payer.id,
+				}
+			: undefined;
 	return {
 		details,
 		division: {
 			amountMinor,
 			currency,
-			itemization,
-			...(opened ? { opened: { ...opened, paidByParticipantId: expense.payer.id } } : {}),
+			...(opened ? { opened: { ...opened, paidByParticipantId: expense.payer.id, revisit } } : {}),
 			paidByParticipantId,
-			participantIds,
-			shareAllocations: input.shareAllocations,
-			splitMode: input.splitMode,
+			...(receipt ?? {
+				participantIds,
+				shareAllocations: input.shareAllocations,
+				splitMode: input.splitMode,
+			}),
 		},
 	};
 }

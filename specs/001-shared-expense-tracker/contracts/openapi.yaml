@@ -943,7 +943,10 @@ paths:
                           description: >-
                             Total, payer, participants, and split, sent whole when any of them changed.
                             With `opened`, the receipt and payer the person started from, only the
-                            receipt lines they edited replace the stored ones.
+                            receipt lines they edited replace the stored ones. After an unanswered
+                            save, optional `opened.revisit` carries `lineIds` (up to 600 strings)
+                            and booleans `discount`, `participants` and `payer`. They identify
+                            earlier edits to include even if the user restored the original values.
                 - type: object
                   additionalProperties: false
                   required: [action]

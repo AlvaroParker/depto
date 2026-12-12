@@ -87,6 +87,45 @@ it("names the receipt lines as competing when both people added or removed them 
 	expect(competing(plain, { ...plain, ...renamed }, { ...itemized("té"), ...renamed })).toEqual([]);
 });
 
+it("keeps competing assignments visible when a departure renumbers the stored namesakes", () => {
+	const facts = expenseFacts(stored);
+	const version = (id: string, name: string): ExpenseFacts => ({
+		...facts,
+		people: [{ id, name, shareMinor: 1001, paidMinor: 0 }],
+		receiptLines: {
+			discountMinor: 0,
+			lines: [
+				{
+					charge: false,
+					id: "pan",
+					label: "Pan",
+					lineDiscountMinor: 0,
+					priceMinor: 1001,
+					recipientIds: [id],
+				},
+			],
+			recipientIds: ["ana"],
+		},
+	});
+	const opened = version("first", "Camila (1)");
+	const before = version("second", "Camila (1)");
+	const after = version("third", "Diego");
+	const names = new Map([
+		["first", "Camila (1)"],
+		["second", "Camila (2)"],
+		["third", "Diego"],
+	]);
+	const outside = describeOutsideChanges(opened, before, { names });
+	expect(outside.map((row) => [row.label, row.before, row.after])).toEqual([
+		["Línea «Pan»", "Camila (1)", "Camila (2)"],
+		["Parte de Camila (1)", "$1.001", "No participa"],
+		["Parte de Camila (2)", "No participaba", "$1.001"],
+	]);
+	expect(competingChanges(outside, { before, after }, { names })).toMatchObject([
+		{ key: "line:pan", before: "Camila (2)", after: "Diego" },
+	]);
+});
+
 it("reviews exchanged products even at equal totals and identifies repeated labels and default recipients", () => {
 	const before = expenseFacts(stored);
 	before.people.push({ id: "luz", name: "Luz", paidMinor: 0, shareMinor: 1001 });
@@ -136,6 +175,17 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 		"Producto 1 (se quita) «Pan»",
 		"Producto 2 pasa a producto 1 «Pan»",
 		"Producto 2 (nuevo) «Pan»",
+	]);
+
+	// Someone else removed a product before these two. Name their positions on both screens.
+	const local = [{ id: "first", charge: false }, one, two];
+	const saved = structuredClone(before);
+	saved.receiptLines!.lines[1].label = "Té";
+	saved.receiptLines!.lines[2].label = "Café";
+	after.receiptLines!.lines = [after.receiptLines!.lines[0], one, two];
+	expect(describeFieldChanges(saved, after, { local }).map(({ label }) => label)).toEqual([
+		"Producto 1 «Té» (producto 2 en tu edición)",
+		"Producto 2 «Café» (producto 3 en tu edición)",
 	]);
 });
 

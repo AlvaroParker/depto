@@ -335,9 +335,11 @@ function resolveDivision(
 	if (!stale || !opened || !stored || !itemization?.items.every((item) => item.id)) return mine;
 	return {
 		...mine,
-		...applyReceiptEdits(opened, { itemization, participantIds }, stored),
+		...applyReceiptEdits(opened, { itemization, participantIds }, stored, opened.revisit),
 		paidByParticipantId:
-			paidByParticipantId === opened.paidByParticipantId ? expense.payer.id : paidByParticipantId,
+			!opened.revisit?.payer && paidByParticipantId === opened.paidByParticipantId
+				? expense.payer.id
+				: paidByParticipantId,
 	};
 }
 
@@ -398,6 +400,7 @@ function factsAfter(
 		kindName,
 		merchantName: input.merchantName ?? null,
 		name: input.name,
+		payerId: input.paidByParticipantId,
 		payerName:
 			household.find(({ id }) => id === input.paidByParticipantId)?.name ?? before.payerName,
 		people: household.flatMap(({ id, name }) => {

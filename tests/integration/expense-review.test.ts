@@ -18,6 +18,7 @@ import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT } from "@/lib/types/expense-draft";
 import type {
 	AcknowledgedDuplicate,
+	ExpenseCorrection,
 	ExpenseCorrectionReview,
 	ExpenseDeletionReview,
 	PossibleDuplicate,
@@ -133,7 +134,11 @@ async function dashboardBalance(participantId: string): Promise<number> {
 	return summary.amountDueToMeMinor - summary.amountOwedMinor;
 }
 
-async function reviewCorrection(expense: ExpenseDetail, changes: Partial<ExpenseInput>) {
+async function reviewCorrection(
+	expense: ExpenseDetail,
+	changes: Partial<ExpenseInput>,
+	unconfirmed?: ExpenseCorrection,
+) {
 	const current: ExpenseInput = {
 		amountMinor: expense.amountMinor,
 		currency: "CLP",
@@ -157,7 +162,7 @@ async function reviewCorrection(expense: ExpenseDetail, changes: Partial<Expense
 	const response = await reviewExpense(
 		call("POST", {
 			action: "correct",
-			changes: correctionChanges(expense, { ...current, ...changes }),
+			changes: correctionChanges(expense, { ...current, ...changes }, unconfirmed),
 			openedVersion: expense.version,
 		}),
 		at(expense.id),
@@ -676,6 +681,34 @@ describe("expense reviews", () => {
 				["pan", "Pan integral", [ALVARO]],
 				["leche", "Leche", [TRINIDAD]],
 				["queso", "Queso", [CAMILA]],
+			]);
+		});
+
+		it("can undo a correction whose answer was lost without reverting someone else's lines", async () => {
+			const [pan, milk, cheese] = bought;
+			const attempted = {
+				...FAIR,
+				...withLines([line("pan", "Marraqueta", CAMILA), milk, cheese]),
+				name: "Compras",
+			};
+			const opened = await openThenCorrect(attempted);
+			const uncertain = correctionChanges(opened, attempted);
+			const current = await read(opened.id);
+			const other = await reviewCorrection(
+				current,
+				withLines([line("pan", "Marraqueta", CAMILA), { ...milk, label: "Leche entera" }, cheese]),
+			);
+			expect((await save(opened.id, other.body)).status).toBe(200);
+
+			// The form is back to exactly what the person opened. Both the name and Pan are deliberate.
+			const retry = await reviewCorrection(opened, {}, uncertain);
+			expect(retry.body.unchanged).toBe(false);
+			expect(retry.body.after.name).toBe("Feria");
+			expect((await save(opened.id, retry.body)).status).toBe(200);
+			expect(await storedLines(opened.id)).toEqual([
+				[pan.id, "Pan", [ALVARO]],
+				[milk.id, "Leche entera", [CAMILA]],
+				[cheese.id, "Queso", [TRINIDAD]],
 			]);
 		});
 

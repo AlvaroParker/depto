@@ -80,6 +80,15 @@ export interface PossibleDuplicateApiError extends ExpenseSelectionError {
 	duplicates?: PossibleDuplicate[];
 }
 
+/** Edits from an unanswered write still matter if the user now restores the original value. */
+const RevisitedFieldsSchema = z.strictObject({
+	discount: z.boolean(),
+	lineIds: z.array(z.string().trim().min(1).max(100)).max(600),
+	participants: z.boolean(),
+	payer: z.boolean(),
+});
+export type RevisitedFields = z.infer<typeof RevisitedFieldsSchema>;
+
 /**
  * Only what the person changed. `division` always travels whole, because its fields only make sense
  * together: a total without its shares would silently redistribute money.
@@ -114,6 +123,7 @@ export const ExpenseCorrectionSchema = z.strictObject({
 					itemization: ItemizationSchema,
 					paidByParticipantId: z.string().trim().min(1),
 					participantIds: ParticipantIdsSchema,
+					revisit: RevisitedFieldsSchema.optional(),
 				})
 				.optional(),
 		})
@@ -153,6 +163,7 @@ export interface ExpenseFacts {
 	kindName: string;
 	merchantName: string | null;
 	name: string;
+	payerId: string;
 	payerName: string;
 	people: Array<{
 		id: string;

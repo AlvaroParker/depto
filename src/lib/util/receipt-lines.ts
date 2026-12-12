@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { DraftItem, DraftItemization } from "@/lib/types/expense-draft";
+import type { RevisitedFields } from "@/lib/types/expense-review";
 import {
 	type AllocatedReceipt,
 	allocateReceipt,
@@ -371,6 +372,45 @@ export function receiptVersion({
 	};
 }
 
+type ReceiptEdits = Pick<RevisitedFields, "lineIds" | "discount" | "participants">;
+
+/** Include earlier edits whose save might have gone through, even if now undone in the editor. */
+export function receiptEdits(
+	opened: ReceiptVersion,
+	mine: ReceiptVersion,
+	prior?: ReceiptEdits,
+): ReceiptEdits {
+	const people = (ids: string[] | undefined) => (ids ? [...ids].sort() : null);
+	const lines = ({ itemization }: ReceiptVersion) =>
+		new Map(
+			itemization.items.map((item) => [
+				item.id,
+				JSON.stringify([
+					item.label,
+					item.netAmountMinor,
+					item.lineDiscountMinor ?? 0,
+					item.type === "charge",
+					people(item.participantIds),
+				]),
+			]),
+		);
+	const original = lines(opened);
+	const edited = lines(mine);
+	const changed = new Set(prior?.lineIds);
+	for (const id of new Set([...original.keys(), ...edited.keys()])) {
+		if (id && original.get(id) !== edited.get(id)) changed.add(id);
+	}
+	return {
+		discount:
+			Boolean(prior?.discount) ||
+			(mine.itemization.discountMinor ?? 0) !== (opened.itemization.discountMinor ?? 0),
+		lineIds: [...changed],
+		participants:
+			Boolean(prior?.participants) ||
+			JSON.stringify(people(mine.participantIds)) !== JSON.stringify(people(opened.participantIds)),
+	};
+}
+
 /**
  * Puts someone's receipt edits on top of the stored receipt. Only the lines, the discount, and the
  * people they changed since they opened it are applied, so everyone else's corrections stay. Where
@@ -380,25 +420,10 @@ export function applyReceiptEdits(
 	opened: ReceiptVersion,
 	mine: ReceiptVersion,
 	stored: ReceiptVersion,
+	prior?: ReceiptEdits,
 ): ReceiptVersion & { amountMinor: number } {
-	const people = (ids: string[] | undefined) => (ids ? [...ids].sort() : null);
-	const line = ({ items }: ReceiptVersion["itemization"], id: string | undefined) => {
-		const item = items.find((candidate) => candidate.id === id);
-		return JSON.stringify(
-			item && [
-				item.label,
-				item.netAmountMinor,
-				item.lineDiscountMinor ?? 0,
-				item.type === "charge",
-				people(item.participantIds),
-			],
-		);
-	};
-	const changed = new Set(
-		[...opened.itemization.items, ...mine.itemization.items].flatMap(({ id }) =>
-			id && line(opened.itemization, id) !== line(mine.itemization, id) ? [id] : [],
-		),
-	);
+	const edits = receiptEdits(opened, mine, prior);
+	const changed = new Set(edits.lineIds);
 	// The saved order breaks rounding ties. Restore a deleted line before its next
 	// surviving neighbour, and append genuinely new products after the saved ones.
 	const order = stored.itemization.items.flatMap(({ id }) => (id ? [id] : []));
@@ -411,12 +436,10 @@ export function applyReceiptEdits(
 		order.splice(next ? order.indexOf(next) : order.length, 0, id);
 	}
 	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed, order);
-	const discount = (version: ReceiptVersion) => version.itemization.discountMinor ?? 0;
-	const discountMinor = discount(discount(mine) === discount(opened) ? stored : mine);
-	const samePeople = String(people(mine.participantIds)) === String(people(opened.participantIds));
+	const discountMinor = (edits.discount ? mine : stored).itemization.discountMinor ?? 0;
 	return {
 		amountMinor: items.reduce((sum, item) => sum + item.netAmountMinor, 0) - discountMinor,
 		itemization: { discountMinor, items },
-		participantIds: (samePeople ? stored : mine).participantIds,
+		participantIds: (edits.participants ? mine : stored).participantIds,
 	};
 }
