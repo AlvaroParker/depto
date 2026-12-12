@@ -200,7 +200,8 @@ themselves, but the caller must check its own scopes:
 - `reviewExpenseDraft`, `findDraftDuplicates`, `publishDraftForActor`. `findDraftDuplicates` returns
   other expenses, so the caller needs permission to read them.
 
-A line sent without an `id` gets the same one when the same save is repeated.
+Repeating a save against an older version returns the current draft, including the IDs assigned
+to any new lines. An identical patch from another editor is also a conflict.
 
 `findExpenseDraft`, `listExpenseDrafts`, and `setExpenseDraftVisibility` are in
 `src/lib/db/expense-drafts.ts`.

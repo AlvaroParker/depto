@@ -485,15 +485,17 @@ describe("MCP expense drafts and split presets", () => {
 		).toMatchObject({ code: "IDEMPOTENCY_CONFLICT", draft: { id: failed.draft.id } });
 
 		const target = { draftId: failed.draft.id, version: 2 };
-		// Lines without an ID still make the same request when the answer was lost.
+		// Even an identical stale request needs review. The returned draft must
+		// include the original line ID so the caller can reconcile a lost response.
 		const edit = {
 			...target,
 			content: { itemization: { items: [{ label: "Pan", netAmountMinor: 1_000 }] } },
 		};
 		const saved = DraftResult.parse(await call(camila, "update_expense_draft", edit)).draft;
-		expect(DraftResult.parse(await call(camila, "update_expense_draft", edit)).draft).toEqual(
-			saved,
-		);
+		expect(saved.content.itemization?.items[0].id).toBeTruthy();
+		const retry = await fail(camila, "update_expense_draft", edit);
+		expect(retry.code).toBe("DRAFT_VERSION_CONFLICT");
+		expect(retry.draft).toEqual(saved);
 		for (const stale of [
 			await fail(camila, "publish_expense_draft", target),
 			await fail(camila, "update_expense_draft", { ...target, content: { name: "Tarde" } }),

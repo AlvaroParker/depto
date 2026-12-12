@@ -79,7 +79,7 @@ function draftFailure(
 				: mcpBusinessError("Este borrador se descartó.", "DRAFT_DISCARDED");
 		case "version_conflict":
 			return mcpBusinessError(
-				"El borrador cambió y no se aplicó nada. Revisa la versión actual con el usuario y repite el cambio sobre ella.",
+				"El borrador cambió. Esta solicitud no se aplicó. Revisa con el usuario la versión actual antes de hacer otro cambio.",
 				"DRAFT_VERSION_CONFLICT",
 				{ draft: draftDto(failure.draft, actor) },
 			);
