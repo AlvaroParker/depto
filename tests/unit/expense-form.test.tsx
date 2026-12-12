@@ -239,10 +239,12 @@ describe("saving a new draft", () => {
 		const explanation = await screen.findByRole("alert");
 		expect(explanation).toHaveTextContent("Conservamos su última versión");
 		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
-		expect(screen.getByRole("link", { name: "Abrir el borrador guardado" })).toHaveAttribute(
-			"href",
-			"/expenses/drafts/draft-1/edit#receipt",
-		);
+		const saved = screen.getByRole("link", { name: /Abrir el borrador guardado/ });
+		expect(saved).toHaveAttribute("href", "/expenses/drafts/draft-1/edit#receipt");
+		if (another) {
+			expect(saved).toHaveAccessibleName(/en otra pestaña/);
+			expect(saved).toHaveAttribute("target", "_blank");
+		}
 		// One request: nothing was written over the draft and no file was sent.
 		expect(fetcher).toHaveBeenCalledOnce();
 		expect(putReceiptFile).not.toHaveBeenCalled();

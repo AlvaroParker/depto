@@ -352,8 +352,11 @@ export function ExpenseForm({
 					<Link
 						className="bg-accent text-accent-foreground inline-flex min-h-11 items-center justify-center rounded-full px-5 text-sm font-semibold"
 						href={saved.href}
+						rel={saved.another ? "noreferrer" : undefined}
+						target={saved.another ? "_blank" : undefined}
 					>
 						{saved.label}
+						{saved.another ? " en otra pestaña" : ""}
 					</Link>
 				) : null}
 				{expense ? null : (
