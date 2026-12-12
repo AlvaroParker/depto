@@ -39,6 +39,7 @@ import type { Participant } from "@/lib/types/participant";
 import type { StoredReceipt } from "@/lib/types/receipt";
 import { selectionErrors } from "@/lib/util/expense-review";
 import { createId } from "@/lib/util/ids";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 import { receiptFileError } from "@/lib/util/receipt-file";
 import { editableReceipt, toItemizationInput } from "@/lib/util/receipt-lines";
 
@@ -160,7 +161,8 @@ export function ExpenseForm({
 	if (
 		membership.paidByParticipantId &&
 		refused?.payerName &&
-		fields.names.get(fields.payerId) !== refused.payerName
+		withoutDepartureNote(fields.names.get(fields.payerId) ?? "") !==
+			withoutDepartureNote(refused.payerName)
 	) {
 		membership.paidByParticipantId[0] += ` Antes figuraba como «${refused.payerName}».`;
 	}

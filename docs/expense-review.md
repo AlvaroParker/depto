@@ -90,6 +90,7 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   `revisit.firstReceipt` and compares later edits against those attempted lines. The review
   shows changes to the recipients even when their totals stayed the same. If the stored
   receipt shares no line IDs with any unanswered attempt, the person must reopen it before editing.
+  The form keeps this evidence even if the person tried saving a plain split in between.
   A recheck can fail and be retried. It never authorizes a pending upload on its own.
 - **Departures during review.** If a new payer or recipient leaves before confirmation, the
   write fails with `400 PARTICIPANT_UNAVAILABLE`. The app requests a new review. When the

@@ -525,20 +525,22 @@ export function correctionChanges(
 		!sameAllocations(expense, input);
 	if (!divisionChanged) return { details };
 	const { amountMinor, currency, itemization, paidByParticipantId, participantIds } = input;
-	// Untouched lines normally travel as their recorded shares. If the previous attempt changed
-	// lines and the editor is back at its starting point, those original lines are now deliberate.
-	// If the lost save created the first receipt, its own lines are the earliest common version.
-	// Subsequent attempts keep that base, even if another editor has since changed a price.
-	const firstReceipt =
-		!expense.itemization && attempted?.itemization
-			? (attempted.opened ?? {
-					itemization: attempted.itemization,
-					participantIds: attempted.participantIds,
-					paidByParticipantId: attempted.paidByParticipantId,
-				})
-			: null;
+	// If a lost save created the first receipt, keep it as the merge base even after
+	// unanswered attempts to switch back to a plain split.
+	const firstReceipt = expense.itemization
+		? null
+		: (attempted?.opened ??
+			(attempted?.itemization
+				? {
+						itemization: attempted.itemization,
+						participantIds: attempted.participantIds,
+						paidByParticipantId: attempted.paidByParticipantId,
+					}
+				: null));
 	const opened = firstReceipt ?? (itemization || attempted ? receiptVersion(expense) : null);
 	const originalPayer = firstReceipt?.paidByParticipantId ?? expense.payer.id;
+	// The editor normally sends only stored shares for unchanged lines. Restoring the lines
+	// after an unanswered correction is a deliberate edit.
 	const receipt = itemization
 		? { itemization, participantIds }
 		: attempted?.itemization && !firstReceipt

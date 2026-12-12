@@ -782,6 +782,20 @@ describe("expense reviews", () => {
 		it("cannot mistake another editor's first receipt for an unanswered conversion", async () => {
 			const opened = await read((await record({})).id);
 			const lost = correctionChanges(opened, { ...FAIR, ...withLines(bought) });
+			// The first response never came back. The editor then tried a plain split and lost
+			// that response too. Neither request reached storage before the other editor's save.
+			const plain = {
+				splitMode: "custom" as const,
+				shareAllocations: FAIR.participantIds.map((participantId) => ({
+					participantId,
+					shareAmountMinor: 3000,
+				})),
+			};
+			expect(await reviewCorrection(opened, plain, lost)).toMatchObject({
+				status: 200,
+				body: { unchanged: false },
+			});
+			const afterPlain = correctionChanges(opened, { ...FAIR, ...plain }, lost);
 			const other = await reviewCorrection(
 				opened,
 				withLines(
@@ -794,17 +808,19 @@ describe("expense reviews", () => {
 			expect((await save(opened.id, other.body)).status).toBe(200);
 			// Even identical names, prices and shares cannot identify which line we have edited.
 			const [pan, ...rest] = bought;
-			const retry = await reviewCorrection(
-				opened,
-				withLines([{ ...pan, label: "Pan integral" }, ...rest]),
-				lost,
-			);
-			expect(retry).toMatchObject({
+			const edited = withLines([{ ...pan, label: "Pan integral" }, ...rest]);
+			for (const attempt of [lost, afterPlain]) {
+				expect(await reviewCorrection(opened, edited, attempt)).toMatchObject({
+					status: 409,
+					body: {
+						code: "VERSION_CONFLICT",
+						message: expect.stringContaining("ninguna de las líneas"),
+					},
+				});
+			}
+			expect(await reviewCorrection(opened, plain, afterPlain)).toMatchObject({
 				status: 409,
-				body: {
-					code: "VERSION_CONFLICT",
-					message: expect.stringContaining("ninguna de las líneas"),
-				},
+				body: { code: "VERSION_CONFLICT" },
 			});
 		});
 

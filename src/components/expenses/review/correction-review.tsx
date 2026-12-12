@@ -83,8 +83,12 @@ export function useCorrectionReview(
 	} | null>(null);
 	// A confirmed refusal also needs another review. A failed read cannot give permission to write.
 	const needsReview = useRef(false);
-	/** A save went out and its answer never arrived. */
-	const unconfirmed = useRef<ExpenseCorrection | null>(null);
+	// A plain split can follow a receipt without either save being confirmed. Keep the last
+	// attempted lines for the comparison, separate from the original lines used for merging.
+	const unconfirmed = useRef<{
+		changes: ExpenseCorrection;
+		attemptedReceipt: ExpenseFacts["receiptLines"];
+	} | null>(null);
 	const [view, setView] = useState<CorrectionView | null>(null);
 	const [error, setError] = useState("");
 
@@ -104,7 +108,17 @@ export function useCorrectionReview(
 		const { code, httpStatus = 0 } = result.val;
 		if (code === "VERSION_CONFLICT" || code === "PARTICIPANT_UNAVAILABLE") return check(id);
 		if (code !== "NETWORK_ERROR" && httpStatus < 500) return { error: result.val, kind: "failed" };
-		unconfirmed.current = changes;
+		const attempted = changes.division;
+		unconfirmed.current = {
+			changes,
+			attemptedReceipt:
+				!expense?.itemization && attempted?.itemization
+					? receiptLineFacts({
+							itemization: attempted.itemization,
+							participantIds: attempted.participantIds,
+						})
+					: (unconfirmed.current?.attemptedReceipt ?? null),
+		};
 		return {
 			error: {
 				message:
@@ -116,19 +130,12 @@ export function useCorrectionReview(
 
 	async function check(id: string): Promise<CorrectionStep> {
 		const { input, file, selection } = correction.current!;
-		const changes = correctionChanges(expense!, input, unconfirmed.current);
+		const changes = correctionChanges(expense!, input, unconfirmed.current?.changes);
 		const rechecking = needsReview.current;
 		const uncertain = Boolean(unconfirmed.current);
 		const result = await reviewCorrection(id, changes, expense?.version);
 		const opened = expenseFacts(expense!, names);
-		const attempted = unconfirmed.current?.division;
-		const attemptedReceipt =
-			!opened.receiptLines && attempted?.itemization
-				? receiptLineFacts({
-						itemization: attempted.itemization,
-						participantIds: attempted.participantIds,
-					})
-				: null;
+		const attemptedReceipt = unconfirmed.current?.attemptedReceipt;
 		// The submitted receipt omits blank rows. They still occupy positions in the editor.
 		const local =
 			selection.itemization?.items.map(({ id, type, label }) => ({
@@ -261,17 +268,19 @@ function ReviewedCorrection({
 		<>
 			{unconfirmed && recheck && !outside ? (
 				<p className="text-sm leading-6">
-					El intento anterior puede haberse guardado. Vuelve a revisar el gasto antes de continuar.
+					Un intento anterior puede haberse guardado. Vuelve a revisar el gasto antes de continuar.
 				</p>
 			) : null}
 			{outside ? (
 				<StaleNotice changes={outside} expenseId={expenseId}>
 					{unconfirmed && recheck
-						? "El intento anterior puede haberse guardado. Estos son los cambios que vimos antes de ese intento."
+						? "No pudimos confirmar un intento anterior. Estos son los últimos cambios que alcanzamos a revisar."
 						: unconfirmed
 							? "Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
 							: "Tu corrección todavía no se guarda."}{" "}
-					Abajo ves cómo quedaría sobre la última versión que revisaste.
+					{comparison.attemptedReceipt && review.before.receiptLines
+						? "En cada producto verás primero lo que intentaste guardar y luego lo que encontramos en el recibo."
+						: "Abajo ves cómo quedaría sobre la última versión que revisaste."}
 				</StaleNotice>
 			) : rechecked && !recheck ? (
 				<p className="text-sm leading-6" tabIndex={-1} ref={refreshed}>
@@ -284,7 +293,7 @@ function ReviewedCorrection({
 						Cambios que reemplazas
 					</h3>
 					<p className="mb-2 text-sm leading-6">
-						Esto también cambió mientras editabas. Si guardas, queda tu versión.
+						Si guardas, estos cambios se aplican sobre la versión que revisaste.
 					</p>
 					<FieldChanges changes={competing} />
 				</section>
