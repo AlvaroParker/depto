@@ -1,6 +1,7 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
+import { HAS_FOREIGN_DEBT } from "./payment-currency";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
@@ -43,20 +44,22 @@ const PENDING_OBLIGATIONS = `FROM expense_shares s
 	JOIN expenses e ON e.id = s.expense_id
 	WHERE e.household_id = ?1 AND e.deleted_at IS NULL
 	  AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
-	  AND s.status = 'pending' AND s.share_amount_minor > 0`;
+	  AND s.status = 'pending' AND s.remaining_minor > 0`;
 
 export async function previewBulkPayment(
 	householdId: string,
 	participantId: string,
 	paidToParticipantId: string,
 	database: D1Database = getDatabase(),
-): Promise<Result<BulkPaymentPreview | null, DbError>> {
+): Promise<Result<BulkPaymentPreview | { kind: "unsupported_currency" } | null, DbError>> {
 	return safeDbCall(async () => {
 		const [targets, pending] = await database.batch([
 			database
 				.prepare(
 					`SELECT id, name, slug, sort_order,
-					        (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS}) AS due_to_me
+					        CASE WHEN ${HAS_FOREIGN_DEBT} THEN NULL ELSE
+					          (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS})
+					        END AS due_to_me
 					 FROM participants WHERE id = ?2 AND household_id = ?1`,
 				)
 				// The opposite direction is informational only. It never reduces the payment.
@@ -71,8 +74,9 @@ export async function previewBulkPayment(
 				.bind(householdId, participantId, paidToParticipantId),
 		]);
 		const target = targets.results[0] as unknown as
-			(ParticipantRow & { due_to_me: number }) | undefined;
+			(ParticipantRow & { due_to_me: number | null }) | undefined;
 		if (!target) return null;
+		if (target.due_to_me === null) return { kind: "unsupported_currency" } as const;
 		if (!Number.isSafeInteger(target.due_to_me)) throw new Error("Unsafe reciprocal balance.");
 		const obligations = pending.results as unknown as BulkPaymentObligation[];
 		return {
@@ -182,6 +186,7 @@ export async function payReviewedObligations(
 					 SET status = 'paid', paid_at = ?5, marked_by_user_id = ?6, updated_at = ?5,
 					     bulk_paid_minor = remaining_minor, bulk_payment_id = ?7
 					 WHERE id IN (SELECT share_id FROM reviewed)
+					   AND NOT ${HAS_FOREIGN_DEBT}
 					   AND (SELECT COUNT(*) FROM live) = (SELECT COUNT(*) FROM reviewed)
 					   AND NOT EXISTS (SELECT * FROM live EXCEPT SELECT * FROM reviewed)
 					 RETURNING id`,

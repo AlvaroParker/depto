@@ -4,6 +4,7 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
@@ -53,6 +54,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		authenticated.actor,
 	);
 	if (result.err) return databaseErrorResponse();
+	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
 	if (result.val.kind === "version_conflict")

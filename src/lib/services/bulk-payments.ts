@@ -29,7 +29,8 @@ interface DatabaseError {
 export type BulkPaymentServiceError =
 	DatabaseError | { kind: "invalid_proof" } | { kind: "storage_error" };
 
-type InvalidTarget = { kind: "not_found" } | { kind: "self_target" };
+type InvalidTarget =
+	{ kind: "not_found" } | { kind: "self_target" } | { kind: "unsupported_currency" };
 
 export type BulkPaymentOutcome =
 	| InvalidTarget
@@ -52,7 +53,8 @@ export async function previewActorBulkPayment(
 		paidToParticipantId,
 	);
 	if (preview.err) return Err({ kind: "database_error" });
-	return Ok(preview.val ? { kind: "preview", preview: preview.val } : { kind: "not_found" });
+	if (!preview.val) return Ok({ kind: "not_found" });
+	return Ok("kind" in preview.val ? preview.val : { kind: "preview", preview: preview.val });
 }
 
 /** Compares a confirmation with the debt right now, or finds the payment it already made. */
@@ -63,9 +65,10 @@ async function reviewConfirmation(
 ): Promise<Result<ReviewedBulkPayment, DatabaseError>> {
 	const current = await previewActorBulkPayment(paidToParticipantId, actor);
 	if (current.err) return current;
-	if (current.val.kind !== "preview") return Ok(current.val);
-	const { preview } = current.val;
-	if (preview.confirmationToken !== null && preview.confirmationToken === confirmationToken) {
+	if (current.val.kind === "not_found" || current.val.kind === "self_target")
+		return Ok(current.val);
+	const preview = current.val.kind === "preview" ? current.val.preview : null;
+	if (preview?.confirmationToken === confirmationToken) {
 		return Ok({
 			kind: "current",
 			preview: { ...preview, confirmationToken: preview.confirmationToken },
@@ -73,7 +76,8 @@ async function reviewConfirmation(
 	}
 	const recorded = await findRecordedBulkPayment(actor, paidToParticipantId, confirmationToken);
 	if (recorded.err) return Err({ kind: "database_error" });
-	return Ok(recorded.val ? { kind: "paid", payment: recorded.val } : { kind: "changed", preview });
+	if (recorded.val) return Ok({ kind: "paid", payment: recorded.val });
+	return Ok(preview ? { kind: "changed", preview } : { kind: "unsupported_currency" });
 }
 
 /**

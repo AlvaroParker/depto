@@ -4,6 +4,7 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
 import {
@@ -20,6 +21,7 @@ interface ProofRouteContext {
 }
 
 function accessErrorResponse(access: Exclude<ShareMutationAccess, { kind: "allowed" }>): Response {
+	if (access.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (access.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });
 	}
@@ -87,6 +89,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 			{ status: 503 },
 		);
 	}
+	if ("kind" in attached) return accessErrorResponse(attached);
 	return NextResponse.json(attached);
 }
 

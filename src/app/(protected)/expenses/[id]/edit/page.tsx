@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireHouseholdPage } from "@/lib/auth/page";
+import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import { canManageHousehold } from "@/lib/const/roles";
 import { DeleteExpenseButton } from "@/components/expenses/delete-expense-button";
 import { ExpenseForm } from "@/components/expenses/expense-form";
@@ -43,14 +44,22 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 				<DeleteExpenseButton expenseId={id} expenseName={expense.val.name} />
 			</header>
 			<section className="border-line bg-paper min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
-				<ExpenseForm
-					canEditFinancials={canManageHousehold(actor.householdRole)}
-					defaultDate={expense.val.expenseDate}
-					expense={expense.val}
-					expenseKinds={expenseKinds.val}
-					participants={participants.val}
-					payers={payers.val}
-				/>
+				{expense.val.currency === DEFAULT_CURRENCY ? (
+					<ExpenseForm
+						canEditFinancials={canManageHousehold(actor.householdRole)}
+						defaultDate={expense.val.expenseDate}
+						expense={expense.val}
+						expenseKinds={expenseKinds.val}
+						participants={participants.val}
+						payers={payers.val}
+					/>
+				) : (
+					<p className="leading-relaxed [overflow-wrap:anywhere]">
+						<strong>{expense.val.name}</strong> se registró en {expense.val.currency}. Solo puedes
+						editar gastos en pesos chilenos (CLP). Pide a quien administra la instalación que revise
+						la moneda original.
+					</p>
+				)}
 			</section>
 		</main>
 	);

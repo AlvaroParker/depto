@@ -323,6 +323,84 @@ describe("bulk payments", () => {
 		expect((await review()).confirmationToken).toBeNull();
 	});
 
+	it("rechecks reciprocal currency during upload without affecting other pairs or retries", async () => {
+		await sharedWithCamila("Internet", 6_000);
+		const original = await reviewedToken();
+		await payAllActorDebt("participant_camila", original, loadProof, ALVARO_ACTOR);
+		await sharedWithCamila("Agua", 4_000);
+		const incoming = await expense("Gas", 2_000, "participant_alvaro", [
+			"participant_camila",
+			"participant_alvaro",
+		]);
+		await expense("Luz", 8_000, "participant_camila", [
+			"participant_trinidad",
+			"participant_camila",
+		]);
+		const token = await reviewedToken();
+		const keys = await storedObjectKeys();
+		const history = () =>
+			bindings.database.prepare("SELECT COUNT(*) FROM expense_history").first<number>("COUNT(*)");
+		const before = await history();
+		const rejected = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				// The incoming expense isn't in the outgoing confirmation or its version check.
+				await bindings.database
+					.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+					.bind(incoming.id)
+					.run();
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+		expect(rejected.ok && rejected.val).toEqual({ kind: "unsupported_currency" });
+		expect(await paidShareCount()).toBe(1);
+		expect(await storedObjectKeys()).toEqual(keys);
+		expect(await history()).toBe(before);
+		const retry = await payAllActorDebt("participant_camila", original, null, ALVARO_ACTOR);
+		expect(retry.ok && retry.val).toMatchObject({
+			kind: "paid",
+			payment: { replayed: true, proofAttached: true },
+		});
+		const other = await review(TRINIDAD_ACTOR);
+		const paid = await payAllActorDebt(
+			"participant_camila",
+			other.confirmationToken!,
+			null,
+			TRINIDAD_ACTOR,
+		);
+		expect(paid.ok && paid.val).toMatchObject({
+			kind: "paid",
+			payment: { amountPaidMinor: 4_000 },
+		});
+	});
+
+	it("keeps an existing proof if the currency changes while reopening a share", async () => {
+		const target = await sharedWithCamila("Agua", 6_000);
+		const share = target.shares.find((row) => row.participant.id === ALVARO_ACTOR.participantId)!;
+		await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR);
+		const keys = await storedObjectKeys();
+		expect(keys).toHaveLength(1);
+		state.database = interceptNextBatch(bindings.database, async (commit) => {
+			await bindings.database
+				.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+				.bind(target.id)
+				.run();
+			return commit();
+		});
+		const result = await setActorPaymentStatus(target.id, "pending", ALVARO_ACTOR);
+		expect(result.ok && result.val).toEqual({ kind: "unsupported_currency" });
+		expect(await paidShareCount()).toBe(1);
+		expect(await storedObjectKeys()).toEqual(keys);
+		expect(
+			await bindings.database
+				.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id=?")
+				.bind(share.id)
+				.first("object_key"),
+		).toBe(keys[0]);
+	});
+
 	it("records concurrent submissions of one confirmation once, with a single proof", async () => {
 		await sharedWithCamila("Internet", 6_000);
 		await sharedWithCamila("Agua", 10_000);

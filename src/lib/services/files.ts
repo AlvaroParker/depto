@@ -234,7 +234,7 @@ export async function attachPaymentProofToShare(
 		);
 		if (result.err || result.val.kind !== "updated") {
 			await deletePaymentProofObjectIfUnreferenced(objectKey);
-			return null;
+			return result.ok && result.val.kind === "unsupported_currency" ? result.val : null;
 		}
 		if (result.val.previousObjectKey) {
 			await deletePaymentProofObjectIfUnreferenced(result.val.previousObjectKey);

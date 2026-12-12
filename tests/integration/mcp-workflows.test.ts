@@ -443,6 +443,61 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("rejects mixed currencies even when a selected CLP expense covers the exact payment", async () => {
+		const client = await connect();
+		await call(client, "create_expense", expenseInput());
+		await call(client, "create_expense", { ...expenseInput(), name: "Otro gasto" });
+		const reviewed = await previewPayAll(client);
+		const [clp, foreign] = reviewed.obligations;
+		const target = { paidToParticipantId: "participant_camila" };
+		const args = { ...target, amountMinor: 500, idempotencyKey: "mixed", proofInline };
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+			.bind(foreign.expenseId)
+			.run();
+		const history = () =>
+			bindings.database.prepare("SELECT * FROM expense_history ORDER BY id").all();
+		const before = await history();
+		const legacyExpense = () =>
+			bindings.database
+				.prepare("SELECT name, currency, version FROM expenses WHERE id=?")
+				.bind(foreign.expenseId)
+				.first();
+		const original = await legacyExpense();
+		const rename = { expenseId: foreign.expenseId, name: "Nombre corregido" };
+		for (const request of [
+			{ name: "preview_expense_update", arguments: rename },
+			{ name: "update_expense", arguments: rename },
+			{ name: "preview_pay_all_my_debt", arguments: target },
+			{
+				name: "pay_all_my_debt",
+				arguments: { ...target, confirmationToken: reviewed.confirmationToken },
+			},
+			{ name: "record_reimbursement", arguments: args },
+			{ name: "record_reimbursement", arguments: { ...args, expenseIds: [clp.expenseId] } },
+		]) {
+			const rejected = await client.callTool(request);
+			expect(rejected.isError).toBe(true);
+			expect(rejected.structuredContent).toEqual({
+				code: "UNSUPPORTED_CURRENCY",
+				message: expect.stringContaining("CLP"),
+			});
+		}
+		expect(await legacyExpense()).toEqual(original);
+		expect((await history()).results).toEqual(before.results);
+		expect(await bindings.database.prepare("SELECT * FROM reimbursements").first()).toBeNull();
+		expect((await bindings.receipts.list()).objects).toEqual([]);
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='CLP' WHERE id=?")
+			.bind(foreign.expenseId)
+			.run();
+		const paid = await call(client, "record_reimbursement", args);
+		expect(paid.structuredContent).toMatchObject({
+			replayed: false,
+			payment: { remainingMinor: 2500, proofAttached: true },
+		});
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {

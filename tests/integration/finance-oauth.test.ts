@@ -22,7 +22,11 @@ vi.mock("@/lib/db/bindings", () => ({
 }));
 
 import { GET as dashboard } from "@/app/api/dashboard/route";
+import { PATCH as changeAmount } from "@/app/api/expense-shares/[id]/amount/route";
+import { PUT as attachProof } from "@/app/api/expense-shares/[id]/proof/route";
+import { PATCH as changeStatus } from "@/app/api/expense-shares/[id]/status/route";
 import { POST as createExpenseRoute } from "@/app/api/expenses/route";
+import { PATCH as editExpenseRoute } from "@/app/api/expenses/[id]/route";
 import { PUT as uploadReceipt } from "@/app/api/expenses/[id]/receipt/route";
 import { PNG_BYTES } from "../fixtures/files";
 import {
@@ -285,6 +289,74 @@ describe("finance API OAuth scope integration", () => {
 		const settled = await pay(reimbursementToken, "outdated");
 		expect(await settled.json()).toEqual(hiddenError);
 	});
+
+	it("withholds the review and rejects a stale confirmation for a legacy foreign expense", async () => {
+		state.auth.mockResolvedValue(FINANCE_SESSION);
+		const expense = {
+			amountMinor: 3000,
+			expenseDate: "2026-07-12",
+			kindId: "kind-other",
+			name: "Internet",
+			paidByParticipantId: "participant_camila",
+			participantIds: ["participant_alvaro", "participant_camila"],
+			splitMode: "open",
+			shareAllocations: [
+				{ participantId: "participant_alvaro", shareAmountMinor: 1500 },
+				{ participantId: "participant_camila", shareAmountMinor: 1500 },
+			],
+		};
+		const created = await createExpenseRoute(
+			new Request("https://expenses.example/api/expenses", {
+				method: "POST",
+				body: JSON.stringify(expense),
+			}),
+		);
+		expect(created.status).toBe(201);
+		const { id: expenseId } = (await created.json()) as { id: string };
+		const context = { params: Promise.resolve({ paidToParticipantId: "participant_camila" }) };
+		const path = "https://expenses.example/api/reimbursements/pay-all/participant_camila";
+		const preview = () => previewPayAllRoute(new Request(path), context);
+		const { confirmationToken, obligations } = (await (await preview()).json()) as {
+			confirmationToken: string;
+			obligations: { shareId: string }[];
+		};
+		const id = obligations[0].shareId;
+		const shareContext = { params: Promise.resolve({ id }) };
+		const shareRequest = (operation: string, body: unknown) =>
+			new Request(`https://expenses.example/api/expense-shares/${id}/${operation}`, {
+				method: operation === "proof" ? "PUT" : "PATCH",
+				body: JSON.stringify(body),
+			});
+		await bindings.database.prepare("UPDATE expenses SET currency='USD'").run();
+		const pay = await payAllRoute(
+			new Request(path, {
+				method: "POST",
+				headers: { "x-payment-confirmation": confirmationToken },
+			}),
+			context,
+		);
+		for (const response of [
+			await editExpenseRoute(
+				new Request(`https://expenses.example/api/expenses/${expenseId}`, {
+					method: "PATCH",
+					body: JSON.stringify({ ...expense, name: "Internet hogar", currency: "CLP" }),
+				}),
+				{ params: Promise.resolve({ id: expenseId }) },
+			),
+			await preview(),
+			pay,
+			await changeAmount(shareRequest("amount", { shareAmountMinor: 500 }), shareContext),
+			await changeStatus(shareRequest("status", { status: "paid" }), shareContext),
+			await attachProof(shareRequest("proof", null), shareContext),
+		]) {
+			expect(response.status).toBe(422);
+			expect(await response.json()).toEqual({
+				code: "UNSUPPORTED_CURRENCY",
+				message: expect.stringContaining("CLP"),
+			});
+		}
+	});
+
 	it("rejects forged image bytes and oversized streams without storing a receipt", async () => {
 		const token = "f".repeat(43);
 		await issue(token, ["expenses:write"]);
