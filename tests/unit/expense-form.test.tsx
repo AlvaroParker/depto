@@ -258,6 +258,26 @@ describe("saving a new draft", () => {
 		expect(name).toBeDisabled();
 	});
 
+	it("reports a refused file separately from the saved draft", async () => {
+		vi.stubGlobal("fetch", () => answer(201, { draft: storedDraft() }));
+		vi.mocked(putReceiptFile).mockResolvedValueOnce(
+			Err({
+				httpStatus: 400,
+				message: "Archivo inválido.",
+				errors: { receipt: ["El archivo no es un PDF."] },
+			}),
+		);
+		const user = await writeDraft();
+		await user.click(save());
+		expect(
+			await screen.findByText("El borrador se guardó. El archivo no es un PDF."),
+		).toBeVisible();
+		expect(screen.getByRole("link", { name: /Ir al borrador/ })).toHaveAttribute(
+			"href",
+			"/expenses/drafts/draft-1/edit#receipt",
+		);
+	});
+
 	it.each(["offline", "gateway"])(
 		"attaches the file only to the untouched draft after a failed save (%s)",
 		async (failure) => {

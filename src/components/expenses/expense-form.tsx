@@ -449,9 +449,8 @@ export function ExpenseForm({
 						href: `${expenseDraftPath(draft.id)}/edit#receipt`,
 						label: "Ir al borrador para revisarlo",
 					});
-					setFormError(
-						"El borrador se guardó, pero no pudimos confirmar que el comprobante se subiera. Ábrelo para revisar el archivo.",
-					);
+					const reason = upload.val.errors?.receipt?.[0] ?? upload.val.message;
+					setFormError(`El borrador se guardó. ${reason}`);
 					return;
 				}
 			}
