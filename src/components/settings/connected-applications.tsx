@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LocalDateTime } from "@/components/ui/local-date-time";
+import { apiRequest } from "@/lib/api/client";
 import type { OAuthGrantSummary } from "@/lib/types/oauth";
 
 const scopeLabels: Record<string, string> = {
@@ -40,24 +41,21 @@ export function ConnectedApplications({
 		const grant = disconnectingGrant;
 		setError(null);
 		startTransition(async () => {
-			try {
-				const response = await fetch(`/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
-					method: "DELETE",
-				});
-				// A previous disconnect may have succeeded before the connection dropped.
-				const gone = response.status === 404 && (await response.json()).code === "GRANT_NOT_FOUND";
-				if (!response.ok && !gone) {
-					setError(`No pudimos desconectar ${grant.clientName}. Inténtalo nuevamente.`);
-					return;
-				}
-				setDisconnected((current) => [...current, grant.id]);
-				setDisconnectingGrant(null);
-				setNotice(`${grant.clientName} ya no tiene acceso a ${grant.householdName}.`);
-			} catch {
+			const result = await apiRequest<null>(`/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
+				method: "DELETE",
+			});
+			// A previous disconnect may have succeeded before the connection dropped.
+			if (result.err && result.val.code !== "GRANT_NOT_FOUND") {
 				setError(
-					`No pudimos desconectar ${grant.clientName}. Revisa tu conexión e inténtalo nuevamente.`,
+					result.val.code === "NETWORK_ERROR"
+						? `No pudimos desconectar ${grant.clientName}. Revisa tu conexión e inténtalo nuevamente.`
+						: `No pudimos desconectar ${grant.clientName}. Inténtalo nuevamente.`,
 				);
+				return;
 			}
+			setDisconnected((current) => [...current, grant.id]);
+			setDisconnectingGrant(null);
+			setNotice(`${grant.clientName} ya no tiene acceso a ${grant.householdName}.`);
 		});
 	}
 
