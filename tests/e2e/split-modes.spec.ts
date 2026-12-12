@@ -21,6 +21,24 @@ test("creates an expense with exact participant-specific amounts", async ({ page
 	await expect(page.getByText("$3.000")).toBeVisible();
 });
 
+test("splits a total typed key by key across a change of split mode", async ({ page }) => {
+	await signIn(page);
+	await page.goto("/expenses/new");
+	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
+	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
+	const total = page.getByLabel("Monto (CLP)");
+
+	// "30." cannot be read as pesos, and that is where the split mode changes.
+	await total.pressSequentially("30.");
+	await page.getByLabel("Montos específicos").check();
+	await total.press("End");
+	await total.pressSequentially("000");
+	await expect(total).toHaveValue("30.000");
+	await expect(page.getByLabel("Monto de Camila")).toHaveValue("15000");
+	await expect(page.getByLabel("Monto de Alvaro")).toHaveValue("15000");
+	await expect(page.getByText("Total completo", { exact: true })).toBeVisible();
+});
+
 test("creates and reopens a custom expense whose payer is outside the share recipients", async ({
 	page,
 }) => {
