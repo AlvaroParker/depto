@@ -10,9 +10,10 @@ import {
 	SlidersHorizontal,
 	UsersRound,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field, TextareaField } from "@/components/ui/field";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
 import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
@@ -397,6 +398,8 @@ export function ExpenseFields({
 		selectedParticipants,
 		splitMode,
 	} = fields;
+	const [confirmRemoval, setConfirmRemoval] = useState(false);
+	const selectedSplit = useRef<HTMLInputElement>(null);
 	const allocationDifference = amountMinor - allocatedTotal;
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
@@ -577,14 +580,36 @@ export function ExpenseFields({
 										: `Boleta con ${itemization.items.length} líneas`}
 								</strong>
 								<span className="text-ink-muted mt-1 block text-xs leading-5">
-									Cada línea se reparte entre sus participantes. Si las quitas, podrás dividir el
-									total directamente.
+									Por ahora, aquí no puedes cambiar una línea por separado. Para repartir el total
+									de otra forma, puedes quitar todas las líneas. El comprobante se conserva.
 								</span>
 							</span>
 						</p>
-						<Button onClick={fields.removeLines} variant="secondary">
+						<Button onClick={() => setConfirmRemoval(true)} variant="secondary">
 							Quitar líneas
 						</Button>
+						<Dialog
+							description="Al guardar se perderán los productos, descuentos y asignaciones. Se conservarán el monto total y el archivo del comprobante. Revisa la nueva división antes de guardar."
+							fallbackFocus={selectedSplit}
+							onClose={() => setConfirmRemoval(false)}
+							open={confirmRemoval}
+							title="¿Quitar todas las líneas de la boleta?"
+						>
+							<div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+								<Button onClick={() => setConfirmRemoval(false)} variant="secondary">
+									Conservar líneas
+								</Button>
+								<Button
+									onClick={() => {
+										setConfirmRemoval(false);
+										fields.removeLines();
+									}}
+									variant="danger"
+								>
+									Quitar todas las líneas
+								</Button>
+							</div>
+						</Dialog>
 					</section>
 				) : (
 					<fieldset
@@ -611,6 +636,7 @@ export function ExpenseFields({
 											disabled={optionDisabled}
 											name="splitMode"
 											onChange={() => fields.changeSplitMode(option.value)}
+											ref={selected ? selectedSplit : undefined}
 											type="radio"
 										/>
 										<Icon

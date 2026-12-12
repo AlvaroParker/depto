@@ -139,7 +139,7 @@ async function evaluateDraft(
 	]);
 	const former = people.filter((person) => !person.active);
 	const formerPayer = former.find((person) => person.id === payerId);
-	const formerInSplit = former.filter((person) => splitIds.includes(person.id));
+	const formerInSplit = former.filter((person) => content.participantIds.includes(person.id));
 	if (formerPayer)
 		errors.paidByParticipantId = [
 			`${formerPayer.name} ya no está en la casa. Elige a otra persona como pagadora.`,
@@ -148,6 +148,15 @@ async function evaluateDraft(
 		errors.participantIds = formerInSplit.map(
 			(person) => `${person.name} ya no está en la casa. Quita su parte para publicar.`,
 		);
+	for (const [index, item] of (content.itemization?.items ?? []).entries()) {
+		for (const person of former) {
+			if (!item.participantIds?.includes(person.id)) continue;
+			const line = item.label ? `Línea ${index + 1} (${item.label})` : `Línea ${index + 1}`;
+			(errors.itemization ??= []).push(
+				`${line}: ${person.name} ya no está en la casa. Revisa la asignación de esta línea.`,
+			);
+		}
+	}
 
 	if (content.kindId) {
 		const kind = await findExpenseKindById(householdId, content.kindId, database);

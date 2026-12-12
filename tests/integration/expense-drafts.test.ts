@@ -472,7 +472,13 @@ describe("expense drafts", () => {
 	});
 
 	it("names former members instead of dropping them, and asks to replace them", async () => {
-		const draft = await create({ ...COMPLETE, paidByParticipantId: TRINIDAD });
+		const draft = await create({
+			...COMPLETE,
+			paidByParticipantId: TRINIDAD,
+			itemization: {
+				items: [{ label: "Café", netAmountMinor: 10_000, participantIds: [TRINIDAD] }],
+			},
+		});
 		await endHouseholdMembership(HOME, "trinidad");
 		const { draft: resumed, review } = await detail(draft.id);
 		expect(resumed.participants).toContainEqual(
@@ -482,6 +488,7 @@ describe("expense drafts", () => {
 			errors: {
 				paidByParticipantId: [expect.stringContaining("Trinidad ya no está")],
 				participantIds: [expect.stringContaining("Trinidad ya no está")],
+				itemization: [expect.stringContaining("Línea 1 (Café): Trinidad ya no está")],
 			},
 		});
 		const refused = await publishDraft(call("POST", { version: 1 }), at(draft.id));
