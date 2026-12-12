@@ -265,7 +265,10 @@ export function ReimbursementList({
 		setError("");
 		startTransition(async () => {
 			const result = await apiRequest<ExpenseShare>(`/api/expense-shares/${share.id}/status`, {
-				body: JSON.stringify({ status: "pending" }),
+				body: JSON.stringify({
+					expectedRemainingMinor: remainingMinor(share),
+					status: "pending",
+				}),
 				method: "PATCH",
 			});
 			if (result.err) {

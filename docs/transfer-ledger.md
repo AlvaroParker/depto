@@ -242,8 +242,11 @@ y no acepta tokens. El contrato está en
   destinatario. `TransferDraftScope`, en el layout con sesión, las borra al cambiar de casa o de
   cuenta. No las guardes en el navegador ni en la dirección.
 - Toda forma nueva de registrar un pago debe mostrar `UnappliedMoneyNotice`. **Marcar pagado** solo
-  reutiliza una transferencia si la parte se reabrió y debe el mismo monto. **Registrar pago total**
-  nunca reutiliza dinero: siempre crea otra transferencia.
+  reutiliza una transferencia si la parte se reabrió, debe el mismo monto y nadie lo editó desde
+  entonces. **Registrar pago total** nunca reutiliza dinero: siempre crea otra transferencia.
+- Envía siempre lo que la persona revisó: el `id` de la parte y cuánto debía, o cero si ya estaba
+  pagada. Así Depto rechaza un cambio pedido sobre otra versión, también al reabrir o cambiar un
+  comprobante.
 
 ## Para un estado de cuenta
 
