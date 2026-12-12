@@ -1,0 +1,59 @@
+import { NextResponse } from "next/server";
+import { authorizeHouseholdMember } from "@/lib/api/authorization";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
+import { restoreExpenseForActor } from "@/lib/services/expense-history";
+import {
+	RestoreExpenseInputSchema,
+	type RestoreExpenseResponse,
+} from "@/lib/types/expense-history";
+
+interface RestoreExpenseRouteContext {
+	params: Promise<{ id: string }>;
+}
+
+/** Session only. Connected applications restore through the MCP tool and its scopes. */
+export async function POST(request: Request, { params }: RestoreExpenseRouteContext) {
+	const authorization = await authorizeHouseholdMember(request);
+	if (!authorization.allowed) return authorization.response;
+	let body: unknown;
+	try {
+		body = await request.json();
+	} catch {
+		return NextResponse.json(
+			{ message: "El cuerpo de la solicitud no es válido." },
+			{ status: 400 },
+		);
+	}
+	const parsed = RestoreExpenseInputSchema.safeParse(body);
+	if (!parsed.success) return validationErrorResponse(parsed.error);
+	const result = await restoreExpenseForActor(
+		authorization.actor,
+		(await params).id,
+		parsed.data.expectedVersion,
+	);
+	switch (result.kind) {
+		case "storage_error":
+			return databaseErrorResponse();
+		case "forbidden":
+			return forbiddenResponse();
+		case "not_found":
+			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+		case "version_conflict":
+			return NextResponse.json(
+				{
+					code: "VERSION_CONFLICT",
+					message: "El gasto cambió mientras lo revisabas. No restauramos nada.",
+				},
+				{ status: 409 },
+			);
+		case "done":
+			return NextResponse.json({
+				debts: result.debts,
+				status: result.status,
+			} satisfies RestoreExpenseResponse);
+	}
+}

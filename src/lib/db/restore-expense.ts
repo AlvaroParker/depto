@@ -22,12 +22,15 @@ export function restoreExpense(
 	actorUserId: string,
 	previewOnly: boolean,
 	db = getDatabase(),
+	expectedVersion?: number,
 ) {
 	return safeDbCall(async () => {
 		const now = new Date().toISOString();
 		const statements = [
 			db
-				.prepare("SELECT id,amount_minor,deleted_at FROM expenses WHERE household_id=? AND id=?")
+				.prepare(
+					"SELECT id,amount_minor,deleted_at,version FROM expenses WHERE household_id=? AND id=?",
+				)
 				.bind(householdId, id),
 			db
 				.prepare(
@@ -48,9 +51,9 @@ export function restoreExpense(
 			statements.push(
 				db
 					.prepare(
-						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND deleted_at IS NOT NULL",
+						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND deleted_at IS NOT NULL AND version=COALESCE(?,version)",
 					)
-					.bind(now, householdId, id),
+					.bind(now, householdId, id, expectedVersion ?? null),
 			);
 		const [before, owed, inactive] = previewOnly
 			? await db.batch<Record<string, unknown>>(statements)
@@ -63,8 +66,16 @@ export function restoreExpense(
 				);
 		const expense = before.results[0];
 		if (!expense) return null;
+		// Read in the same transaction as the update, so this tells whether the update applied.
+		const stale = expectedVersion !== undefined && expense.version !== expectedVersion;
 		const status =
-			expense.deleted_at === null ? "already_active" : previewOnly ? "preview" : "restored";
+			expense.deleted_at === null
+				? "already_active"
+				: previewOnly
+					? "preview"
+					: stale
+						? "version_conflict"
+						: "restored";
 		return {
 			expenseId: id,
 			status,

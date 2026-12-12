@@ -105,6 +105,8 @@ export interface ExpenseListContext {
 	currentParticipantId?: string | null;
 	database?: D1Database;
 	householdId: string;
+	/** Orders deleted expenses by when they were deleted instead of when they happened. */
+	latestDeletionFirst?: boolean;
 	participantScopeId?: string | null;
 }
 
@@ -758,7 +760,7 @@ export async function listExpenses(
 			.prepare(
 				`${expenseSelect()}
 				 WHERE ${whereSql}
-				 ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC
+				 ORDER BY ${context.latestDeletionFirst ? "e.deleted_at DESC, " : ""}e.expense_date DESC, e.created_at DESC, e.id DESC
 				 LIMIT ? OFFSET ?`,
 			)
 			.bind(...bindings, pageSize, (page - 1) * pageSize)

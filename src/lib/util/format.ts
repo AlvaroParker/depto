@@ -43,6 +43,8 @@ export function formatDateTime(value: string): string {
 	return new Intl.DateTimeFormat("es-CL", {
 		dateStyle: "medium",
 		timeStyle: "short",
+		// Workers run in UTC, so without a zone every hour shown to the household would be wrong.
+		timeZone: "America/Santiago",
 	}).format(new Date(value));
 }
 
