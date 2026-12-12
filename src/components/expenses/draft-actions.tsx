@@ -71,7 +71,8 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 				return fail(result.val);
 			}
 			duplicates.close();
-			router.replace(`/expenses/${result.val.expenseId}`);
+			// A closed draft can be replayed after deletion. Its page explains what happened.
+			if (result.val.expense) router.replace(`/expenses/${result.val.expenseId}`);
 			router.refresh();
 		});
 	}
@@ -143,7 +144,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						>
 							{error.message}{" "}
 							{error.expenseId ? (
-								<Link className="font-semibold underline" href={`/expenses/${error.expenseId}`}>
+								<Link className="font-semibold underline" href={expenseDraftPath(draft.id)}>
 									Ver el gasto
 								</Link>
 							) : null}

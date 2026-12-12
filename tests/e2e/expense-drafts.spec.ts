@@ -328,6 +328,9 @@ test("takes an unfinished draft from saving to a single published expense", asyn
 	await expect(page.getByText("$15.001")).toBeVisible();
 	await expect(page.getByText("$15.000")).toBeVisible();
 	await checkPage(page, "draft ready to publish");
+	const other = await page.context().newPage();
+	await other.goto(draftUrl);
+	await expect(other.getByRole("button", { name: "Publicar gasto" })).toBeVisible();
 	await publishCurrentDraft(page);
 
 	const expenseUrl = page.url();
@@ -337,6 +340,16 @@ test("takes an unfinished draft from saving to a single published expense", asyn
 	// A link to the draft keeps working and leads to the expense it became.
 	await page.goto(draftUrl);
 	await page.waitForURL(expenseUrl);
+
+	// Another open tab can get a successful replay after the published purchase was deleted.
+	expect((await page.request.delete(`/api${new URL(expenseUrl).pathname}`)).status()).toBe(204);
+	await other.getByRole("button", { name: "Publicar gasto" }).click();
+	const removed = other.getByRole("heading", { name: "El gasto publicado se eliminó" });
+	await expect(removed).toBeVisible();
+	await expect(other).toHaveURL(draftUrl);
+	await other.reload();
+	await expect(removed).toBeVisible();
+	await other.close();
 });
 
 test("shares a draft, resolves an edit made meanwhile, and discards it", async ({

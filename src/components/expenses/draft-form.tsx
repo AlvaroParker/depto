@@ -711,7 +711,7 @@ function DraftForm({
 					>
 						{failure.message}{" "}
 						{failure.expenseId ? (
-							<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
+							<Link className="font-semibold underline" href={expenseDraftPath(base.id)}>
 								Ver el gasto
 							</Link>
 						) : isClosed(failure) ? (

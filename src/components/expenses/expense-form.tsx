@@ -69,7 +69,7 @@ function changedDraft(
 	const path = expenseDraftPath(draft.id);
 	const another = !saved || draft.status === "discarded";
 	const [change, href, label] = draft.publishedExpenseId
-		? ["y ya se publicó como gasto", `/expenses/${draft.publishedExpenseId}`, "Ver el gasto"]
+		? ["y ya se publicó como gasto", path, "Ver el gasto"]
 		: draft.status === "discarded"
 			? ["y después se descartó"]
 			: [
