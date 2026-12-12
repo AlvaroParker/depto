@@ -23,6 +23,10 @@ function mapParticipant(row: ParticipantRow): Participant {
 	return { id: row.id, name: row.name, slug: row.slug, sortOrder: row.sort_order };
 }
 
+function mapExpenseParticipant(row: ParticipantRow & { active: number }) {
+	return { ...mapParticipant(row), active: row.active === 1 };
+}
+
 /** Current members of the household, who are the only people available for new splits. */
 export async function findActiveParticipants(
 	householdId: string,
@@ -67,11 +71,11 @@ export async function findParticipantsForExpense(
 	householdId: string,
 	expenseId: string,
 	database: D1Database = getDatabase(),
-): Promise<Result<Participant[], DbError>> {
+): Promise<Result<(Participant & { active: boolean })[], DbError>> {
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`SELECT id, name, slug, sort_order
+				`SELECT id, name, slug, sort_order, active
 				 FROM participants
 				 WHERE household_id = ?1 AND (active = 1 OR EXISTS (
 				   SELECT 1 FROM expense_shares s
@@ -81,8 +85,8 @@ export async function findParticipantsForExpense(
 				 ORDER BY sort_order ASC`,
 			)
 			.bind(householdId, expenseId)
-			.all<ParticipantRow>();
-		return result.results.map(mapParticipant);
+			.all<ParticipantRow & { active: number }>();
+		return result.results.map(mapExpenseParticipant);
 	});
 }
 
@@ -90,11 +94,11 @@ export async function findAvailablePayersForExpense(
 	householdId: string,
 	expenseId: string,
 	database: D1Database = getDatabase(),
-): Promise<Result<Participant[], DbError>> {
+): Promise<Result<(Participant & { active: boolean })[], DbError>> {
 	return safeDbCall(async () => {
 		const result = await database
 			.prepare(
-				`SELECT id, name, slug, sort_order
+				`SELECT id, name, slug, sort_order, active
 				 FROM participants
 				 WHERE household_id = ?1 AND (active = 1 OR EXISTS (
 				   SELECT 1 FROM expenses
@@ -103,8 +107,8 @@ export async function findAvailablePayersForExpense(
 				 ORDER BY sort_order ASC`,
 			)
 			.bind(householdId, expenseId)
-			.all<ParticipantRow>();
-		return result.results.map(mapParticipant);
+			.all<ParticipantRow & { active: number }>();
+		return result.results.map(mapExpenseParticipant);
 	});
 }
 

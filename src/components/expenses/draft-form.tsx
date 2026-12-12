@@ -119,7 +119,10 @@ function draftRoster(
 	if (unused) for (const id of draftParticipantIds(unused)) needed.add(id);
 	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
 	for (const person of active) known.delete(person.id);
-	const retained = [...known.values()].filter((person) => needed.has(person.id));
+	// Someone known only from an unsaved edit may still have an old active flag.
+	const retained = [...known.values()]
+		.filter((person) => needed.has(person.id))
+		.map((person) => ({ ...person, active: false }));
 	const people = [...active, ...retained].sort((left, right) => left.sortOrder - right.sortOrder);
 	return { active, referenced, people, knownPeople: people };
 }

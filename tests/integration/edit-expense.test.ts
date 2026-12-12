@@ -379,13 +379,13 @@ describe("expense corrections", () => {
 			created.val.id,
 			bindings.database,
 		);
-		expect(recipients.ok && recipients.val.map((participant) => participant.id)).toEqual([
-			"participant_camila",
-			"participant_trinidad",
+		expect(recipients.unwrap()).toMatchObject([
+			{ id: "participant_camila", active: false },
+			{ id: "participant_trinidad", active: true },
 		]);
-		expect(payers.ok && payers.val.map((participant) => participant.id)).toEqual([
-			"participant_alvaro",
-			"participant_trinidad",
+		expect(payers.unwrap()).toMatchObject([
+			{ id: "participant_alvaro", active: false },
+			{ id: "participant_trinidad", active: true },
 		]);
 
 		const descriptive = await updateExpense(

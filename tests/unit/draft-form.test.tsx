@@ -607,6 +607,18 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("distinguishes a former and a current namesake on the receipt buttons without opening the picker", () => {
+			const draft = draftWith(1, receipt([bread, { ...meat, participantIds: [TRINIDAD] }]));
+			draft.participants.push({ ...trinidad, name: "Camila", active: false });
+			edit(draft);
+			expect(screen.getByRole("button", { name: /Personas del producto 1/ })).toHaveTextContent(
+				/^Camila$/,
+			);
+			const former = screen.getByRole("button", { name: /Personas del producto 2/ });
+			expect(former).toHaveAccessibleName(/Camila .*ya no está/);
+			expect(former).toHaveTextContent(/Camila .*salió/);
+		});
+
 		it("identifies namesakes consistently in the picker and both sides of a line conflict", async () => {
 			const people = [...participants, { ...trinidad, name: "Camila" }];
 			const latest = draftWith(2, {
@@ -963,44 +975,57 @@ describe("editing a stored draft", () => {
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
 	});
 
-	it("keeps the reviewed amounts beside the same names when Apply replaces a former namesake", async () => {
-		const other = { id: "other", name: "Camila", slug: "other", sortOrder: 3 };
-		const former = { id: "former", name: "Camila", slug: "former", sortOrder: 0, active: false };
-		const active = [...participants, other];
-		const draft = draftWith(1, { amountMinor: 10_000, participantIds: [CAMILA, former.id] });
-		draft.participants.push(former);
-		const split: SplitPreset = {
-			id: "internet",
-			version: 1,
-			name: "Internet",
-			method: "percentage",
-			defaults: {},
-			members: [
-				{ participantId: CAMILA, value: 7000 },
-				{ participantId: other.id, value: 3000 },
-			],
-		};
-		const people = active.map((person) => ({ ...person, active: true }));
-		vi.stubGlobal("fetch", async () => Response.json(allocateSplitPreset(split, 10_000, people)));
-		const user = userEvent.setup();
-		render(
-			<DraftEditor
-				draft={draft}
-				participants={active}
-				expenseKinds={[]}
-				presets={{ people, presets: [split], rules: [] }}
-			/>,
-		);
-		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
-		expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
-			/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
-		);
-		await user.click(screen.getByRole("button", { name: "Aplicar división" }));
-		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
-		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
-		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
-		expect(marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeVisible();
-	});
+	it.each(["stored", "unsaved"])(
+		"keeps the same names and amounts when Apply replaces a former namesake in the %s split",
+		async (source) => {
+			const other = { id: "other", name: "Camila", slug: "other", sortOrder: 3 };
+			const former = { id: "former", name: "Camila", slug: "former", sortOrder: 0, active: false };
+			const active = [...participants, other];
+			const draft = draftWith(1, {
+				amountMinor: 10_000,
+				participantIds: source === "stored" ? [CAMILA, former.id] : [CAMILA],
+			});
+			if (source === "stored") draft.participants.push(former);
+			const split: SplitPreset = {
+				id: "internet",
+				version: 1,
+				name: "Internet",
+				method: "percentage",
+				defaults: {},
+				members: [
+					{ participantId: CAMILA, value: 7000 },
+					{ participantId: other.id, value: 3000 },
+				],
+			};
+			const people = active.map((person) => ({ ...person, active: true }));
+			vi.stubGlobal("fetch", async () => Response.json(allocateSplitPreset(split, 10_000, people)));
+			const user = userEvent.setup();
+			const editor = (roster: Participant[]) => (
+				<DraftEditor
+					draft={draft}
+					participants={roster}
+					expenseKinds={[]}
+					presets={{ people, presets: [split], rules: [] }}
+				/>
+			);
+			const beforeDeparture = [{ ...former, active: true }, ...active];
+			const page = render(editor(source === "stored" ? active : beforeDeparture));
+			if (source === "unsaved") {
+				const options = within(screen.getByRole("group", { name: "¿Entre quiénes se divide?" }));
+				await user.click(options.getByRole("checkbox", { name: "Camila (1)" }));
+				page.rerender(editor(active));
+			}
+			await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+			expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
+				/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
+			);
+			await user.click(screen.getByRole("button", { name: "Aplicar división" }));
+			expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
+			expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
+			const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+			expect(marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeVisible();
+		},
+	);
 
 	it("keeps the household namesake numbers when only some people are on a draft", () => {
 		const otherCamila = { id: "first", name: "Camila", slug: "first", sortOrder: 0 };
