@@ -270,6 +270,69 @@ describe("financial export snapshot", () => {
 			expect(JSON.stringify([full, data])).not.toContain(secret);
 	});
 
+	it("keeps how each amount was recorded after voiding another payment of the same share", async () => {
+		const expense = (
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 6000,
+					currency: "CLP",
+					kindId: "kind-other",
+					expenseDate: "2026-11-29",
+					name: "Feria",
+					paidByParticipantId: admin.participantId,
+					participantIds: [admin.participantId, member.participantId],
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		const share = expense.shares.find(
+			({ participant }) => participant.id === member.participantId,
+		)!;
+		const setStatus = async (status: "paid" | "pending") =>
+			(
+				await updateShareStatus(
+					householdId,
+					share.id,
+					status,
+					{ id: member.userId, participantId: member.participantId },
+					db,
+				)
+			).unwrap();
+		const exported = async () => (await read(member, "personal"))!.data;
+		const partial = await recordReimbursement(
+			{ paidToParticipantId: admin.participantId, amountMinor: 1000, idempotencyKey: "partial" },
+			member,
+			"hash",
+			null,
+			db,
+		);
+		if (partial.kind !== "recorded") throw new Error("Expected payment");
+		await setStatus("paid");
+		const activeAllocationIds = [Number((await exported()).aplicaciones[0].id)];
+		expect(
+			(
+				await voidTransfer(member, { activeAllocationIds, transferId: partial.payment.id }, db)
+			).unwrap().kind,
+		).toBe("done");
+		expect((await exported()).aplicaciones).toMatchObject([
+			{ monto_clp: 1000, motivo_reversion: "voided", por_marca: 0 },
+			{ monto_clp: 2000, por_marca: 1, revertida: null },
+		]);
+
+		// The surviving mark is now a partial payment, so reopening releases only what completed it.
+		await setStatus("paid");
+		await setStatus("pending");
+		const reopened = await exported();
+		expect(reopened.aplicaciones).toMatchObject([
+			{ por_marca: 0 },
+			{ por_marca: 1, revertida: null },
+			{ monto_clp: 1000, motivo_reversion: "reopened", por_marca: 1 },
+		]);
+		expect(reopened.resumen).toMatchObject([{ enviado_clp: 2000, por_pagar_clp: 1000 }]);
+	});
+
 	it("keeps reversed payments interpretable and excludes files once the expense is deleted", async () => {
 		const purchase = {
 			amountMinor: 4500,

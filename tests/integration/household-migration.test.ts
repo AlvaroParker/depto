@@ -265,6 +265,10 @@ describe("household migrations from a legacy installation", () => {
 				)
 				.bind(T),
 		]);
+		// The release before the ledger may have added this column. The backfill suite covers its absence.
+		await database
+			.prepare("ALTER TABLE reimbursement_allocations ADD COLUMN applied_at TEXT")
+			.run();
 		before = await snapshot(database);
 
 		await applyMigrations(database, ["0024_retire_telegram.sql", "0030_reimbursement_ledger.sql"]);

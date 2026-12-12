@@ -42,8 +42,14 @@ CREATE TABLE reimbursement_allocations_next (
   reversed_by_user_id TEXT REFERENCES app_users(id),
   -- Null on active allocations and on releases that predate this column.
   release_reason TEXT CHECK (release_reason IN ('reopened', 'released', 'expense_edited', 'voided')),
-  -- 1 when marking the whole share as paid applied this amount. partial_paid_minor excludes it.
+  -- 1 when marking the whole share as paid applied this amount. It never changes.
   by_mark INTEGER NOT NULL DEFAULT 0 CHECK (by_mark IN (0, 1)),
+  -- partial_paid_minor excludes a marked amount, and reopening the share releases it, until another
+  -- payment of that share is released or voided. From then on it is one more partial payment.
+  counted_as_partial INTEGER NOT NULL DEFAULT 0 CHECK (counted_as_partial IN (0, 1)),
+  -- Set on reopened money once the share's amount is edited. Marking the share as paid is then a
+  -- new payment, even if it happens to owe the same amount again.
+  reuse_closed_at TEXT,
   -- Null when applied together with the transfer. Set when released money was applied again.
   applied_at TEXT,
   applied_by_user_id TEXT REFERENCES app_users(id),
@@ -100,11 +106,12 @@ SELECT
 FROM expense_shares s;
 
 -- A single reopening may release several allocations together. Reuse them only if no other
--- release happened later or at the same instant, including one with an unknown reason.
+-- release happened later or at the same instant, including one with an unknown reason, and the
+-- share's amount was not edited since.
 CREATE VIEW expense_share_last_reopening AS
 SELECT a.share_id, a.expense_id, a.reimbursement_id, SUM(a.amount_minor) AS amount_minor
 FROM reimbursement_allocations a
-WHERE a.release_reason = 'reopened' AND a.reversed_at IS NOT NULL
+WHERE a.release_reason = 'reopened' AND a.reversed_at IS NOT NULL AND a.reuse_closed_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM reimbursement_allocations other
     WHERE other.share_id = a.share_id
@@ -141,13 +148,14 @@ BEGIN
 END;
 
 CREATE TRIGGER reimbursement_allocations_targets_immutable
-BEFORE UPDATE OF reimbursement_id, expense_id, share_id, amount_minor, reversed_at
+BEFORE UPDATE OF reimbursement_id, expense_id, share_id, amount_minor, by_mark, reversed_at
 ON reimbursement_allocations
 FOR EACH ROW
 WHEN NEW.reimbursement_id IS NOT OLD.reimbursement_id
   OR NEW.expense_id IS NOT OLD.expense_id
   OR NEW.share_id IS NOT OLD.share_id
   OR NEW.amount_minor IS NOT OLD.amount_minor
+  OR NEW.by_mark IS NOT OLD.by_mark
   OR (OLD.reversed_at IS NOT NULL AND NEW.reversed_at IS NOT OLD.reversed_at)
 BEGIN
   SELECT RAISE(ABORT, 'reimbursement allocations cannot change their targets');
@@ -340,7 +348,16 @@ BEGIN
   SET reversed_at = NEW.updated_at,
       reversed_by_user_id = (SELECT user_id FROM expense_history_actor WHERE singleton = 1),
       release_reason = 'reopened'
-  WHERE share_id = NEW.id AND reversed_at IS NULL AND by_mark = 1;
+  WHERE share_id = NEW.id AND reversed_at IS NULL AND by_mark = 1 AND counted_as_partial = 0;
+END;
+
+-- An open split lets people edit what they owe without replacing the share. What was reopened
+-- before the edit paid a different amount, so it stays unapplied until someone applies it.
+CREATE TRIGGER ledger_share_amount_edited AFTER UPDATE OF share_amount_minor ON expense_shares
+WHEN NEW.share_amount_minor <> OLD.share_amount_minor
+BEGIN
+  UPDATE reimbursement_allocations SET reuse_closed_at = NEW.updated_at
+  WHERE share_id = NEW.id AND release_reason = 'reopened' AND reuse_closed_at IS NULL;
 END;
 
 -- Correcting an expense replaces the shares it changes and releases what had paid for them.
@@ -389,8 +406,9 @@ SELECT a.share_id,
        CASE WHEN COUNT(DISTINCT a.reimbursement_id) = 1 THEN MIN(a.reimbursement_id) END
          AS reimbursement_id
 FROM reimbursement_allocations a
-WHERE a.reversed_at IS NULL AND a.by_mark = (
-  SELECT MAX(active.by_mark) FROM reimbursement_allocations active
+WHERE a.reversed_at IS NULL AND (a.by_mark = 1 AND a.counted_as_partial = 0) = (
+  SELECT MAX(active.by_mark = 1 AND active.counted_as_partial = 0)
+  FROM reimbursement_allocations active
   WHERE active.share_id = a.share_id AND active.reversed_at IS NULL
 )
 GROUP BY a.share_id;

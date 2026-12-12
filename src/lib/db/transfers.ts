@@ -125,17 +125,22 @@ export async function recordReviewedTransfer(
 	database: D1Database = getDatabase(),
 ) {
 	return safeDbCall(async () => {
-		const existing = await lookupReimbursement(
-			actor.householdId,
-			actor.userId,
-			input.idempotencyKey,
-			requestHash,
-			database,
-		);
-		if (existing) return { ...existing, replayed: true };
+		const replay = async () => {
+			const existing = await lookupReimbursement(
+				actor.householdId,
+				actor.userId,
+				input.idempotencyKey,
+				requestHash,
+				database,
+			);
+			return existing && { ...existing, replayed: true };
+		};
+		const existing = await replay();
+		if (existing) return existing;
 		const preview = (await previewTransfer(actor, input, database)).unwrap();
+		// The debt may differ only because an identical submission has just paid it.
 		if (preview.kind !== "preview" || preview.confirmationToken !== input.confirmationToken)
-			return { kind: "changed" } as const;
+			return (await replay()) ?? ({ kind: "changed" } as const);
 		const recorded = await recordReimbursement(
 			input,
 			actor,
@@ -316,10 +321,13 @@ export async function applyTransfer(
 			replayed,
 			transfer: (await readTransfer(database, actor.householdId, input.transferId))!,
 		});
+		// Anything that looks different may only mean that an identical submission has just won.
+		const changed = async (): Promise<TransferChange> =>
+			(await alreadyApplied()) ? done(true) : { kind: "changed" };
 		if (await alreadyApplied()) return done(true);
 		const preview = (await previewTransferApplication(actor, input, database)).unwrap();
 		if (preview.kind === "not_found") return preview;
-		if (preview.confirmationToken !== input.confirmationToken) return { kind: "changed" };
+		if (preview.confirmationToken !== input.confirmationToken) return changed();
 		const timestamp = now.toISOString();
 		const [applied] = await expenseActorBatch(
 			database,
@@ -373,7 +381,7 @@ export async function applyTransfer(
 			],
 		);
 		if (applied.results.length) return done(false);
-		return (await alreadyApplied()) ? done(true) : { kind: "changed" };
+		return changed();
 	});
 }
 
@@ -390,7 +398,7 @@ function settleReleasedShares(database: D1Database, transferId: string, at: stri
 		// The share is no longer paid as a whole, so what still applies counts as partial payments.
 		database
 			.prepare(
-				`UPDATE reimbursement_allocations SET by_mark = 0
+				`UPDATE reimbursement_allocations SET counted_as_partial = 1
 				 WHERE reversed_at IS NULL AND by_mark = 1 AND share_id IN (${affected})`,
 			)
 			.bind(transferId, at),

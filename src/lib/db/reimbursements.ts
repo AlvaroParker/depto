@@ -25,7 +25,8 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 			`SELECT r.id,r.created_at AS paidAt,r.paid_on AS paidOn,r.voided_at AS voidedAt,r.source,r.evidence,
 		r.debtor_id AS debtorId,r.creditor_id AS creditorId,
 		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.release_reason AS releaseReason,a.amount_minor AS amountMinor,
-		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id) AS proofAttached FROM reimbursement_allocations a
+		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id
+			AND (p.expense_id IS NULL OR p.expense_id=a.expense_id)) AS proofAttached FROM reimbursement_allocations a
 		JOIN reimbursements r ON r.id=a.reimbursement_id WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
 		)
 		.bind(id)
@@ -107,6 +108,8 @@ export function findExpensePaymentProof(
  * Replays a recorded payment for the same key, with the amounts it was first applied to even if
  * they were released or voided since. A key first used in another household is a conflict, so
  * retries never cross the household boundary or reveal another household's payment.
+ *
+ * One statement reads the totals and the lines, so a release between two reads cannot mix them.
  */
 export async function lookupReimbursement(
 	householdId: string,
@@ -118,30 +121,29 @@ export async function lookupReimbursement(
 	const row = await database
 		.prepare(
 			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,paid_on AS paidOn,voided_at AS voidedAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached,
-			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=reimbursements.id) AS unappliedMinor
+			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=reimbursements.id) AS unappliedMinor,
+			 (SELECT json_group_array(json_object('expenseId',a.expense_id,'shareId',a.share_id,'amountMinor',a.amount_minor,'remainingMinor',a.remaining_minor,'releasedAt',a.reversed_at))
+			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=reimbursements.id AND applied_at IS NULL ORDER BY id) a) AS allocations
 			 FROM reimbursements WHERE user_id=?1 AND idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
 		.bind(userId, key, householdId)
-		.first<{ id: string; household_id: string; request_hash: string; proofAttached: number }>();
+		.first<{
+			allocations: string;
+			household_id: string;
+			proofAttached: number;
+			request_hash: string;
+		}>();
 	if (!row) return null;
 	if (row.household_id !== householdId || row.request_hash !== hash) {
 		return { kind: "conflict" } as const;
 	}
-	// Replaying confirms where the transfer went when it was recorded. Keep
-	// reversed originals, but never count a subsequent use of the money twice.
-	const lines = await database
-		.prepare(
-			`SELECT expense_id AS expenseId,share_id AS shareId,amount_minor AS amountMinor,remaining_minor AS remainingMinor,reversed_at AS releasedAt FROM reimbursement_allocations WHERE reimbursement_id=? AND applied_at IS NULL ORDER BY id`,
-		)
-		.bind(row.id)
-		.all();
 	return {
 		kind: "recorded",
 		payment: ReimbursementResultSchema.parse({
 			...row,
 			proofAttached: Boolean(row.proofAttached),
-			allocations: lines.results,
+			allocations: JSON.parse(row.allocations),
 		}),
 	} as const;
 }

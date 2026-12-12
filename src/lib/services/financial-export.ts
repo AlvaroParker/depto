@@ -114,7 +114,9 @@ En cada transferencia vigente, monto_clp se divide en aplicado_clp, retenido_clp
 (gastos eliminados) y sin_aplicar_clp. Solo el primero reduce deudas. Las anuladas
 conservan el monto original para consulta. En aplicaciones.csv cada aplicación tiene
 su propio id, incluso si vuelve al mismo gasto. reaplicada vale 1 cuando se usó dinero
-liberado. Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
+liberado. por_marca vale 1 si ese monto se aplicó al marcar la cuota completa como pagada.
+Ese dato no cambia aunque después se corrija otro pago de la misma cuota.
+Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
 vacío en pagos antiguos. Los campos que identifican a las personas remiten a participantes.csv.
 
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
