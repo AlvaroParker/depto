@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConsentForm } from "@/components/oauth/consent-form";
@@ -49,6 +49,12 @@ const inactive = () =>
 const unavailable = () =>
 	Response.json({ message: "No pudimos acceder a los datos." }, { status: 503 });
 const list = (...grants: OAuthGrantSummary[]) => Response.json({ grants });
+
+/** A response that arrives only when told, and has been handled once `answer` resolves. */
+function delayed() {
+	const { promise, resolve } = Promise.withResolvers<Response>();
+	return { answer: (value: Response) => act(async () => resolve(value)), response: promise };
+}
 
 const DELETE = "DELETE /api/oauth/grants/earlier";
 const LIST = "GET /api/oauth/grants";
@@ -194,26 +200,106 @@ describe("disconnecting an application grant", () => {
 	});
 
 	it("never replaces a newer page list with an older answer", async () => {
-		let answerOldList!: (answer: Response) => void;
-		const oldList = new Promise<Response>((resolve) => (answerOldList = resolve));
-		const requests = serve(closed(), oldList, list(replacement));
+		const oldList = delayed();
+		const requests = serve(closed(), oldList.response, list(replacement));
 		const { view } = await disconnect();
 		await waitFor(() => expect(requests).toEqual([DELETE, LIST]));
 		view.rerender(<ConnectedApplications initialGrants={[replacement]} />);
-		answerOldList(list());
+		await oldList.answer(list());
 
 		await screen.findByText(/La aplicación tiene otra conexión/);
 		expectOnlyReplacement();
 		expect(requests).toEqual([DELETE, LIST, LIST]);
+	});
 
-		// A page rendered before the disconnect knows nothing about the replacement.
+	it("keeps a new connection that pages from before it do not show", async () => {
+		const check = delayed();
+		const requests = serve(closed(), list(replacement), check.response);
+		const { view } = await disconnect();
+		await screen.findByText(/La aplicación tiene otra conexión/);
+
+		// The closed connection proves that this page is older. There is nothing to check.
 		view.rerender(<ConnectedApplications initialGrants={[earlier]} />);
 		expectOnlyReplacement();
+		expect(requests).toEqual([DELETE, LIST]);
 
-		// A fresh page can report that the replacement, too, was disconnected elsewhere.
+		// This one could be from before the new connection, or from after it ended too.
 		view.rerender(<ConnectedApplications initialGrants={[]} />);
-		expect(screen.getByText(/No hay aplicaciones conectadas/)).toBeVisible();
+		expectOnlyReplacement();
+		await check.answer(list(replacement));
+		expectOnlyReplacement();
+		expect(screen.getByText(/La aplicación tiene otra conexión/)).toBeVisible();
+		expect(requests).toEqual([DELETE, LIST, LIST]);
+	});
+
+	it("keeps the last list, marked as unchecked, until a later check confirms a real absence", async () => {
+		const requests = serve(closed(), list(replacement), unavailable(), list());
+		const { view } = await disconnect();
+		await screen.findByText(/La aplicación tiene otra conexión/);
+
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		expect(await screen.findByText(/No pudimos comprobar si esta lista/)).toBeVisible();
+		expectOnlyReplacement();
+
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		expect(await screen.findByText(/No hay aplicaciones conectadas/)).toBeVisible();
+		expect(screen.queryByText(/No pudimos comprobar/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/La aplicación tiene otra conexión/)).not.toBeInTheDocument();
+		expect(requests).toEqual([DELETE, LIST, LIST, LIST]);
+	});
+
+	it("does not claim there are no connections when an unchecked page shows one", async () => {
+		const check = delayed();
+		serve(closed(), list(), check.response);
+		const { view } = await disconnect();
+		expect(await screen.findByText(/No hay aplicaciones conectadas/)).toBeVisible();
+
+		view.rerender(<ConnectedApplications initialGrants={[replacement]} />);
+		expect(screen.queryByText(/No hay aplicaciones conectadas/)).not.toBeInTheDocument();
+		await check.answer(unavailable());
+		expectUnavailableList();
+	});
+
+	it("ignores a check overtaken by a newer page or by another disconnect", async () => {
+		const another = grant("another", ["expenses:write"]);
+		const [overtakenByPage, overtakenByDisconnect] = [delayed(), delayed()];
+		const requests = serve(
+			closed(),
+			list(replacement),
+			overtakenByPage.response,
+			list(replacement),
+			overtakenByDisconnect.response,
+			closed(),
+			list(another),
+		);
+		const { user, view } = await disconnect();
+		await screen.findByText(/La aplicación tiene otra conexión/);
+
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		await waitFor(() => expect(requests).toHaveLength(4));
+		await overtakenByPage.answer(list());
+		expectOnlyReplacement();
+
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		await tap(user, openers()[0], 100);
+		const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+			name: "Desconectar aplicación",
+		});
+		await tap(user, confirm, 300);
+		expect(await screen.findByText("Cambios en gastos")).toBeVisible();
+		await overtakenByDisconnect.answer(list());
+		expect(screen.getByText("Cambios en gastos")).toBeVisible();
+		expect(openers()).toHaveLength(1);
+		expect(requests).toEqual([
+			DELETE,
+			LIST,
+			LIST,
+			LIST,
+			LIST,
+			"DELETE /api/oauth/grants/replacement",
+			LIST,
+		]);
 	});
 
 	it("needs a separate confirmation after a repeated tap, and accepts the keyboard", async () => {

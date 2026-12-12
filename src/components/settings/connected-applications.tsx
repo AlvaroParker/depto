@@ -24,20 +24,49 @@ const connectionStatusLabels: Record<OAuthGrantSummary["status"], string> = {
 	expired: "Conexión vencida: vuelve a conectar desde la aplicación",
 };
 
+interface GrantList {
+	grants: OAuthGrantSummary[] | null;
+	/** The last list that came with the page, whether or not it is the one shown. */
+	page: OAuthGrantSummary[] | null;
+	/**
+	 * Where the shown grants come from. `checking` and `unchecked` keep them after a page brought a
+	 * list that could be older or newer: the first is reading again, the second could not.
+	 */
+	source: "page" | "read" | "checking" | "unchecked";
+}
+
+/** Returns `null` when the list could not be read. */
+async function fetchGrants(): Promise<OAuthGrantSummary[] | null> {
+	const result = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants", {
+		cache: "no-store",
+		signal: AbortSignal.timeout(8000),
+	});
+	return result.ok && Array.isArray(result.val?.grants) ? result.val.grants : null;
+}
+
 export function ConnectedApplications({
 	initialGrants,
 }: {
 	initialGrants: OAuthGrantSummary[] | null;
 }) {
 	const [disconnected, setDisconnected] = useState<string[]>([]);
-	const [list, setList] = useState({ grants: initialGrants, page: initialGrants });
+	const [list, setList] = useState<GrantList>({
+		grants: initialGrants,
+		page: initialGrants,
+		source: "page",
+	});
 	if (list.page !== initialGrants) {
-		// A page still showing a closed grant predates the disconnect. Filtering that grant
-		// out would also hide a replacement already seen in the newer list.
-		const stale = initialGrants?.some(({ id }) => disconnected.includes(id));
-		setList({ grants: stale ? list.grants : initialGrants, page: initialGrants });
+		if (list.source === "page") {
+			setList({ grants: initialGrants, page: initialGrants, source: "page" });
+		} else {
+			// A page still showing a closed grant predates the disconnect, and so the list read after
+			// it. Any other page could be older or newer than that list.
+			const stale = initialGrants?.some(({ id }) => disconnected.includes(id));
+			setList({ ...list, page: initialGrants, source: stale ? list.source : "checking" });
+		}
 	}
 	const grants = list.grants?.filter((grant) => !disconnected.includes(grant.id));
+	const pageShowsGrants = initialGrants?.some(({ id }) => !disconnected.includes(id));
 	const [disconnectingGrant, setDisconnectingGrant] = useState<OAuthGrantSummary | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<{ done: boolean; text: string; clientId?: string } | null>(
@@ -52,17 +81,24 @@ export function ConnectedApplications({
 		pageGrants.current = initialGrants;
 	}, [initialGrants]);
 
+	// A read that starts after the page arrived is newer than both lists. Another page, or the list
+	// read after a disconnect, replaces it.
+	useEffect(() => {
+		if (list.source !== "checking") return;
+		void fetchGrants().then((grants) => {
+			setList((shown) => {
+				if (shown !== list) return shown;
+				return grants ? { ...shown, grants, source: "read" } : { ...shown, source: "unchecked" };
+			});
+		});
+	}, [list]);
+
 	/** Reads again if the page brought its own list meanwhile: either of the two could be older. */
-	async function readGrants() {
+	async function readGrants(): Promise<GrantList> {
 		for (;;) {
 			const page = pageGrants.current;
-			const result = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants", {
-				cache: "no-store",
-				signal: AbortSignal.timeout(8000),
-			});
-			if (pageGrants.current !== page) continue;
-			const grants = result.ok && Array.isArray(result.val?.grants) ? result.val.grants : null;
-			return { grants, page };
+			const grants = await fetchGrants();
+			if (pageGrants.current === page) return { grants, page, source: "read" };
 		}
 	}
 
@@ -153,7 +189,7 @@ export function ConnectedApplications({
 						: null}
 				</p>
 			) : null}
-			{!grants ? (
+			{!grants || (grants.length === 0 && list.source === "unchecked") ? (
 				<p className="text-danger mt-5 text-sm" role="alert">
 					No pudimos cargar tus aplicaciones conectadas.{" "}
 					<a className="underline underline-offset-2" href="">
@@ -162,7 +198,9 @@ export function ConnectedApplications({
 				</p>
 			) : grants.length === 0 ? (
 				<p className="border-line bg-paper text-ink-muted mt-5 rounded-2xl border p-5 text-sm">
-					No hay aplicaciones conectadas. Las aplicaciones que autorices aparecerán aquí.
+					{list.source === "checking" && pageShowsGrants
+						? "Comprobando tus aplicaciones conectadas…"
+						: "No hay aplicaciones conectadas. Las aplicaciones que autorices aparecerán aquí."}
 				</p>
 			) : (
 				<ul className="mt-5 space-y-4">
@@ -245,6 +283,14 @@ export function ConnectedApplications({
 					))}
 				</ul>
 			)}
+			{grants?.length && list.source === "unchecked" ? (
+				<p className="text-ink mt-4 text-sm" role="status">
+					No pudimos comprobar si esta lista sigue al día.{" "}
+					<a className="underline underline-offset-2" href="">
+						Volver a intentar
+					</a>
+				</p>
+			) : null}
 			<Dialog
 				fallbackFocus={noticeRef}
 				description={
