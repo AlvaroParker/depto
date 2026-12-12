@@ -74,13 +74,15 @@ async function* json(scope: FinancialExport["scope"], tables: FinancialExport["d
 
 const guide = `Abre resumen.csv para ver los saldos vigentes en pesos chilenos. Los archivos CSV
 usan punto y coma y codificación UTF-8. datos.json incluye las mismas tablas, los textos
-originales y el detalle de los productos dentro de cada gasto.
+originales y el detalle de los productos dentro de cada gasto. Al importar las planillas,
+elige texto para los folios y números de cliente si quieres conservar los ceros iniciales.
 
 En el resumen, pagado es lo adelantado al comercio y consumo es la parte de cada persona.
 Enviado y recibido corresponden a reembolsos. No vuelvas a sumar las transferencias ni
 sus aplicaciones a las cuotas. Los pagos históricos anotados directamente en una cuota
 pueden no tener una transferencia separada. Los gastos eliminados se conservan para
-consulta y no se suman al resumen.
+consulta y no se suman al resumen. Para obtener los saldos vigentes de cuotas.csv,
+suma solo las filas donde gasto_eliminado esté vacío.
 
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala

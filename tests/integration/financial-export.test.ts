@@ -87,10 +87,14 @@ describe("financial export snapshot", () => {
 		expect(personal?.data.cuotas).toContainEqual(
 			expect.objectContaining({
 				gasto_id: current.id,
+				gasto_eliminado: null,
 				participante_id: member.participantId,
 				reembolsado_clp: 500,
 				pago_grupal_clp: null,
 			}),
+		);
+		expect(personal?.data.cuotas).toContainEqual(
+			expect.objectContaining({ gasto_id: removed.id, gasto_eliminado: expect.any(String) }),
 		);
 		expect(personal?.data.historial).toContainEqual(
 			expect.objectContaining({

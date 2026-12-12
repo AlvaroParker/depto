@@ -130,7 +130,7 @@ const tables = {
 		receipt_type AS tipo_documento, receipt_folio AS folio, itemization AS detalle,
 		created_at AS creado, updated_at AS actualizado, deleted_at AS eliminado
 		FROM selected_expenses ORDER BY expense_date, id`,
-	cuotas: `SELECT s.id, s.expense_id AS gasto_id, s.participant_id AS participante_id,
+	cuotas: `SELECT s.id, s.expense_id AS gasto_id, e.deleted_at AS gasto_eliminado, s.participant_id AS participante_id,
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
 		CASE WHEN ${visiblePayment} THEN s.status END AS estado,
 		CASE WHEN ${visiblePayment} THEN s.paid_at END AS pagado,
