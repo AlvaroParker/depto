@@ -6,7 +6,9 @@ export function comparableName(name: string): string {
 }
 
 /** Number namesakes in household order, counting each person once across draft revisions. */
-export function participantNames(people: readonly Participant[]): Map<string, string> {
+export function participantNames(
+	people: readonly (Participant & { active?: boolean })[],
+): Map<string, string> {
 	const unique = new Map(people.map((person) => [person.id, person]));
 	const ordered = [...unique.values()].sort((a, b) => a.sortOrder - b.sortOrder);
 	const groups = new Map<string, string[]>();
@@ -17,9 +19,11 @@ export function participantNames(people: readonly Participant[]): Map<string, st
 		else groups.set(key, [id]);
 	}
 	return new Map(
-		ordered.map(({ id, name }) => {
+		ordered.map(({ id, name, active }) => {
 			const matches = groups.get(comparableName(name))!;
-			return [id, matches.length > 1 ? `${name} (${matches.indexOf(id) + 1})` : name];
+			const label = matches.length > 1 ? `${name} (${matches.indexOf(id) + 1})` : name;
+			// Annotate former participants only after resolving who shares their name.
+			return [id, active === false ? `${label} (ya no está en la casa)` : label];
 		}),
 	);
 }

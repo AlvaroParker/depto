@@ -121,6 +121,9 @@ function describer(
 	function receiptChanges(content: ExpenseDraftContent, other: ExpenseDraftContent): Change[] {
 		const own = receiptLines(content);
 		const rest = receiptLines(other);
+		const common = [...own.keys()].filter((id) => rest.has(id));
+		const otherOrder = [...rest.keys()].filter((id) => own.has(id));
+		const reordered = common.some((id, index) => id !== otherOrder[index]);
 		const differing = [...numbers.keys()].filter(
 			(id) => !sameLineContent(own.get(id), rest.get(id)),
 		);
@@ -131,6 +134,28 @@ function describer(
 				? []
 				: [{ label: "Descuento global", value: formatMoney(discount) }]),
 		];
+		if (reordered) {
+			// Order breaks ties when distributing pesos. Name the positions even if a
+			// missing price prevents calculating these shares yet.
+			const positions = new Map(otherOrder.map((id, index) => [id, index]));
+			const moved = common.filter((id, index) => positions.get(id) !== index);
+			changes.push({
+				label: "Orden de las líneas",
+				value: moved
+					.map((id) => `${numbers.get(id)}. ${own.get(id)!.label || "Sin nombre"}`)
+					.join(" → "),
+			});
+			const shares = draftShares(content, [...names.keys()]);
+			changes.push({
+				label: "Por persona",
+				value:
+					[...names]
+						.flatMap(([id, name]) =>
+							shares[id] === undefined ? [] : [`${name} ${formatMoney(shares[id])}`],
+						)
+						.join(", ") || "Faltan datos",
+			});
+		}
 		const summary = split(content);
 		return changes.length === 0 || summary !== split(other)
 			? [{ label: SPLIT_LABEL, value: summary }, ...changes]

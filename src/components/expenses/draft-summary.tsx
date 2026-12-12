@@ -8,7 +8,6 @@ import {
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import { formatMoney } from "@/lib/util/format";
-import { participantNames } from "@/lib/util/participant-names";
 
 /** Where the editor shows each problem. Anything else opens the editor at the top. */
 const editorAnchors: Record<string, string> = {
@@ -151,12 +150,13 @@ function ReceiptLines({
 
 export function DraftSummary({
 	draft,
+	names,
 	review,
 }: {
 	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
 	review: ExpenseDraftReview;
 }) {
-	const names = participantNames(draft.participants);
 	return (
 		<div className="grid min-w-0 gap-9">
 			<section aria-labelledby="review-title">

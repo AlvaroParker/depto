@@ -13,6 +13,7 @@ import {
 	type ExpenseDraftPatch,
 } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
+import { participantNames } from "@/lib/util/participant-names";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -604,6 +605,25 @@ describe("editing a stored draft", () => {
 			);
 		});
 
+		it("shows which person receives the remainder when choosing between receipt orders", () => {
+			const tea = { ...meat, netAmountMinor: 1_000, label: "Té" };
+			const version = (number: number, items: (typeof bread)[]) =>
+				draftWith(number, {
+					...receipt(items),
+					amountMinor: 1_999,
+					itemization: { discountMinor: 1, items },
+				});
+			const base = version(1, [bread, tea]);
+			keepUnsaved({ base, content: version(1, [{ ...bread, label: "Pan amasado" }, tea]).content });
+			edit(version(2, [tea, bread]));
+			expect(screen.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
+				/Alvaro \$1\.000.*Camila \$999/,
+			);
+			expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+				/Alvaro \$999.*Camila \$1\.000/,
+			);
+		});
+
 		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {
 			const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };
 			const version = (owner: string) =>
@@ -619,9 +639,9 @@ describe("editing a stored draft", () => {
 					itemization: {
 						discountMinor: 600,
 						items: [
+							bread,
 							{ ...tea, participantIds: [ALVARO] },
 							{ ...bread, id: "rice", label: "Arroz", netAmountMinor: 600 },
-							bread,
 						],
 					},
 				}),
@@ -891,7 +911,8 @@ describe("editing a stored draft", () => {
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
 	});
 
-	it("distinguishes default recipients from people named only on other lines in review", () => {
+	it("keeps the household namesake numbers when only some people are on a draft", () => {
+		const otherCamila = { id: "first", name: "Camila", slug: "first", sortOrder: 0 };
 		const draft = draftWith(1, {
 			participantIds: [ALVARO],
 			itemization: {
@@ -905,6 +926,7 @@ describe("editing a stored draft", () => {
 		render(
 			<DraftSummary
 				draft={draft}
+				names={participantNames([otherCamila, ...draft.participants])}
 				review={{ ready: false, errors: { kindId: ["Elige una categoría."] } }}
 			/>,
 		);
@@ -913,7 +935,7 @@ describe("editing a stored draft", () => {
 		);
 		expect(lines[0]).toHaveTextContent(/Peras.*Alvaro/);
 		expect(lines[0]).not.toHaveTextContent("Camila");
-		expect(lines[1]).toHaveTextContent(/Uvas.*Camila/);
+		expect(lines[1]).toHaveTextContent(/Uvas.*Camila \(2\)/);
 	});
 
 	it("shows the new audience before saving private edits to a shared version", async () => {

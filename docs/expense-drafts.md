@@ -42,8 +42,9 @@ a normal expense exactly once.
   line for everyone and those people are one choice, and so is switching to or from receipt lines.
   Lines that name their own people are still combined. A choice that covers a whole split lists the
   lines, discount, amount, and people that differ. Restoring a removed line puts it back in its
-  original place because receipt order breaks rounding ties. If either editor reordered lines,
-  the whole receipt stays together.
+  original place because receipt order breaks rounding ties. If either editor reordered lines
+  or inserted one in the middle, the whole receipt stays together. When the order differs,
+  each choice shows the moved lines and, for complete receipts, the resulting shares.
   When another division hides lines, this tab remembers who "Todos" meant. If those people change,
   returning to the products asks whether to keep the original people or use the current selection.
   Only an explicit choice applies the new group to those lines.
@@ -56,7 +57,10 @@ a normal expense exactly once.
   payer. The form says who has to be confirmed again, and why.
 - **Pasted lines.** Text left in the "Pegar líneas" panel stops every save until it is added or
   discarded, even with the panel closed. It stays in the memory of the tab like other unsaved edits,
-  and never goes into a draft or an expense.
+  and never goes into a draft or an expense. A trailing unfinished product can wait in that panel.
+  If there are products after it, correct it first to preserve the order used for rounding.
+  A promotion that might cover the whole purchase waits for clarification. Write "Oferta -500"
+  under the product or "Descuento -500" for the whole receipt.
 - **Lines behind another split.** Lines, a receipt discount, or unreadable amounts written before
   choosing another split wait in "Por productos", and Back brings them back there. They stay in the
   memory of the tab and are never sent while another split is chosen. Saving asks before leaving them

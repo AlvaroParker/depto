@@ -36,7 +36,7 @@ function receipt(
 		}),
 	);
 	const breakdown = buildReceiptBreakdown({
-		activeParticipantIds: new Set(["p_ana"]),
+		activeParticipants: [shares[0].participant],
 		expense: {
 			amountMinor,
 			payer: shares[0].participant,

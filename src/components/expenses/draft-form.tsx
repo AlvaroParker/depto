@@ -117,15 +117,8 @@ function draftRoster(
 	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
 	for (const person of active) known.delete(person.id);
 	const retained = [...known.values()].filter((person) => needed.has(person.id));
-	const people = [
-		...active,
-		...retained.map((person) =>
-			"active" in person && person.active === false
-				? { ...person, name: `${person.name} (ya no está en la casa)` }
-				: person,
-		),
-	].sort((left, right) => left.sortOrder - right.sortOrder);
-	return { active, referenced, people, knownPeople: [...active, ...retained] };
+	const people = [...active, ...retained].sort((left, right) => left.sortOrder - right.sortOrder);
+	return { active, referenced, people, knownPeople: people };
 }
 
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */

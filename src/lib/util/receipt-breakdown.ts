@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import type { Participant } from "@/lib/types/participant";
 import { comparableName, participantNames } from "@/lib/util/participant-names";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
 
@@ -72,12 +73,12 @@ function shortenName(name: string, otherNames: string[]): string {
  * totals are added up from them so that `reconciles` compares two independent records.
  */
 export function buildReceiptBreakdown({
-	activeParticipantIds,
+	activeParticipants,
 	expense,
 	itemization,
 	viewerParticipantId,
 }: {
-	activeParticipantIds: ReadonlySet<string>;
+	activeParticipants: readonly Participant[];
 	expense: Pick<ExpenseDetail, "amountMinor" | "payer" | "shares">;
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
@@ -88,7 +89,8 @@ export function buildReceiptBreakdown({
 	// Someone can advance the purchase without consuming any of it. Include them
 	// when distinguishing names, but only actual shares belong in the totals.
 	if (!participants.some(({ id }) => id === expense.payer.id)) participants.push(expense.payer);
-	const displayNames = participantNames(participants);
+	const activeParticipantIds = new Set(activeParticipants.map(({ id }) => id));
+	const displayNames = participantNames([...activeParticipants, ...participants]);
 	const names = participants.map(({ id }) => displayNames.get(id)!);
 	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
 		chargeCount: 0,
@@ -99,7 +101,7 @@ export function buildReceiptBreakdown({
 		name: names[index],
 		shortName: shortenName(
 			names[index],
-			names.filter((_, i) => i !== index),
+			[...displayNames].flatMap(([id, name]) => (id === participant.id ? [] : [name])),
 		),
 		totalMinor: 0,
 	}));
