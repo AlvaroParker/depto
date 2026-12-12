@@ -210,19 +210,23 @@ describe("expense reviews", () => {
 
 	afterEach(async () => bindings.dispose());
 
+	function leaveDuringWrite() {
+		state.database = new Proxy(bindings.database, {
+			get(target, key) {
+				if (key === "batch")
+					return async (statements: D1PreparedStatement[]) => {
+						await endHouseholdMembership(HOME, "trinidad", target);
+						return target.batch(statements);
+					};
+				const value = Reflect.get(target, key);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	}
+
 	describe("possible duplicates", () => {
 		it("explains a departure during a save and on the unchanged retry without recording a purchase", async () => {
-			state.database = new Proxy(bindings.database, {
-				get(target, key) {
-					if (key === "batch")
-						return async (statements: D1PreparedStatement[]) => {
-							await endHouseholdMembership(HOME, "trinidad", target);
-							return target.batch(statements);
-						};
-					const value = Reflect.get(target, key);
-					return typeof value === "function" ? value.bind(target) : value;
-				},
-			});
+			leaveDuringWrite();
 			const post = () => createExpense(call("POST", { ...FAIR, idempotencyKey: "member-left" }));
 			const raced = await post();
 			state.database = bindings.database;
@@ -231,6 +235,7 @@ describe("expense reviews", () => {
 				expect(await result.json()).toMatchObject({
 					code: "VALIDATION_ERROR",
 					errors: { participantIds: [expect.stringContaining("Trinidad ya no está")] },
+					unavailable: { participantIds: [TRINIDAD] },
 				});
 			}
 			expect(await activeExpenses()).toBe(0);
@@ -577,12 +582,24 @@ describe("expense reviews", () => {
 			expect((await reviewCorrection(open, changes)).status).toBe(200);
 
 			const pair = await record({ name: "Café", participantIds: [ALVARO, CAMILA] });
-			await endHouseholdMembership(HOME, "trinidad");
+			const originalReview = await reviewCorrection(pair, { participantIds: FAIR.participantIds });
+			expect(originalReview.status).toBe(200);
+			leaveDuringWrite();
+			const raced = await save(pair.id, originalReview.body);
+			state.database = bindings.database;
+			for (const refused of [raced, await save(pair.id, originalReview.body)]) {
+				expect(refused.status).toBe(400);
+				expect(await refused.json()).toMatchObject({ code: "PARTICIPANT_UNAVAILABLE" });
+			}
+			expect((await read(pair.id)).version).toBe(pair.version);
 			const added = await reviewCorrection(pair, {
 				participantIds: [ALVARO, CAMILA, TRINIDAD],
 			});
 			expect(added).toMatchObject({
-				body: { errors: { participantIds: [expect.stringContaining("ya no está en la casa")] } },
+				body: {
+					errors: { participantIds: [expect.stringContaining("ya no está en la casa")] },
+					unavailable: { participantIds: [TRINIDAD] },
+				},
 				status: 400,
 			});
 

@@ -80,30 +80,42 @@ describe("expense form amounts", () => {
 		return user;
 	}
 
-	it("keeps the departure warning until the affected selection changes", async () => {
+	it("keeps the departure warning until the right namesake is removed", async () => {
 		const message = "Revisa quién pagó y las personas que siguen en la casa.";
 		const reason = "Camila ya no está en la casa. Revisa cómo se reparte su parte.";
 		vi.stubGlobal(
 			"fetch",
-			vi
-				.fn()
-				.mockResolvedValue(
-					Response.json(
-						{ code: "VALIDATION_ERROR", errors: { participantIds: [reason] }, message },
-						{ status: 400 },
-					),
+			vi.fn().mockResolvedValue(
+				Response.json(
+					{
+						code: "VALIDATION_ERROR",
+						errors: { participantIds: [reason] },
+						message,
+						unavailable: { participantIds: [participants[2].id] },
+					},
+					{ status: 400 },
 				),
+			),
 		);
-		const user = await startSplit();
+		const user = userEvent.setup();
+		renderForm(undefined, undefined, [
+			participants[0],
+			participants[1],
+			{ ...participants[2], name: "Camila" },
+		]);
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_alvaro");
 		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
 		await user.type(total(), "3000");
 		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
 		await waitFor(() => expect(screen.getByText(message)).toHaveFocus());
 		await user.type(screen.getByLabelText("Nombre del gasto"), " libre");
-		expect(screen.getByText(reason)).toBeVisible();
+		const warning = /Camila \(2\) ya no está en la casa/;
+		expect(screen.getByText(warning)).toBeVisible();
 		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
-		await user.click(within(recipients).getByRole("checkbox", { name: "Camila" }));
-		expect(screen.queryByText(reason)).not.toBeInTheDocument();
+		await user.click(within(recipients).getByRole("checkbox", { name: "Camila (1)" }));
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.click(within(recipients).getByRole("checkbox", { name: "Camila (2)" }));
+		expect(screen.queryByText(warning)).not.toBeInTheDocument();
 		expect(screen.queryByText(message)).not.toBeInTheDocument();
 		expect(total()).toHaveValue("3000");
 	});
@@ -979,6 +991,27 @@ describe("expense form with receipt lines", () => {
 				expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, newer, expect.any(Function)),
 			);
 			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("rechecks a correction in the dialog after losing the save response", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(original))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(
+					Response.json({ attachment: newer, unchanged: true, version: expense.version! + 2 }),
+				);
+			const user = await renameWithFile(request);
+			const confirm = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
+			await user.click(confirm.getByRole("button", { name: "Guardar y reemplazar archivo" }));
+			await confirm.findByText(/No pudimos confirmar si los cambios se guardaron/);
+			confirm.getByRole("button", { name: "Volver a revisar" }).focus();
+			await user.keyboard("{Enter}");
+			expect(
+				await screen.findByRole("dialog", { name: "El comprobante cambió" }),
+			).toHaveTextContent("de-camila.pdf");
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+			expect(uploadReceipt).not.toHaveBeenCalled();
 		});
 
 		it("replaces only the reviewed file, even if the saved correction names a newer one", async () => {

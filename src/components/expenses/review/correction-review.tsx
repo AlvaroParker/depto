@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useRef, useState } from "react";
+import { startTransition, useLayoutEffect, useRef, useState } from "react";
 import { ReceiptReplacement } from "@/components/expenses/review/receipt-replacement";
 import {
 	FieldChanges,
@@ -11,12 +11,12 @@ import {
 } from "@/components/expenses/review/review-parts";
 import { Dialog } from "@/components/ui/dialog";
 import { reviewCorrection, saveCorrection } from "@/lib/api/expense-review";
-import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import type {
 	ExpenseCorrection,
 	ExpenseCorrectionReview,
 	ExpenseFacts,
+	ExpenseSelectionError,
 } from "@/lib/types/expense-review";
 import type { StoredReceipt } from "@/lib/types/receipt";
 import {
@@ -27,11 +27,12 @@ import {
 	expenseFacts,
 	type FactChange,
 	requiresCorrectionReview,
+	selectionErrors,
 } from "@/lib/util/expense-review";
 import { formatCount } from "@/lib/util/format";
 
 export type CorrectionStep =
-	| { error: ApiError; kind: "failed" }
+	| { error: ExpenseSelectionError; kind: "failed" }
 	| { kind: "reviewing" }
 	/** The expense says what the person wrote. `edited` is false when they only chose a file. */
 	| { edited: boolean; kind: "saved"; replaces: StoredReceipt | null }
@@ -45,6 +46,7 @@ type CorrectionView =
 			file: File | null;
 			kind: "review";
 			outside: FactChange[] | null;
+			recheck?: boolean;
 			/** An earlier attempt may already be among the outside changes. */
 			retried: boolean;
 			review: ExpenseCorrectionReview;
@@ -78,7 +80,7 @@ export function useCorrectionReview(
 		// The answer may already name a newer file. Only the reviewed one can be replaced.
 		if (result.ok) return { edited: wasEdited(), kind: "saved", replaces: next.attachment };
 		const { code, httpStatus = 0 } = result.val;
-		if (code === "VERSION_CONFLICT") return check(id);
+		if (code === "VERSION_CONFLICT" || code === "PARTICIPANT_UNAVAILABLE") return check(id, true);
 		if (code !== "NETWORK_ERROR" && httpStatus < 500) return { error: result.val, kind: "failed" };
 		unconfirmed.current = true;
 		return {
@@ -90,14 +92,21 @@ export function useCorrectionReview(
 		};
 	}
 
-	async function check(id: string): Promise<CorrectionStep> {
+	async function check(id: string, rechecking = false): Promise<CorrectionStep> {
 		const { changes, file } = correction.current;
 		const result = await reviewCorrection(id, changes, expense?.version);
 		const outside = (before: ExpenseFacts) =>
 			describeOutsideChanges(expenseFacts(expense!, names), before);
 		if (result.err) {
-			const { before, code, message } = result.val;
+			const { before, code, unavailable } = result.val;
 			if (code !== "VERSION_CONFLICT" || !before) return { error: result.val, kind: "failed" };
+			const missing =
+				unavailable && changes.division
+					? Object.values(selectionErrors(changes.division, unavailable, names)).flat()
+					: [];
+			const message = missing.length
+				? `Tu corrección ya no se puede aplicar al gasto actual. ${missing.join(" ")}`
+				: result.val.message;
 			startTransition(() => {
 				setError("");
 				setView({ before, kind: "conflict", message, outside: outside(before) });
@@ -117,7 +126,8 @@ export function useCorrectionReview(
 		// Dismissing a review does not accept the values shown in it.
 		const stale = next.version !== expense?.version;
 		const replaces = Boolean(file && next.attachment);
-		if (!stale && !replaces && !requiresCorrectionReview(next)) return save(id, next);
+		if (!rechecking && !stale && !replaces && !requiresCorrectionReview(next))
+			return save(id, next);
 		// Open with the completed preview so Escape and the decisions work from the first frame.
 		startTransition(() => {
 			setError("");
@@ -125,7 +135,7 @@ export function useCorrectionReview(
 				file,
 				kind: "review",
 				outside: stale ? outside(next.before) : null,
-				retried: unconfirmed.current,
+				retried: unconfirmed.current || rechecking,
 				review: next,
 			});
 		});
@@ -140,8 +150,13 @@ export function useCorrectionReview(
 		async confirm(): Promise<CorrectionStep> {
 			if (view?.kind !== "review") return { kind: "reviewing" };
 			setError("");
-			const step = await save(expense!.id, view.review);
-			if (step.kind === "failed") setError(step.error.message);
+			const step = view.recheck
+				? await check(expense!.id, true)
+				: await save(expense!.id, view.review);
+			if (step.kind === "failed" && !step.error.unavailable) {
+				setError(step.error.message);
+				setView({ ...view, recheck: true });
+			}
 			return step;
 		},
 		dialog: { error, view },
@@ -164,7 +179,7 @@ function ReviewedCorrection({
 	onClose,
 	onConfirm,
 	pending,
-	view: { file, outside, retried, review },
+	view: { file, outside, retried, review, recheck },
 }: {
 	error: string;
 	expenseId: string;
@@ -181,6 +196,10 @@ function ReviewedCorrection({
 	const payments = review.people.filter((person) => person.paymentMinor > 0).length;
 	const retained = review.after.people.some((person) => person.paidMinor > 0);
 	const replaces = Boolean(file && review.attachment);
+	const refreshed = useRef<HTMLParagraphElement>(null);
+	useLayoutEffect(() => {
+		if (retried && !outside) refreshed.current?.focus();
+	}, [outside, retried, review]);
 	return (
 		<>
 			{outside ? (
@@ -190,6 +209,10 @@ function ReviewedCorrection({
 						? " Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
 						: null}
 				</StaleNotice>
+			) : retried ? (
+				<p className="text-sm leading-6" tabIndex={-1} ref={refreshed}>
+					Revisamos el gasto otra vez. Confirma los cambios que aún quieres guardar.
+				</p>
 			) : null}
 			{competing.length > 0 ? (
 				<section aria-labelledby="competing-title" className="min-w-0">
@@ -225,12 +248,14 @@ function ReviewedCorrection({
 			)}
 			<ReviewActions
 				cancelLabel="Seguir editando"
-				confirmLabel={confirmLabel(payments, competing.length > 0, replaces)}
+				confirmLabel={
+					recheck ? "Volver a revisar" : confirmLabel(payments, competing.length > 0, replaces)
+				}
 				error={error}
 				onCancel={onClose}
 				onConfirm={onConfirm}
 				pending={pending}
-				pendingLabel="Guardando cambios…"
+				pendingLabel={recheck ? "Revisando…" : "Guardando cambios…"}
 				variant={payments > 0 || replaces ? "danger" : "primary"}
 			>
 				{payments > 0

@@ -623,18 +623,19 @@ export async function createExpenseIdempotently(
 		const existing = await resolveExistingIdempotentExpense(database, idempotency);
 		if (existing) return existing;
 
-		const prepared = await prepareExpenseCreation(
-			idempotency.householdId,
-			input,
-			createdByUserId,
-			database,
-			now,
-			extras,
-		);
-		prepared.statements.push(
-			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
-		);
+		// A concurrent request may commit before preparation sees that a member left.
 		try {
+			const prepared = await prepareExpenseCreation(
+				idempotency.householdId,
+				input,
+				createdByUserId,
+				database,
+				now,
+				extras,
+			);
+			prepared.statements.push(
+				prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
+			);
 			await expenseActorBatch(
 				database,
 				idempotency.householdId,

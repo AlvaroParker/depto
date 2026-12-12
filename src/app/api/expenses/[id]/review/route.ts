@@ -62,6 +62,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				{
 					before,
 					code: "VERSION_CONFLICT",
+					unavailable: refusal.kind === "invalid" ? refusal.unavailable : undefined,
 					message: `Tu corrección ya no se puede aplicar al gasto actual. ${reason}`,
 					version,
 				} satisfies CorrectionConflictApiError,
@@ -89,6 +90,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 				{
 					code: "VALIDATION_ERROR",
 					errors: result.errors,
+					unavailable: result.unavailable,
 					message: "Revisa los datos ingresados.",
 				},
 				{ status: 400 },

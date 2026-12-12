@@ -7,9 +7,10 @@ import {
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
+import { rejectedByAmountCheck } from "@/lib/db/duplicate-expenses";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
-import { softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { softDeleteExpense, UnavailableExpenseParticipant, updateExpense } from "@/lib/db/expenses";
 import { getExpenseForActor } from "@/lib/services/expenses";
 import { deletePaymentProofObjectsIfUnreferenced } from "@/lib/services/files";
 import { ExpensePatchSchema } from "@/lib/types/expense";
@@ -57,7 +58,22 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		undefined,
 		parsed.data.expectedVersion,
 	);
-	if (result.err) return databaseErrorResponse();
+	if (result.err) {
+		// A new payer or recipient can leave between review and confirmation. The batch
+		// guard rolls back the entire edit, including any changes to the payments.
+		if (
+			result.val.cause instanceof UnavailableExpenseParticipant ||
+			rejectedByAmountCheck(result.val.cause)
+		)
+			return NextResponse.json(
+				{
+					code: "PARTICIPANT_UNAVAILABLE",
+					message: "Revisa quién pagó y las personas que siguen en la casa.",
+				},
+				{ status: 400 },
+			);
+		return databaseErrorResponse();
+	}
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });

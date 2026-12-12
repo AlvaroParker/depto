@@ -42,15 +42,16 @@ import type {
 	ExpenseFacts,
 	PersonImpact,
 	PossibleDuplicate,
+	UnavailableSelection,
 } from "@/lib/types/expense-review";
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 import {
 	expenseFacts,
 	receiptLineFacts,
-	receiptLineTitles,
+	selectionErrors,
 	splitLabel,
 } from "@/lib/util/expense-review";
-import { withoutDepartureNote } from "@/lib/util/participant-names";
+import { participantNames } from "@/lib/util/participant-names";
 import { applyReceiptEdits, receiptVersion } from "@/lib/util/receipt-lines";
 
 type StorageError = { kind: "storage_error" };
@@ -130,7 +131,6 @@ export async function reviewNewExpenseParticipants(
 	householdId: string,
 	database: D1Database,
 ) {
-	const errors: Record<string, string[]> = {};
 	const items = content.itemization?.items ?? [];
 	const payerId = content.paidByParticipantId;
 	const people = await findDraftParticipants(database, householdId, [
@@ -140,36 +140,42 @@ export async function reviewNewExpenseParticipants(
 			...(payerId ? [payerId] : []),
 		]),
 	]);
-	const former = people.filter((person) => !person.active);
-	if (!former.length) return { errors, people };
-	const formerPayer = former.find((person) => person.id === payerId);
-	const formerInSplit = former.filter((person) => content.participantIds.includes(person.id));
-	if (formerPayer)
-		errors.paidByParticipantId = [
-			`${formerPayer.name} ya no está en la casa. Elige a otra persona como pagadora.`,
-		];
-	if (formerInSplit.length > 0)
-		errors.participantIds = formerInSplit.map(
-			(person) => `${person.name} ya no está en la casa. Revisa cómo se reparte su parte.`,
-		);
-	const titles = items.some((item) => item.type === "charge")
-		? receiptLineTitles(items.map((item) => item.type === "charge"))
-		: items.map((_, index) => `Línea ${index + 1}`);
-	for (const [index, item] of items.entries()) {
-		for (const person of former) {
-			if (!item.participantIds?.includes(person.id)) continue;
-			const line = item.label ? `${titles[index]} (${item.label})` : titles[index];
-			(errors.itemization ??= []).push(
-				`${line}: ${person.name} ya no está en la casa. Revisa la asignación de esta línea.`,
-			);
-		}
-	}
-	return { errors, people };
+	const unavailable = unavailableSelection(content, people);
+	return {
+		errors: selectionErrors(content, unavailable, participantNames(people)),
+		people,
+		unavailable,
+	};
 }
+
+/** No new role for a former member. A historical recipient is not necessarily a historical payer. */
+function unavailableSelection(
+	input: ExpenseCreateInput | ExpenseDraftContent | ExpensePatch,
+	people: { id: string; active: boolean }[],
+	existing?: ExpenseDetail,
+): UnavailableSelection {
+	const former = new Set(people.filter((p) => !p.active).map((p) => p.id));
+	const recipients = new Set([
+		...input.participantIds,
+		...(input.itemization?.items.flatMap((item) => item.participantIds ?? []) ?? []),
+	]);
+	for (const share of existing?.shares ?? []) recipients.delete(share.participant.id);
+	const payerId = input.paidByParticipantId;
+	return {
+		participantIds: [...recipients].filter((id) => former.has(id)),
+		payerId: payerId && payerId !== existing?.payer.id && former.has(payerId) ? payerId : undefined,
+	};
+}
+
+type InvalidSelection = {
+	errors: Record<string, string[]>;
+	kind: "invalid";
+	unavailable?: UnavailableSelection;
+};
 
 export type ReviewedCreationResult =
 	| CreateIdempotentExpenseServiceResult
-	| { errors: Record<string, string[]>; kind: "invalid" }
+	| InvalidSelection
 	| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 	| { kind: "forbidden" };
 
@@ -213,8 +219,12 @@ export async function createReviewedExpenseForActor(
 	// A departure can be detected before the write or by its in-batch membership guard.
 	// Only recheck the roster after a definite refusal. An uncertain save must keep its key.
 	try {
-		const { errors } = await reviewNewExpenseParticipants(input, actor.householdId, database);
-		if (Object.keys(errors).length) return { kind: "invalid", errors };
+		const { errors, unavailable } = await reviewNewExpenseParticipants(
+			input,
+			actor.householdId,
+			database,
+		);
+		if (Object.keys(errors).length) return { kind: "invalid", errors, unavailable };
 	} catch {
 		return created;
 	}
@@ -418,9 +428,7 @@ function factsAfter(
 }
 
 /** Why a correction cannot be applied, which may be because the expense is no longer the same. */
-type CorrectionRefusal =
-	| { errors: Record<string, string[]>; kind: "invalid" }
-	| { kind: "forbidden" | "itemization_required" };
+type CorrectionRefusal = InvalidSelection | { kind: "forbidden" | "itemization_required" };
 
 type PlannedCorrection =
 	| CorrectionRefusal
@@ -491,31 +499,12 @@ async function planCorrection(
 	const input = parsed.data;
 
 	// Someone who left keeps their place in past expenses, but cannot be added to one.
-	const available = new Set(household.filter((person) => person.active).map((person) => person.id));
-	const missing = (ids: string[], present: string[]) =>
-		household
-			.filter(({ id }) => ids.includes(id) && !available.has(id) && !present.includes(id))
-			.map(
-				(person) =>
-					`${withoutDepartureNote(person.name)} ya no está en la casa. Elige a otra persona.`,
-			);
-	const participants = [
-		...input.participantIds,
-		...(input.itemization?.items.flatMap((item) => item.participantIds ?? []) ?? []),
-	];
-	const unavailable = {
-		participantIds: missing(
-			participants,
-			expense.shares.map((share) => share.participant.id),
-		),
-		paidByParticipantId: missing([input.paidByParticipantId], [expense.payer.id]),
-	};
-	if (unavailable.participantIds.length || unavailable.paidByParticipantId.length)
+	const unavailable = unavailableSelection(input, household, expense);
+	if (unavailable.participantIds.length || unavailable.payerId)
 		return {
-			errors: Object.fromEntries(
-				Object.entries(unavailable).filter(([, messages]) => messages.length > 0),
-			),
+			errors: selectionErrors(input, unavailable, new Map(household.map((p) => [p.id, p.name]))),
 			kind: "invalid",
+			unavailable,
 		};
 
 	const kind =

@@ -1,4 +1,5 @@
 import type { ExpenseDetail, ExpenseInput, ExpenseSplitMode } from "@/lib/types/expense";
+import type { ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type {
 	DuplicateField,
 	ExpenseCorrection,
@@ -6,9 +7,14 @@ import type {
 	ExpenseFacts,
 	PossibleDuplicate,
 	ReceiptLineFacts,
+	UnavailableSelection,
 } from "@/lib/types/expense-review";
 import { formatCount, formatExpenseDate, formatFileSize, formatMoney } from "@/lib/util/format";
-import { comparableName, participantNames } from "@/lib/util/participant-names";
+import {
+	comparableName,
+	participantNames,
+	withoutDepartureNote,
+} from "@/lib/util/participant-names";
 import { type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
 
 const SPLIT_LABELS: Record<ExpenseSplitMode, string> = {
@@ -120,6 +126,47 @@ export function receiptLineTitles(charges: boolean[]): string[] {
 	return charges.map((isCharge) => (isCharge ? `Cargo ${++charge}` : `Producto ${++product}`));
 }
 
+export type ExpenseSelection = Pick<
+	ExpenseInput | ExpenseDraftContent,
+	"paidByParticipantId" | "participantIds" | "itemization"
+>;
+
+/** Use the names on the page that made the selection, even if someone has since left.
+ * On edit, keep each warning only while that person still has the refused role. */
+export function selectionErrors(
+	{ paidByParticipantId, participantIds, itemization }: ExpenseSelection,
+	unavailable: UnavailableSelection,
+	names: ReadonlyMap<string, string>,
+): Record<string, string[]> {
+	const errors: Record<string, string[]> = {};
+	const name = (id: string) => withoutDepartureNote(names.get(id) ?? "Una persona");
+	if (paidByParticipantId && unavailable.payerId === paidByParticipantId)
+		errors.paidByParticipantId = [
+			`${name(paidByParticipantId)} ya no está en la casa. Elige a otra persona como pagadora.`,
+		];
+	const missing = new Set(unavailable.participantIds);
+	for (const id of participantIds) {
+		if (missing.has(id))
+			(errors.participantIds ??= []).push(
+				`${name(id)} ya no está en la casa. Revisa cómo se reparte su parte.`,
+			);
+	}
+	const items = itemization?.items ?? [];
+	const titles = items.some((item) => item.type === "charge")
+		? receiptLineTitles(items.map((item) => item.type === "charge"))
+		: items.map((_, index) => `Línea ${index + 1}`);
+	for (const [index, item] of items.entries()) {
+		for (const id of item.participantIds ?? []) {
+			if (!missing.has(id)) continue;
+			const line = item.label ? `${titles[index]} (${item.label})` : titles[index];
+			(errors.itemization ??= []).push(
+				`${line}: ${name(id)} ya no está en la casa. Revisa la asignación de esta línea.`,
+			);
+		}
+	}
+	return errors;
+}
+
 /** The receipt lines that differ, each with only the parts of it that are not the same. */
 function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
 	const [was, is] = [before.receiptLines, after.receiptLines];
@@ -149,17 +196,25 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
 	const labels = new Map<string, Set<string>>();
-	const titles = new Map<string, string>();
-	for (const { lines } of [was, is]) {
+	const [oldTitles, newTitles] = [was, is].map(({ lines }) => {
 		const positions = receiptLineTitles(lines.map((line) => line.charge));
-		for (const [index, line] of lines.entries()) {
-			const name = comparableName(line.label);
-			const ids = labels.get(name) ?? new Set();
-			ids.add(line.id);
-			labels.set(name, ids);
-			// Refer to the current purchase, or the proposed position for an added line.
-			if (!titles.has(line.id)) titles.set(line.id, positions[index]);
-		}
+		return new Map(
+			lines.map((line, index) => {
+				const name = comparableName(line.label);
+				const ids = labels.get(name) ?? new Set();
+				ids.add(line.id);
+				labels.set(name, ids);
+				return [line.id, positions[index]];
+			}),
+		);
+	});
+	// A removal can shift another product into a slot also used by a new line.
+	function position(id: string): string {
+		const from = oldTitles.get(id);
+		const to = newTitles.get(id);
+		if (!from) return `${to} (nuevo)`;
+		if (!to) return `${from} (se quita)`;
+		return from === to ? from : `${from} pasa a ${to.toLowerCase()}`;
 	}
 	const oldOrder = was.lines.filter((line) => current.has(line.id));
 	const newOrder = is.lines.filter((line) => previous.has(line.id));
@@ -170,7 +225,7 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 		const [old, next] = [previous.get(id), current.get(id)];
 		const line = (old ?? next)!;
 		const repeated = labels.get(comparableName(line.label))!.size > 1;
-		const title = repeated ? titles.get(id) : "Línea";
+		const title = repeated ? position(id) : "Línea";
 		const row = { key: `line:${id}`, label: `${title} «${line.label}»` };
 		if (!old) return [{ ...row, after: summary(next!, is.recipientIds), before: "No estaba" }];
 		if (!next) return [{ ...row, after: "Se quita", before: summary(old, was.recipientIds) }];

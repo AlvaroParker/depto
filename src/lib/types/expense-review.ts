@@ -66,7 +66,17 @@ export const CreateExpenseOptionsSchema = z.object({
 	idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
 
-export interface PossibleDuplicateApiError extends ApiError {
+/** Only the roles refused for this purchase. Historical payers and recipients can differ. */
+export interface UnavailableSelection {
+	participantIds: string[];
+	payerId?: string;
+}
+
+export interface ExpenseSelectionError extends ApiError {
+	unavailable?: UnavailableSelection;
+}
+
+export interface PossibleDuplicateApiError extends ExpenseSelectionError {
 	duplicates?: PossibleDuplicate[];
 }
 
@@ -200,7 +210,7 @@ export interface ExpenseCorrectionReview {
  * `VERSION_CONFLICT` from a correction review: the expense changed since it was opened and what the
  * person wrote can no longer be applied to it. `before` is the expense as it is stored now.
  */
-export interface CorrectionConflictApiError extends ApiError {
+export interface CorrectionConflictApiError extends ExpenseSelectionError {
 	before?: ExpenseFacts;
 	version?: number;
 }

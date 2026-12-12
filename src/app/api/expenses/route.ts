@@ -65,6 +65,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 			{
 				code: "VALIDATION_ERROR",
 				errors: result.errors,
+				unavailable: result.unavailable,
 				message: "Revisa quién pagó y las personas que siguen en la casa.",
 			},
 			{ status: 400 },

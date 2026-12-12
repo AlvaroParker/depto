@@ -30,12 +30,13 @@ import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { PresetCatalog } from "@/lib/split-presets";
-import type { ApiError } from "@/lib/types/api";
 import type { ExpenseCreateInput, ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import type { ExpenseSelectionError, UnavailableSelection } from "@/lib/types/expense-review";
 import type { Participant } from "@/lib/types/participant";
 import type { StoredReceipt } from "@/lib/types/receipt";
+import { selectionErrors } from "@/lib/util/expense-review";
 import { createId } from "@/lib/util/ids";
 import { receiptFileError } from "@/lib/util/receipt-file";
 import { editableReceipt, toItemizationInput } from "@/lib/util/receipt-lines";
@@ -146,23 +147,22 @@ export function ExpenseForm({
 	);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [message, setFormError] = useState("");
-	// Each membership error describes the selection sent to the server. Editing one field
-	// must not clear a warning about a different person in another part of the purchase.
-	const [refused, setRefused] = useState<
-		(Pick<typeof fields, "payerId" | "participantIds" | "itemization"> & { error: ApiError }) | null
-	>(null);
-	const selectionErrors = refused && {
-		paidByParticipantId:
-			refused.payerId === fields.payerId ? refused.error.errors?.paidByParticipantId : undefined,
-		participantIds:
-			refused.participantIds === fields.participantIds
-				? refused.error.errors?.participantIds
-				: undefined,
-		itemization:
-			refused.itemization === fields.itemization ? refused.error.errors?.itemization : undefined,
-	};
-	const invalidSelection = selectionErrors && Object.values(selectionErrors).some(Boolean);
-	const formError = invalidSelection ? refused.error.message : message;
+	const [refused, setRefused] = useState<UnavailableSelection | null>(null);
+	const membership = refused
+		? selectionErrors(
+				{
+					paidByParticipantId: fields.payerId,
+					participantIds: fields.participantIds,
+					itemization: fields.itemization,
+				},
+				refused,
+				fields.names,
+			)
+		: {};
+	const invalidSelection = Object.keys(membership).length > 0;
+	const formError = invalidSelection
+		? "Revisa quién pagó y las personas que siguen en la casa."
+		: message;
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
 	/** The record already exists, so this form must not save it a second time. */
@@ -248,7 +248,14 @@ export function ExpenseForm({
 		};
 	}
 
-	function fail(error: ApiError) {
+	function fail(error: ExpenseSelectionError) {
+		if (error.unavailable) {
+			duplicates.close();
+			correction.close();
+			setRefused(error.unavailable);
+			setFormError("");
+			return;
+		}
 		setErrors(error.errors ?? {});
 		setFormError(error.message);
 	}
@@ -318,17 +325,6 @@ export function ExpenseForm({
 			};
 			duplicates.handle(uncertain);
 			return fail(uncertain);
-		}
-		if (
-			error.code === "VALIDATION_ERROR" &&
-			(error.errors?.participantIds ||
-				error.errors?.paidByParticipantId ||
-				error.errors?.itemization)
-		) {
-			duplicates.close();
-			const { payerId, participantIds, itemization } = fields;
-			setRefused({ error, itemization, participantIds, payerId });
-			return;
 		}
 		if (!duplicates.handle(error)) fail(error);
 	}
@@ -442,7 +438,7 @@ export function ExpenseForm({
 			<ExpenseFields
 				autoFocusName
 				disabled={locked}
-				errors={invalidSelection ? selectionErrors : errors}
+				errors={{ ...errors, ...membership }}
 				expenseKinds={expenseKinds}
 				fields={fields}
 				isNew={!expense}

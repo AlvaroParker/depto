@@ -38,7 +38,9 @@ fiscal match is reported in any currency. Each match says its `currency`.
   original result with a null expense in this case. Its review page explains the deletion.
 - **People.** The review uses household namesake numbers and labels former members. It names the
   person who recorded the purchase separately when their participant ID differs from the payer’s.
-  If a participant leaves during creation, a confirmed refusal identifies the people to review.
+  When someone leaves during creation, the refusal identifies the people to review. An
+  `unavailable` object carries the affected recipient IDs and payer ID when known. The form
+  uses its own labels for those IDs so a departure cannot renumber the people in the message.
   A failed read alone cannot establish that the purchase was rejected.
 
 ## Corrections
@@ -55,7 +57,8 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   changed since `openedVersion`, only the lines, discount, people, and payer they edited replace the
   stored ones. Lines are matched by ID. The total becomes the sum of the result. Swapping
   products at the same price still requires review. Repeated names use the editor's separate
-  product and charge numbers. A line using the default group names the people in that group.
+  product and charge numbers. The review distinguishes additions and removals and shows both
+  positions for a changed line that moved. A line using the default group names its members.
 - **Competing edits.** Where both people changed the same thing, the review lists it under "Cambios
   que reemplazas" and the button says "Guardar mi versión". Names, prices, offers, charges, and the
   people of each line are compared, even when every total stays the same.
@@ -77,7 +80,13 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   names the current share proof if the correction would remove it. Proofs on separate transfers
   stay with those transfers.
 - **Lost answers.** The form says when it cannot confirm a save. A retry reviews the stored expense
-  first, so a correction that went through is not applied twice.
+  first, including from inside the dialog. A correction that went through is applied only once.
+- **Departures during review.** If a new payer or recipient leaves before confirmation, the
+  write fails with `400 PARTICIPANT_UNAVAILABLE`. The app requests a new review. When the
+  person is still unavailable, the editor shows which selection or product needs changing.
+- **Repeated gestures.** A new decision needs its own confirmation. Updated evidence receives
+  keyboard focus. The same review button ignores a double click or a second tap within half
+  a second, even when the next review has already loaded.
 - **Permissions.** Any member can correct an expense. Only an admin, in the app, can recalculate an
   open one. Someone who left keeps their part, but cannot be added to an expense.
 

@@ -128,6 +128,15 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 			after: expect.stringContaining("ana y beto"),
 		},
 	]);
+
+	// Remove the first Pan and add another at the end. The second Pan moves into first place.
+	// The total and every person's share are unchanged, so neither can identify these lines.
+	after.receiptLines!.lines = [after.receiptLines!.lines[0], two, { ...one, id: "new" }];
+	expect(describeFieldChanges(before, after).map(({ label }) => label)).toEqual([
+		"Producto 1 (se quita) «Pan»",
+		"Producto 2 pasa a producto 1 «Pan»",
+		"Producto 2 (nuevo) «Pan»",
+	]);
 });
 
 describe("correction changes", () => {
