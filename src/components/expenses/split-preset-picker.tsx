@@ -315,7 +315,7 @@ export function SplitPresetPicker({
 														{describeMemberRule(selected, value)}
 													</span>
 												</dt>
-												<dd className="ml-auto text-right font-semibold whitespace-nowrap tabular-nums">
+												<dd className="ml-auto text-right font-semibold whitespace-nowrap tabular-nums max-[225px]:text-xs max-[225px]:tracking-tight">
 													{share ? formatMoney(share.shareAmountMinor) : "—"}
 												</dd>
 											</div>
@@ -331,7 +331,7 @@ export function SplitPresetPicker({
 								<span>
 									Total entre {formatCount(snapshot.participantIds.length, "persona", "personas")}
 								</span>
-								<span className="ml-auto whitespace-nowrap tabular-nums">
+								<span className="ml-auto whitespace-nowrap tabular-nums max-[225px]:text-xs max-[225px]:tracking-tight">
 									{formatMoney(amountMinor)}
 								</span>
 							</p>

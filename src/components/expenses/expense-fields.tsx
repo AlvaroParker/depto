@@ -715,7 +715,8 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 	};
 }
 
-const card = "border-line bg-paper shadow-card rounded-[1.75rem] border p-5 sm:p-8";
+const card =
+	"border-line bg-paper shadow-card rounded-[1.75rem] border p-5 max-[330px]:px-1.5 max-[330px]:[overflow-wrap:anywhere] sm:p-8";
 
 interface ExpenseFieldsProps {
 	autoFocusName?: boolean;
@@ -872,7 +873,7 @@ export function ExpenseFields({
 						) : null}
 					</div>
 					<Field
-						className="disabled:opacity-60"
+						className="disabled:opacity-60 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
 						disabled={financialFieldsLocked}
 						error={fields.amountInvalid ? CLP_INPUT_ERROR : errors.amountMinor?.[0]}
 						hint={
@@ -1110,7 +1111,7 @@ export function ExpenseFields({
 					{splitMode !== "equal" && !itemization ? (
 						<fieldset
 							aria-describedby={fields.appliedPreset ? "shareAllocations-source" : undefined}
-							className="border-accent/20 bg-accent/5 focus-visible:outline-accent grid max-w-full min-w-0 scroll-mt-4 gap-4 rounded-2xl border p-4 focus-visible:outline-2 focus-visible:outline-offset-2 sm:col-span-2"
+							className="border-accent/20 bg-accent/5 focus-visible:outline-accent grid max-w-full min-w-0 scroll-mt-4 gap-4 rounded-2xl border p-4 focus-visible:outline-2 focus-visible:outline-offset-2 max-[330px]:px-1 sm:col-span-2"
 							id="shareAllocations"
 							tabIndex={-1}
 						>
@@ -1136,7 +1137,7 @@ export function ExpenseFields({
 									const messageId = `share-${participant.id}-message`;
 									return (
 										<label
-											className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_min(100%,16rem)] sm:items-center"
+											className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 max-[330px]:px-1 sm:grid-cols-[minmax(0,1fr)_min(100%,16rem)] sm:items-center"
 											htmlFor={`share-${participant.id}`}
 											key={participant.id}
 										>
@@ -1152,7 +1153,7 @@ export function ExpenseFields({
 												aria-describedby={invalid ? messageId : undefined}
 												aria-invalid={invalid}
 												aria-label={`Monto de ${participant.name}`}
-												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 scroll-mt-12 scroll-mb-24 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60"
+												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 scroll-mt-12 scroll-mb-24 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
 												disabled={financialFieldsLocked || isOpenPayer}
 												id={`share-${participant.id}`}
 												inputMode="numeric"
@@ -1178,7 +1179,7 @@ export function ExpenseFields({
 							</div>
 							{/* It stays above the navigation while the parts are edited, so the difference is never
 							    hidden behind it. */}
-							<div className="border-line-strong bg-paper sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-10 -mx-4 -mb-4 grid gap-1 rounded-b-2xl border-t px-4 py-3 text-sm tabular-nums lg:bottom-0 [@media(max-height:30rem)]:static">
+							<div className="border-line-strong bg-paper sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-10 -mx-4 -mb-4 grid gap-1 rounded-b-2xl border-t px-4 py-3 text-sm tabular-nums max-[330px]:-mx-1 max-[330px]:px-1 lg:bottom-0 [@media(max-height:30rem)]:static">
 								<div
 									className="flex flex-wrap items-center justify-between gap-x-2"
 									aria-live="polite"
@@ -1331,7 +1332,7 @@ export function ExpenseFields({
 					</div>
 					{isNew ? (
 						<label
-							className={`border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 sm:col-span-2 ${CLOSED_OPTION}`}
+							className={`border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 max-[300px]:flex-col max-[300px]:px-2 sm:col-span-2 ${CLOSED_OPTION}`}
 						>
 							<span className="flex min-w-0 items-start gap-3">
 								<span className="bg-accent/10 text-accent-strong mt-0.5 grid size-9 shrink-0 place-items-center rounded-full">
