@@ -25,6 +25,7 @@ import {
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
 	PAYMENT_PROOF_UNCONFIRMED,
+	paymentReview,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
@@ -92,11 +93,7 @@ export function ReimbursementList({
 		dialog &&
 		(!canPay ||
 			!selected ||
-			proofChanged ||
-			selected.status !== dialog.share.status ||
-			selected.paidToParticipantId !== dialog.share.paidToParticipantId ||
-			selected.remainingMinor !== dialog.share.remainingMinor ||
-			selected.shareAmountMinor !== dialog.share.shareAmountMinor ||
+			paymentReview(selected) !== paymentReview(dialog.share) ||
 			(dialog.action === "amount" && splitMode !== "open") ||
 			(dialog.action === "revert" && !selected.paymentProof))
 	) {
@@ -107,7 +104,9 @@ export function ReimbursementList({
 				? ""
 				: proofChanged
 					? "Cambió el comprobante de pago. Revísalo antes de continuar."
-					: "Cambió la división. Revisa los montos antes de continuar.",
+					: selected && selected.paidAt !== dialog.share.paidAt
+						? "Cambió el pago. Revisa la nueva fecha antes de continuar."
+						: "Cambió la división. Revisa los montos antes de continuar.",
 		);
 	}
 

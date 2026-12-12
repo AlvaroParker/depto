@@ -49,6 +49,6 @@ export async function payAllDebt(
 	return Err({
 		code: "PAYMENT_UNCONFIRMED",
 		message:
-			"No pudimos confirmar si se registró el pago. Vuelve a intentarlo aquí con los mismos datos.",
+			"No pudimos confirmar si se registró el pago. Puedes reintentarlo aquí con los mismos datos sin duplicarlo.",
 	});
 }
