@@ -153,18 +153,28 @@ function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
 
 /** A reviewed split can include someone who regained access after the form opened.
  * Only Apply adds them. Never drop other people or their edits on a catalog refresh. */
-export function usePresetRoster(loaded: Participant[]) {
-	const [extended, setExtended] = useState<{ from: Participant[]; people: Participant[] }>();
-	const participants = extended?.from === loaded ? extended.people : loaded;
+export function usePresetRoster(loaded: Participant[], eligiblePayers = loaded) {
+	const [extended, setExtended] = useState<{
+		from: Participant[];
+		participants: Participant[];
+		payers: Participant[];
+	}>();
+	const participants = extended?.from === loaded ? extended.participants : loaded;
+	const payers = extended?.from === loaded ? extended.payers : eligiblePayers;
 	function include(people: Participant[]) {
-		const extra = people.filter((person) => !participants.some((p) => p.id === person.id));
-		if (extra.length)
-			setExtended({
-				from: loaded,
-				people: [...participants, ...extra].sort((a, b) => a.sortOrder - b.sortOrder),
-			});
+		// The original payer can be a former member. Keep that exception without
+		// making other former recipients eligible to pay.
+		function withReviewedMembers(roster: Participant[]) {
+			const byId = new Map([...roster, ...people].map((person) => [person.id, person]));
+			return [...byId.values()].sort((a, b) => a.sortOrder - b.sortOrder);
+		}
+		setExtended({
+			from: loaded,
+			participants: withReviewedMembers(participants),
+			payers: withReviewedMembers(payers),
+		});
 	}
-	return { participants, include };
+	return { participants, payers, include };
 }
 
 /** State and rules shared by every form that describes an expense. */
@@ -182,7 +192,8 @@ export function useExpenseFields(
 		recordedShares?: Shares;
 	} = {},
 ) {
-	const names = useMemo(() => participantNames([...payers, ...members]), [payers, members]);
+	const roster = useMemo(() => [...payers, ...members], [payers, members]);
+	const names = useMemo(() => participantNames(roster), [roster]);
 	const participants = useMemo(
 		() => members.map((person) => ({ ...person, name: names.get(person.id)! })),
 		[members, names],
@@ -677,6 +688,7 @@ export function useExpenseFields(
 		pendingPaste,
 		receiptTotals,
 		reopenedNotices,
+		roster,
 		resolvedShareAmounts,
 		selectedParticipants,
 		sendEmailNotifications,
@@ -951,6 +963,7 @@ export function ExpenseFields({
 						<SplitPresetPicker
 							applied={fields.appliedPreset}
 							catalog={presets}
+							roster={fields.roster}
 							amountMinor={amountMinor}
 							disabled={presetsDisabled}
 							openAccount={splitMode === "open"}

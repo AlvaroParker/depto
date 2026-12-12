@@ -36,6 +36,7 @@ interface PickerProps {
 	applied: AppliedPreset | null;
 	catalog: PresetCatalog;
 	context: PresetContext;
+	roster: Participant[];
 	amountMinor: number;
 	onApply: (snapshot: PresetAllocation, preset: SplitPreset, people: Participant[]) => void;
 	clearPayments: boolean;
@@ -81,6 +82,7 @@ export function SplitPresetPicker({
 	applied,
 	catalog: loadedCatalog,
 	context,
+	roster,
 	amountMinor,
 	onApply,
 	clearPayments,
@@ -108,9 +110,14 @@ export function SplitPresetPicker({
 	const focusAfterClose = useRef("");
 
 	const catalog = refreshed?.from === loadedCatalog ? refreshed.catalog : loadedCatalog;
-	const names = useMemo(() => participantNames(catalog.people), [catalog.people]);
 	const suggestion = suggestSplitPreset(catalog, context);
 	const selected = catalog.presets.find((p) => p.id === selectedId);
+	// Number namesakes against the people the form will show after applying.
+	// A former member in another preset must not change anyone's number.
+	const names = useMemo(() => {
+		const selectedIds = new Set(selected?.members.map((m) => m.participantId));
+		return participantNames([...roster, ...catalog.people.filter((p) => selectedIds.has(p.id))]);
+	}, [catalog.people, roster, selected]);
 	const proposal = selected ? propose(selected) : null;
 
 	useLayoutEffect(() => () => request.current?.abort(), [loadedCatalog, amountMinor, disabled]);

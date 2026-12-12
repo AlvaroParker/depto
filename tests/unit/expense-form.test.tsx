@@ -309,6 +309,7 @@ describe("expense form with saved divisions", () => {
 			defaultDate="2026-12-01"
 			expenseKinds={expenseKinds}
 			participants={available}
+			payers={available}
 			presets={presets}
 		/>
 	);
@@ -329,6 +330,29 @@ describe("expense form with saved divisions", () => {
 		return { user, ...view };
 	}
 	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
+
+	it("keeps each namesake's amount from preview through confirmation even with an unrelated former member", async () => {
+		const available = [{ ...alvaro, name: "Camila" }, camila, participants[2]];
+		const catalog = catalogOf(internet);
+		catalog.people[0].name = "Camila";
+		catalog.people.unshift({ ...camila, active: false, id: "former", sortOrder: 0 });
+		vi.stubGlobal("fetch", async () =>
+			json(200, allocateSplitPreset(internet, 10_000, catalog.people)),
+		);
+		const user = userEvent.setup();
+		render(form(catalog, available));
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), participants[2].id);
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
+			/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
+		);
+		await user.click(applyButton());
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
+		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
+		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		expect(marks.getByRole("checkbox", { name: /Camila \(2\).*3\.000/ })).toBeVisible();
+	});
 
 	it("lets a member review a repaired division before copying any amounts", async () => {
 		const broken = catalogOf(food);
@@ -353,6 +377,8 @@ describe("expense form with saved divisions", () => {
 		await user.click(applyButton());
 		expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ version: 2 });
 		expect(part(camila)).toHaveValue("4000");
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), camila.id);
+		expect(screen.getByLabelText("¿Quién pagó?")).toHaveValue(camila.id);
 		expect(screen.getByLabelText("Nombre del gasto")).toHaveValue("Pan");
 	});
 

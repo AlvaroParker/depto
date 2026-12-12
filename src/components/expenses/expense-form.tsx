@@ -84,11 +84,11 @@ export function ExpenseForm({
 	expense: initialExpense,
 	expenseKinds,
 	participants: loaded,
-	payers,
+	payers: eligiblePayers,
 	presets,
 }: ExpenseFormProps) {
 	const router = useRouter();
-	const { participants, include } = usePresetRoster(loaded);
+	const { participants, payers, include } = usePresetRoster(loaded, eligiblePayers);
 	// The editable fields and the version used to save them must come from the same read.
 	const [expense] = useState(initialExpense);
 	const recordedShares =
@@ -365,7 +365,7 @@ export function ExpenseForm({
 					setErrors({});
 					setFormError("");
 				}}
-				payers={payers ?? participants}
+				payers={payers}
 				presets={presets}
 				presetsDisabled={pending || Boolean(saved)}
 				previousShares={recordedShares}
