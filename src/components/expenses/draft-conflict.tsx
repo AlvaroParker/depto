@@ -18,6 +18,7 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { isCharge, linePrice } from "@/lib/util/receipt-lines";
 
 interface Change {
 	label: string;
@@ -97,6 +98,25 @@ function describer(expenseKinds: ExpenseKind[], participants: Participant[]): De
 		splitMode: "División",
 	};
 	return (group, content, other) => {
+		if (group.receipt === "discount") {
+			return [{ label: group.label, value: formatMoney(content.itemization?.discountMinor ?? 0) }];
+		}
+		if (group.receipt) {
+			const { lineId } = group.receipt;
+			const item = content.itemization?.items.find((line) => line.id === lineId);
+			if (!item) return [{ label: group.label, value: "Línea eliminada" }];
+			const price = linePrice(item);
+			const detail = [
+				item.label || "Sin nombre",
+				isCharge(item) ? "Cargo" : "Producto",
+				price == null ? "Sin precio" : formatMoney(price),
+				item.lineDiscountMinor ? `Descuento de ${formatMoney(item.lineDiscountMinor)}` : null,
+				item.participantIds
+					? people(item.participantIds)
+					: `Todos (${people(content.participantIds)})`,
+			];
+			return [{ label: group.label, value: detail.filter(Boolean).join(" · ") }];
+		}
 		const combined = group.fields.includes("amountMinor") && group.fields.length > 1;
 		const rows = new Map<string, string>();
 		for (const field of group.fields) {

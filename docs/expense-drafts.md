@@ -147,8 +147,9 @@ the split is "Por productos". New expenses, drafts, and saved expenses share it.
 `src/lib/util/` holds its rules, and `receipt-text.ts` reads pasted lines and documents their format.
 All amounts come from `allocateReceipt`, the same engine that records the expense.
 
-When two people edit one draft, the editor keeps both changes line by line by `id`. If both changed
-the same line, the person saving wins. Other fields are replaced whole, as described above.
+When two people edit one draft, the editor combines independent changes by line `id`. Conflicting
+edits to the same line, including removal versus editing, and competing receipt-wide discounts
+require an explicit choice. Payment selections stay with the split they were confirmed against.
 
 A new field per line must be added to `DraftItemSchema` and to `ExpenseItemSchema`. `allocateReceipt`
 has to write it in the same key order as the schema, or the expense history shows edits nobody made.

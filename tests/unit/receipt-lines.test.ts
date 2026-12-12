@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DraftItem } from "@/lib/types/expense-draft";
+import { compareDrafts, mergeDrafts } from "@/components/expenses/draft-content";
+import { type DraftItem, EMPTY_DRAFT_CONTENT } from "@/lib/types/expense-draft";
 import {
 	itemizationProblem,
 	linePrice,
-	mergeItemization,
 	sumReceipt,
 	withLineAmounts,
 } from "@/lib/util/receipt-lines";
@@ -57,8 +57,8 @@ describe("receipt lines being written", () => {
 	});
 });
 
-describe("mergeItemization", () => {
-	it("keeps what each person did to different lines of the same receipt", () => {
+describe("receipt draft conflicts", () => {
+	it("combines independent edits and requires a choice for changed or removed lines", () => {
 		const base = {
 			discountMinor: null,
 			items: [line("pan", 100), line("té", 200), line("sal", 300), line("vino", 400)],
@@ -71,16 +71,26 @@ describe("mergeItemization", () => {
 			discountMinor: 50,
 			items: [line("pan", 100), line("té", 250), line("sal", 999), line("jugo", 600)],
 		};
-		expect(mergeItemization(base, mine, theirs)).toEqual({
+		const own = { ...EMPTY_DRAFT_CONTENT, itemization: mine };
+		const latest = { ...EMPTY_DRAFT_CONTENT, itemization: theirs };
+		const changes = compareDrafts({ ...EMPTY_DRAFT_CONTENT, itemization: base }, own, latest);
+		expect(changes.overlapping.map((group) => group.label)).toEqual(["Línea 2", "Línea 3"]);
+		const [tea, salt] = changes.overlapping;
+		expect(mergeDrafts(own, latest, [...changes.mine, salt]).itemization).toEqual({
 			discountMinor: 50,
 			items: [
 				line("pan", 150),
-				// Removed by one person and changed by the other: nothing is lost.
 				line("té", 250),
 				line("sal", 350),
 				line("jugo", 600),
 				line("queso", 500),
 			],
 		});
+		expect(mergeDrafts(own, latest, [...changes.mine, tea]).itemization?.items).toEqual([
+			line("pan", 150),
+			line("sal", 999),
+			line("jugo", 600),
+			line("queso", 500),
+		]);
 	});
 });

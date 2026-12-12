@@ -1,6 +1,7 @@
 import type { ExpenseFieldValues } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { sameLineContent } from "@/lib/util/draft-lines";
+import { mergeReceiptLines } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -8,6 +9,7 @@ export type DraftField = keyof ExpenseDraftContent;
 export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
+	receipt?: { lineId: string } | "discount";
 }
 
 export interface DraftComparison {
@@ -201,6 +203,52 @@ export function compareRevisions(
 	return compareDrafts(base, mine, theirs, disputed);
 }
 
+type RecordChange = (group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) => void;
+
+/** Keep whole splits together when changing modes or confirming who already paid. */
+function compareReceipt(
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+	record: RecordChange,
+): boolean {
+	if (
+		!base.itemization ||
+		!mine.itemization ||
+		!theirs.itemization ||
+		mine.initialPaidParticipantIds.length ||
+		theirs.initialPaidParticipantIds.length ||
+		!sameField("splitMode", mine, theirs) ||
+		!sameField("shareAllocations", mine, theirs)
+	)
+		return false;
+	const receipts = [base.itemization, mine.itemization, theirs.itemization];
+	const lines = receipts.map(({ items }) => new Map(items.map((item) => [item.id, item])));
+	// Legacy receipts without a unique identity per line must be chosen as a whole.
+	if (lines.some((map, i) => map.has(undefined) || map.size !== receipts[i].items.length))
+		return false;
+	const [before, own, latest] = lines;
+	const ids = new Set([...before.keys(), ...latest.keys(), ...own.keys()]);
+	let index = 0;
+	for (const id of ids) {
+		index++;
+		if (!id || sameLineContent(own.get(id), latest.get(id))) continue;
+		record(
+			{ fields: [], label: `Línea ${index}`, receipt: { lineId: id } },
+			!sameLineContent(before.get(id), own.get(id)),
+			!sameLineContent(before.get(id), latest.get(id)),
+		);
+	}
+	if (mine.itemization.discountMinor !== theirs.itemization.discountMinor) {
+		record(
+			{ fields: [], label: "Descuento global", receipt: "discount" },
+			base.itemization.discountMinor !== mine.itemization.discountMinor,
+			base.itemization.discountMinor !== theirs.itemization.discountMinor,
+		);
+	}
+	return true;
+}
+
 /** Compares two versions that both started from `base`. */
 export function compareDrafts(
 	base: ExpenseDraftContent,
@@ -209,14 +257,22 @@ export function compareDrafts(
 	disputed: DraftField[] = [],
 ): DraftComparison {
 	const comparison: DraftComparison = { mine: [], overlapping: [], theirs: [] };
+	function record(group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) {
+		const contested = group.receipt
+			? disputed.includes("itemization")
+			: group.fields.some((field) => disputed.includes(field));
+		if (contested) comparison.overlapping.push(group);
+		else if (!theirsChanged) comparison.mine.push(group);
+		else if (!mineChanged) comparison.theirs.push(group);
+		else comparison.overlapping.push(group);
+	}
 	for (const group of fieldGroups(mine, theirs)) {
 		const differs = (left: ExpenseDraftContent, right: ExpenseDraftContent) =>
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
-		if (group.fields.some((field) => disputed.includes(field))) comparison.overlapping.push(group);
-		else if (!differs(base, theirs)) comparison.mine.push(group);
-		else if (!differs(base, mine)) comparison.theirs.push(group);
-		else comparison.overlapping.push(group);
+		if (group.fields.includes("itemization") && compareReceipt(base, mine, theirs, record))
+			continue;
+		record(group, differs(base, mine), differs(base, theirs));
 	}
 	return comparison;
 }
@@ -227,12 +283,23 @@ export function mergeDrafts(
 	theirs: ExpenseDraftContent,
 	keepMine: DraftFieldGroup[],
 ): ExpenseDraftContent {
-	return {
+	const merged = {
 		...theirs,
 		...Object.fromEntries(
 			keepMine.flatMap((group) => group.fields.map((field) => [field, mine[field]])),
 		),
 	};
+	const parts = keepMine.flatMap(({ receipt }) => (receipt ? [receipt] : []));
+	if (parts.length && mine.itemization && theirs.itemization) {
+		const ids = new Set(parts.flatMap((part) => (part === "discount" ? [] : [part.lineId])));
+		merged.itemization = {
+			discountMinor: parts.includes("discount")
+				? mine.itemization.discountMinor
+				: theirs.itemization.discountMinor,
+			items: mergeReceiptLines(mine.itemization.items, theirs.itemization.items, ids),
+		};
+	}
+	return merged;
 }
 
 /** Puts what was written after `sent` on top of a newer stored version. The latest edit wins. */
@@ -241,8 +308,7 @@ export function carryLaterEdits(
 	latest: ExpenseDraftContent,
 	stored: ExpenseDraftContent,
 ): ExpenseDraftContent {
-	const later = fieldGroups(latest, stored).filter((group) =>
-		group.fields.some((field) => !sameField(field, sent, latest)),
-	);
+	const { mine, overlapping } = compareDrafts(sent, latest, stored);
+	const later = [...mine, ...overlapping];
 	return later.length === 0 ? stored : mergeDrafts(latest, stored, later);
 }

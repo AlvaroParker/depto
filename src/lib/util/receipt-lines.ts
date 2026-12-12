@@ -211,49 +211,20 @@ export function sumReceipt(
 	};
 }
 
-function sameLine(a: DraftItem, b: DraftItem): boolean {
-	const values = (item: DraftItem) =>
-		JSON.stringify([
-			item.label,
-			item.netAmountMinor,
-			item.originalAmountMinor ?? null,
-			item.lineDiscountMinor ?? null,
-			isCharge(item),
-			item.participantIds ?? null,
-		]);
-	return values(a) === values(b);
-}
-
 /**
- * Puts two people's edits to the same receipt together, line by line. When both changed a line,
- * `mine` wins. A line one person removed stays if the other one changed it.
+ * Apply only the chosen line edits. Keep the order in the latest saved receipt and append
+ * additions in the order they were entered locally. An absent chosen line is a deletion.
  */
-export function mergeItemization(
-	base: DraftItemization | null,
-	mine: DraftItemization | null,
-	theirs: DraftItemization | null,
-): DraftItemization | null {
-	if (!base || !mine || !theirs) return mine;
-	const byId = (items: DraftItem[]) => new Map(items.map((item) => [item.id, item]));
-	const before = byId(base.items);
-	const own = byId(mine.items);
-	const latest = withLineIds(theirs);
-	const current = byId(latest.items);
-	return {
-		discountMinor:
-			mine.discountMinor === base.discountMinor ? latest.discountMinor : mine.discountMinor,
-		items: [
-			...latest.items.flatMap((item) => {
-				const original = before.get(item.id);
-				const edited = own.get(item.id);
-				if (!original) return [item];
-				if (!edited) return sameLine(item, original) ? [] : [item];
-				return [sameLine(edited, original) ? item : edited];
-			}),
-			...mine.items.filter((item) => {
-				const original = before.get(item.id);
-				return !current.has(item.id) && (!original || !sameLine(item, original));
-			}),
-		],
-	};
+export function mergeReceiptLines(
+	mine: DraftItem[],
+	theirs: DraftItem[],
+	chosen: Set<string>,
+): DraftItem[] {
+	const merged = new Map(theirs.map((item) => [item.id, item]));
+	for (const item of mine) {
+		if (item.id && chosen.has(item.id)) merged.set(item.id, item);
+	}
+	const kept = new Set(mine.map((item) => item.id));
+	for (const id of chosen) if (!kept.has(id)) merged.delete(id);
+	return [...merged.values()];
 }
