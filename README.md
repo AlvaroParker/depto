@@ -111,6 +111,19 @@ sin cuenta cree su propia casa, configura `vars.REGISTRATION_MODE`. Con `invite_
 enlace que emites desde la terminal. Con `public`, cualquiera puede registrarse.
 [Guía de registro](docs/household-registration.md)
 
+## Exportar movimientos
+
+En **Ajustes → Exportar datos** puedes descargar un ZIP con tus movimientos de la casa seleccionada.
+Quien administra esa casa puede elegir la copia de toda la casa. Los adjuntos son opcionales.
+
+Abre `resumen.csv` para revisar los saldos en pesos chilenos. La copia incluye las planillas en
+UTF-8, con punto y coma como separador, y los datos originales en `datos.json`. Los gastos eliminados
+aparecen en el historial y quedan fuera de los saldos. El resumen ya considera los reembolsos, así
+que sumarles las transferencias por separado duplicaría esos montos.
+
+Si pediste los archivos, revisa `adjuntos.csv` para relacionarlos con sus gastos y pagos. Si falta
+alguno, el ZIP incluye `ADJUNTOS_FALTANTES.txt`. Guarda la copia en un lugar privado.
+
 ## Conectar un asistente por MCP
 
 Añade `https://gastos.example.com/mcp` con el dominio de tu instalación en un cliente compatible
