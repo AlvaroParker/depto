@@ -295,7 +295,7 @@ function factsAfter(
 export type CorrectionReviewResult =
 	| StorageError
 	| { errors: Record<string, string[]>; kind: "invalid" }
-	| { kind: "forbidden" | "itemization_required" | "not_found" }
+	| { kind: "forbidden" | "itemization_required" | "not_found" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseCorrectionReview };
 
 /** Shows what a correction does to everyone involved, against the expense as it is right now. */
@@ -310,6 +310,7 @@ export async function reviewExpenseCorrection(
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
+	if (expense.currency !== "CLP") return { kind: "unsupported_currency" };
 
 	const parsed = applyCorrection(expense, correction);
 	if (!parsed.success) {
@@ -414,7 +415,9 @@ export async function reviewExpenseCorrection(
 }
 
 export type DeletionReviewResult =
-	StorageError | { kind: "not_found" } | { kind: "review"; review: ExpenseDeletionReview };
+	| StorageError
+	| { kind: "not_found" | "unsupported_currency" }
+	| { kind: "review"; review: ExpenseDeletionReview };
 
 /** Shows who stops owing, or being owed, when an expense no longer counts. */
 export async function reviewExpenseDeletion(
@@ -426,6 +429,7 @@ export async function reviewExpenseDeletion(
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
+	if (expense.currency !== "CLP") return { kind: "unsupported_currency" };
 	let household: HouseholdBalance[];
 	try {
 		household = await listHouseholdBalances(actor.householdId, database);

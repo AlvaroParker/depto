@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdMember } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	unsupportedPaymentCurrencyResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { reviewExpenseCorrection, reviewExpenseDeletion } from "@/lib/services/expense-review";
 import { ExpenseReviewRequestSchema } from "@/lib/types/expense-review";
 
@@ -36,6 +40,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			return NextResponse.json(result.review, { headers: noStore });
 		case "storage_error":
 			return databaseErrorResponse();
+		case "unsupported_currency":
+			return unsupportedPaymentCurrencyResponse();
 		case "not_found":
 			return NextResponse.json(
 				{ message: "Este gasto ya no está disponible. Quizás alguien lo eliminó." },

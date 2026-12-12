@@ -398,6 +398,16 @@ describe("expense reviews", () => {
 			signIn("camila");
 			const foreign = call("POST", { action: "delete" }, "", CABIN);
 			expect((await reviewExpense(foreign, at(expense.id))).status).toBe(404);
+
+			await bindings.database
+				.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?")
+				.bind(expense.id)
+				.run();
+			const rename = await reviewCorrection(expense, { name: "Feria libre" });
+			const deletion = await reviewExpense(call("POST", { action: "delete" }), at(expense.id));
+			expect(rename).toMatchObject({ status: 422, body: { code: "UNSUPPORTED_CURRENCY" } });
+			expect(deletion.status).toBe(422);
+			expect(await deletion.json()).toMatchObject({ code: "UNSUPPORTED_CURRENCY" });
 		});
 	});
 

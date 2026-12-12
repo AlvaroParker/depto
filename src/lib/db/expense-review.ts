@@ -23,7 +23,7 @@ export async function listHouseholdBalances(
 			          s.remaining_minor AS amount
 			   FROM expense_shares s
 			   JOIN expenses e ON e.id = s.expense_id
-			   WHERE e.household_id = ?1 AND e.deleted_at IS NULL
+			   WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND e.currency = 'CLP'
 			     AND s.status = 'pending' AND s.remaining_minor > 0
 			 ), movements AS (
 			   SELECT creditor AS participant_id, amount FROM pending
