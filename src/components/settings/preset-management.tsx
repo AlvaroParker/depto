@@ -108,7 +108,11 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 			signal: AbortSignal.timeout(8000),
 		});
 		if (list.err || !Array.isArray(list.val?.presets)) {
-			setError({ message: `${check.message} No se pudo consultar la lista.`, retry: check });
+			const reason =
+				list.err && (list.val.httpStatus === 401 || list.val.httpStatus === 403)
+					? list.val.message
+					: "No se pudo consultar la lista.";
+			setError({ message: `${check.message} ${reason}`, retry: check });
 			return;
 		}
 		setRecovered({ from: loaded, catalog: list.val });
@@ -262,14 +266,14 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 							<div className="flex flex-wrap justify-end gap-2">
 								{onCheck ? (
 									<Button variant="secondary" disabled={pending} onClick={onCheck}>
-										Revisar lista
+										{pending ? "Revisando…" : "Revisar lista"}
 									</Button>
 								) : null}
 								<Button variant="secondary" disabled={pending} onClick={() => show(null)}>
 									Cancelar
 								</Button>
 								<Button variant="danger" disabled={pending} onClick={() => save()}>
-									{pending ? "Eliminando…" : "Eliminar división"}
+									{pending && !onCheck ? "Eliminando…" : "Eliminar división"}
 								</Button>
 							</div>
 						</div>

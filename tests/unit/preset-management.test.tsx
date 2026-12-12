@@ -159,13 +159,16 @@ describe("saved division editor", () => {
 			.mockImplementationOnce(async () => answer(200, catalog(preset)));
 		await user.click(save());
 		const dialog = within(screen.getByRole("dialog"));
+		await user.type(field, " y luz");
 		await user.click(await dialog.findByRole("button", { name: "Revisar lista" }));
 		await waitFor(() =>
 			expect(dialog.getByRole("alert")).toHaveTextContent(/Ya existe «Internet»/),
 		);
 		expect(dialog.getByRole("alert")).toHaveFocus();
-		expect(field).toHaveValue("Internet");
+		expect(field).toHaveValue("Internet y luz");
 		expect(dialog.getByRole("checkbox", { name: "Alvaro" })).toBeChecked();
+		await user.clear(field);
+		await user.type(field, "Internet");
 		await user.click(save());
 		expect(field).toHaveFocus();
 		expect(field).toHaveAccessibleDescription(/Ya existe una división/);
@@ -240,7 +243,7 @@ describe("saved division editor", () => {
 		await user.click(save());
 		await screen.findByRole("alert");
 		const field = screen.getByLabelText("Regla recurrente");
-		expect(field).toHaveFocus();
+		await waitFor(() => expect(field).toHaveFocus());
 		expect(field).toHaveAccessibleDescription(/inactiva/i);
 		await user.click(save());
 		expect(writes()).toHaveLength(1);

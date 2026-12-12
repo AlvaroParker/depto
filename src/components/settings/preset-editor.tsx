@@ -607,7 +607,7 @@ export function PresetEditor({
 								tabIndex={-1}
 							>
 								{removed
-									? "Esta división ya no existe. Puedes guardar tus cambios como una nueva división. "
+									? "La división original ya no existe. Para crear otra, usa un nombre disponible. "
 									: null}
 								{invalidInput
 									? "No pudimos validar la división. Revisa el nombre, las personas y las sugerencias."
