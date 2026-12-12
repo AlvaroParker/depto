@@ -111,6 +111,7 @@ export const CreateDraftRequestSchema = z.strictObject({
 });
 export const SaveDraftRequestSchema = z.strictObject({
 	content: ExpenseDraftPatchSchema,
+	editId: z.uuid().optional(),
 	version: DraftVersionSchema,
 });
 export const ShareDraftRequestSchema = z.strictObject({
@@ -143,6 +144,8 @@ export interface ExpenseDraft extends ExpenseDraftSummary {
 	/** The creator, or an admin once the draft is shared. */
 	canDiscard: boolean;
 	content: ExpenseDraftContent;
+	/** Present only on a revision written by this account with a client edit ID. */
+	lastEditId?: string;
 	participants: DraftParticipant[];
 	publishedExpenseId: string | null;
 	receipt: { contentType: string; filename: string; sizeBytes: number } | null;

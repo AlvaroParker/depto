@@ -74,9 +74,10 @@ export function saveDraft(
 	id: string,
 	content: ExpenseDraftPatch,
 	version: number,
+	editId?: string,
 ): DraftResult<ExpenseDraftResponse> {
 	return apiRequest(draftUrl(id), {
-		body: JSON.stringify({ content, version }),
+		body: JSON.stringify({ content, editId, version }),
 		method: "PATCH",
 	});
 }

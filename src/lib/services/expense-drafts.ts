@@ -102,7 +102,7 @@ export async function saveDraftForActor(
 	id: string,
 	patch: Partial<ExpenseDraftContent>,
 	version: number,
-	{ database }: Pick<DraftDependencies, "database"> = boundDependencies(),
+	{ database = getBindings().DB, editId }: { database?: D1Database; editId?: string } = {},
 ): Promise<DraftInvalid | DraftStorageError | SaveDraftOutcome> {
 	try {
 		const errors = await findContentErrors(patch, actor, database);
@@ -110,7 +110,7 @@ export async function saveDraftForActor(
 	} catch {
 		return { kind: "storage_error" };
 	}
-	const result = await saveExpenseDraft(actor, id, patch, version, database);
+	const result = await saveExpenseDraft(actor, id, patch, version, database, editId);
 	return result.err ? { kind: "storage_error" } : result.val;
 }
 

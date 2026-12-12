@@ -11,6 +11,8 @@ CREATE TABLE expense_drafts (
   visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'household')),
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'published', 'discarded')),
   version INTEGER NOT NULL DEFAULT 1 CONSTRAINT current_expense_draft CHECK (version > 0),
+  -- Correlates a lost PATCH response with this exact revision for its author.
+  last_edit_id TEXT,
   content TEXT NOT NULL CHECK (json_valid(content)),
   receipt_object_key TEXT UNIQUE,
   receipt_filename TEXT,

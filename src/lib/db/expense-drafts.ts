@@ -38,6 +38,7 @@ interface SummaryRow {
 
 interface DraftRow extends SummaryRow {
 	content: string;
+	last_edit_id: string | null;
 	published_expense_id: string | null;
 	receipt_content_type: ReceiptMetadata["contentType"] | null;
 	receipt_filename: string | null;
@@ -88,6 +89,7 @@ const SUMMARY_COLUMNS = `d.id, d.visibility, d.updated_at, d.created_by_user_id,
 	 WHERE p.household_id = d.household_id AND p.user_id = d.updated_by_user_id) AS updated_by_name`;
 
 const DETAIL_COLUMNS = `${SUMMARY_COLUMNS}, d.content, d.status, d.version, d.published_expense_id,
+	CASE WHEN d.updated_by_user_id = ?2 THEN d.last_edit_id END AS last_edit_id,
 	d.receipt_filename, d.receipt_content_type, d.receipt_size_bytes`;
 
 function mapSummary(row: SummaryRow, actor: DraftActor): ExpenseDraftSummary {
@@ -175,6 +177,7 @@ async function mapStoredDraft(
 				summary.isCreator ||
 				(row.visibility === "household" && canManageHousehold(actor.householdRole)),
 			content,
+			...(row.last_edit_id ? { lastEditId: row.last_edit_id } : {}),
 			participants: await findDraftParticipants(
 				database,
 				actor.householdId,
@@ -300,13 +303,14 @@ async function changeDraft(
 	actor: DraftActor,
 	id: string,
 	expectedVersion: number,
-	change: { allowed?: string; bindings: unknown[]; set: string },
+	change: { allowed?: string; bindings: unknown[]; editId?: string; set: string },
 	now: Date,
 ): Promise<DraftRefusal | { draft: ExpenseDraft; kind: "updated" }> {
 	const update = database
 		.prepare(
 			`UPDATE expense_drafts
-			 SET version = version + 1, updated_at = ?5, updated_by_user_id = ?2, ${change.set}
+			 SET version = version + 1, updated_at = ?5, updated_by_user_id = ?2, ${change.set},
+			     last_edit_id = ?
 			 WHERE id = ?3 AND version = ?4 AND status = 'open'
 			   AND ${accessibleDraftSql("expense_drafts", "?1", "?2")}
 			   ${change.allowed ? `AND ${change.allowed}` : ""}`,
@@ -318,6 +322,7 @@ async function changeDraft(
 			expectedVersion,
 			now.toISOString(),
 			...change.bindings,
+			change.editId ?? null,
 		);
 	const { stored, written } = await writeAndReadDraft(database, actor, id, update);
 	if (written && stored) return { draft: stored.draft, kind: "updated" };
@@ -385,7 +390,7 @@ export type SaveDraftOutcome = DraftRefusal | { draft: ExpenseDraft; kind: "upda
  *
  * An older version is always refused, even when the draft already holds every value in `patch`: that
  * alone cannot tell a retry from another tab that changed something else too. The refusal carries
- * the current draft, so a client that lost the first answer can compare the whole draft.
+ * the current draft, so the editor can identify its own last write after a lost response.
  */
 export function saveExpenseDraft(
 	actor: DraftActor,
@@ -393,6 +398,7 @@ export function saveExpenseDraft(
 	patch: Partial<ExpenseDraftContent>,
 	expectedVersion: number,
 	database: D1Database = getDatabase(),
+	editId?: string,
 	now: Date = new Date(),
 ): Promise<Result<SaveDraftOutcome, DbError>> {
 	return safeDbCall(async () => {
@@ -414,7 +420,7 @@ export function saveExpenseDraft(
 			actor,
 			id,
 			expectedVersion,
-			{ bindings: [content], set: "content = ?6" },
+			{ bindings: [content], editId, set: "content = ?6" },
 			now,
 		);
 	});
@@ -516,6 +522,7 @@ export function preparePublishedDraft(
 			       AND ${accessibleDraftSql("expense_drafts", "?1", "?2")}
 			     THEN version + 1 ELSE 0 END,
 			   status = 'published', published_expense_id = ?6, closed_at = ?5, closed_by_user_id = ?2,
+			   last_edit_id = NULL,
 			   updated_at = ?5, updated_by_user_id = ?2, receipt_object_key = NULL,
 			   receipt_filename = NULL, receipt_content_type = NULL, receipt_size_bytes = NULL
 			 WHERE id = ?3`,

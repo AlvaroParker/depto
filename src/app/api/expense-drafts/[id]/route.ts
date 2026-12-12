@@ -39,8 +39,10 @@ export async function PATCH(request: Request, { params }: DraftRouteContext) {
 	if (!authorization.allowed) return authorization.response;
 	const body = await readDraftRequest(request, SaveDraftRequestSchema);
 	if (body.response) return body.response;
-	const { content, version } = body.data;
-	const result = await saveDraftForActor(authorization.actor, (await params).id, content, version);
+	const { content, editId, version } = body.data;
+	const result = await saveDraftForActor(authorization.actor, (await params).id, content, version, {
+		editId,
+	});
 	if (result.kind !== "updated") return draftFailureResponse(result);
 	return draftResponse({ draft: result.draft });
 }

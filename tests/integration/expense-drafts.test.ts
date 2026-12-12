@@ -381,11 +381,16 @@ describe("expense drafts", () => {
 			drafts: [{ creatorName: "Camila", id: draft.id, isCreator: false, visibility: "household" }],
 		});
 		expect((await getReceipt(call("GET"), at(draft.id))).status).toBe(200);
+		const editId = crypto.randomUUID();
 		const edited = await saveDraft(
-			call("PATCH", { content: { name: "Feria libre" }, version: shared.version }),
+			call("PATCH", { content: { name: "Feria libre" }, editId, version: shared.version }),
 			at(draft.id),
 		);
 		expect(edited.status).toBe(200);
+		expect((await detail(draft.id)).draft.lastEditId).toBe(editId);
+		signIn("camila");
+		expect((await detail(draft.id)).draft.lastEditId).toBeUndefined();
+		signIn("trinidad");
 		const version = shared.version + 1;
 		// Reach over a shared draft is not ownership.
 		const unshare = call("PUT", { version, visibility: "private" });
@@ -492,16 +497,20 @@ describe("expense drafts", () => {
 
 	it("refuses every save on an older version, even when its values are already there", async () => {
 		const draft = await create(COMPLETE);
-		const save = (content: ExpenseDraftPatch) =>
-			saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+		const editId = crypto.randomUUID();
+		const save = (content: ExpenseDraftPatch, id: string) =>
+			saveDraft(call("PATCH", { content, editId: id, version: 1 }), at(draft.id));
 		// Two tabs of one account. The second one knows nothing about the new amount.
-		expect((await save({ amountMinor: 45_000, name: "Feria del sábado" })).status).toBe(200);
-		const stale = await save({ name: "Feria del sábado" });
+		expect((await save({ amountMinor: 45_000, name: "Feria del sábado" }, editId)).status).toBe(
+			200,
+		);
+		const stale = await save({ name: "Feria del sábado" }, crypto.randomUUID());
 		expect(stale.status).toBe(409);
 		expect(await stale.json()).toMatchObject({
 			code: "DRAFT_VERSION_CONFLICT",
-			draft: { amountMinor: 45_000, name: "Feria del sábado", version: 2 },
+			draft: { amountMinor: 45_000, lastEditId: editId, name: "Feria del sábado", version: 2 },
 		});
+		expect((await share((await detail(draft.id)).draft)).lastEditId).toBeUndefined();
 	});
 
 	it("answers with the version a save wrote, even if another one lands right after", async () => {
