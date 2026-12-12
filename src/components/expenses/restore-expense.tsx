@@ -205,7 +205,13 @@ export function RestoreExpense({
 						<Button disabled={busy} onClick={() => setOpen(false)} variant="secondary">
 							Cancelar
 						</Button>
-						<Button aria-busy={busy} disabled={busy} onClick={restore}>
+						{/* Not `disabled`, which would drop keyboard focus just before a retry. */}
+						<Button
+							aria-busy={busy}
+							aria-disabled={busy}
+							className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+							onClick={restore}
+						>
 							{busy ? (
 								<LoaderCircle aria-hidden className="animate-spin" size={16} />
 							) : (

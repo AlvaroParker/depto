@@ -130,13 +130,15 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 	}
 
 	for (const [participantId, { after, before }] of shares) {
-		const next = after ? describeShare(after, person, money) : "Ya no participa";
-		const previous = before
-			? describeShare(before, person, money)
-			: kind === "registered"
-				? null
-				: "No participaba";
-		if (next === previous) continue;
+		const total = (share: Snapshot) => money(amount(share, "shareAmountMinor"));
+		const nextState = after && describeShareState(after, person, money);
+		const previousState = before && describeShareState(before, person, money);
+		if (before && after && nextState === previousState && total(before) === total(after)) continue;
+		const next = after ? `${total(after)}, ${nextState}` : "Ya no participa";
+		let previous = kind === "registered" ? null : "No participaba";
+		// When only the amount changed, the new value already says who is owed.
+		if (before)
+			previous = nextState === previousState ? total(before) : `${total(before)}, ${previousState}`;
 		// A payment marked by hand leaves no transfer to reverse, so it is only visible here.
 		const reverted =
 			amount(before, "reimbursedMinor") -
@@ -215,20 +217,19 @@ function describeFields(
 	});
 }
 
-function describeShare(
+function describeShareState(
 	share: Snapshot,
 	person: (id: string | null) => string,
 	money: (minor: number) => string,
 ): string {
-	const total = money(amount(share, "shareAmountMinor"));
 	const status = text(share, "status");
-	if (status === "settled") return `${total}, pagó el gasto`;
-	if (amount(share, "shareAmountMinor") === 0) return `${total}, sin monto asignado`;
+	if (status === "settled") return "pagó el gasto";
+	if (amount(share, "shareAmountMinor") === 0) return "sin monto asignado";
 	const creditor = person(text(share, "paidToParticipantId"));
-	if (status === "paid") return `${total}, reembolsada a ${creditor}`;
+	if (status === "paid") return `reembolsada a ${creditor}`;
 	if (amount(share, "reimbursedMinor") > 0)
-		return `${total}, quedan ${money(amount(share, "remainingMinor"))} por pagar a ${creditor}`;
-	return `${total}, por pagar a ${creditor}`;
+		return `quedan ${money(amount(share, "remainingMinor"))} por pagar a ${creditor}`;
+	return `por pagar a ${creditor}`;
 }
 
 function describeItem(
