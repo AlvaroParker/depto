@@ -77,7 +77,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		Credentials({
 			credentials: {
 				password: { label: "Contraseña", type: "password" },
-				remember: { label: "Mantener la sesión iniciada", type: "checkbox" },
+				remember: { label: "Recordar este dispositivo", type: "checkbox" },
 				username: { label: "Usuario", type: "text" },
 			},
 			async authorize(credentials, request) {

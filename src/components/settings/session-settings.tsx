@@ -2,7 +2,7 @@
 
 import { LoaderCircle, LogOut, Monitor, MonitorSmartphone, Smartphone } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,6 +15,11 @@ import { formatCount } from "@/lib/util/format";
 /** Enough to spot something odd at a glance; the rest are one press away. */
 const COLLAPSED_COUNT = 5;
 
+/** The pressed button is gone, so focus moves to the outcome instead of the page start. */
+function focusNotice(notice: HTMLParagraphElement | null) {
+	notice?.focus();
+}
+
 interface SessionSettingsProps {
 	policy: SessionPolicy;
 	/** Null when the list could not be loaded. */
@@ -23,7 +28,6 @@ interface SessionSettingsProps {
 
 export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 	const router = useRouter();
-	const noticeRef = useRef<HTMLParagraphElement>(null);
 	const [endedIds, setEndedIds] = useState<ReadonlySet<string>>(new Set());
 	const [endingId, setEndingId] = useState<string | null>(null);
 	const [confirmingAll, setConfirmingAll] = useState(false);
@@ -39,8 +43,6 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 	function finish(ended: AccountSession[], message: string) {
 		setEndedIds((current) => new Set([...current, ...ended.map(({ id }) => id)]));
 		setNotice(message);
-		// The pressed button is gone, so focus moves to the outcome instead of the page start.
-		requestAnimationFrame(() => noticeRef.current?.focus());
 		router.refresh();
 	}
 
@@ -104,15 +106,16 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 			) : (
 				<>
 					<div className="mt-4 min-h-10 sm:min-h-5">
-						<p
-							className="text-positive-strong text-sm outline-none"
-							ref={noticeRef}
-							role="status"
-							tabIndex={-1}
-						>
-							{notice}
-						</p>
-						{error && !confirmingAll ? (
+						{notice ? (
+							<p
+								className="text-positive-strong text-sm outline-none"
+								ref={focusNotice}
+								role="status"
+								tabIndex={-1}
+							>
+								{notice}
+							</p>
+						) : error && !confirmingAll ? (
 							<p className="text-danger text-sm" role="alert">
 								{error}
 							</p>
