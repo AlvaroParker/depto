@@ -122,19 +122,23 @@ test("asks for a new review when the expense is edited while its payment is open
 	await page.getByLabel("Monto (CLP)").fill("9000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila", "Trinidad"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await page.getByRole("button", { name: "Marcar pagado: Camila" }).click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toContainText("Camila debe $3.000 a Alvaro.");
 
 	const payerContext = await browser.newContext();
-	const payerPage = await payerContext.newPage();
-	await signIn(payerPage, "alvaro");
-	await payerPage.goto(`${page.url()}/edit`);
-	await payerPage.getByLabel("Monto (CLP)").fill("12000");
-	await payerPage.getByRole("button", { name: "Guardar cambios" }).click();
-	await expect(payerPage.getByRole("button", { name: "Guardar cambios" })).toHaveCount(0);
-	await payerContext.close();
+	try {
+		const payerPage = await payerContext.newPage();
+		await signIn(payerPage, "alvaro");
+		await payerPage.goto(`${page.url()}/edit`);
+		await payerPage.getByLabel("Monto (CLP)").fill("12000");
+		await payerPage.getByRole("button", { name: "Guardar cambios" }).click();
+		await payerPage.getByRole("dialog").getByRole("button", { name: "Guardar cambios" }).click();
+		await payerPage.waitForURL(page.url());
+	} finally {
+		await payerContext.close();
+	}
 
 	// Nothing is recorded at the old amount, and the open dialog shows what is owed now.
 	const confirm = dialog.getByRole("button", { name: "Marcar pagado sin comprobante" });

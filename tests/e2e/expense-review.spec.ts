@@ -201,7 +201,7 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
 	const dialog = page.getByRole("dialog", { name: "Revisa la corrección" });
 	await expect(person(dialog, "Camila")).toContainText(/\$3\.000.*\$4\.000/);
-	await expect(dialog.getByText(/Se anula/)).toHaveCount(0);
+	await expect(dialog.getByText(/Se liberan/)).toHaveCount(0);
 	const close = dialog.getByRole("button", { name: "Cerrar" });
 	await expect(close).toBeFocused();
 	await page.keyboard.press("End");
@@ -228,9 +228,10 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	const notice = dialog.getByRole("alert");
 	await expect(notice).toBeFocused();
 	await expect(notice).toContainText(/Pagado por Camila.*\$3\.000/);
-	await expect(person(dialog, "Camila")).toContainText("Se anula lo pagado por su parte: $3.000.");
+	await expect(person(dialog, "Camila")).toContainText("Se liberan $3.000 de su pago.");
+	await expect(dialog.getByText(/Las transferencias siguen registradas/)).toBeVisible();
 	await checkDialog(page, "refreshed correction review");
-	await dialog.getByRole("button", { name: "Guardar y anular pagos de 1 parte" }).click();
+	await dialog.getByRole("button", { name: "Guardar y liberar $3.000" }).click();
 	await page.waitForURL(expenseUrl);
 	await expect(page.getByText("$4.000").first()).toBeVisible();
 

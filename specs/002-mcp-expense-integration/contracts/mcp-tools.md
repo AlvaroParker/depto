@@ -9,8 +9,11 @@ older payments where possible and marks their `evidence` separately from `record
 - Every payment is now a transfer. `get_expense` lists in `reimbursements` those made by marking a
   share, paying a reviewed set, or creating an expense with paid shares, not only exact amounts.
   `source`, `evidence`, `paidOn`, `voidedAt`, and `releaseReason` describe each one.
-- Payment proofs are never deleted. `previousPaymentProofs` lists those no share shows anymore, and
-  `read_expense_file` reads one through `proofId`.
+- Reopening a share or replacing a payment proof preserves earlier files. `previousPaymentProofs`
+  lists those no share shows anymore. Household members can use `read_expense_file` with `proofId`
+  on that original expense. A proof attached directly to a transfer is available only to its payer
+  and recipient while they are active members. Applying the transfer elsewhere does not move the
+  original expense's proofs.
 - `set_my_payment_status` and `mark_my_payment_paid_with_proof` accept `expectedRemainingMinor` and
   return `SHARE_CHANGED`, with nothing written, when the share owes a different amount.
 - `record_reimbursement` accepts `paidOn`, the day the money moved. Send it only when the user states
@@ -19,7 +22,6 @@ older payments where possible and marks their `evidence` separately from `record
   of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it.
 - `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
   now. It is informational and never subtracted from the debt.
-
 
 ## Upgrade to 2.2.0
 
@@ -178,7 +180,7 @@ exact reimbursements still replay with their original confirmation or idempotenc
 - Scope: `reimbursements:write`
 - Annotation: not read-only, potentially destructive when reverting, idempotent
 - Input: `expenseId`, `status: paid|pending`, optional `expectedRemainingMinor` (the reviewed `remainingMinor`)
-- Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again applies that transfer instead of recording another.
+- Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again reuses fully available funds only when reopening was the last release. A simultaneous or later manual release, correction or void prevents automatic reuse.
 
 ### `mark_my_payment_paid_with_proof`
 
@@ -217,7 +219,7 @@ exact reimbursements still replay with their original confirmation or idempotenc
 
 | Tool                     | Scope            | Input / behavior                                                                                                                                                                                                                                                 |
 | ------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Paid resets require explicit confirmation. |
+| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Explicitly confirm any released amounts. Their transfers and proofs remain in the ledger.                |
 | `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                                                                              |
 | `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                                                                                             |
 | `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                                                                               |
@@ -516,6 +518,8 @@ línea para restablecer los participantes predeterminados. La previsualización 
 versión, las partes antes y después y los pagos o comprobantes afectados. Envía esa versión en
 `expectedVersion` al aplicar la edición. Si cambió el gasto, un pago o un comprobante, vuelve a
 previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su ID y su pago.
+Cuando una parte cambia y se libera dinero, la transferencia queda registrada. Ese dinero no cubre
+otra deuda hasta que vuelva a aplicarse. No registres de nuevo la misma transferencia.
 
 `create_expense`, `get_expense` y `update_expense` admiten `merchantName`, `merchantRut`,
 `receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad

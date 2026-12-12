@@ -186,7 +186,7 @@ export interface ExpenseFacts {
 
 /** Someone whose part, payment, or balance changes. Everyone else is left out of a review. */
 export interface PersonImpact {
-	/** False for someone who left the household. They cannot record a payment again. */
+	/** False for someone who left the household. */
 	active: boolean;
 	balanceAfterMinor: number;
 	/** What they are owed minus what they owe, across every active expense of the household. */
@@ -196,9 +196,10 @@ export interface PersonImpact {
 	id: string;
 	isViewer: boolean;
 	name: string;
-	/** Recorded payments that a correction reverses, or that a deletion stops counting. */
+	/** Money a correction releases or a deletion holds against the removed expense. */
 	paymentMinor: number;
 	proofFilename?: string;
+	/** The new share has no proof. The transfer history retains the existing file. */
 	proofRemoved: boolean;
 	/** Null when the person has no part in that version of the expense. */
 	shareAfterMinor: number | null;

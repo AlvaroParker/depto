@@ -105,7 +105,11 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 					);
 				}
 				payments.push({
-					after: reversed ? "Revertido" : paid,
+					after: !reversed
+						? paid
+						: text(latest, "releaseReason") === "voided"
+							? "Transferencia anulada"
+							: "Dinero liberado",
 					before: reversed ? paid : null,
 					label: `Pago de ${person(transfer?.debtorId ?? null)} a ${person(transfer?.creditorId ?? null)}`,
 				});
@@ -137,7 +141,7 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 		let previous = kind === "registered" ? null : "No participaba";
 		// When only the amount changed, the new value already says who is owed.
 		if (before) previous = sameState ? total(before) : `${total(before)}, ${previousState}`;
-		// A payment marked by hand leaves no transfer to reverse, so it is only visible here.
+		// Before the ledger, a manual payment could be reversed without a transfer event.
 		const reverted =
 			amount(before, "reimbursedMinor") -
 			amount(after, "reimbursedMinor") -
@@ -162,8 +166,11 @@ function describeOperation(events: Event[]): { kind: HistoryEntryKind; title: st
 	if (has("restored")) return { kind: "restored", title: "Gasto restaurado" };
 	if (has("expense_updated", "item_updated", "participant_added", "participant_removed"))
 		return { kind: "corrected", title: "Gasto corregido" };
-	if (has("reimbursement_recorded")) return { kind: "payment", title: "Pago registrado" };
-	if (has("reimbursement_reversed")) return { kind: "reversal", title: "Pago revertido" };
+	if (has("reimbursement_recorded")) return { kind: "payment", title: "Pago aplicado" };
+	if (has("reimbursement_reversed")) {
+		const voided = events.some((event) => text(event.after, "releaseReason") === "voided");
+		return { kind: "reversal", title: voided ? "Transferencia anulada" : "Dinero liberado" };
+	}
 	if (has("share_updated")) {
 		const moved = (from: string, to: string) =>
 			events.some(
