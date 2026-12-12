@@ -249,7 +249,7 @@ describe("household migrations from a legacy installation", () => {
 		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 	});
 
-	it("expands the transfer ledger in 0030 without changing balances, allocations, or history", async () => {
+	it("adds the transfer ledger in 0030 without changing balances, allocations, or history", async () => {
 		// One payment that was recorded and one that was later reversed, as an older Worker left them.
 		await database.batch([
 			database
@@ -269,27 +269,36 @@ describe("household migrations from a legacy installation", () => {
 
 		await applyMigrations(database, ["0024_retire_telegram.sql", "0030_reimbursement_ledger.sql"]);
 
+		// The historical participant's paid share is the only one that had no transfer.
+		const rebuilt = await database
+			.prepare("SELECT id FROM reimbursements WHERE evidence <> 'recorded'")
+			.all<{ id: string }>();
+		expect(rebuilt.results).toHaveLength(1);
+		const [{ id: rebuiltId }] = rebuilt.results;
 		const after = await snapshot(database);
 		expect({ ...after, allocations: [] }).toEqual({ ...before, allocations: [] });
+		expect(after.allocations).toHaveLength(before.allocations.length + 1);
 		expect(after.allocations).toEqual(
-			before.allocations.map((allocation) => expect.objectContaining(allocation as object)),
+			expect.arrayContaining(
+				before.allocations.map((allocation) => expect.objectContaining(allocation as object)),
+			),
 		);
 		const totals = await database
 			.prepare(
-				"SELECT reimbursement_id, applied_minor, unapplied_minor FROM reimbursement_totals ORDER BY reimbursement_id",
+				"SELECT reimbursement_id, applied_minor, unapplied_minor FROM reimbursement_totals ORDER BY applied_minor",
 			)
 			.all();
 		expect(totals.results).toEqual([
-			{ applied_minor: 1000, reimbursement_id: "legacy-payment", unapplied_minor: 0 },
 			{ applied_minor: 0, reimbursement_id: "reversed-payment", unapplied_minor: 500 },
+			{ applied_minor: 1000, reimbursement_id: "legacy-payment", unapplied_minor: 0 },
+			{ applied_minor: 3000, reimbursement_id: rebuiltId, unapplied_minor: 0 },
 		]);
 		const proofs = await database
 			.prepare("SELECT object_key, reimbursement_id FROM reimbursement_proofs ORDER BY object_key")
 			.all();
 		expect(proofs.results).toEqual([
 			{ object_key: "proofs/exact.png", reimbursement_id: "reversed-payment" },
-			// Nobody recorded a transfer for this mark, so the file is not attributed to one.
-			{ object_key: "proofs/old.png", reimbursement_id: null },
+			{ object_key: "proofs/old.png", reimbursement_id: rebuiltId },
 		]);
 		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 	});

@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findRecordedBulkPayment } from "@/lib/db/bulk-payments";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import {
+	applyTransfer,
+	findTransfer,
+	previewTransferApplication,
+	releaseAllocation,
+} from "@/lib/db/transfers";
+import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
 import {
@@ -14,15 +21,21 @@ const CREATED = "2026-02-01T10:00:00.000Z";
 const PAID = "2026-02-03T10:00:00.000Z";
 const LATER = "2026-02-05T10:00:00.000Z";
 const LEDGER = "0030_reimbursement_ledger.sql";
-const BACKFILL = "0031_backfill_legacy_transfers.sql";
 const confirmation = (count: number, total: number) => `v1.${count}.${total}.${"a".repeat(43)}`;
 const COMPLETE_BULK = confirmation(2, 700);
 const PARTIAL_BULK = confirmation(3, 900);
+const ALVARO: MemberActor = {
+	householdId: TEST_HOUSEHOLD_ID,
+	participantId: "participant_alvaro",
+	userId: "user_alvaro",
+};
 
 interface LegacyShare {
 	bulkPaymentId?: string;
 	debtor?: string;
 	deletedAt?: string;
+	/** Whoever created an expense could record shares that someone else had already paid. */
+	markedBy?: string;
 	paidAt?: string | null;
 	partialMinor?: number;
 	shareMinor: number;
@@ -36,16 +49,16 @@ const LEGACY: Record<string, LegacyShare> = {
 	"bulk-old": { bulkPaymentId: "6f1c7a2e", paidAt: PAID, shareMinor: 150 },
 	deleted: { deletedAt: LATER, paidAt: PAID, shareMinor: 600 },
 	former: { debtor: "participant_old", paidAt: PAID, shareMinor: 250 },
-	initial: { paidAt: CREATED, shareMinor: 800 },
+	initial: { markedBy: "user_camila", paidAt: CREATED, shareMinor: 800 },
 	marked: { paidAt: PAID, shareMinor: 1_000 },
 	mixed: { paidAt: PAID, partialMinor: 100, shareMinor: 500 },
 	owed: { paidAt: null, shareMinor: 900 },
-	recorded: { paidAt: null, shareMinor: 70 },
 };
 
 describe("backfill of payments made before the transfer ledger", () => {
 	let bindings: TestBindings;
 	let database: D1Database;
+	let before: Awaited<ReturnType<typeof visibleState>>;
 
 	const rows = async (sql: string) => (await database.prepare(sql).all()).results;
 
@@ -102,17 +115,8 @@ describe("backfill of payments made before the transfer ledger", () => {
 				)
 				.bind(LATER),
 		]);
+		before = await visibleState();
 		await applyMigrations(database, [LEDGER]);
-		// Paid between both releases, so the ledger already has its transfer.
-		(
-			await updateShareStatus(
-				TEST_HOUSEHOLD_ID,
-				"share-recorded",
-				"paid",
-				{ id: "user_alvaro", participantId: "participant_alvaro" },
-				database,
-			)
-		).unwrap();
 	});
 
 	afterEach(() => bindings.dispose());
@@ -146,7 +150,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 					share.shareMinor,
 					paidAt ? "paid" : "pending",
 					paidAt,
-					paidAt ? "user_alvaro" : null,
+					paidAt ? (share.markedBy ?? "user_alvaro") : null,
 					CREATED,
 					paidAt ?? CREATED,
 					share.bulkPaymentId ?? null,
@@ -160,9 +164,29 @@ describe("backfill of payments made before the transfer ledger", () => {
 		expenses: await rows("SELECT * FROM expenses ORDER BY id"),
 		history: await rows("SELECT * FROM expense_history ORDER BY id"),
 		proofs: await rows("SELECT * FROM expense_share_payment_proofs"),
-		recorded: await rows("SELECT * FROM reimbursements WHERE evidence = 'recorded' ORDER BY id"),
 		shares: await rows("SELECT * FROM expense_shares ORDER BY id"),
 	});
+
+	const setStatus = async (share: string, status: "paid" | "pending", at: string) =>
+		(
+			await updateShareStatus(
+				TEST_HOUSEHOLD_ID,
+				share,
+				status,
+				{ id: ALVARO.userId, participantId: ALVARO.participantId },
+				database,
+				new Date(at),
+			)
+		).unwrap();
+
+	const paymentHistory = (expenseId: string) =>
+		rows(
+			`SELECT action, actor_user_id AS actor, occurred_at AS at,
+			        json_extract(after_json, '$.amountMinor') AS amount,
+			        json_extract(after_json, '$.reimbursementId') AS transfer
+			 FROM expense_history WHERE expense_id = '${expenseId}' AND action LIKE 'reimbursement%'
+			 ORDER BY id`,
+		);
 
 	const rebuilt = () =>
 		rows(
@@ -172,10 +196,11 @@ describe("backfill of payments made before the transfer ledger", () => {
 			 WHERE r.evidence <> 'recorded' GROUP BY r.id ORDER BY expenses`,
 		);
 
-	it("gives every paid share its transfer once, without changing anything people see", async () => {
-		const before = await visibleState();
-		await applyMigrations(database, [BACKFILL]);
+	it("gives every paid share its transfer, without changing anything people see", async () => {
 		expect(await visibleState()).toEqual(before);
+		expect(await rows("SELECT id FROM reimbursements WHERE evidence = 'recorded'")).toEqual([
+			{ id: "exact" },
+		]);
 
 		const transfer = (
 			expenses: string,
@@ -193,7 +218,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			...overrides,
 		});
 		const unverified = { evidence: "reconstructed_unverified" };
-		const expected = [
+		expect(await rebuilt()).toEqual([
 			transfer("bulk-a,bulk-b", 700, "bulk"),
 			transfer("bulk-left", 500, "bulk", unverified),
 			transfer("bulk-old", 150, "bulk", unverified),
@@ -203,8 +228,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			transfer("marked", 1_000, "mark"),
 			// Only what the mark added. The exact transfer had already paid the rest.
 			transfer("mixed", 400, "mark"),
-		];
-		expect(await rebuilt()).toEqual(expected);
+		]);
 		expect(await rows("SELECT * FROM expense_share_coverage WHERE uncovered_minor <> 0")).toEqual(
 			[],
 		);
@@ -214,19 +238,91 @@ describe("backfill of payments made before the transfer ledger", () => {
 				 JOIN reimbursement_allocations a ON a.reimbursement_id = p.reimbursement_id`,
 			),
 		).toEqual([{ expense_id: "marked" }]);
+		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+	});
 
-		await applyMigrations(database, [BACKFILL]);
-		expect(await rebuilt()).toEqual(expected);
-		expect(await visibleState()).toEqual(before);
+	it("records each later application of an older payment in the history, like a new one", async () => {
+		const days = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
+		const at = days.map((day) => `${day}T10:00:00.000Z`);
+		// Camila recorded one of these payments. Álvaro is who reopens and applies both.
+		for (const [expense, amount] of [
+			["initial", 800],
+			["bulk-left", 500],
+		] as const) {
+			const [original] = await rows(
+				`SELECT r.* FROM reimbursements r JOIN reimbursement_allocations a
+				 ON a.reimbursement_id = r.id WHERE a.expense_id = '${expense}'`,
+			);
+			expect(await paymentHistory(expense)).toEqual([]);
+			await setStatus(`share-${expense}`, "pending", at[0]);
+			await setStatus(`share-${expense}`, "paid", at[1]);
+			await setStatus(`share-${expense}`, "pending", at[2]);
+			await setStatus(`share-${expense}`, "paid", at[3]);
+			const event = (action: string, time: string) => ({
+				action: `reimbursement_${action}`,
+				actor: ALVARO.userId,
+				amount,
+				at: time,
+				transfer: original.id,
+			});
+			expect(await paymentHistory(expense)).toEqual([
+				event("reversed", at[0]),
+				event("recorded", at[1]),
+				event("reversed", at[2]),
+				event("recorded", at[3]),
+			]);
+			// Still the same payment, with the date and the person it was first recorded with.
+			expect(await rows(`SELECT * FROM reimbursements WHERE id = '${original.id}'`)).toEqual([
+				original,
+			]);
+		}
+	});
+
+	it("records an older payment applied to another expense, next to a new payment", async () => {
+		const [{ id }] = await rows(
+			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'marked'`,
+		);
+		const transferId = String(id);
+		const transfer = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
+		const allocationId = transfer.allocations[0].id;
+		(await releaseAllocation(ALVARO, { allocationId, transferId }, database)).unwrap();
+		await setStatus("share-mixed", "pending", LATER);
+
+		const input = { expenseIds: ["mixed", "owed"], transferId };
+		const preview = (await previewTransferApplication(ALVARO, input, database)).unwrap();
+		if (preview.kind !== "preview") throw new Error("Expected a preview.");
+		const confirmed = { ...input, confirmationToken: preview.confirmationToken! };
+		for (const replayed of [false, true])
+			expect((await applyTransfer(ALVARO, confirmed, database)).unwrap()).toMatchObject({
+				kind: "done",
+				replayed,
+			});
+		await setStatus("share-owed", "paid", "2026-03-01T10:00:00.000Z");
+
+		const recorded = async (expense: string) =>
+			(await paymentHistory(expense)).filter(({ action }) => action === "reimbursement_recorded");
+		expect(await recorded("mixed")).toMatchObject([
+			// The exact payment was already in the history before the upgrade.
+			{ amount: 100, transfer: "exact" },
+			{ actor: ALVARO.userId, amount: 400, transfer: transferId },
+		]);
+		const owed = await recorded("owed");
+		expect(owed).toMatchObject([
+			{ actor: ALVARO.userId, amount: 600, transfer: transferId },
+			{ actor: ALVARO.userId, amount: 300 },
+		]);
+		expect(
+			await rows(`SELECT evidence FROM reimbursements WHERE id = '${owed[1].transfer}'`),
+		).toEqual([{ evidence: "recorded" }]);
+		expect(await rows("SELECT * FROM expense_share_coverage WHERE uncovered_minor <> 0")).toEqual(
+			[],
+		);
 	});
 
 	it("still recognizes an older bulk payment after all of it is reopened", async () => {
-		await applyMigrations(database, [BACKFILL]);
-		const alvaro = { id: "user_alvaro", participantId: "participant_alvaro" };
-		for (const share of ["share-bulk-a", "share-bulk-b"])
-			(await updateShareStatus(TEST_HOUSEHOLD_ID, share, "pending", alvaro, database)).unwrap();
+		for (const share of ["share-bulk-a", "share-bulk-b"]) await setStatus(share, "pending", LATER);
 		const found = await findRecordedBulkPayment(
-			{ householdId: TEST_HOUSEHOLD_ID, participantId: alvaro.participantId, userId: alvaro.id },
+			ALVARO,
 			"participant_camila",
 			COMPLETE_BULK,
 			database,

@@ -1,9 +1,12 @@
--- Reimbursements become the household's record of actual transfers. Release 1 of 2: capture.
+-- Reimbursements become the household's record of actual transfers.
 --
 -- Expense shares keep their columns and remain the balance every screen reads. The triggers below
 -- derive the transfer behind each payment from the share writes themselves, so a Worker that knows
 -- nothing about this ledger keeps working and cannot leave a payment out of it. No write that an
 -- earlier Worker makes is rejected. See docs/transfer-ledger.md.
+--
+-- Older payments get their transfer in this same migration. It applies whole or not at all, so no
+-- older payment can be reopened or corrected before the ledger knows about it.
 
 -- Where a transfer came from. 'exact' is an amount someone entered. The others come from marking
 -- one share, a reviewed set of shares, or a share of a new expense as already paid.
@@ -86,8 +89,8 @@ SELECT
   END AS unapplied_minor
 FROM reimbursements r;
 
--- What a share shows as paid minus the transfers that back it. Zero for every share the ledger
--- knows about, and positive for payments made before it.
+-- What a share shows as paid minus the transfers that back it. Positive only for payments made
+-- before the ledger, until the backfill below, and for those it has to skip.
 CREATE VIEW expense_share_coverage AS
 SELECT
   s.id AS share_id,
@@ -162,9 +165,71 @@ BEGIN
   SELECT RAISE(ABORT, 'only a transfer without allocations can be voided, once');
 END;
 
--- A rebuilt transfer is not something that happened now, so it adds nothing to the history.
+-- Payments made before the ledger join it here. Only facts already on a paid share are used: who
+-- marked it, when, for how much, and which bulk confirmation it belonged to. Nothing is invented.
+-- Money that was reopened or recalculated earlier left no transfer, and paid_on stays null because
+-- nobody stated it. Balances, versions, and history do not change. A share with impossible data is
+-- skipped instead of failing the upgrade, and remains visible in expense_share_coverage.
+--
+-- One bulk confirmation is one transfer. Its identifier says how many shares and how much money it
+-- covered, so what is left either accounts for all of it or is marked as unverified. Identifiers
+-- from before confirmations said so are always unverified.
+INSERT INTO reimbursements
+  (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor, applied_minor,
+   created_at, household_id, source, evidence)
+SELECT lower(hex(randomblob(16))), s.marked_by_user_id, s.participant_id, s.paid_to_participant_id,
+       ' bulk:' || s.bulk_payment_id, '', SUM(c.uncovered_minor), SUM(c.uncovered_minor),
+       MIN(s.paid_at), e.household_id, 'bulk',
+       CASE WHEN s.bulk_payment_id LIKE
+         'v1.' || COUNT(*) || '.' || SUM(c.uncovered_minor) || '.%'
+       THEN 'reconstructed' ELSE 'reconstructed_unverified' END
+FROM expense_shares s
+JOIN expense_share_coverage c ON c.share_id = s.id AND c.uncovered_minor > 0
+JOIN expenses e ON e.id = s.expense_id
+WHERE s.status = 'paid' AND s.bulk_payment_id IS NOT NULL
+  AND s.participant_id <> s.paid_to_participant_id
+GROUP BY s.bulk_payment_id, s.marked_by_user_id, s.participant_id, s.paid_to_participant_id,
+         e.household_id
+ON CONFLICT (user_id, idempotency_key) DO NOTHING;
+
+INSERT INTO reimbursement_allocations
+  (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, by_mark)
+SELECT r.id, s.expense_id, s.id, c.uncovered_minor, 0, 1
+FROM expense_shares s
+JOIN expense_share_coverage c ON c.share_id = s.id AND c.uncovered_minor > 0
+JOIN expenses e ON e.id = s.expense_id
+JOIN reimbursements r ON r.user_id = s.marked_by_user_id
+  AND r.idempotency_key = ' bulk:' || s.bulk_payment_id
+  AND r.evidence <> 'recorded' AND r.household_id = e.household_id
+  AND r.debtor_id = s.participant_id AND r.creditor_id = s.paid_to_participant_id
+WHERE s.status = 'paid';
+
+-- Every other paid share was marked on its own, or was already paid when its expense was created.
+INSERT INTO reimbursements
+  (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor, applied_minor,
+   created_at, household_id, source, evidence)
+SELECT lower(hex(randomblob(16))), s.marked_by_user_id, s.participant_id, s.paid_to_participant_id,
+       ' legacy:' || s.id, '', c.uncovered_minor, c.uncovered_minor, s.paid_at, e.household_id,
+       CASE WHEN s.paid_at = s.created_at AND s.created_at = e.created_at
+       THEN 'initial' ELSE 'mark' END,
+       'reconstructed'
+FROM expense_shares s
+JOIN expense_share_coverage c ON c.share_id = s.id AND c.uncovered_minor > 0
+JOIN expenses e ON e.id = s.expense_id
+WHERE s.status = 'paid' AND s.bulk_payment_id IS NULL
+  AND s.participant_id <> s.paid_to_participant_id;
+
+INSERT INTO reimbursement_allocations
+  (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, by_mark)
+SELECT r.id, s.expense_id, s.id, c.uncovered_minor, 0, 1
+FROM expense_shares s
+JOIN expense_share_coverage c ON c.share_id = s.id AND c.uncovered_minor > 0
+JOIN reimbursements r ON r.user_id = s.marked_by_user_id AND r.idempotency_key = ' legacy:' || s.id
+WHERE s.status = 'paid' AND s.bulk_payment_id IS NULL;
+
+-- The history triggers come after the older payments on purpose: rebuilding a transfer is not
+-- something that happened now. Every later application is, including one of a rebuilt transfer.
 CREATE TRIGGER history_reimbursement AFTER INSERT ON reimbursement_allocations
-WHEN (SELECT evidence FROM reimbursements WHERE id=NEW.reimbursement_id) = 'recorded'
 BEGIN
   INSERT INTO expense_history(expense_id,actor_user_id,occurred_at,action,before_json,after_json)
   VALUES (NEW.expense_id, (SELECT user_id FROM expense_history_actor WHERE singleton=1), COALESCE((SELECT occurred_at FROM expense_history_actor WHERE singleton=1),strftime('%Y-%m-%dT%H:%M:%fZ','now')), 'reimbursement_recorded',
@@ -339,7 +404,7 @@ INSERT INTO reimbursement_proofs
   (expense_id, share_id, reimbursement_id, object_key, filename, content_type, size_bytes,
    uploaded_by_user_id, uploaded_at)
 SELECT s.expense_id, s.id,
-       -- A mark without a transfer yet is linked when it gets one.
+       -- Null for a share that was skipped above.
        CASE WHEN c.uncovered_minor = 0 THEN
          (SELECT t.reimbursement_id FROM expense_share_proof_transfer t WHERE t.share_id = s.id)
        END,
