@@ -83,7 +83,7 @@ function NewHouseholdForm({ create }: NewHouseholdFormProps) {
 					autoCapitalize="none"
 					autoComplete="username"
 					error={fieldErrors.username?.[0]}
-					hint="Entre 3 y 32 caracteres."
+					hint="De 3 a 32 letras, números, puntos o guiones."
 					id="username"
 					label="Usuario"
 					name="username"

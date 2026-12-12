@@ -11,9 +11,9 @@ import { hasAnyAccount } from "@/lib/db/users";
 import { InvitationTokenSchema } from "@/lib/types/household";
 
 const LINK_CLASS =
-	"inline-flex min-h-12 items-center justify-center gap-2 rounded-full border px-5 text-center text-sm font-semibold";
-const PRIMARY_LINK_CLASS = `${LINK_CLASS} bg-accent text-accent-foreground hover:bg-accent-strong border-transparent transition`;
-const SECONDARY_LINK_CLASS = `${LINK_CLASS} border-line-strong bg-paper hover:border-ink/40 transition`;
+	"inline-flex min-h-12 items-center justify-center gap-2 rounded-full border px-5 text-center text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2";
+const PRIMARY_LINK_CLASS = `${LINK_CLASS} bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-accent border-transparent`;
+const SECONDARY_LINK_CLASS = `${LINK_CLASS} border-line-strong bg-paper hover:border-ink/40 focus-visible:outline-ink`;
 
 /** Signing in leads to "Tus casas", where an existing account creates another household. */
 const LOGIN_HREF = `/login?callbackUrl=${encodeURIComponent("/households")}`;
@@ -33,7 +33,7 @@ function Panel({
 				<h1 className="font-display text-4xl font-semibold tracking-[-0.03em] text-balance">
 					{title}
 				</h1>
-				<p className="text-ink-muted mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
+				<p className="text-ink-muted mt-3 text-sm leading-6 text-pretty [overflow-wrap:anywhere]">
 					{description}
 				</p>
 				{children}
@@ -71,8 +71,7 @@ export async function RegistrationPanel({ token }: { token?: string }) {
 				description={
 					<>
 						Iniciaste sesión como <strong className="text-ink">@{session.user.username}</strong>.
-						Puedes crear otra casa con esta misma cuenta
-						{token ? ", sin gastar esta invitación" : ""}.
+						Puedes crear otra casa con esta misma cuenta, sin una invitación.
 					</>
 				}
 				title="Ya tienes una cuenta"
@@ -130,7 +129,7 @@ export async function RegistrationPanel({ token }: { token?: string }) {
 							<House aria-hidden size={18} /> Crear una casa
 						</Link>
 					) : null}
-					<LoginLink />
+					<LoginLink className={mode === "public" ? SECONDARY_LINK_CLASS : PRIMARY_LINK_CLASS} />
 				</div>
 			</Panel>
 		);
@@ -141,7 +140,7 @@ export async function RegistrationPanel({ token }: { token?: string }) {
 			description="Tu cuenta administrará la casa y participará en sus gastos. Después podrás invitar a las demás personas desde Ajustes."
 			title="Crea tu casa"
 		>
-			<p className="text-ink-muted mt-3 text-sm leading-6">
+			<p className="text-ink-muted mt-3 text-sm leading-6 text-pretty">
 				{invitation?.val
 					? `Esta invitación sirve una sola vez y vence el ${formatExpiry(invitation.val.expiresAt)}.`
 					: "¿Te invitaron a una casa que ya existe? No crees otra: abre el enlace que te enviaron."}
