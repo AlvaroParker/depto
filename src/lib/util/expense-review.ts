@@ -173,7 +173,7 @@ export interface ReviewComparison {
 	/** The editor may still display a namesake who is absent from the stored expense. */
 	names?: ReadonlyMap<string, string>;
 	/** Local positions can differ from both stored and merged receipts. */
-	local?: Pick<ReceiptLineFacts, "charge" | "id">[];
+	local?: Pick<ReceiptLineFacts, "charge" | "id" | "label">[];
 }
 
 /** Preserve the editor's numbers. Give anyone new a distinct label, even if they have taken
@@ -260,9 +260,7 @@ function describeLineChanges(
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
 	const labels = new Map<string, Set<string>>();
-	const localPositions = receiptLineTitles(local?.map((line) => line.charge) ?? []);
-	const localTitles = new Map(local?.map((line, index) => [line.id, localPositions[index]]));
-	const [oldTitles, newTitles] = [was, is].map(({ lines }) => {
+	const [oldTitles, newTitles, localTitles] = [was.lines, is.lines, local ?? []].map((lines) => {
 		const positions = receiptLineTitles(lines.map((line) => line.charge));
 		return new Map(
 			lines.map((line, index) => {
@@ -522,8 +520,23 @@ export function correctionChanges(
 	const { amountMinor, currency, itemization, paidByParticipantId, participantIds } = input;
 	// Untouched lines normally travel as their recorded shares. If the previous attempt changed
 	// lines and the editor is back at its starting point, those original lines are now deliberate.
-	const opened = itemization || attempted?.itemization ? receiptVersion(expense) : null;
-	const receipt = itemization ? { itemization, participantIds } : opened;
+	// If the lost save created the first receipt, its own lines are the earliest common version.
+	// Subsequent attempts keep that base, even if another editor has since changed a price.
+	const firstReceipt =
+		!expense.itemization && attempted?.itemization
+			? (attempted.opened ?? {
+					itemization: attempted.itemization,
+					participantIds: attempted.participantIds,
+					paidByParticipantId: attempted.paidByParticipantId,
+				})
+			: null;
+	const opened = firstReceipt ?? (itemization || attempted ? receiptVersion(expense) : null);
+	const originalPayer = firstReceipt?.paidByParticipantId ?? expense.payer.id;
+	const receipt = itemization
+		? { itemization, participantIds }
+		: attempted?.itemization && !firstReceipt
+			? opened
+			: null;
 	const revisit =
 		opened && attempted
 			? {
@@ -534,9 +547,10 @@ export function correctionChanges(
 							: opened,
 						attempted.opened?.revisit,
 					),
+					...(firstReceipt && { firstReceipt: true as const }),
 					payer:
 						Boolean(attempted.opened?.revisit?.payer) ||
-						attempted.paidByParticipantId !== expense.payer.id,
+						attempted.paidByParticipantId !== originalPayer,
 				}
 			: undefined;
 	return {
@@ -544,7 +558,7 @@ export function correctionChanges(
 		division: {
 			amountMinor,
 			currency,
-			...(opened ? { opened: { ...opened, paidByParticipantId: expense.payer.id, revisit } } : {}),
+			...(opened ? { opened: { ...opened, paidByParticipantId: originalPayer, revisit } } : {}),
 			paidByParticipantId,
 			...(receipt ?? {
 				participantIds,

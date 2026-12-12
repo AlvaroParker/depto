@@ -321,6 +321,24 @@ function describeImpact(
 	});
 }
 
+/** A payer or description change alone must keep every stored peso, including older rounding. */
+function storedDivision(expense: ExpenseDetail) {
+	return {
+		amountMinor: expense.amountMinor,
+		currency: expense.currency,
+		paidByParticipantId: expense.payer.id,
+		participantIds: expense.shares.map((share) => share.participant.id),
+		shareAllocations:
+			expense.splitMode === "equal"
+				? undefined
+				: expense.shares.map((share) => ({
+						participantId: share.participant.id,
+						shareAmountMinor: share.shareAmountMinor,
+					})),
+		splitMode: expense.splitMode,
+	};
+}
+
 /**
  * A division is saved whole, except for a receipt that also changed since it was opened. Then only
  * the lines the person changed replace the stored ones.
@@ -332,7 +350,10 @@ function resolveDivision(
 ) {
 	const stored = receiptVersion(expense);
 	const { itemization, paidByParticipantId, participantIds } = mine;
-	if (!stale || !opened || !stored || !itemization?.items.every((item) => item.id)) return mine;
+	if (!stale || !opened || !stored) return mine;
+	if (!itemization && opened.revisit?.payer)
+		return { ...storedDivision(expense), paidByParticipantId };
+	if (!itemization?.items.every((item) => item.id)) return mine;
 	return {
 		...mine,
 		...applyReceiptEdits(opened, { itemization, participantIds }, stored, opened.revisit),
@@ -359,22 +380,7 @@ function applyCorrection(
 		name: expense.name,
 		receiptType: expense.receiptType,
 		...details,
-		...(division
-			? resolveDivision(expense, division, stale)
-			: {
-					amountMinor: expense.amountMinor,
-					currency: expense.currency,
-					paidByParticipantId: expense.payer.id,
-					participantIds: expense.shares.map((share) => share.participant.id),
-					shareAllocations:
-						expense.splitMode === "equal"
-							? undefined
-							: expense.shares.map((share) => ({
-									participantId: share.participant.id,
-									shareAmountMinor: share.shareAmountMinor,
-								})),
-					splitMode: expense.splitMode,
-				}),
+		...(division ? resolveDivision(expense, division, stale) : storedDivision(expense)),
 	});
 }
 
@@ -492,6 +498,20 @@ async function planCorrection(
 	database: D1Database,
 ): Promise<PlannedCorrection> {
 	const { householdId } = actor;
+	const opened = correction.division?.opened;
+	if (stale && expense.itemization && opened?.revisit?.firstReceipt) {
+		// The initial conversion might never have arrived. Do not merge two unrelated receipts,
+		// or claim we can turn a recorded receipt back into a plain split.
+		if (!correction.division?.itemization) return { kind: "itemization_required" };
+		const attempted = new Set(opened.itemization.items.map((line) => line.id));
+		if (!expense.itemization.items.some((line) => line.id && attempted.has(line.id)))
+			return {
+				kind: "invalid",
+				errors: {
+					itemization: ["El recibo actual no conserva ninguna de las líneas del intento anterior."],
+				},
+			};
+	}
 	const parsed = applyCorrection(expense, correction, stale);
 	if (!parsed.success) {
 		const errors: Record<string, string[]> = {};

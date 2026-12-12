@@ -712,6 +712,78 @@ describe("expense reviews", () => {
 			]);
 		});
 
+		it.each(["first receipt", "payer only"])(
+			"keeps a collaborator's new price after a lost answer (%s)",
+			async (change) => {
+				const [pan, milk, cheese] = bought;
+				const adding = change === "first receipt";
+				const opened = await read((await record(adding ? {} : withLines(bought))).id);
+				const attempted = adding ? withLines(bought) : { paidByParticipantId: CAMILA };
+				const first = await reviewCorrection(opened, attempted);
+				expect((await save(opened.id, first.body)).status).toBe(200);
+				const lost = correctionChanges(opened, {
+					...FAIR,
+					splitMode: opened.splitMode,
+					...attempted,
+				});
+				const other = await reviewCorrection(
+					await read(opened.id),
+					withLines([pan, { ...milk, label: "Leche entera", netAmountMinor: 4000 }, cheese]),
+				);
+				expect((await save(opened.id, other.body)).status).toBe(200);
+
+				// Amend another product or put the original payer back. Neither should restore the old price.
+				const retry = await reviewCorrection(
+					opened,
+					adding ? withLines([{ ...pan, label: "Pan de molde" }, milk, cheese]) : {},
+					lost,
+				);
+				expect(retry.status).toBe(200);
+				expect(retry.body.after.amountMinor).toBe(10_000);
+				expect(retry.body.after.payerId).toBe(ALVARO);
+				expect((await save(opened.id, retry.body)).status).toBe(200);
+				expect(
+					(await read(opened.id)).itemization?.items.map(({ label, netAmountMinor }) => [
+						label,
+						netAmountMinor,
+					]),
+				).toEqual([
+					[adding ? "Pan de molde" : "Pan", 3000],
+					["Leche entera", 4000],
+					["Queso", 3000],
+				]);
+			},
+		);
+
+		it("cannot mistake another editor's first receipt for an unanswered conversion", async () => {
+			const opened = await read((await record({})).id);
+			const lost = correctionChanges(opened, { ...FAIR, ...withLines(bought) });
+			const other = await reviewCorrection(
+				opened,
+				withLines(
+					bought.map((item) => ({
+						...item,
+						id: `other-${item.id}`,
+					})),
+				),
+			);
+			expect((await save(opened.id, other.body)).status).toBe(200);
+			// Even identical names, prices and shares cannot identify which line we have edited.
+			const [pan, ...rest] = bought;
+			const retry = await reviewCorrection(
+				opened,
+				withLines([{ ...pan, label: "Pan integral" }, ...rest]),
+				lost,
+			);
+			expect(retry).toMatchObject({
+				status: 409,
+				body: {
+					code: "VERSION_CONFLICT",
+					message: expect.stringContaining("ninguna de las líneas"),
+				},
+			});
+		});
+
 		it("restores an edited product in its original position when a discount peso depends on it", async () => {
 			const [pan, ...others] = bought;
 			const opened = await openThenCorrect(withLines(others));

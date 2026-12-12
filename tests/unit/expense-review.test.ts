@@ -178,7 +178,7 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 	]);
 
 	// Someone else removed a product before these two. Name their positions on both screens.
-	const local = [{ id: "first", charge: false }, one, two];
+	const local = [{ id: "first", charge: false, label: "" }, one, two];
 	const saved = structuredClone(before);
 	saved.receiptLines!.lines[1].label = "Té";
 	saved.receiptLines!.lines[2].label = "Café";

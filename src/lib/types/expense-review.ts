@@ -83,6 +83,8 @@ export interface PossibleDuplicateApiError extends ExpenseSelectionError {
 /** Edits from an unanswered write still matter if the user now restores the original value. */
 const RevisitedFieldsSchema = z.strictObject({
 	discount: z.boolean(),
+	/** The base lines came from the unanswered write, rather than the expense as opened. */
+	firstReceipt: z.literal(true).optional(),
 	lineIds: z.array(z.string().trim().min(1).max(100)).max(600),
 	participants: z.boolean(),
 	payer: z.boolean(),
