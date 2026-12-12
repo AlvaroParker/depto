@@ -675,7 +675,13 @@ export function ReceiptEditor({
 									</span>
 								</strong>
 							) : removed.length ? (
-								<>Quitaste {removed.length}</>
+								<>
+									<span className="@max-[20rem]:sr-only">Quitaste </span>
+									<span aria-hidden className="@[20rem]:hidden">
+										−
+									</span>
+									{removed.length}
+								</>
 							) : (
 								<strong>{countLines(written.length)}</strong>
 							)}
@@ -723,13 +729,19 @@ export function ReceiptEditor({
 						) : (
 							<>
 								{removed.length ? (
-									<Button className="px-3" onClick={undoRemoval} variant="ghost">
-										<Undo2 aria-hidden size={16} /> Deshacer
+									<Button
+										className="shrink-0 px-3 @max-[25rem]:size-11 @max-[25rem]:p-0"
+										onClick={undoRemoval}
+										title="Deshacer"
+										variant="ghost"
+									>
+										<Undo2 aria-hidden size={16} />
+										<span className="@max-[25rem]:sr-only">Deshacer</span>
 									</Button>
 								) : null}
 								{original && !wide ? (
 									<Button
-										className="shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3"
+										className="min-w-11 shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3"
 										onClick={() => setOriginalOpen(true)}
 										variant="ghost"
 									>
@@ -741,10 +753,7 @@ export function ReceiptEditor({
 								) : null}
 								<Button
 									aria-expanded={paste.open}
-									className={cn(
-										"shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3",
-										removed.length && "@max-md:hidden",
-									)}
+									className="min-w-11 shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3"
 									onClick={() => {
 										setPasteOpened(true);
 										setPaste((before) => ({ ...before, open: !before.open }));
@@ -752,7 +761,9 @@ export function ReceiptEditor({
 									variant="ghost"
 								>
 									<ClipboardPaste aria-hidden size={17} />
-									<span className="@max-[14rem]:sr-only">
+									<span
+										className={removed.length ? "@max-[20rem]:sr-only" : "@max-[14rem]:sr-only"}
+									>
 										Pegar<span className="@max-md:sr-only"> líneas</span>
 									</span>
 								</Button>

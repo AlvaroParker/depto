@@ -110,6 +110,11 @@ test("turns a pasted supermarket receipt into exact shares, through a draft", as
 	await expect(page.getByLabel("Precio del producto 39")).toBeFocused();
 	await expect(page.getByLabel("Descuento del producto 37")).toHaveValue("2.000");
 	await page.getByRole("button", { name: "Quitar producto 39: Servilletas" }).click();
+	// Undo must not displace the paste action on a phone with an original attached.
+	await expect(editor(page).getByRole("button", { name: "Deshacer" })).toBeVisible();
+	await editor(page).getByRole("button", { name: "Pegar líneas" }).click();
+	await expect(paste).toBeVisible();
+	await editor(page).getByRole("button", { name: "Pegar líneas" }).click();
 	await page.getByRole("button", { name: "Guardar y revisar" }).click();
 
 	await expect(page.getByRole("heading", { name: "Así quedará dividido" })).toBeVisible();
