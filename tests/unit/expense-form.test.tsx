@@ -251,11 +251,15 @@ describe("saving a new draft", () => {
 		expect(putReceiptFile).not.toHaveBeenCalled();
 		expect(navigate).not.toHaveBeenCalled();
 
-		const separate = screen.queryByRole("button", { name: "Guardar como otro borrador" });
-		expect(Boolean(separate)).toBe(another);
-		if (!another) return;
+		const button = await screen.findByRole("button", {
+			name: another ? "Guardar como otro borrador" : "Guardar borrador",
+		});
+		if (!another) {
+			expect(button).toBeDisabled();
+			return;
+		}
 		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
-		await user.click(separate!);
+		await user.click(button);
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-2"));
 		const [first, second] = fetcher.mock.calls.map(
 			([, init]) => (JSON.parse(init.body) as { idempotencyKey: string }).idempotencyKey,
