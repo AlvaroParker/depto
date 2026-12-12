@@ -56,6 +56,8 @@ interface LoadedDraft {
 	base: ExpenseDraft;
 	/** A newer stored draft whose changes clash with these edits. */
 	conflict?: ExpenseDraft;
+	/** A submitted choice that could not be confirmed. The fields now show that choice. */
+	interrupted?: ExpenseDraftApiError;
 	/** What the form starts with, when it is not simply the stored draft. */
 	content?: ExpenseDraftContent;
 	/** The field someone was typing in when the form started again. */
@@ -131,28 +133,26 @@ function DraftForm({
 		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
 	const [unanswered, setUnanswered] = useState(loaded.unanswered);
-	const [choice, setChoice] = useState<{
-		base: ExpenseDraft;
-		before: ExpenseDraftContent;
-		selected: ExpenseDraftContent;
-	}>();
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
 		Object.keys(changedFields(content, stored)).length > 0;
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
-	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
+	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
 	const [conflict, setConflict] = useState(loaded.conflict ?? null);
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
-	const [busy, setBusy] = useState<"merge" | "review" | "save" | null>(null);
+	type Action = "review" | "save" | { base: ExpenseDraft; content: ExpenseDraftContent };
+	const [busy, setBusy] = useState<Action | null>(null);
 	const [pending, startTransition] = useTransition();
+	const merging = pending && typeof busy === "object" ? busy : null;
 	const [receiptPending, setReceiptPending] = useState(false);
 	const locked = pending || receiptPending;
 
 	const statusRef = useRef<HTMLParagraphElement>(null);
+	const failureRef = useRef<HTMLParagraphElement>(null);
 	const mounted = useRef(true);
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
@@ -175,24 +175,19 @@ function DraftForm({
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
 		if (!dirty) return forgetUnsaved(base.id);
-		if (choice && unanswered) {
-			// The panel still displays both versions while it saves. Back must recover
-			// what the person chose, plus anything typed after an interrupted attempt.
-			keepUnsaved({
-				base: choice.base,
-				content: carryLaterEdits(choice.before, current.content, choice.selected),
-				invalidAmounts: current.invalidAmounts,
-				unanswered,
-			});
-		} else keepUnsaved({ base, ...current, unanswered });
-	}, [base, choice, dirty, snapshot, unanswered]);
+		// During a merge the old fields are disabled. Only the submitted choice can
+		// survive a navigation, including discarding a malformed amount.
+		keepUnsaved({ ...(merging ?? { base, ...current }), unanswered });
+	}, [base, dirty, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
 		if (reloaded) {
 			const focusId = loaded.conflict ? DRAFT_CONFLICT_ID : loaded.focusId;
 			const typing = focusId ? document.getElementById(focusId) : null;
-			(typing ?? statusRef.current)?.focus({ preventScroll: Boolean(loaded.focusId) });
+			(typing ?? failureRef.current ?? statusRef.current)?.focus({
+				preventScroll: Boolean(loaded.focusId),
+			});
 			return;
 		}
 		const target = document.getElementById(window.location.hash.slice(1));
@@ -208,7 +203,7 @@ function DraftForm({
 			statusRef.current?.focus({ preventScroll: true });
 	}, [status]);
 
-	function begin(next: "merge" | "review" | "save") {
+	function begin(next: Action) {
 		setBusy(next);
 		setErrors({});
 		setFailure(null);
@@ -237,10 +232,10 @@ function DraftForm({
 	 * could be a collaborator's independent decision, including a payment mark we just undid.
 	 */
 	async function store(
-		from: ExpenseDraft,
 		sent: ExpenseDraftContent,
 		edit: DraftEdit,
-	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; from: ExpenseDraft }>> {
+	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; edit: DraftEdit }>> {
+		const { from } = edit;
 		const patch = changedFields(sent, storedContent(from));
 		// A conditional empty patch resolves a reversal even if the original request is still in flight.
 		const result = await saveDraft(from.id, patch, from.version, edit.id);
@@ -251,27 +246,29 @@ function DraftForm({
 		const error = result.val;
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
 			if (error.errors || isClosed(error)) setUnanswered(unanswered);
-			return Err({ error, from });
+			return Err({ error, edit });
 		}
 		const current = error.draft;
-		if (!holdsEdit(current, edit)) {
+		// A returned editor can already have discarded this edit using the same ID.
+		// Only the active form may issue a follow-up write.
+		if (!mounted.current || !holdsEdit(current, edit)) {
 			// This request lost the race. A previous one might have landed before another edit.
 			setUnanswered(unanswered);
-			return Err({ error, from });
+			return Err({ error, edit });
 		}
 		setUnanswered(undefined);
 		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) return Ok(current);
-		return store(current, sent, startEdit(current, sent, edit));
+		return store(sent, startEdit(current, sent, edit));
 	}
 
-	function fail(error: ExpenseDraftApiError, from: ExpenseDraft) {
+	function fail(error: ExpenseDraftApiError) {
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
 			setErrors(error.errors ?? {});
 			setFailure(error);
 			return;
 		}
 		const { mine, overlapping } = compareDrafts(
-			storedContent(from),
+			stored,
 			latestContent.current,
 			storedContent(error.draft),
 			unanswered?.fields,
@@ -288,15 +285,13 @@ function DraftForm({
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
 		begin(next);
-		const edit = dirty ? startEdit(base, content) : undefined;
+		const edit = dirty ? startEdit(unanswered?.from ?? base, content) : undefined;
 		startTransition(async () => {
 			if (edit) {
-				const result = await store(base, content, edit);
+				const result = await store(content, edit);
 				if (result.err) {
-					const { error, from } = result.val;
-					// An earlier attempt may have landed before this one failed.
-					setBase(from);
-					return fail(error, from);
+					if (mounted.current) fail(result.val.error);
+					return;
 				}
 				const saved = result.val;
 				if (!mounted.current) {
@@ -353,21 +348,31 @@ function DraftForm({
 			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
 		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
 			return load(latest);
-		begin("merge");
-		setChoice({ base: latest, before: content, selected: merged });
+		begin({ base: latest, content: merged });
 		const from = attempt?.from ?? latest;
 		const edit = startEdit(from, merged);
 		startTransition(async () => {
-			const result = await store(from, merged, edit);
+			const result = await store(merged, edit);
 			if (result.err) {
-				const { error } = result.val;
+				if (!mounted.current) return;
+				const { error, edit: failed } = result.val;
 				if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
 					// Reconcile the person's latest choice, including a discard, rather
 					// than the form values from before they made that choice.
 					onReload({ base: latest, content: merged, conflict: error.draft, unanswered: attempt });
 					return;
 				}
-				return fail(error, base);
+				if (error.errors || isClosed(error)) return fail(error);
+				// Keep one editable version for both retry and Back. In particular, a
+				// later amount edit must never copy payment marks from the rejected split.
+				onReload({
+					base: latest,
+					content: merged,
+					interrupted: error,
+					recovered: true,
+					unanswered: failed,
+				});
+				return;
 			}
 			if (!mounted.current) {
 				settleUnsaved(latest, merged, result.val);
@@ -433,11 +438,13 @@ function DraftForm({
 			{loaded.recovered ? (
 				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between">
 					<p role="status">
-						{conflict
-							? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
-							: dirty
-								? "Recuperamos los cambios que no habías guardado."
-								: "Los cambios recuperados ya están guardados."}
+						{loaded.interrupted && failure && !conflict
+							? "Conservamos lo que elegiste. Revisa el borrador y vuelve a guardar para confirmar."
+							: conflict
+								? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
+								: dirty
+									? "Recuperamos los cambios que no habías guardado."
+									: "Los cambios recuperados ya están guardados."}
 					</p>
 					{/* It keeps its place after saving, so the form does not move. */}
 					{conflict ? (
@@ -464,7 +471,7 @@ function DraftForm({
 			) : null}
 
 			{/* The chosen version replaces these fields, so nothing can be written while it is saved. */}
-			<fieldset className="contents" disabled={pending && busy === "merge"}>
+			<fieldset className="contents" disabled={Boolean(merging)}>
 				<ExpenseFields
 					draft
 					errors={errors}
@@ -514,7 +521,9 @@ function DraftForm({
 			{failure ? (
 				<p
 					className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
+					ref={failureRef}
 					role="alert"
+					tabIndex={-1}
 				>
 					{failure.message}{" "}
 					{failure.expenseId ? (

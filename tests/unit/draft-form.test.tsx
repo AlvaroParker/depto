@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftEditor } from "@/components/expenses/draft-form";
@@ -206,10 +206,10 @@ describe("editing a stored draft", () => {
 			await screen.findByRole("alert");
 			if (revision === "interrupted twice") {
 				await user.type(name(), " semanal");
-				await user.click(screen.getByRole("button", { name: /Guardar mis cambios/ }));
+				await user.click(save());
 				await screen.findByRole("alert");
 			}
-			await user.click(screen.getByRole("button", { name: /Descartar mis cambios/ }));
+			await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
 			if (revision !== "latest") {
 				const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
 				await user.click(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ }));
@@ -227,22 +227,98 @@ describe("editing a stored draft", () => {
 		},
 	);
 
-	it("recovers the selected split after a lost merge without reviving a rejected paid mark", async () => {
-		const other = draftWith(2, { amountMinor: 30_000 });
-		serve({ conflict: other }, null);
-		const user = edit(draftWith(1));
-		await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
-		await user.type(description(), "Con fruta");
+	it.each(["another revision", "a later amount edit"])(
+		"keeps a rejected payment off after an interrupted merge and %s",
+		async (change) => {
+			const other = draftWith(2, { amountMinor: 30_000 });
+			const saves = serve({ conflict: other }, null);
+			const user = edit(draftWith(1));
+			await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
+			await user.type(description(), "Con fruta");
+			await user.click(save());
+			await user.click(await screen.findByRole("radio", { name: /Guardado por/ }));
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			await screen.findByRole("alert");
+			expect(total()).toHaveValue("30000");
+			if (change === "a later amount edit") {
+				await user.clear(total());
+				await user.type(total(), "40000");
+			} else await user.type(name(), " semanal");
+			cleanup();
+			if (change === "a later amount edit") {
+				edit({
+					...draftWith(3, { amountMinor: 30_000, description: "Con fruta" }),
+					lastEditId: saves.at(-1)?.editId,
+				});
+				expect(total()).toHaveValue("40000");
+				expect(screen.getByRole("checkbox", { name: /Camila\s*\$20\.000/ })).not.toBeChecked();
+			} else {
+				edit(draftWith(4, { description: "Con fruta" }));
+				expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).not.toBeChecked();
+				expect(name()).toHaveValue("Feria semanal");
+			}
+			expect(description()).toHaveValue("Con fruta");
+		},
+	);
+
+	it("keeps an explicit save after an unanswered discard", async () => {
+		const draft = draftWith(1);
+		const saves = serve(null, null, null);
+		const user = edit(draft);
+		const mark = () => screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+		await user.click(mark());
 		await user.click(save());
-		await user.click(await screen.findByRole("radio", { name: /Guardado por/ }));
-		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
 		await screen.findByRole("alert");
-		await user.type(name(), " semanal");
 		cleanup();
-		edit(draftWith(4, { description: "Con fruta" }));
-		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).not.toBeChecked();
-		expect(name()).toHaveValue("Feria semanal");
-		expect(description()).toHaveValue("Con fruta");
+		edit(draft);
+		await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+		await screen.findByRole("alert");
+		expect(mark()).not.toBeChecked();
+		await user.click(mark());
+		await user.click(save());
+		await screen.findByRole("alert");
+		cleanup();
+		edit({
+			...draftWith(2, { initialPaidParticipantIds: [CAMILA] }),
+			lastEditId: saves.at(-1)?.editId,
+		});
+		expect(mark()).toBeChecked();
+		expect(save()).toBeDisabled();
+	});
+
+	it("does not reapply a late save after the returning editor discarded it", async () => {
+		const draft = draftWith(1);
+		const delayed = Promise.withResolvers<Response>();
+		const saves: Save[] = [];
+		const discarded = draftWith(2);
+		vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+			saves.push(JSON.parse(String(init.body)) as Save);
+			if (saves.length === 1) return delayed.promise;
+			return Response.json({ draft: discarded });
+		});
+		const user = edit(draft);
+		await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
+		await user.click(save());
+		cleanup();
+		edit(draft);
+		await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+		await screen.findByText("Estás viendo la última versión guardada.");
+		await act(async () => {
+			delayed.resolve(
+				Response.json(
+					{
+						code: "DRAFT_VERSION_CONFLICT",
+						draft: { ...discarded, lastEditId: saves[1].editId },
+						message: "",
+					},
+					{ status: 409 },
+				),
+			);
+		});
+		expect(saves.map((save) => save.content)).toEqual([
+			{ initialPaidParticipantIds: [CAMILA] },
+			{},
+		]);
 	});
 
 	it("keeps the selected receipt behind a paid mark through a second conflict", async () => {
