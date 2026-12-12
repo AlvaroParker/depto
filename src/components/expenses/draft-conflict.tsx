@@ -15,11 +15,16 @@ import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draf
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 
+interface Change {
+	label: string;
+	value: string;
+}
+
 type Describe = (
 	group: DraftFieldGroup,
 	content: ExpenseDraftContent,
 	other: ExpenseDraftContent,
-) => Array<{ label: string; value: string }>;
+) => Change[];
 
 /** Writes a group the way a person would read it, leaving out what both versions share. */
 function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Describe {
@@ -85,27 +90,35 @@ function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Des
 	};
 }
 
-function ChangeList({
-	changes,
-	title,
-}: {
-	changes: Array<{ label: string; value: string }>;
-	title: string;
-}) {
+/** A long description is cut short. People and amounts never are, because they decide the choice. */
+function ChangeText({ change, labeled = true }: { change: Change; labeled?: boolean }) {
+	return (
+		<span
+			className={`[overflow-wrap:anywhere] ${change.label === "Descripción" ? "line-clamp-4" : "block"}`}
+		>
+			{labeled ? <strong className="font-semibold">{change.label}: </strong> : null}
+			{change.value}
+		</span>
+	);
+}
+
+function ChangeList({ changes, title }: { changes: Change[]; title: string }) {
 	if (changes.length === 0) return null;
 	return (
 		<div>
 			<p className="text-ink-muted">{title}</p>
 			<ul className="mt-1 grid gap-1">
-				{changes.map(({ label, value }) => (
-					<li className="line-clamp-3 [overflow-wrap:anywhere]" key={label}>
-						<strong className="font-semibold">{label}:</strong> {value}
+				{changes.map((change) => (
+					<li key={change.label}>
+						<ChangeText change={change} />
 					</li>
 				))}
 			</ul>
 		</div>
 	);
 }
+
+export const DRAFT_CONFLICT_ID = "draft-conflict";
 
 interface DraftConflictProps {
 	/** The version the edits started from. */
@@ -185,6 +198,7 @@ export function DraftConflict({
 		<section
 			aria-labelledby={`${id}-title`}
 			className="border-pending/30 bg-pending/8 grid min-w-0 gap-5 rounded-2xl border p-4 text-sm leading-6 outline-none sm:p-5"
+			id={DRAFT_CONFLICT_ID}
 			ref={panel}
 			tabIndex={-1}
 		>
@@ -236,14 +250,12 @@ export function DraftConflict({
 											<span className="text-ink-muted block [overflow-wrap:anywhere]">
 												{side === "mine" ? "Tu cambio" : `Guardado por ${other}`}
 											</span>
-											{rows.map(({ label, value }) => (
-												<span
-													className="line-clamp-4 font-semibold [overflow-wrap:anywhere]"
-													key={label}
-												>
-													{rows.length > 1 || label !== group.label ? `${label}: ` : ""}
-													{value}
-												</span>
+											{rows.map((change) => (
+												<ChangeText
+													change={change}
+													key={change.label}
+													labeled={change.label !== group.label}
+												/>
 											))}
 										</span>
 									</label>

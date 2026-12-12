@@ -139,10 +139,10 @@ test("confirms replacing or removing the file, and saves it apart from the form"
 	page,
 }) => {
 	await signIn(page);
-	const draftUrl = await shareAndEdit(page, uniqueName("Farmacia"));
-	await page.goto(`${draftUrl}/edit#receipt`);
-	const choose = page.getByRole("button", { name: "Elegir archivo" });
-	await expect(choose).toBeFocused();
+	await page.goto(await shareAndEdit(page, uniqueName("Farmacia")));
+	// The review page links straight to the file, and focus lands on a button people can see.
+	await page.getByRole("link", { name: "editar el borrador" }).click();
+	await expect(page.getByRole("button", { name: "Elegir archivo" })).toBeFocused();
 	await page.getByLabel("Descripción (opcional)").fill("Sin guardar");
 	await page.locator('input[type="file"]').setInputFiles(receipt);
 	await expect(page.getByText("Guardamos «boleta.pdf». Los demás cambios siguen")).toBeVisible();

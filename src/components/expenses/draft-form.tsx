@@ -4,7 +4,7 @@ import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { DraftConflict } from "@/components/expenses/draft-conflict";
+import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
 	carryLaterEdits,
 	changedFields,
@@ -290,13 +290,21 @@ function DraftForm({
 				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between">
 					<p role="status">
 						{conflict
-							? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión. Al final del formulario puedes elegir cuál conservar.`
+							? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
 							: dirty
 								? "Recuperamos los cambios que no habías guardado."
 								: "Los cambios recuperados ya están guardados."}
 					</p>
 					{/* It keeps its place after saving, so the form does not move. */}
-					{conflict ? null : (
+					{conflict ? (
+						<Button
+							className="shrink-0"
+							onClick={() => document.getElementById(DRAFT_CONFLICT_ID)?.focus()}
+							variant="secondary"
+						>
+							Elegir qué guardar
+						</Button>
+					) : (
 						<Button
 							className={`shrink-0 ${dirty ? "" : "invisible"}`}
 							disabled={locked}

@@ -26,6 +26,20 @@ a normal expense exactly once.
   without a copy. Replacing, removing, or discarding deletes an object only after D1 confirms that no
   draft or expense uses it. If that check fails, the file stays.
 
+## Editing on the web
+
+- **Unsaved edits.** Links ask before dropping them. Back and Forward ask too when the browser lets a
+  page stop them, which needs a recent interaction. Otherwise the edits stay in the memory of that tab
+  and the editor brings them back when the person returns. They are never written to browser storage,
+  they belong to one account and household, and reloading, closing the tab, or signing out erases them.
+- **Two people editing.** A save that names an old version is compared with what both started from.
+  What only one person changed is kept. Where both changed the same thing, the person chooses.
+  `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
+  one total and one group of people, so the total, the people, and the split are chosen together. In
+  an open account, who paid is part of that choice too.
+- **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
+  removing a stored file asks first, because the old one is deleted.
+
 ## HTTP API
 
 These routes require a browser session. Bearer tokens are refused.
@@ -68,7 +82,7 @@ lines, they decide the split and `splitMode` and `shareAllocations` are ignored.
 ## Building on drafts
 
 **An editor for receipt lines** can send `{ itemization }` with `PATCH` and leave the other fields
-alone. `ExpenseFields` already shows a summary of the lines where the editor would go. A new field per
+alone. Until it merges line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a summary of the lines where the editor would go. A new field per
 line, such as the original price, must first be added to `DraftItemSchema` and to the expense
 itemization schema.
 

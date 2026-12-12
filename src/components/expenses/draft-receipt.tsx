@@ -156,7 +156,7 @@ export function DraftReceipt({
 				</dl>
 				<div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
 					<Button onClick={() => setConfirming(null)} variant="secondary">
-						Conservar el actual
+						{replacement ? "Conservar el actual" : "Conservar comprobante"}
 					</Button>
 					<Button
 						onClick={() => confirming && void commit(confirming.file)}
