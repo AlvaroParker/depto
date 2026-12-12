@@ -215,10 +215,12 @@ async function attachFirstReceipt(
 }
 
 /** What a creation key led to. A retry can arrive after the draft was published or discarded. */
-function creationText({ status }: ExpenseDraft, replayed: boolean): string {
+function creationText({ status, visibility }: ExpenseDraft, replayed: boolean): string {
 	if (status === "published")
 		return "Esta clave creó un borrador que ya se publicó. Revisa en el gasto sus datos y su recibo.";
 	if (status === "discarded") return "Esta clave creó un borrador que ya se descartó.";
+	if (visibility === "household")
+		return "El borrador está compartido con la casa. Quienes tengan acceso también podrán ver el recibo que adjuntes.";
 	return replayed
 		? "Esta clave ya había creado este borrador. Revisa su estado actual."
 		: "Borrador privado guardado. No cambia saldos hasta publicarlo.";

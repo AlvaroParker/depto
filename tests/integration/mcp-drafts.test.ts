@@ -615,11 +615,21 @@ describe("MCP expense drafts and split presets", () => {
 				call(other, "update_expense_draft", {
 					...(await current()),
 					content: { name: "Feria del sábado" },
+					visibility: "household",
 				}),
 			);
-			const edited = DraftResult.parse(await call(camila, "create_expense_draft", request));
+			const result = await camila.callTool({ name: "create_expense_draft", arguments: request });
+			expect(result.content).toContainEqual(
+				expect.objectContaining({ text: expect.stringContaining("compartido") }),
+			);
+			const edited = DraftResult.parse(result.structuredContent);
 			expect(edited).toMatchObject({
-				draft: { content: { name: "Feria del sábado" }, receipt: null, version: 2 },
+				draft: {
+					content: { name: "Feria del sábado" },
+					visibility: "household",
+					receipt: null,
+					version: 2,
+				},
 				warning: expect.stringContaining("update_expense_draft"),
 			});
 			// A retry says so too, and never adds the file to what someone has changed.
