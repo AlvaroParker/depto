@@ -920,6 +920,37 @@ describe("editing a stored draft", () => {
 		expect(saves.at(-1)?.content.shareAllocations).toEqual(chosen.shareAllocations);
 	});
 
+	it("keeps a member who joined since opening the page eligible to pay after an interrupted merge", async () => {
+		const earlier = draftWith(1, { participantIds: [ALVARO] });
+		earlier.participants = earlier.participants.slice(0, 1);
+		const newer = draftWith(2, {
+			name: "Otra compra",
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: ALVARO, shareAmountMinor: 8_000 },
+				{ participantId: CAMILA, shareAmountMinor: 12_000 },
+			],
+		});
+		serve({ conflict: newer }, null);
+		const active = participants.slice(0, 1);
+		const user = edit(earlier, active);
+		await user.type(name(), " libre");
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Tu cambio.*Feria libre/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await screen.findByRole("alert");
+		const checkMember = () => {
+			expect(screen.getByLabelText("Monto de Camila")).toHaveValue("12000");
+			expect(
+				within(screen.getByLabelText("¿Quién pagó?")).getByRole("option", { name: "Camila" }),
+			).toBeInTheDocument();
+		};
+		checkMember();
+		cleanup();
+		edit(earlier, active);
+		checkMember();
+	});
+
 	it("keeps a newly selected manual share when the active roster refreshes after a save", async () => {
 		const draft = draftWith(1, {
 			participantIds: [ALVARO],
@@ -975,7 +1006,7 @@ describe("editing a stored draft", () => {
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
 	});
 
-	it.each(["stored", "unsaved"])(
+	it.each(["stored", "unsaved", "catalog refresh"])(
 		"keeps the same names and amounts when Apply replaces a former namesake in the %s split",
 		async (source) => {
 			const other = { id: "other", name: "Camila", slug: "other", sortOrder: 3 };
@@ -998,24 +1029,51 @@ describe("editing a stored draft", () => {
 				],
 			};
 			const people = active.map((person) => ({ ...person, active: true }));
-			vi.stubGlobal("fetch", async () => Response.json(allocateSplitPreset(split, 10_000, people)));
+			const broken = {
+				...split,
+				id: "old",
+				name: "Anterior",
+				method: "equal" as const,
+				members: [former.id, CAMILA, other.id].map((participantId) => ({
+					participantId,
+					value: null,
+				})),
+			};
+			vi.stubGlobal("fetch", async (path: string) =>
+				Response.json(
+					path === "/api/split-presets"
+						? { people: [former, ...people], presets: [broken, split], rules: [] }
+						: allocateSplitPreset(split, 10_000, people),
+				),
+			);
 			const user = userEvent.setup();
 			const editor = (roster: Participant[]) => (
 				<DraftEditor
 					draft={draft}
 					participants={roster}
 					expenseKinds={[]}
-					presets={{ people, presets: [split], rules: [] }}
+					presets={{
+						people: roster.map((p) => ({ ...p, active: true })),
+						presets: [split],
+						rules: [],
+					}}
 				/>
 			);
 			const beforeDeparture = [{ ...former, active: true }, ...active];
 			const page = render(editor(source === "stored" ? active : beforeDeparture));
-			if (source === "unsaved") {
+			if (source !== "stored") {
 				const options = within(screen.getByRole("group", { name: "¿Entre quiénes se divide?" }));
 				await user.click(options.getByRole("checkbox", { name: "Camila (1)" }));
-				page.rerender(editor(active));
+				if (source === "unsaved") page.rerender(editor(active));
 			}
 			await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+			if (source === "catalog refresh") {
+				await user.click(screen.getByRole("button", { name: "Actualizar lista" }));
+				const selector = screen.getByLabelText("División guardada");
+				await user.selectOptions(selector, broken.id);
+				expect(screen.getByRole("button", { name: "Aplicar división" })).toBeDisabled();
+				await user.selectOptions(selector, split.id);
+			}
 			expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
 				/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
 			);

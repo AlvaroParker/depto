@@ -90,6 +90,9 @@ interface LoadedDraft {
 
 /** Starts the form again whenever a different stored draft replaces the one being edited. */
 export function DraftEditor({ draft, ...props }: DraftEditorProps) {
+	// A conflict can remount the fields without reloading the page. Keep the
+	// roster reviewed with an applied preset through that remount.
+	const { participants, include } = usePresetRoster(props.participants);
 	const [{ loaded, revision }, setEditor] = useState<{ loaded: LoadedDraft; revision: number }>(
 		() => ({ loaded: recoverUnsaved(draft), revision: 0 }),
 	);
@@ -103,13 +106,15 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 			}
 			reloaded={revision > 0}
 			{...props}
+			participants={participants}
+			include={include}
 		/>
 	);
 }
 
 /** A member leaving the house must not remove their share from a split already being edited. */
 function draftRoster(
-	active: Participant[],
+	active: (Participant & { active?: boolean })[],
 	referenced: ExpenseDraft["participants"],
 	content: ExpenseDraftContent,
 	previous: Participant[] = [],
@@ -117,13 +122,15 @@ function draftRoster(
 ) {
 	const needed = new Set(draftParticipantIds(content));
 	if (unused) for (const id of draftParticipantIds(unused)) needed.add(id);
-	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
-	for (const person of active) known.delete(person.id);
-	// Someone known only from an unsaved edit may still have an old active flag.
-	const retained = [...known.values()]
-		.filter((person) => needed.has(person.id))
-		.map((person) => ({ ...person, active: false }));
-	const people = [...active, ...retained].sort((left, right) => left.sortOrder - right.sortOrder);
+	// Only rely on the cached name when neither the roster nor the latest
+	// server response mentions this person. The draft can be newer than the page.
+	const known = new Map<string, Participant & { active?: boolean }>();
+	for (const person of previous) known.set(person.id, { ...person, active: false });
+	for (const person of referenced) known.set(person.id, person);
+	for (const person of active) known.set(person.id, person);
+	const people = [...known.values()]
+		.filter((person) => person.active !== false || needed.has(person.id))
+		.sort((left, right) => left.sortOrder - right.sortOrder);
 	return { active, referenced, people, knownPeople: people };
 }
 
@@ -137,10 +144,12 @@ function DraftForm({
 	expenseKinds,
 	loaded,
 	onReload: reload,
-	participants: active,
+	participants,
+	include,
 	presets,
 	reloaded,
 }: DraftEditorProps & {
+	include: (people: Participant[]) => void;
 	loaded: LoadedDraft;
 	onReload: (next: LoadedDraft) => void;
 	reloaded: boolean;
@@ -148,7 +157,6 @@ function DraftForm({
 	const router = useRouter();
 	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
-	const { participants, include } = usePresetRoster(active);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
 	// Membership can change without changing the draft version. Refresh names and
 	// membership on return without replacing the financial revision under edit.
@@ -642,11 +650,7 @@ function DraftForm({
 						source: `${draftReceiptUrl(base.id)}?v=${current.version}`,
 					}
 				}
-				payers={people.filter(
-					(person) =>
-						participants.some((participant) => participant.id === person.id) ||
-						person.id === fields.payerId,
-				)}
+				payers={people.filter((person) => person.active !== false || person.id === fields.payerId)}
 				receipt={
 					<DraftReceipt
 						attachRef={attachToDraft}

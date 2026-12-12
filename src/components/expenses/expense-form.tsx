@@ -365,7 +365,12 @@ export function ExpenseForm({
 					setErrors({});
 					setFormError("");
 				}}
-				payers={payers}
+				payers={payers.filter(
+					(person) =>
+						person.active !== false ||
+						person.id === fields.payerId ||
+						person.id === expense?.payer.id,
+				)}
 				presets={presets}
 				presetsDisabled={pending || Boolean(saved)}
 				previousShares={recordedShares}

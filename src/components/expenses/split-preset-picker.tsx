@@ -36,7 +36,6 @@ interface PickerProps {
 	applied: AppliedPreset | null;
 	catalog: PresetCatalog | null;
 	context: PresetContext;
-	roster: Participant[];
 	amountMinor: number;
 	onApply: (snapshot: PresetAllocation, preset: SplitPreset, people: Participant[]) => void;
 	clearPayments: boolean;
@@ -84,7 +83,6 @@ export function SplitPresetPicker({
 	applied,
 	catalog: initial,
 	context,
-	roster,
 	amountMinor,
 	onApply,
 	clearPayments,
@@ -116,15 +114,9 @@ export function SplitPresetPicker({
 	const unavailable = catalog === emptyCatalog;
 	const suggestion = suggestSplitPreset(catalog, context);
 	const selected = catalog.presets.find((p) => p.id === selectedId);
-	// Number namesakes against the people the form will show after applying.
-	// Unavailable members use the same labels as the catalog's warning.
-	const names = useMemo(() => {
-		const selectedIds = new Set(selected?.members.map((m) => m.participantId));
-		const selectedPeople = catalog.people.filter((p) => selectedIds.has(p.id));
-		return participantNames(
-			selectedPeople.some((p) => !p.active) ? catalog.people : [...roster, ...selectedPeople],
-		);
-	}, [catalog.people, roster, selected]);
+	// The catalog has the whole current roster. Changing the selection must never
+	// change which person a number identifies, even after a membership change.
+	const names = useMemo(() => participantNames(catalog.people), [catalog.people]);
 	const proposal = selected ? propose(selected) : null;
 
 	useLayoutEffect(() => () => request.current?.abort(), [loadedCatalog, amountMinor, disabled]);
@@ -254,7 +246,7 @@ export function SplitPresetPicker({
 		onApply(
 			snapshot,
 			preset,
-			catalog.people.filter((p) => snapshot.participantIds.includes(p.id)),
+			catalog.people.filter((p) => p.active),
 		);
 		close("shareAllocations");
 	}
