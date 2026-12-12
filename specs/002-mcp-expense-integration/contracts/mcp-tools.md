@@ -92,11 +92,13 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 
 ### Payment currency
 
-Individual status, proof, and open-share changes require a CLP expense. Bulk reviews,
+Expense edit previews, updates, and individual status, proof, and open-share changes require a
+CLP expense. An edit never converts the recorded currency, even when only the name changes. Bulk reviews,
 bulk payments, and `record_reimbursement` require all pending balances between the two
 participants to be in CLP, in both directions, even with an explicit `expenseIds` selection.
 Otherwise the tool returns `UNSUPPORTED_CURRENCY` without a preview or changes. Ask the
-installation administrator to review the currency. Previously recorded payments still replay.
+installation administrator to review the currency. Previously recorded bulk payments and
+exact reimbursements still replay with their original confirmation or idempotency key.
 
 ### `set_my_payment_status`
 

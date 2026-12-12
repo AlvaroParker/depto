@@ -475,6 +475,7 @@ export async function updateExpenseTool(
 	if (preview) {
 		const result = await previewExpenseUpdate(actor.householdId, existing.val, parsed.data, actor);
 		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
+		if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 		if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 		if (result.val.kind !== "preview")
 			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
@@ -492,6 +493,7 @@ export async function updateExpenseTool(
 		existing.val.version,
 	);
 	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
+	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "not_found")
 		return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (result.val.kind === "version_conflict") return conflict();

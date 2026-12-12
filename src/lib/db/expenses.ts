@@ -3,6 +3,7 @@ import "server-only";
 import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 
 import type { Result } from "ts-results";
+import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import { getDatabase } from "@/lib/db/bindings";
 import {
 	type ExpenseIdempotencyInput,
@@ -665,6 +666,7 @@ export async function listExpenses(
 
 export type ExpenseMutation =
 	| { kind: "updated"; expense: ExpenseDetail; removedPaymentProofObjectKeys: string[] }
+	| { kind: "unsupported_currency" }
 	| { kind: "not_found" }
 	| { kind: "itemization_required" }
 	| { kind: "version_conflict" }
@@ -689,6 +691,9 @@ async function prepareExpenseUpdate(
 	existing: ExpenseDetail,
 	input: ExpensePatch,
 ) {
+	// The form and sparse patches both default to CLP. An edit must never relabel legacy money.
+	if (existing.currency !== DEFAULT_CURRENCY || input.currency !== existing.currency)
+		return { kind: "unsupported_currency" } as const;
 	const id = existing.id;
 	const receipt =
 		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
@@ -840,12 +845,13 @@ export async function updateExpense(
 			database
 				.prepare(
 					`UPDATE expenses SET
-			version = CASE WHEN version = ? AND deleted_at IS NULL THEN version + 1 ELSE 0 END,
-			merchant_name = ?, merchant_rut = ?, receipt_type = ?, receipt_folio = ?, itemization = ?, name = ?, description = ?, amount_minor = ?, currency = ?, expense_date = ?, kind_id = ?,
+			version = CASE WHEN version = ? AND currency = ? AND deleted_at IS NULL THEN version + 1 ELSE 0 END,
+			merchant_name = ?, merchant_rut = ?, receipt_type = ?, receipt_folio = ?, itemization = ?, name = ?, description = ?, amount_minor = ?, expense_date = ?, kind_id = ?,
 			split_mode = ?, paid_by_participant_id = ?, updated_at = ? WHERE id = ?`,
 				)
 				.bind(
 					existing.version,
+					existing.currency,
 					identity.merchantName,
 					identity.merchantRut,
 					identity.receiptType,
@@ -854,7 +860,6 @@ export async function updateExpense(
 					input.name,
 					input.description || null,
 					input.amountMinor,
-					input.currency,
 					input.expenseDate,
 					input.kindId,
 					plan.requestedSplitMode,

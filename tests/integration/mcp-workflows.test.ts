@@ -458,7 +458,16 @@ describe("Authenticated MCP SDK workflows", () => {
 		const history = () =>
 			bindings.database.prepare("SELECT * FROM expense_history ORDER BY id").all();
 		const before = await history();
+		const legacyExpense = () =>
+			bindings.database
+				.prepare("SELECT name, currency, version FROM expenses WHERE id=?")
+				.bind(foreign.expenseId)
+				.first();
+		const original = await legacyExpense();
+		const rename = { expenseId: foreign.expenseId, name: "Nombre corregido" };
 		for (const request of [
+			{ name: "preview_expense_update", arguments: rename },
+			{ name: "update_expense", arguments: rename },
 			{ name: "preview_pay_all_my_debt", arguments: target },
 			{
 				name: "pay_all_my_debt",
@@ -474,6 +483,7 @@ describe("Authenticated MCP SDK workflows", () => {
 				message: expect.stringContaining("CLP"),
 			});
 		}
+		expect(await legacyExpense()).toEqual(original);
 		expect((await history()).results).toEqual(before.results);
 		expect(await bindings.database.prepare("SELECT * FROM reimbursements").first()).toBeNull();
 		expect((await bindings.receipts.list()).objects).toEqual([]);

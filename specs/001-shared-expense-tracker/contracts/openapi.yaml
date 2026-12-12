@@ -35,7 +35,7 @@ components:
   responses:
     UnsupportedPaymentCurrency:
       description: >-
-        UNSUPPORTED_CURRENCY. Individual changes require a CLP expense. Bulk reviews and
+        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk reviews and
         payments require all pending balances between both participants to be in CLP,
         in both directions. No payment review is returned and no changes are made.
       content:
@@ -770,6 +770,7 @@ paths:
         "403": { description: Only root/admin may structurally edit an existing open expense }
         "404": { description: Expense not found }
         "409": { description: Paid reimbursement reset confirmation required }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
     delete:
       operationId: deleteExpense
       summary: Soft-delete an expense and retain its receipt
