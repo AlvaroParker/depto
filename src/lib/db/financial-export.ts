@@ -8,6 +8,12 @@ import type { MemberActor } from "@/lib/types/actor";
 export type ExportScope = "personal" | "household";
 export type ExportRow = Record<string, number | string | null>;
 
+export interface FinancialExport {
+	data: Record<string, ExportRow[]>;
+	files: ExportRow[];
+	scope: ExportScope;
+}
+
 // Keep the projection explicit. Account details, bank accounts, storage keys, invitation
 // tokens and idempotency records never belong in a portable financial dataset.
 const tables = {
@@ -100,7 +106,7 @@ const attachments = `SELECT 'boleta' AS tipo, id AS referencia_id, receipt_filen
 
 /** D1 runs the batch in one transaction, including the live role and membership check. */
 export function readFinancialExport(actor: MemberActor, scope: ExportScope, db = getDatabase()) {
-	return safeDbCall(async () => {
+	return safeDbCall<FinancialExport | null>(async () => {
 		const household = scope === "household";
 		const context = `WITH actor AS (
 			SELECT id, household_id FROM participants

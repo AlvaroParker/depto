@@ -1,0 +1,135 @@
+import "server-only";
+
+import { RECEIPT_EXTENSION_BY_TYPE, type ReceiptContentType } from "@/lib/const/receipts";
+import type { ExportRow, FinancialExport } from "@/lib/db/financial-export";
+import type { AllocatedReceipt } from "@/lib/types/itemization";
+
+function cell(value: ExportRow[string]) {
+	if (value === null) return "";
+	if (typeof value === "number") return String(value);
+	// Quoting alone doesn't prevent spreadsheets from interpreting a cell as a formula.
+	const literal = /^[\s\u0000-\u001f]*[=+@\-＝＋＠－]/u.test(value) ? "'" + value : value;
+	return `"${literal.replaceAll('"', '""')}"`;
+}
+
+async function* csv(rows: Iterable<ExportRow>) {
+	let columns: string[] | undefined;
+	for (const row of rows) {
+		if (!columns) {
+			columns = Object.keys(row);
+			yield "\uFEFF" + columns.join(";") + "\r\n";
+		}
+		yield columns.map((column) => cell(row[column])).join(";") + "\r\n";
+	}
+}
+
+function receipt(row: ExportRow) {
+	return row.detalle ? (JSON.parse(String(row.detalle)) as AllocatedReceipt) : null;
+}
+
+function* expenseRows(expenses: ExportRow[]) {
+	for (const expense of expenses) {
+		const row = { ...expense };
+		delete row.detalle;
+		yield { ...row, descuento_global_clp: receipt(expense)?.discountMinor ?? null };
+	}
+}
+
+function* itemRows(expenses: ExportRow[], allocations: boolean): Generator<ExportRow> {
+	for (const expense of expenses) {
+		for (const item of receipt(expense)?.items ?? []) {
+			const ids = { gasto_id: expense.id, producto_id: item.id };
+			if (allocations) {
+				for (const part of item.shareAllocations) {
+					yield { ...ids, participante_id: part.participantId, monto_clp: part.shareAmountMinor };
+				}
+			} else {
+				yield {
+					...ids,
+					producto: item.label,
+					precio_neto_clp: item.netAmountMinor,
+					descuento_global_aplicado_clp: item.discountMinor,
+					precio_final_clp: item.finalAmountMinor,
+				};
+			}
+		}
+	}
+}
+
+async function* json(scope: FinancialExport["scope"], tables: FinancialExport["data"]) {
+	yield `{"version":1,"moneda":"CLP","alcance":${JSON.stringify(scope)}`;
+	for (const [name, rows] of Object.entries(tables)) {
+		yield `,${JSON.stringify(name)}:[`;
+		for (const [index, row] of rows.entries()) {
+			const record: Record<string, unknown> = { ...row };
+			for (const key of ["detalle", "antes", "despues"]) {
+				if (typeof record[key] === "string") record[key] = JSON.parse(record[key]);
+			}
+			yield (index ? "," : "") + JSON.stringify(record);
+		}
+		yield "]";
+	}
+	yield "}";
+}
+
+const guide = `Abre resumen.csv para ver los saldos vigentes en pesos chilenos. Los archivos CSV
+usan punto y coma y codificación UTF-8. datos.json incluye las mismas tablas, los textos
+originales y el detalle de los productos dentro de cada gasto.
+
+En el resumen, pagado es lo adelantado al comercio y consumo es la parte de cada persona.
+Enviado y recibido corresponden a reembolsos. No vuelvas a sumar las transferencias ni
+sus aplicaciones a las cuotas. Los pagos históricos anotados directamente en una cuota
+pueden no tener una transferencia separada. Los gastos eliminados se conservan para
+consulta y no se suman al resumen.
+
+Relaciona las tablas por sus identificadores. En adjuntos, referencia_id apunta al gasto
+para una boleta y a la cuota o transferencia para un comprobante. Varios pagos pueden
+compartir el mismo archivo. Revisa la columna estado antes de guardar esta copia.
+Las fechas de gastos son locales y los instantes con Z están en UTC.
+`;
+
+// R2 streams go directly into the ZIP. No filename or object key from a user becomes a path.
+export async function* financialExportFiles(snapshot: FinancialExport, bucket?: R2Bucket) {
+	const files = new Map<string, string | null>();
+	const adjuntos: ExportRow[] = [];
+	for (const { object_key, ...metadata } of snapshot.files) {
+		const key = String(object_key);
+		if (bucket && !files.has(key)) {
+			const object = await bucket.get(key);
+			const extension = RECEIPT_EXTENSION_BY_TYPE[metadata.formato as ReceiptContentType];
+			if (object && object.size === metadata.bytes && extension) {
+				const name = `adjuntos/${files.size + 1}.${extension}`;
+				files.set(key, name);
+				yield { name, input: object.body, size: object.size };
+			} else {
+				await object?.body.cancel();
+				files.set(key, null);
+			}
+		}
+		const ruta = files.get(key) ?? null;
+		adjuntos.push({
+			...metadata,
+			ruta,
+			estado: !bucket ? "no solicitado" : ruta ? "incluido" : "no disponible",
+		});
+	}
+	const data = { ...snapshot.data, adjuntos };
+	yield { name: "LEEME.txt", input: guide };
+	if (bucket && adjuntos.some((row) => !row.ruta)) {
+		yield {
+			name: "ADJUNTOS_FALTANTES.txt",
+			input: "No se encontraron todos los archivos. Revisa adjuntos.csv.",
+		};
+	}
+	yield { name: "datos.json", input: json(snapshot.scope, data) };
+	const expenses = snapshot.data.gastos;
+	for (const [name, rows] of Object.entries(data)) {
+		if (rows.length) {
+			yield { name: name + ".csv", input: csv(name === "gastos" ? expenseRows(expenses) : rows) };
+		}
+	}
+	if (expenses.some((row) => row.detalle)) {
+		yield { name: "productos.csv", input: csv(itemRows(expenses, false)) };
+		yield { name: "repartos.csv", input: csv(itemRows(expenses, true)) };
+	}
+}

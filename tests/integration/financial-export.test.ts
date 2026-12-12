@@ -3,6 +3,7 @@ import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, softDeleteExpense } from "@/lib/db/expenses";
 import { readFinancialExport, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
+import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
@@ -91,6 +92,73 @@ describe("financial export snapshot", () => {
 			}),
 		);
 		expect(JSON.stringify(full?.data)).not.toContain("private-hash");
+	});
+
+	it("keeps original values in JSON, escapes spreadsheet cells and streams a shared proof only once", async () => {
+		const original = '=1+1;"Prueba"';
+		const key = "proofs/private-key";
+		await bindings.receipts.put(key, "png");
+		const proof = {
+			object_key: key,
+			nombre: "../foto.png",
+			formato: "image/png",
+			tipo: "cuota",
+			bytes: 3,
+		};
+		const files = financialExportFiles(
+			{
+				scope: "personal",
+				data: {
+					gastos: [
+						{
+							id: "g1",
+							nombre: original,
+							detalle: JSON.stringify({
+								discountMinor: 50,
+								items: [
+									{
+										id: "a",
+										label: "Pan",
+										netAmountMinor: 200,
+										discountMinor: 50,
+										finalAmountMinor: 150,
+										shareAllocations: [{ participantId: "p1", shareAmountMinor: 150 }],
+									},
+								],
+							}),
+						},
+					],
+				},
+				files: [
+					{ ...proof, referencia_id: "s1" },
+					{ ...proof, referencia_id: "s2" },
+					{ ...proof, referencia_id: "s3", object_key: "missing" },
+				],
+			},
+			bindings.receipts,
+		);
+		const contents = new Map<string, string>();
+		for await (const { name, input } of files) {
+			if (typeof input === "string") contents.set(name, input);
+			else if (input instanceof ReadableStream)
+				contents.set(name, await new Response(input).text());
+			else contents.set(name, (await Array.fromAsync(input)).join(""));
+		}
+		const json = contents.get("datos.json")!;
+		expect(json).not.toContain(key);
+		expect(JSON.parse(json)).toMatchObject({
+			gastos: [{ nombre: original, detalle: { discountMinor: 50 } }],
+			adjuntos: [
+				{ ruta: "adjuntos/1.png" },
+				{ ruta: "adjuntos/1.png" },
+				{ estado: "no disponible" },
+			],
+		});
+		expect(contents.get("adjuntos/1.png")).toBe("png");
+		expect(contents.has("ADJUNTOS_FALTANTES.txt")).toBe(true);
+		expect(contents.get("gastos.csv")).toContain(`"'=1+1;""Prueba"""`);
+		expect(contents.get("productos.csv")).toContain('"Pan";200;50;150');
+		expect(contents.get("repartos.csv")).toContain('"g1";"a";"p1";150');
 	});
 
 	it("checks the active role inside the snapshot and keeps other homes and unrelated purchases out", async () => {
