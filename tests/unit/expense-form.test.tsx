@@ -80,6 +80,34 @@ describe("expense form amounts", () => {
 		return user;
 	}
 
+	it("keeps the departure warning until the affected selection changes", async () => {
+		const message = "Revisa quién pagó y las personas que siguen en la casa.";
+		const reason = "Camila ya no está en la casa. Revisa cómo se reparte su parte.";
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					Response.json(
+						{ code: "VALIDATION_ERROR", errors: { participantIds: [reason] }, message },
+						{ status: 400 },
+					),
+				),
+		);
+		const user = await startSplit();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
+		await user.type(total(), "3000");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		await waitFor(() => expect(screen.getByText(message)).toHaveFocus());
+		await user.type(screen.getByLabelText("Nombre del gasto"), " libre");
+		expect(screen.getByText(reason)).toBeVisible();
+		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
+		await user.click(within(recipients).getByRole("checkbox", { name: "Camila" }));
+		expect(screen.queryByText(reason)).not.toBeInTheDocument();
+		expect(screen.queryByText(message)).not.toBeInTheDocument();
+		expect(total()).toHaveValue("3000");
+	});
+
 	// The total is unreadable after each of these prefixes until the last digit arrives.
 	it.each([
 		["before the total", "", "30.000"],

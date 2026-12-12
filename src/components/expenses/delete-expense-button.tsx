@@ -54,6 +54,7 @@ export function DeleteExpenseButton({
 	const router = useRouter();
 	const [opened] = useState(initial);
 	const request = useRef(0);
+	const panel = useRef<HTMLDivElement>(null);
 	const retrying = useRef(false);
 	const impact = useRef<HTMLHeadingElement>(null);
 	const [open, setOpen] = useState(false);
@@ -139,7 +140,11 @@ export function DeleteExpenseButton({
 				scrollableReview
 				title="¿Eliminar este gasto?"
 			>
-				<div className="grid min-w-0 gap-5">
+				<div
+					className="focus-visible:outline-accent grid min-w-0 gap-5 focus-visible:outline-2"
+					ref={panel}
+					tabIndex={-1}
+				>
 					{outside ? (
 						<StaleNotice changes={outside} expenseId={expenseId}>
 							Todavía no se elimina. Revisa el gasto actual antes de confirmar.
@@ -171,6 +176,8 @@ export function DeleteExpenseButton({
 							if (review) remove(review);
 							else {
 								retrying.current = true;
+								// The retry button becomes disabled while the next preview loads.
+								panel.current?.focus();
 								void load();
 							}
 						}}

@@ -48,11 +48,11 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 	if (draft.status === "discarded" || draft.publishedExpenseId)
 		return (
 			<main className="mx-auto max-w-3xl px-4 py-7 sm:px-7 sm:py-10">
-				{backLink}
+				{draft.publishedExpenseId ? null : backLink}
 				<h1 className="sr-only">
 					{draft.publishedExpenseId ? "Borrador publicado" : "Borrador descartado"}
 				</h1>
-				<div className="mt-6">
+				<div className="mt-6" role={draft.publishedExpenseId ? "alert" : undefined}>
 					<EmptyState
 						description={
 							draft.publishedExpenseId
@@ -67,6 +67,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 						}
 					/>
 				</div>
+				{draft.publishedExpenseId ? backLink : null}
 			</main>
 		);
 

@@ -243,7 +243,22 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	await page.getByRole("button", { name: "Eliminar gasto" }).click();
 	const deletion = page.getByRole("dialog", { name: "¿Eliminar este gasto?" });
 	await deletion.getByRole("button", { name: "Reintentar" }).focus();
+	const { promise: waiting, resolve: showImpact } = Promise.withResolvers<void>();
+	await page.route(
+		"**/api/expenses/*/review",
+		async (route) => {
+			await waiting;
+			await route.continue();
+		},
+		{ times: 1 },
+	);
 	await page.keyboard.press("Enter");
+	try {
+		await expect(deletion.getByRole("status")).toHaveText("Calculando a quién afecta…");
+		await expect(deletion.locator(":focus")).toHaveCount(1);
+	} finally {
+		showImpact();
+	}
 	await expect(person(deletion, "Trinidad")).toContainText("$4.000");
 	// The same key must never go from retrying the preview to confirming the deletion.
 	const impact = deletion.getByRole("heading", { name: "Cambian 3 personas" });

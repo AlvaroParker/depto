@@ -145,7 +145,24 @@ export function ExpenseForm({
 		},
 	);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
-	const [formError, setFormError] = useState("");
+	const [message, setFormError] = useState("");
+	// Each membership error describes the selection sent to the server. Editing one field
+	// must not clear a warning about a different person in another part of the purchase.
+	const [refused, setRefused] = useState<
+		(Pick<typeof fields, "payerId" | "participantIds" | "itemization"> & { error: ApiError }) | null
+	>(null);
+	const selectionErrors = refused && {
+		paidByParticipantId:
+			refused.payerId === fields.payerId ? refused.error.errors?.paidByParticipantId : undefined,
+		participantIds:
+			refused.participantIds === fields.participantIds
+				? refused.error.errors?.participantIds
+				: undefined,
+		itemization:
+			refused.itemization === fields.itemization ? refused.error.errors?.itemization : undefined,
+	};
+	const invalidSelection = selectionErrors && Object.values(selectionErrors).some(Boolean);
+	const formError = invalidSelection ? refused.error.message : message;
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
 	/** The record already exists, so this form must not save it a second time. */
@@ -161,8 +178,10 @@ export function ExpenseForm({
 
 	// Saving disables whatever had focus, which would leave a keyboard user nowhere.
 	useEffect(() => {
-		if (!pending && formError && document.activeElement === document.body) alert.current?.focus();
-	}, [formError, pending]);
+		if (pending || !formError) return;
+		if (invalidSelection || document.activeElement === document.body) alert.current?.focus();
+		if (invalidSelection) alert.current?.scrollIntoView?.({ block: "center" });
+	}, [formError, invalidSelection, pending]);
 
 	function leaveTo(href: string) {
 		setLeaving(true);
@@ -196,6 +215,7 @@ export function ExpenseForm({
 	}
 
 	function resetErrors(): boolean {
+		setRefused(null);
 		setErrors({});
 		setFormError("");
 		if (fields.focusAmountError()) return false;
@@ -298,6 +318,17 @@ export function ExpenseForm({
 			};
 			duplicates.handle(uncertain);
 			return fail(uncertain);
+		}
+		if (
+			error.code === "VALIDATION_ERROR" &&
+			(error.errors?.participantIds ||
+				error.errors?.paidByParticipantId ||
+				error.errors?.itemization)
+		) {
+			duplicates.close();
+			const { payerId, participantIds, itemization } = fields;
+			setRefused({ error, itemization, participantIds, payerId });
+			return;
 		}
 		if (!duplicates.handle(error)) fail(error);
 	}
@@ -411,7 +442,7 @@ export function ExpenseForm({
 			<ExpenseFields
 				autoFocusName
 				disabled={locked}
-				errors={errors}
+				errors={invalidSelection ? selectionErrors : errors}
 				expenseKinds={expenseKinds}
 				fields={fields}
 				isNew={!expense}
@@ -419,6 +450,7 @@ export function ExpenseForm({
 				onAttachReceipt={attachReceipt}
 				onPresetApplied={(people) => {
 					include(people);
+					setRefused(null);
 					setErrors({});
 					setFormError("");
 				}}
