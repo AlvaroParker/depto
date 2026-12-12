@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
 
 export function unauthorizedResponse() {
@@ -77,6 +78,13 @@ export function actorAuthenticationErrorResponse(
 		return diagnostic(response);
 	}
 	return diagnostic(bearerUnauthorizedResponse(request));
+}
+
+export function unsupportedPaymentCurrencyResponse() {
+	return NextResponse.json(UNSUPPORTED_PAYMENT_CURRENCY, {
+		status: 422,
+		headers: { "Cache-Control": "private, no-store" },
+	});
 }
 
 export function databaseErrorResponse() {

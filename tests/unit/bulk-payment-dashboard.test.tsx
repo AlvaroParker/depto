@@ -132,6 +132,19 @@ describe("bulk payment dashboard", () => {
 		expect(mocks.refresh).toHaveBeenCalledOnce();
 	});
 
+	it("withdraws the reviewed total when the server detects a currency change", async () => {
+		mocks.payAllDebt.mockResolvedValue(
+			Err({ code: "UNSUPPORTED_CURRENCY", message: "Hay gastos en otra moneda." }),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await user.click(await screen.findByRole("button", { name: "Registrar pago de $100.000" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Hay gastos en otra moneda.");
+		expect(screen.queryByText("Arriendo")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
+	});
+
 	it("requires the user to match the actual transfer and its proof to a changed amount", async () => {
 		mocks.payAllDebt.mockResolvedValueOnce(
 			Err({

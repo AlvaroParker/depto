@@ -31,6 +31,7 @@ import {
 } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
@@ -114,6 +115,7 @@ function acquireFile(input: McpFileInput, types: ReadonlySet<string>) {
 
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
+		unsupported_currency: UNSUPPORTED_PAYMENT_CURRENCY.message,
 		not_found: "No tienes una parte en ese gasto, o el gasto ya no existe.",
 		payer_immutable: "La parte de quien pagó ya está saldada y no admite reembolsos.",
 		forbidden: "Solo puedes cambiar tu propio reembolso.",
@@ -694,6 +696,7 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	}
 	try {
 		const result = await recordReimbursement(data, actor, hash, metadata);
+		if (result.kind === "unsupported_currency") return reimbursementError(result.kind);
 		if (result.kind === "conflict") return conflict();
 		if (result.kind === "insufficient_balance")
 			return mcpBusinessError(
@@ -717,6 +720,7 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 	if (denied) return denied;
 	const result = await previewActorBulkPayment(paidToParticipantId, actor);
 	if (result.err) return mcpBusinessError("No pudimos calcular el pago.");
+	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind !== "preview") return invalidPaymentTarget();
 	const { preview } = result.val;
 	return mcpSuccess(
@@ -757,6 +761,7 @@ export async function payAllMyDebtTool(
 			: mcpBusinessError(
 					"No pudimos marcar los pagos. Reintenta con el mismo confirmationToken; el pago no se duplicará.",
 				);
+	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "changed") {
 		// Only include participant and balance information with read permission.
 		const preview = actor.scopes.has("expenses:read") ? result.val.preview : undefined;

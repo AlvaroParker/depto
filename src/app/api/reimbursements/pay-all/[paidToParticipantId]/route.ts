@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
-import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/api/server";
+import {
+	actorAuthenticationErrorResponse,
+	databaseErrorResponse,
+	unsupportedPaymentCurrencyResponse,
+} from "@/lib/api/server";
 import {
 	BULK_PAYMENT_CHANGED_CODE,
 	BULK_PAYMENT_CONFIRMATION_HEADER,
@@ -25,7 +29,10 @@ interface BulkPaymentRouteContext {
 	params: Promise<{ paidToParticipantId: string }>;
 }
 
-function invalidTargetResponse(kind: "not_found" | "self_target"): NextResponse<ApiError> {
+function invalidTargetResponse(
+	kind: "not_found" | "self_target" | "unsupported_currency",
+): NextResponse<ApiError> {
+	if (kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	return kind === "not_found"
 		? NextResponse.json({ message: "No encontramos a esa persona." }, { status: 404 })
 		: NextResponse.json({ message: "No puedes pagarte a ti mismo." }, { status: 400 });

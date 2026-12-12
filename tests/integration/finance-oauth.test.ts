@@ -285,6 +285,44 @@ describe("finance API OAuth scope integration", () => {
 		const settled = await pay(reimbursementToken, "outdated");
 		expect(await settled.json()).toEqual(hiddenError);
 	});
+
+	it("withholds the review and rejects a stale confirmation for a legacy foreign expense", async () => {
+		state.auth.mockResolvedValue(FINANCE_SESSION);
+		const created = await createExpenseRoute(
+			new Request("https://expenses.example/api/expenses", {
+				method: "POST",
+				body: JSON.stringify({
+					amountMinor: 3000,
+					expenseDate: "2026-07-12",
+					kindId: "kind-other",
+					name: "Internet",
+					paidByParticipantId: "participant_camila",
+					participantIds: ["participant_alvaro", "participant_camila"],
+				}),
+			}),
+		);
+		expect(created.status).toBe(201);
+		const context = { params: Promise.resolve({ paidToParticipantId: "participant_camila" }) };
+		const path = "https://expenses.example/api/reimbursements/pay-all/participant_camila";
+		const preview = () => previewPayAllRoute(new Request(path), context);
+		const { confirmationToken } = (await (await preview()).json()) as { confirmationToken: string };
+		await bindings.database.prepare("UPDATE expenses SET currency='USD'").run();
+		const pay = await payAllRoute(
+			new Request(path, {
+				method: "POST",
+				headers: { "x-payment-confirmation": confirmationToken },
+			}),
+			context,
+		);
+		for (const response of [await preview(), pay]) {
+			expect(response.status).toBe(422);
+			expect(await response.json()).toEqual({
+				code: "UNSUPPORTED_CURRENCY",
+				message: expect.stringContaining("CLP"),
+			});
+		}
+	});
+
 	it("rejects forged image bytes and oversized streams without storing a receipt", async () => {
 		const token = "f".repeat(43);
 		await issue(token, ["expenses:write"]);

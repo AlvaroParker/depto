@@ -4,6 +4,7 @@ import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
+import { HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
 import {
 	type RecordReimbursementSchema,
@@ -95,18 +96,20 @@ export async function recordReimbursement(
 	const selection = input.expenseIds ? JSON.stringify(input.expenseIds) : null;
 	const source = `FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
 		WHERE e.household_id=? AND e.deleted_at IS NULL AND s.participant_id=? AND s.paid_to_participant_id=? AND s.remaining_minor>0`;
-	const participants = [actor.participantId, input.paidToParticipantId];
-	const scopedParticipants = [actor.householdId, ...participants];
+	const scopedParticipants = [actor.householdId, actor.participantId, input.paidToParticipantId];
 	const statements = [
+		// Even a selected payment reports the pair's remaining debt. Gate the whole payment
+		// before ranking any shares, including those outside the selection.
 		database
 			.prepare(
-				`INSERT INTO reimbursements (id,user_id,debtor_id,creditor_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size,household_id)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size)
+			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?
+			WHERE NOT ${HAS_FOREIGN_DEBT} RETURNING id`,
 			)
 			.bind(
+				...scopedParticipants,
 				id,
 				actor.userId,
-				...participants,
 				input.idempotencyKey,
 				hash,
 				input.amountMinor,
@@ -115,14 +118,13 @@ export async function recordReimbursement(
 				proof?.filename ?? null,
 				proof?.contentType ?? null,
 				proof?.sizeBytes ?? null,
-				actor.householdId,
 			),
 		database
 			.prepare(
 				`WITH eligible AS (
 			SELECT s.expense_id,s.id AS share_id,s.remaining_minor,e.expense_date,e.created_at,
 				(SELECT key FROM json_each(?) WHERE value=e.id) AS selection_order
-			${source} AND (? IS NULL OR e.id IN (SELECT value FROM json_each(?)))
+			${source} AND changes() = 1 AND (? IS NULL OR e.id IN (SELECT value FROM json_each(?)))
 		), ranked AS (
 			SELECT *,COALESCE(SUM(remaining_minor) OVER (ORDER BY selection_order,expense_date,created_at,expense_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS prior,
 				COUNT(*) OVER () AS eligible_count FROM eligible
@@ -163,8 +165,16 @@ export async function recordReimbursement(
 			)
 			.bind(...scopedParticipants, id),
 	];
+	let recorded: boolean;
 	try {
-		await expenseActorBatch(database, actor.householdId, actor.userId, timestamp, statements);
+		const [inserted] = await expenseActorBatch(
+			database,
+			actor.householdId,
+			actor.userId,
+			timestamp,
+			statements,
+		);
+		recorded = inserted.results.length > 0;
 	} catch (cause) {
 		if (isExpenseActorForbidden(cause)) throw cause;
 		const existing = await lookupReimbursement(
@@ -186,6 +196,8 @@ export async function recordReimbursement(
 		hash,
 		database,
 	);
+	if (!recorded)
+		return saved ? { ...saved, replayed: true } : ({ kind: "unsupported_currency" } as const);
 	if (!saved || saved.kind !== "recorded") throw new Error("No se pudo leer el pago registrado.");
 	return { ...saved, replayed: false };
 }

@@ -9,6 +9,7 @@ import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { fetchBulkPaymentPreview, payAllDebt } from "@/lib/api/bulk-payments";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
 	PAYMENT_PROOF_CONTENT_TYPES,
@@ -125,6 +126,12 @@ export function BulkPaymentDialog({
 			setProgress(null);
 			if (result.ok) {
 				onPaid(result.val);
+				return;
+			}
+			if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
+				setPreview(null);
+				setRejected(null);
+				setLoadError(result.val.message);
 				return;
 			}
 			if (!result.val.preview) {
