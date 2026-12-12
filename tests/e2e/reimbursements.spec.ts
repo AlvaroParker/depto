@@ -69,10 +69,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	await page.getByLabel("Monto (CLP)").fill("6000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
-	await page.waitForURL(
-		(url) => url.pathname.startsWith("/expenses/") && url.pathname !== "/expenses/new",
-	);
+	await saveNewExpense(page);
 	const expenseUrl = page.url();
 	await page.goto("/");
 	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();
