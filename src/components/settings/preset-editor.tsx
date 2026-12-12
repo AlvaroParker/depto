@@ -285,7 +285,7 @@ export function PresetEditor({
 	return (
 		<form
 			onChange={() => setInvalidInput(false)}
-			className="flex h-[min(46rem,calc(100dvh-6rem))] min-h-80 min-w-0 flex-col sm:h-[min(46rem,calc(100dvh-9.5rem))]"
+			className="flex h-[min(46rem,calc(100dvh-6rem))] min-h-80 min-w-0 flex-col [overflow-wrap:anywhere] sm:h-[min(46rem,calc(100dvh-9.5rem))]"
 			noValidate
 			onFocus={(event) => {
 				if (event.target.matches("input, select")) lastField.current = event.target;
@@ -361,7 +361,7 @@ export function PresetEditor({
 								"aria-describedby": messageId,
 								"aria-invalid": invalid,
 								className:
-									"border-control bg-paper text-ink placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 rounded-xl border px-3 text-right text-base tabular-nums outline-none focus:ring-3 disabled:opacity-50",
+									"border-control bg-paper text-ink placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 rounded-xl border px-3 text-right text-base tabular-nums outline-none focus:ring-3 disabled:opacity-50 max-[255px]:pr-1 max-[255px]:text-xs max-[255px]:tracking-tight",
 								disabled: !checked,
 								id: `part-${person.id}`,
 								onBlur: () => setVisited((previous) => ({ ...previous, [key]: true })),
@@ -372,7 +372,7 @@ export function PresetEditor({
 									className={cn(
 										"border-line grid min-w-0 items-start gap-x-4 border-t py-2",
 										method === "percentage"
-											? "grid-cols-[minmax(0,1fr)_8.5rem]"
+											? "min-[20rem]:grid-cols-[minmax(0,1fr)_8.5rem]"
 											: method !== "equal" && "sm:grid-cols-[minmax(0,1fr)_15rem]",
 									)}
 								>

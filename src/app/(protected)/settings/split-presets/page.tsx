@@ -18,7 +18,7 @@ export default async function PresetsPage() {
 	]);
 	if (catalog.err || kinds.err) throw new Error("Could not load split presets.");
 	return (
-		<main className="mx-auto max-w-3xl px-4 py-7 sm:px-7 sm:py-10">
+		<main className="mx-auto max-w-3xl px-4 py-7 [overflow-wrap:anywhere] sm:px-7 sm:py-10">
 			<Link
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
 				href="/settings"

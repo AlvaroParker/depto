@@ -102,8 +102,15 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 				body: JSON.stringify({ action, id: current?.id, version: current?.version, input }),
 			});
 			if (result.err) {
-				setError({ message: result.val.message });
-				if (result.val.httpStatus === 409) router.refresh();
+				const { code, httpStatus, message } = result.val;
+				const uncertain =
+					action === "create" && (code === "NETWORK_ERROR" || (httpStatus ?? 0) >= 500);
+				setError({
+					message: uncertain
+						? "No pudimos confirmar si se guardó. Revisa la lista antes de cambiar el nombre para evitar crear otra división."
+						: message,
+				});
+				if (uncertain || httpStatus === 409) router.refresh();
 				return;
 			}
 			setStatus(action === "delete" ? "División eliminada." : "División guardada.");
@@ -114,7 +121,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 	}
 
 	return (
-		<section className="mt-7 min-w-0">
+		<section className="mt-7 min-w-0 [overflow-wrap:anywhere]">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<Button onClick={() => show({})} disabled={pending}>
 					<Plus size={18} aria-hidden />
