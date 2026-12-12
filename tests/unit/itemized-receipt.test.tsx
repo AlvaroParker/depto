@@ -7,6 +7,7 @@ import { ItemizedReceipt } from "@/components/expenses/itemized-receipt";
 import type { ExpenseShare } from "@/lib/types/expense";
 import { allocateReceipt, type ItemizationInput } from "@/lib/types/itemization";
 import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
+import { participantLabels } from "@/lib/util/participant-names";
 
 const names: Record<string, string> = { p_ana: "Ana", p_beto: "Beto" };
 
@@ -36,7 +37,9 @@ function receipt(
 		}),
 	);
 	const breakdown = buildReceiptBreakdown({
-		activeParticipants: [shares[0].participant],
+		roster: participantLabels(
+			shares.map(({ participant }, index) => ({ ...participant, active: index === 0 })),
+		),
 		expense: {
 			amountMinor,
 			payer: shares[0].participant,

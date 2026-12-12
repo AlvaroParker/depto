@@ -4,7 +4,7 @@ import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { Participant } from "@/lib/types/participant";
-import { participantNames } from "@/lib/util/participant-names";
+import { participantLabels } from "@/lib/util/participant-names";
 
 /** Labels and departures from one read of the roster, so they always describe the same people. */
 export interface ParticipantRoster {
@@ -25,14 +25,13 @@ export async function readParticipantNames(
 		)
 		.bind(householdId)
 		.all<Participant & { userId: string | null; active: number }>();
-	const participants = participantNames(
+	const { participants, inactiveIds } = participantLabels(
 		rows.results.map((person) => ({ ...person, active: person.active === 1 })),
 	);
 	const actors = new Map<string, string>();
 	for (const { id, userId } of rows.results) {
 		if (userId) actors.set(userId, participants.get(id)!);
 	}
-	const inactiveIds = new Set(rows.results.filter(({ active }) => !active).map(({ id }) => id));
 	return { actors, inactiveIds, participants };
 }
 

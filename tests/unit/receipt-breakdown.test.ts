@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExpenseShare } from "@/lib/types/expense";
 import { allocateReceipt } from "@/lib/types/itemization";
+import { participantLabels, participantNames } from "@/lib/util/participant-names";
 import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
 
 const names = { p_ana: "Ana", p_beto: "Beto", p_caro: "Caro" } as const;
@@ -34,13 +35,31 @@ function purchase() {
 }
 
 const context = {
-	activeParticipants: purchase()
-		.expense.shares.map(({ participant }) => participant)
-		.filter(({ id }) => id !== "p_beto"),
+	roster: participantLabels(
+		purchase().expense.shares.map(({ participant }) => ({
+			...participant,
+			active: participant.id !== "p_beto",
+		})),
+	),
 	viewerParticipantId: "p_ana",
 };
 
 describe("buildReceiptBreakdown", () => {
+	it("keeps a literal household name distinct from numbers assigned to namesakes", () => {
+		const { expense } = purchase();
+		const [a, b, c] = expense.shares.map(({ participant }) => participant);
+		const people = [
+			{ ...a, name: "Camila" },
+			{ ...b, name: "Camila" },
+			{ ...c, name: "Cámila (1)" },
+		];
+		expect([...participantNames(people).values()]).toEqual([
+			"Camila (2)",
+			"Camila (3)",
+			"Cámila (1)",
+		]);
+	});
+
 	it("reconciles a discounted purchase and keeps people who left the household", () => {
 		const { expense, itemization } = purchase();
 		const breakdown = buildReceiptBreakdown({ ...context, expense, itemization });
@@ -122,7 +141,9 @@ describe("buildReceiptBreakdown", () => {
 
 		const { people } = buildReceiptBreakdown({
 			...context,
-			activeParticipants: expense.shares.map(({ participant }) => participant),
+			roster: participantLabels(
+				expense.shares.map(({ participant }) => ({ ...participant, active: true })),
+			),
 			expense,
 			itemization,
 		});
@@ -135,14 +156,22 @@ describe("buildReceiptBreakdown", () => {
 		const { expense, itemization } = purchase();
 		expense.shares[0].participant.name = expense.shares[1].participant.name = "Camila";
 		expense.payer = { id: "p_camila", name: "Camila", slug: "camila", sortOrder: -1 };
-		const activeParticipants = expense.shares.map(({ participant }) => participant);
+		const activeParticipants = expense.shares.map(({ participant }) => ({
+			...participant,
+			active: true,
+		}));
+		const otherCreditor = { ...expense.payer, id: "another", active: false, sortOrder: -2 };
 		const { lines, payerName, people, reconciles } = buildReceiptBreakdown({
 			...context,
-			activeParticipants,
+			roster: participantLabels([
+				...activeParticipants,
+				otherCreditor,
+				{ ...expense.payer, active: false },
+			]),
 			expense,
 			itemization,
 		});
-		expect(payerName).toBe("Camila (ya no está en la casa)");
+		expect(payerName).toBe("Camila (2) (ya no está en la casa)");
 		expect(reconciles).toBe(true);
 		expect(people.map((person) => person.name)).toEqual(["Camila (1)", "Camila (2)", "Ana"]);
 		expect(lines[0].shares.map(({ person }) => person.shortName)).toEqual([
@@ -152,7 +181,11 @@ describe("buildReceiptBreakdown", () => {
 		]);
 		const rejoined = buildReceiptBreakdown({
 			...context,
-			activeParticipants: [...activeParticipants, expense.payer],
+			roster: participantLabels([
+				...activeParticipants,
+				otherCreditor,
+				{ ...expense.payer, active: true },
+			]),
 			expense,
 			itemization,
 		});

@@ -1,11 +1,7 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
-import type { Participant } from "@/lib/types/participant";
-import {
-	comparableName,
-	participantNames,
-	withoutDepartureNote,
-} from "@/lib/util/participant-names";
+import type { ParticipantRoster } from "@/lib/db/participants";
+import { comparableName, withoutDepartureNote } from "@/lib/util/participant-names";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 export interface ReceiptPerson {
@@ -72,39 +68,25 @@ function shortenName(name: string, otherNames: string[]): string {
 	return name;
 }
 
-/** Keep the payer, shares and lines in the same order as the household's current namesakes. */
-export function expenseParticipantNames(
-	expense: Pick<ExpenseDetail, "payer" | "shares">,
-	activeParticipants: readonly Participant[],
-) {
-	const people = [expense.payer, ...expense.shares.map(({ participant }) => participant)];
-	// Current records replace historical references. The payer may have no share at all.
-	return participantNames([
-		...people.map((person) => ({ ...person, active: false })),
-		...activeParticipants,
-	]);
-}
-
 /**
  * Arranges a stored itemization for display. Every amount comes from the persisted lines, and
  * totals are added up from them so that `reconciles` compares two independent records.
  */
 export function buildReceiptBreakdown({
-	activeParticipants,
+	roster,
 	expense,
 	itemization,
 	viewerParticipantId,
 }: {
-	activeParticipants: readonly Participant[];
+	roster: Pick<ParticipantRoster, "participants" | "inactiveIds">;
 	expense: Pick<ExpenseDetail, "amountMinor" | "payer" | "shares">;
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
 }): ReceiptBreakdown {
-	const activeParticipantIds = new Set(activeParticipants.map(({ id }) => id));
-	const displayNames = expenseParticipantNames(expense, activeParticipants);
+	const { participants: displayNames, inactiveIds } = roster;
 	const people = expense.shares.map(({ participant }): ReceiptPerson => {
 		const name = displayNames.get(participant.id)!;
-		const leftHousehold = !activeParticipantIds.has(participant.id);
+		const leftHousehold = inactiveIds.has(participant.id);
 		return {
 			chargeCount: 0,
 			id: participant.id,

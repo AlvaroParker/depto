@@ -10,9 +10,10 @@ import { ReceiptField } from "@/components/expenses/receipt-field";
 import { ReceiptViewer } from "@/components/expenses/receipt-viewer";
 import { findExpenseById, findExpenseForReview } from "@/lib/db/expenses";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
-import { findActiveParticipants } from "@/lib/db/participants";
+import { getDatabase } from "@/lib/db/bindings";
+import { readParticipantNames } from "@/lib/db/participants";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
-import { buildReceiptBreakdown, expenseParticipantNames } from "@/lib/util/receipt-breakdown";
+import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
 
 interface ExpenseDetailPageProps {
 	params: Promise<{ id: string }>;
@@ -31,27 +32,24 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;
-	const [bankTransferDetails, members] = await Promise.all([
+	const [bankTransferDetails, roster] = await Promise.all([
 		findBankTransferDetails(actor.householdId, expense.payer.id),
-		findActiveParticipants(actor.householdId),
+		readParticipantNames(getDatabase(), actor.householdId),
 	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
-	if (members.err) throw new Error("Could not load household members.");
 	const breakdown = expense.itemization
 		? buildReceiptBreakdown({
-				activeParticipants: members.val,
+				roster,
 				expense,
 				itemization: expense.itemization,
 				viewerParticipantId: actor.participantId,
 			})
 		: null;
-	const names = breakdown
-		? new Map(breakdown.people.map(({ id, name }) => [id, name]))
-		: expenseParticipantNames(expense, members.val);
+	const names = roster.participants;
 	const participantNames = Object.fromEntries(
 		expense.shares.map(({ participant }) => [participant.id, names.get(participant.id)!]),
 	);
-	const payerName = breakdown?.payerName ?? names.get(expense.payer.id)!;
+	const payerName = names.get(expense.payer.id)!;
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<div className="flex items-center justify-between gap-4">
