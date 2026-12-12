@@ -387,6 +387,7 @@ export type SaveDraftOutcome = DraftRefusal | { draft: ExpenseDraft; kind: "upda
 
 /**
  * Replaces only the fields in `patch`, on exactly the version the actor saw.
+ * Only the creator can change visibility in the same write.
  *
  * An older version is always refused, even when the draft already holds every value in `patch`: that
  * alone cannot tell a retry from another tab that changed something else too. The refusal carries
@@ -399,6 +400,7 @@ export function saveExpenseDraft(
 	expectedVersion: number,
 	database: D1Database = getDatabase(),
 	editId?: string,
+	visibility?: ExpenseDraftVisibility,
 	now: Date = new Date(),
 ): Promise<Result<SaveDraftOutcome, DbError>> {
 	return safeDbCall(async () => {
@@ -420,7 +422,13 @@ export function saveExpenseDraft(
 			actor,
 			id,
 			expectedVersion,
-			{ bindings: [content], editId, set: "content = ?6" },
+			visibility === undefined
+				? { bindings: [content], editId, set: "content = ?6" }
+				: {
+						allowed: CREATOR_SQL,
+						bindings: [content, visibility],
+						set: "content = ?6, visibility = ?7",
+					},
 			now,
 		);
 	});

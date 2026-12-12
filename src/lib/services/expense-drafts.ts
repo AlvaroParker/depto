@@ -22,6 +22,7 @@ import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import {
 	createReviewedExpenseForActor,
+	findPossibleDuplicates,
 	reviewNewExpenseParticipants,
 } from "@/lib/services/expense-review";
 import type { ExpenseEmailConfig } from "@/lib/email/expense-created";
@@ -35,6 +36,7 @@ import {
 	type ExpenseDraft,
 	type ExpenseDraftContent,
 	type ExpenseDraftReview,
+	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
 import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
 import { withLineIds } from "@/lib/util/draft-lines";
@@ -100,12 +102,14 @@ export async function createDraftForActor(
 	return result.err ? { kind: "storage_error" } : result.val;
 }
 
+/** `visibility` changes who can see the draft in the same write. Only its creator may send it. */
 export async function saveDraftForActor(
 	actor: DraftActor,
 	id: string,
 	patch: Partial<ExpenseDraftContent>,
 	version: number,
 	{ database = getBindings().DB, editId }: { database?: D1Database; editId?: string } = {},
+	visibility?: ExpenseDraftVisibility,
 ): Promise<DraftInvalid | DraftStorageError | SaveDraftOutcome> {
 	try {
 		const errors = await findContentErrors(patch, actor, database);
@@ -113,7 +117,7 @@ export async function saveDraftForActor(
 	} catch {
 		return { kind: "storage_error" };
 	}
-	const result = await saveExpenseDraft(actor, id, patch, version, database, editId);
+	const result = await saveExpenseDraft(actor, id, patch, version, database, editId, visibility);
 	return result.err ? { kind: "storage_error" } : result.val;
 }
 
@@ -175,6 +179,21 @@ export async function reviewExpenseDraft(
 	}
 }
 
+/** Expenses that publishing this draft would stop to ask about. Empty while it is unfinished. */
+export async function findDraftDuplicates(
+	draft: ExpenseDraft,
+	householdId: string,
+	{ database }: Pick<DraftDependencies, "database"> = boundDependencies(),
+): Promise<PossibleDuplicate[] | null> {
+	try {
+		const evaluated = await evaluateDraft(draft.content, householdId, database);
+		if ("errors" in evaluated) return [];
+		return await findPossibleDuplicates(householdId, evaluated.input, [], database);
+	} catch {
+		return null;
+	}
+}
+
 export type PublishDraftOutcome =
 	| DraftInvalid
 	| DraftRefusal
@@ -184,7 +203,14 @@ export type PublishDraftOutcome =
 	/** Nothing was published, because nobody has reviewed these similar expenses yet. */
 	| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 	/** `expense` is null only when a replay finds that the expense was deleted afterwards. */
-	| { expense: ExpenseDetail | null; expenseId: string; kind: "published"; replayed: boolean };
+	| {
+			expense: ExpenseDetail | null;
+			expenseId: string;
+			kind: "published";
+			/** Present only on the attempt that created the expense, the only one that sends emails. */
+			notification?: "failed" | "sent" | "skipped";
+			replayed: boolean;
+	  };
 
 async function resolveSettledDraft(
 	stored: StoredDraft | null,
@@ -246,6 +272,7 @@ export async function publishDraftForActor(
 			expense: created.expense,
 			expenseId: created.expense.id,
 			kind: "published",
+			notification: created.notification,
 			replayed: false,
 		};
 	}
