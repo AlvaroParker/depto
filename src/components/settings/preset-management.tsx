@@ -32,6 +32,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const catalog = recovered?.from === loaded ? recovered.catalog : loaded;
 	const [editor, setEditor] = useState<{ preset?: SplitPreset; deleting?: boolean } | null>(null);
 	const [pending, startTransition] = useTransition();
+	const [checking, setChecking] = useState(false);
 	const [error, setError] = useState<{ message: string; retry?: ListCheck } | null>(null);
 	const [status, setStatus] = useState("");
 	const [confirming, setConfirming] = useState(false);
@@ -103,10 +104,12 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	// A full navigation during an outage can discard the form. Refresh only the list,
 	// checking the original name even if the person has edited it in the meantime.
 	async function checkList(check: ListCheck) {
+		setChecking(true);
 		const list = await apiRequest<PresetCatalog>("/api/split-presets", {
 			cache: "no-store",
 			signal: AbortSignal.timeout(8000),
 		});
+		setChecking(false);
 		if (list.err || !Array.isArray(list.val?.presets)) {
 			const reason =
 				list.err && (list.val.httpStatus === 401 || list.val.httpStatus === 403)
@@ -134,6 +137,12 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 
 	function save(input?: SplitPresetInput) {
 		const action = editor?.deleting ? "delete" : current ? "update" : "create";
+		// A different name can create a second division after an unanswered save.
+		// Check the original name first and let the person decide after seeing the result.
+		if (action === "create" && retry?.attemptedName && retry.attemptedName !== input?.name) {
+			onCheck?.();
+			return;
+		}
 		setError(null);
 		startTransition(async () => {
 			const result = await apiRequest("/api/admin/split-presets", {
@@ -273,13 +282,18 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 									Cancelar
 								</Button>
 								<Button variant="danger" disabled={pending} onClick={() => save()}>
-									{pending && !onCheck ? "Eliminando…" : "Eliminar división"}
+									{pending && !onCheck
+										? checking
+											? "Revisando…"
+											: "Eliminando…"
+										: "Eliminar división"}
 								</Button>
 							</div>
 						</div>
 					) : (
 						<PresetEditor
 							catalog={catalog}
+							checking={checking}
 							confirming={confirming}
 							dirtyRef={dirty}
 							error={error}

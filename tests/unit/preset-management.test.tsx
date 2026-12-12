@@ -156,10 +156,13 @@ describe("saved division editor", () => {
 		fetcher
 			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockImplementationOnce(async () => answer(200, catalog(preset)));
 		await user.click(save());
 		const dialog = within(screen.getByRole("dialog"));
 		await user.type(field, " y luz");
+		await user.click(save());
+		expect(writes()).toHaveLength(1);
 		await user.click(await dialog.findByRole("button", { name: "Revisar lista" }));
 		await waitFor(() =>
 			expect(dialog.getByRole("alert")).toHaveTextContent(/Ya existe «Internet»/),
@@ -263,10 +266,13 @@ describe("saved division editor", () => {
 		const user = userEvent.setup();
 		render(<PresetManagement catalog={catalog(preset)} kinds={[]} />);
 		await user.click(screen.getByRole("button", { name: "Eliminar Internet" }));
+		const list = Promise.withResolvers<Response>();
 		fetcher
 			.mockImplementationOnce(async () => answer(409, { message: "Revisa la lista." }))
-			.mockImplementationOnce(async () => answer(200, catalog()));
+			.mockReturnValueOnce(list.promise);
 		await user.click(screen.getByRole("button", { name: "Eliminar división" }));
+		expect(await screen.findByRole("button", { name: /Revisando/ })).toBeDisabled();
+		list.resolve(answer(200, catalog()));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(screen.getByRole("status")).toHaveTextContent(/ya no está guardada/);
 		expect(writes()).toHaveLength(1);

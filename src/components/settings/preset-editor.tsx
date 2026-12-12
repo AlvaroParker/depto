@@ -47,6 +47,7 @@ interface EditorProps {
 	error: { message: string } | null;
 	kinds: ExpenseKind[];
 	onCheck?: () => void;
+	checking: boolean;
 	onDiscard: () => void;
 	onResume: () => void;
 	onSave: (input: SplitPresetInput) => void;
@@ -170,6 +171,7 @@ export function PresetEditor({
 	error,
 	kinds,
 	onCheck,
+	checking,
 	onDiscard,
 	onResume,
 	onSave,
@@ -622,7 +624,9 @@ export function PresetEditor({
 							) : null}
 							<Button className="flex-1" disabled={pending} type="submit">
 								{pending && !onCheck
-									? "Guardando…"
+									? checking
+										? "Revisando…"
+										: "Guardando…"
 									: removed
 										? "Guardar como nueva división"
 										: replaced && current
