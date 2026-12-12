@@ -37,12 +37,14 @@ export function readAuditedExpense(database: D1Database, householdId: string, id
 export async function readParticipantNames(database: D1Database, householdId: string) {
 	const rows = await database
 		.prepare(
-			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId
+			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
 			 FROM participants WHERE household_id = ?`,
 		)
 		.bind(householdId)
-		.all<Participant & { userId: string | null }>();
-	const participants = participantNames(rows.results);
+		.all<Participant & { userId: string | null; active: number }>();
+	const participants = participantNames(
+		rows.results.map((person) => ({ ...person, active: person.active === 1 })),
+	);
 	const actors = new Map<string, string>();
 	for (const { id, userId } of rows.results) {
 		if (userId) actors.set(userId, participants.get(id)!);

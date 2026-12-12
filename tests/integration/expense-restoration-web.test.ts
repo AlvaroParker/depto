@@ -225,6 +225,9 @@ describe("web expense history and restoration", () => {
 			expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe(
 				"updated",
 			);
+			// Leaving changes the displayed name. Refused confirmations must add no events.
+			const afterDeparture = await view(expense.id);
+			expect(afterDeparture.entries).toHaveLength(before.entries.length);
 			// Missing IDs mean the member reviewed an empty set. An unrelated ID cannot stand in.
 			for (const expectedInactiveParticipantIds of [undefined, ["cabin_carla"]]) {
 				expect(
@@ -235,10 +238,10 @@ describe("web expense history and restoration", () => {
 				});
 			}
 			const fresh = await view(expense.id);
-			expect(fresh.entries).toEqual(before.entries);
+			expect(fresh.entries).toEqual(afterDeparture.entries);
 			expect(fresh.restoration).toMatchObject({
 				version: expectedVersion,
-				inactiveParticipants: [{ name: "Camila" }],
+				inactiveParticipants: [{ name: "Camila (ya no está en la casa)" }],
 			});
 			const reviewed = { expectedVersion, expectedInactiveParticipantIds: [CAMILA.participantId] };
 			await database
@@ -337,7 +340,7 @@ describe("web expense history and restoration", () => {
 
 		// Her debt still returns, so the person restoring is told that she left.
 		expect((await view(expense.id)).restoration).toMatchObject({
-			inactiveParticipants: [{ name: "Camila" }],
+			inactiveParticipants: [{ name: "Camila (ya no está en la casa)" }],
 		});
 	});
 
@@ -418,17 +421,18 @@ describe("web expense history and restoration", () => {
 		expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe("updated");
 
 		const history = await view(expense.id);
-		expect(history.deletedBy).toBe("Alex (2)");
-		expect(history.expense.payerName).toBe("Alex (2)");
-		expect(history.entries[1].actorName).toBe("Alex (1)");
+		const former = "Alex (ya no está en la casa)";
+		expect(history.deletedBy).toBe(former);
+		expect(history.expense.payerName).toBe(former);
+		expect(history.entries[1].actorName).toBe("Alex");
 		expect(history.entries[1].changes).toContainEqual({
 			label: "Quién pagó",
-			before: "Alex (1)",
-			after: "Alex (2)",
+			before: "Alex",
+			after: former,
 		});
 		expect(history.restoration).toMatchObject({
-			debts: [{ to: { name: "Alex (2)" } }],
-			inactiveParticipants: [{ name: "Alex (2)" }],
+			debts: [{ to: { name: former } }],
+			inactiveParticipants: [{ name: former }],
 		});
 	});
 

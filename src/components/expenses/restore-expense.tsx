@@ -16,6 +16,7 @@ import type {
 	RestoreExpenseResponse,
 } from "@/lib/types/expense-history";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 
 interface RestoreExpenseProps {
 	currency: string;
@@ -186,7 +187,9 @@ export function RestoreExpense({
 					) : null}
 					{review.inactiveParticipants.length ? (
 						<p className="text-pending-strong text-sm leading-5 [overflow-wrap:anywhere]">
-							{peopleList.format(review.inactiveParticipants.map(({ name }) => name))}{" "}
+							{peopleList.format(
+								review.inactiveParticipants.map(({ name }) => withoutDepartureNote(name)),
+							)}{" "}
 							{review.inactiveParticipants.length === 1
 								? "ya no participa en la casa."
 								: "ya no participan en la casa."}
