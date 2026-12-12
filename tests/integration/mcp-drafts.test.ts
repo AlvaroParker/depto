@@ -652,6 +652,16 @@ describe("MCP expense drafts and split presets", () => {
 			});
 			const unnamed = { file_id: "receipt", download_url: "https://example.invalid/boleta" };
 			const sameSize = { ...receiptInline, base64: btoa(atob(PNG_BASE64) + "casa") };
+			const conflict = await fail(camila, "update_expense_draft", {
+				draftId: draft.id,
+				version: draft.version,
+				receiptInline: sameSize,
+			});
+			expect(conflict).toMatchObject({
+				code: "DRAFT_VERSION_CONFLICT",
+				draft: { reviewUrl: draft.reviewUrl, version: draft.version + 1 },
+				message: expect.stringMatching(/no .*confirmar.*draft\.reviewUrl/i),
+			});
 			for (const file of [{ receiptInline }, { receiptInline: sameSize }, { receipt: unnamed }]) {
 				const replay = await call(camila, "create_expense_draft", {
 					content: request.content,

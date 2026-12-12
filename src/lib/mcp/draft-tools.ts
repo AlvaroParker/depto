@@ -70,6 +70,7 @@ function draftFailure(
 		| { errors: DraftErrors; kind: "invalid" }
 		| { kind: "storage_error" },
 	actor: OAuthActor,
+	uploadingReceipt = false,
 ): CallToolResult {
 	switch (failure.kind) {
 		case "storage_error":
@@ -87,7 +88,9 @@ function draftFailure(
 				: mcpBusinessError("Este borrador se descartó.", "DRAFT_DISCARDED");
 		case "version_conflict":
 			return mcpBusinessError(
-				"El borrador cambió. Esta solicitud no se aplicó, aunque un intento anterior sin respuesta pudo guardarse. Compara draft con lo que enviaste: si ya lo tiene, no lo repitas. Si no, revísalo con el usuario antes de hacer otro cambio.",
+				uploadingReceipt
+					? "El borrador cambió. Esta solicitud no se aplicó. No podemos confirmar si un intento anterior guardó tu archivo. El nombre y el tamaño no bastan para identificarlo. Pide al usuario que revise el comprobante en draft.reviewUrl antes de volver a adjuntarlo o publicar."
+					: "El borrador cambió. Esta solicitud no se aplicó, aunque un intento anterior sin respuesta pudo guardarse. Compara draft con lo que enviaste: si ya lo tiene, no lo repitas. Si no, revísalo con el usuario antes de hacer otro cambio.",
 				"DRAFT_VERSION_CONFLICT",
 				{ draft: draftDto(failure.draft, actor) },
 			);
@@ -302,7 +305,8 @@ export async function updateExpenseDraftTool(
 		if (!found.val) return draftFailure({ kind: "not_found" }, actor);
 		const { draft } = found.val;
 		if (draft.status !== "open") return draftFailure({ draft, kind: "closed" }, actor);
-		if (draft.version !== version) return draftFailure({ draft, kind: "version_conflict" }, actor);
+		if (draft.version !== version)
+			return draftFailure({ draft, kind: "version_conflict" }, actor, true);
 	}
 	let file: Awaited<ReturnType<typeof acquireFile>> | undefined;
 	try {
@@ -315,7 +319,7 @@ export async function updateExpenseDraftTool(
 		: removeReceipt
 			? await removeDraftReceipt(actor, draftId, version)
 			: await saveDraftForActor(actor, draftId, content, version, undefined, visibility);
-	if (saved.kind !== "updated") return draftFailure(saved, actor);
+	if (saved.kind !== "updated") return draftFailure(saved, actor, Boolean(receipt));
 	return draftResult(
 		saved.draft.visibility === "household"
 			? "Borrador actualizado. Lo ven todas las personas de la casa."

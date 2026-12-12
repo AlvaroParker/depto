@@ -638,11 +638,35 @@ describe("expense drafts", () => {
 		}
 	});
 
+	it("keeps a draft upload readable if the database commits after a timeout", async () => {
+		const draft = await create(COMPLETE);
+		let pending: D1PreparedStatement[] = [];
+		state.database = new Proxy(bindings.database, {
+			get(target, property) {
+				if (property === "batch")
+					return async (statements: D1PreparedStatement[]) => {
+						pending = statements;
+						throw new Error("Timed out before the write completed");
+					};
+				const value = Reflect.get(target, property) as unknown;
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		expect((await attach(draft)).status).toBe(503);
+		state.database = bindings.database;
+		expect(pending.length).toBeGreaterThan(0);
+		await bindings.database.batch(pending);
+		const file = await getReceipt(call("GET"), at(draft.id));
+		expect(file.status).toBe(200);
+		expect(new Uint8Array(await file.arrayBuffer())).toEqual(PNG_BYTES);
+	});
+
 	it("deletes only the file a draft stops using", async () => {
 		await bindings.receipts.put("receipts/unrelated.png", PNG_BYTES);
 		const draft = await create(COMPLETE);
 		await attach(draft);
 		const firstKey = await receiptKey("expense_drafts", draft.id);
+		const first = (await detail(draft.id)).draft.receipt;
 		// A stale upload leaves neither a change nor its own file behind.
 		expect((await attach(draft, 1)).status).toBe(409);
 		expect(await objectKeys()).toEqual([firstKey, "receipts/unrelated.png"].sort());
@@ -650,6 +674,10 @@ describe("expense drafts", () => {
 		expect((await attach(draft, 2)).status).toBe(200);
 		const secondKey = await receiptKey("expense_drafts", draft.id);
 		expect(secondKey).not.toBe(firstKey);
+		const second = (await detail(draft.id)).draft.receipt;
+		expect(second).toMatchObject({ filename: first?.filename, sizeBytes: first?.sizeBytes });
+		expect(second).toHaveProperty("uploadId", expect.any(String));
+		expect(second).not.toEqual(first);
 		expect(await objectKeys()).toEqual([secondKey, "receipts/unrelated.png"].sort());
 
 		const discard = () =>

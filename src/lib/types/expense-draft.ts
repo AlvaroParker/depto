@@ -158,7 +158,13 @@ export interface ExpenseDraft extends ExpenseDraftSummary {
 	lastEditId?: string;
 	participants: DraftParticipant[];
 	publishedExpenseId: string | null;
-	receipt: { contentType: string; filename: string; sizeBytes: number } | null;
+	receipt: {
+		contentType: string;
+		filename: string;
+		sizeBytes: number;
+		/** Distinguishes replacement uploads, including ones with identical metadata. */
+		uploadId?: string;
+	} | null;
 	status: ExpenseDraftStatus;
 	version: number;
 }

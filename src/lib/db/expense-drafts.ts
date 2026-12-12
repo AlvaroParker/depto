@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db/bindings";
 import { activeAdminSql, activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { canManageHousehold } from "@/lib/const/roles";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import {
 	draftParticipantIds,
@@ -189,6 +190,7 @@ async function mapStoredDraft(
 				contentType: receipt.contentType,
 				filename: receipt.filename,
 				sizeBytes: receipt.sizeBytes,
+				uploadId: await sha256Base64Url(receipt.objectKey),
 			},
 			status: row.status,
 			version: row.version,

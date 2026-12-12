@@ -412,8 +412,9 @@ async function changeDraftReceipt(
 		}
 	}
 	const result = await setExpenseDraftReceipt(actor, id, receipt, version, database);
-	// A failed response may follow a committed write, so the reference check decides in every case.
-	if (receipt && (result.err || result.val.kind !== "updated"))
+	// A timeout can precede the commit. Only a definite refusal rules out a future reference
+	// to the new upload. The previous key can be retired once nothing points to it.
+	if (receipt && result.ok && result.val.kind !== "updated")
 		await deleteUnreferencedReceipt(receipt.objectKey, dependencies);
 	if (previousKey) await deleteUnreferencedReceipt(previousKey, dependencies);
 	return result.err ? { kind: "storage_error" } : result.val;

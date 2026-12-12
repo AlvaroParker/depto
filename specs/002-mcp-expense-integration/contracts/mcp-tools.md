@@ -320,9 +320,12 @@ household, and grants no access by itself. After publication it opens the expens
 - Every change names the `version` the user was looking at. If it is no longer current, nothing
   changes and `DRAFT_VERSION_CONFLICT` returns the current `draft`.
 - After a lost answer or `TEMPORARILY_UNAVAILABLE`, repeat the same call with the same `version`. If
-  the first attempt was stored, the repetition returns `DRAFT_VERSION_CONFLICT`. Compare the attached
-  draft with what was sent. If it already holds the change, continue from its `version` without
-  sending it again. If not, review it with the user.
+  the first attempt was stored, the repetition returns `DRAFT_VERSION_CONFLICT`. Compare the fields
+  of the returned draft with what was sent. If it already holds the change, continue from its
+  `version` without sending it again. Otherwise review it with the user.
+- For a receipt upload, matching names, types and sizes cannot confirm which file was saved.
+  Ask the user to inspect the attachment at `draft.reviewUrl` before replacing it or publishing.
+  A stale update leaves the current file alone and does not fetch a remote descriptor again.
 - `initialPaidParticipantIds` says who already paid their part to the payer. When the draft has
   receipt lines before or after the change, and the change moves a marked part or the payer, send the
   list again. Otherwise `PAYMENT_CONFIRMATION_REQUIRED` names each person in `issues` and nothing
@@ -334,6 +337,8 @@ household, and grants no access by itself. After publication it opens the expens
 Publication records exactly the reviewed version, once. Concurrent calls and retries with the same
 version return the same `expenseId`, with `replayed: true` for all but the first. `expense` is included
 only with `expenses:read`. Emails follow the draft's `sendEmailNotifications`, which defaults to true.
+Delivery is best effort. If the write succeeds but its response is lost, a replay can recover the
+purchase without sending email. Replays never trigger a second notification.
 
 A draft that looks like an expense already recorded returns `POSSIBLE_DUPLICATE` and stays open. With
 `expenses:read` the answer lists the `duplicates`. Show them to the user. If it is another purchase,
