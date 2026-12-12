@@ -109,6 +109,13 @@ export function changedFields(
 	);
 }
 
+export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
+	return (
+		left.receipt?.filename === right.receipt?.filename &&
+		left.receipt?.sizeBytes === right.receipt?.sizeBytes
+	);
+}
+
 /**
  * Whether `attempt`, a save written on `base`, is exactly what `current` holds. Then that save
  * landed and only its answer was lost. Everything in the draft must match: equal values in just the
@@ -122,8 +129,7 @@ export function holdsAttempt(
 	return (
 		current.version === base.version + 1 &&
 		current.visibility === base.visibility &&
-		current.receipt?.filename === base.receipt?.filename &&
-		current.receipt?.sizeBytes === base.receipt?.sizeBytes &&
+		sameReceipt(current, base) &&
 		Object.keys(changedFields(attempt, storedContent(current))).length === 0
 	);
 }

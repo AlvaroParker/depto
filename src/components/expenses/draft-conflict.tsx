@@ -7,6 +7,7 @@ import {
 	type DraftFieldGroup,
 	mergeDrafts,
 	sameField,
+	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
@@ -201,8 +202,7 @@ export function DraftConflict({
 
 	const theirChanges = [
 		...onlyTheirs.flatMap((group) => describe(group, theirs, mine)),
-		...(latest.receipt?.filename === base.receipt?.filename &&
-		latest.receipt?.sizeBytes === base.receipt?.sizeBytes
+		...(sameReceipt(latest, base)
 			? []
 			: [{ label: "Comprobante", value: latest.receipt?.filename ?? "Sin comprobante" }]),
 		...(latest.visibility === base.visibility

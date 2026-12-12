@@ -12,6 +12,7 @@ import {
 	compareDrafts,
 	fieldValues,
 	holdsAttempt,
+	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
 import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
@@ -335,8 +336,14 @@ function DraftForm({
 		}
 		const error = result.val;
 		if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
-			setConflictNote("El comprobante no cambió. Cuando sigas, vuelve a intentarlo.");
 			setConflict(error.draft);
+			// It may be this same change, from an attempt that landed without an answer. A name and a
+			// size cannot prove it, so the person looks at the stored file before deciding.
+			if (!sameReceipt(error.draft, base)) {
+				setConflictNote("El comprobante guardado es otro. Revísalo antes de volver a cambiarlo.");
+				return "El comprobante guardado ya había cambiado.";
+			}
+			setConflictNote("El comprobante no cambió. Cuando sigas, vuelve a intentarlo.");
 			return "El comprobante no cambió.";
 		}
 		if (isClosed(error)) setFailure(error);
