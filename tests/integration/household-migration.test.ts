@@ -1,5 +1,3 @@
-import { readdir } from "node:fs/promises";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, createExpenseIdempotently, findExpenseById } from "@/lib/db/expenses";
@@ -16,6 +14,7 @@ import { hashPassword } from "@/lib/util/password";
 import {
 	applyMigrations,
 	createUnmigratedTestBindings,
+	migrationFiles,
 	type TestBindings,
 } from "../fixtures/miniflare";
 
@@ -25,8 +24,7 @@ const ORIGIN = "https://expenses.example";
 const TOKEN_HASH = "legacy-access-token-hash";
 
 async function legacyMigrations(): Promise<string[]> {
-	const files = await readdir(path.join(process.cwd(), "migrations"));
-	return files.filter((file) => file.endsWith(".sql") && file < "0023").sort();
+	return (await migrationFiles()).filter((file) => file < "0023");
 }
 
 /**
