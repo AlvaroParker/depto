@@ -1,6 +1,10 @@
 import type { DraftItemization, ExpenseDraftContent } from "@/lib/types/expense-draft";
-import { allocateReceipt } from "@/lib/types/itemization";
-import { divisionKey, isBlankLine, toItemizationInput } from "@/lib/util/receipt-lines";
+import {
+	divisionKey,
+	isBlankLine,
+	receiptReadyForPayment,
+	sumReceipt,
+} from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 /** Amount by participant ID. */
@@ -21,18 +25,8 @@ export function receiptShares(
 	participantIds: string[],
 	itemization: DraftItemization,
 ): Shares {
-	try {
-		const { shareAllocations } = allocateReceipt({
-			amountMinor,
-			itemization: toItemizationInput(itemization),
-			participantIds,
-		});
-		return Object.fromEntries(
-			shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-		);
-	} catch {
-		return {};
-	}
+	const totals = sumReceipt(itemization, participantIds);
+	return receiptReadyForPayment(totals, amountMinor) ? totals.shares : {};
 }
 
 /** Older drafts can contain several answers for one person. None takes precedence. */
@@ -141,9 +135,7 @@ export function unsettledMarks(
 		const nextAmountMinor = nextAmount(participantId);
 		// Parts that cannot be calculated are the same only when what decides them is.
 		const samePart =
-			previousAmountMinor === null || nextAmountMinor === null
-				? sameLines
-				: previousAmountMinor === nextAmountMinor;
+			previousAmountMinor === nextAmountMinor && (previousAmountMinor !== null || sameLines);
 		return samePart && !payerChanged
 			? []
 			: [{ nextAmountMinor, participantId, previousAmountMinor }];

@@ -478,7 +478,7 @@ describe("editing a stored draft", () => {
 			itemization: { discountMinor: null, items },
 			participantIds: [ALVARO],
 		});
-		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*\$/ });
+		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*(\$|Por revisar)/ });
 		const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
 
 		it("keeps an independently supplied net amount while replacing the discount before the price", async () => {
@@ -507,12 +507,37 @@ describe("editing a stored draft", () => {
 			await user.clear(price);
 			await user.type(price, "6000");
 			expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
+			expect(screen.getByRole("checkbox", { name: /Camila.*Por revisar/ })).toBeDisabled();
 			await user.click(save());
 			await screen.findByText("Borrador guardado.");
 			expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
 			await user.type(screen.getByLabelText("Descuento del producto 1"), "0");
+			expect(mark()).toBeEnabled();
 			await user.click(save());
 			expect(saves[1].content.itemization?.items[0].netAmountMinor).toBe(6_000);
+		});
+
+		it("waits for all discounted products to have recipients before quoting a payment", async () => {
+			const draft = draftWith(1, {
+				amountMinor: 9_000,
+				itemization: {
+					discountMinor: 1_000,
+					items: [
+						{ ...bread, netAmountMinor: 6_000, participantIds: [ALVARO, CAMILA] },
+						{ ...meat, netAmountMinor: 4_000, participantIds: [] },
+					],
+				},
+			});
+			const user = edit(draft);
+			expect(screen.getByRole("checkbox", { name: /Camila.*Por revisar/ })).toBeDisabled();
+			await user.click(screen.getByRole("button", { name: /Personas del producto 2/ }));
+			const picker = within(
+				screen.getByText("Carne es para…").closest<HTMLElement>('[role="dialog"]')!,
+			);
+			await user.click(picker.getByLabelText("Alvaro"));
+			await user.keyboard("{Enter}");
+			expect(mark()).toHaveAccessibleName(/\$2\.700/);
+			expect(mark()).toBeEnabled();
 		});
 
 		it("keeps an unassigned payment through an unrelated save until explicitly unchecked", async () => {
@@ -589,6 +614,10 @@ describe("editing a stored draft", () => {
 			const user = edit(draftWith(1, marked));
 			await user.click(screen.getByRole("button", { name: "Quitar producto 3: Queso" }));
 			expect(mark()).not.toBeChecked();
+			expect(mark()).toBeDisabled();
+			const receiptTotal = screen.getByLabelText("Total de la boleta (CLP)");
+			await user.clear(receiptTotal);
+			await user.type(receiptTotal, "6000");
 			await user.click(mark());
 			await user.click(save());
 			await waitFor(() => expect(saves).toHaveLength(1));
@@ -1095,6 +1124,44 @@ describe("editing a stored draft", () => {
 		expect(saves[0]?.content).toEqual(changes);
 	});
 
+	it("keeps an unassigned mark when someone else leaves and rejoins the split", async () => {
+		const trinidad = {
+			id: "participant_trinidad",
+			name: "Trinidad",
+			slug: "trinidad",
+			sortOrder: 3,
+		};
+		const user = edit(draftWith(1, { initialPaidParticipantIds: [trinidad.id] }), [
+			...participants,
+			trinidad,
+		]);
+		const camila = screen.getByRole("checkbox", { name: "Camila" });
+		await user.click(camila);
+		await user.click(camila);
+		await user.click(screen.getByRole("checkbox", { name: "Trinidad" }));
+		expect(screen.getByRole("checkbox", { name: /Trinidad\s*\$6\.666/ })).toBeChecked();
+	});
+
+	it.each([{ amounts: [] }, { amounts: [0, 5_000] }, { amounts: [0] }])(
+		"keeps $amounts separate from a temporary payer remainder",
+		async ({ amounts }) => {
+			const shareAllocations = [
+				{ participantId: ALVARO, shareAmountMinor: 6_000 },
+				...amounts.map((shareAmountMinor) => ({ participantId: CAMILA, shareAmountMinor })),
+			];
+			const draft = draftWith(1, { amountMinor: 6_000, splitMode: "open", shareAllocations });
+			const saves = serve(draftWith(2, { ...draft.content, description: "Cena" }));
+			const user = edit(draft);
+			const payer = screen.getByLabelText("¿Quién pagó?");
+			await user.selectOptions(payer, CAMILA);
+			await user.selectOptions(payer, ALVARO);
+			expect(screen.getByLabelText("Monto de Camila")).toHaveValue(amounts.length === 1 ? "0" : "");
+			await user.type(description(), "Cena");
+			await user.click(save());
+			expect(saves[0].content).toEqual({ description: "Cena" });
+		},
+	);
+
 	it("keeps a missing manual amount separate from an explicit zero", async () => {
 		const first = { participantId: ALVARO, shareAmountMinor: 20_000 };
 		const draft = draftWith(1, { splitMode: "custom", shareAllocations: [first] });
@@ -1164,6 +1231,28 @@ describe("editing a stored draft", () => {
 		await user.type(screen.getByLabelText("Monto de Camila"), "3000");
 		await user.click(save());
 		expect(saves[1]?.content).toEqual({ shareAllocations: [first, other] });
+	});
+
+	it("can discard a recovered edit even while a different amount needs resolving", async () => {
+		const first = { participantId: ALVARO, shareAmountMinor: 3_000 };
+		const other = { participantId: CAMILA, shareAmountMinor: 3_000 };
+		const base = draftWith(1, {
+			amountMinor: 6_000,
+			splitMode: "custom",
+			shareAllocations: [first, { ...other, shareAmountMinor: 0 }, other],
+		});
+		const user = edit(base);
+		const amount = screen.getByLabelText("Monto de Alvaro");
+		await user.clear(amount);
+		await user.type(amount, "2500");
+		cleanup();
+		edit({ ...base, version: 2, visibility: "household" });
+		await user.click(screen.getByRole("button", { name: "Elegir qué guardar" }));
+		expect(screen.getByRole("button", { name: /Revisa los montos para comparar/ })).toHaveFocus();
+		await user.click(screen.getByRole("button", { name: "Descartar mis cambios" }));
+		await screen.findByText("Estás viendo la última versión guardada.");
+		expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue("3000");
+		expect(screen.getByText(/más de un monto para Camila/i)).toHaveTextContent(/\$0.*\$3\.000/);
 	});
 
 	it("lets the payer join an incomplete open split without replacing a saved amount", async () => {

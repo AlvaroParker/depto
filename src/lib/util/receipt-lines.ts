@@ -304,6 +304,8 @@ export interface ReceiptTotals {
 	productsMinor: bigint;
 	/** What each person would owe for the lines written so far. */
 	shares: Record<string, number>;
+	/** Every priced line participates in this division, including the global discount. */
+	sharesComplete: boolean;
 	sumMinor: bigint;
 	exceedsLimit: boolean;
 }
@@ -314,9 +316,8 @@ export function sumReceipt(
 	participantIds: string[],
 ): ReceiptTotals {
 	const discount = discountMinor ?? 0;
-	const lines = items
-		.filter((item) => !isBlankLine(item))
-		.map((item) => ({ ...item, netAmountMinor: item.netAmountMinor ?? 0 }));
+	const written = items.filter((item) => !isBlankLine(item));
+	const lines = written.map((item) => ({ ...item, netAmountMinor: item.netAmountMinor ?? 0 }));
 	// Only individual inputs and the final expense have to fit in a safe integer.
 	// A discount can bring a larger subtotal back within that limit.
 	const add = (amounts: number[]) => amounts.reduce((sum, amount) => sum + BigInt(amount), 0n);
@@ -364,9 +365,19 @@ export function sumReceipt(
 		),
 		productsMinor: add(products.map((item) => linePrice(item) ?? 0)),
 		shares,
+		sharesComplete:
+			!discountExceedsProducts &&
+			shared.length === written.length &&
+			Object.keys(shares).length > 0 &&
+			written.every((item) => item.netAmountMinor !== null && !unfinishedDiscount(item)),
 		sumMinor,
 		exceedsLimit,
 	};
+}
+
+/** An unassigned product can absorb a discount and change even an apparently complete share. */
+export function receiptReadyForPayment(totals: ReceiptTotals, amountMinor: number) {
+	return totals.sharesComplete && totals.sumMinor === BigInt(amountMinor);
 }
 
 /**

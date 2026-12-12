@@ -215,6 +215,7 @@ export function ReceiptEditor({
 	const discountInvalid = totals.discountExceedsProducts || unreadableDiscount !== undefined;
 	const checkPrices = unfinished.some(unfinishedDiscount);
 	const sharesUnknown = discountInvalid || totals.exceedsLimit || checkPrices;
+	const showShares = !unreadableAmount && totals.sharesComplete;
 	const discountMistaken = discountLeft && unreadableDiscount !== undefined;
 	const balanced =
 		written.length > 0 &&
@@ -972,7 +973,7 @@ export function ReceiptEditor({
 							<PeopleTotals
 								people={sharing}
 								previousShares={previousShares}
-								shares={sharesUnknown ? null : totals.shares}
+								shares={showShares ? totals.shares : null}
 							/>
 						</div>
 					) : null}
@@ -1021,7 +1022,7 @@ export function ReceiptEditor({
 									inline
 									people={sharing}
 									previousShares={previousShares}
-									shares={sharesUnknown ? null : totals.shares}
+									shares={showShares ? totals.shares : null}
 								/>
 							</div>
 						) : null}

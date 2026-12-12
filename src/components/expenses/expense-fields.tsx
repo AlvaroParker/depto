@@ -39,6 +39,7 @@ import {
 	divisionKey,
 	isBlankLine,
 	RECEIPT_DISCOUNT_ID,
+	receiptReadyForPayment,
 	sumReceipt,
 	type UnreadableAmounts,
 	unreadableFields,
@@ -98,7 +99,7 @@ export interface InvalidAmounts {
 
 /** Someone already paid this amount to whoever paid the expense. */
 export interface PaidMark {
-	amountMinor: number;
+	amountMinor: number | null;
 	participantId: string;
 	payerId: string;
 }
@@ -254,20 +255,10 @@ export function useExpenseFields(
 		() => (itemization ? sumReceipt(itemization, participantIds) : null),
 		[itemization, participantIds],
 	);
-	// The lines of a receipt can give someone another amount, so there each mark keeps the one it was
-	// made for. Other divisions keep the marks and show the new amount next to them.
-	const [paidMarks, setPaidMarks] = useState<PaidMark[]>(() =>
-		initial.initialPaidParticipantIds.map((participantId) => ({
-			amountMinor: lineTotals?.shares[participantId] ?? 0,
-			participantId,
-			payerId: initial.payerId,
-		})),
-	);
 	// Only says where the amounts came from. The amounts themselves are the ones in the fields.
 	const [appliedCopy, setAppliedCopy] = useState<Omit<AppliedPreset, "state"> | null>(null);
 	/** Marks taken back because what they settled changed. The person decides again. */
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
-	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
 		setPaidMarks((current) => current.filter((mark) => !ids.has(mark.participantId)));
@@ -354,17 +345,31 @@ export function useExpenseFields(
 		return shareAmounts;
 	})();
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
+	const sharesUnknown =
+		hasAmountErrors ||
+		Boolean(receiptTotals && !receiptReadyForPayment(receiptTotals, amountMinor));
+	const paymentAmount = (id: string) => (sharesUnknown ? null : (resolvedShareAmounts[id] ?? 0));
+	// A draft can arrive with marks before every product has an amount and recipients.
+	// Never turn a provisional estimate into the amount someone confirmed.
+	const [paidMarks, setPaidMarks] = useState<PaidMark[]>(() =>
+		initial.initialPaidParticipantIds.map((participantId) => ({
+			amountMinor: paymentAmount(participantId),
+			participantId,
+			payerId: initial.payerId,
+		})),
+	);
+	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
 	// A saved mark can precede the person's first line. Keep it visible until the
 	// amount or payer changes, including when a previously assigned share disappears.
 	const staleMarks = itemization
 		? paidMarks.filter(
 				({ amountMinor: paid, participantId: id, payerId: to }) =>
-					to !== payerId || paid !== (resolvedShareAmounts[id] ?? 0),
+					to !== payerId || paid !== paymentAmount(id),
 			)
 		: [];
 	if (staleMarks.length > 0) reopenMarks(staleMarks);
 	const paidWithoutAmount =
-		hasAmountErrors || amountMinor <= 0
+		sharesUnknown || amountMinor <= 0
 			? []
 			: participants.filter(
 					({ id }) =>
@@ -406,8 +411,8 @@ export function useExpenseFields(
 		const { amountMinor: paid, participantId: id, payerId: to } = mark;
 		const name = nameOf(id);
 		if (!name || id === payerId || initialPaidParticipantIds.includes(id)) return [];
-		if (paid === 0)
-			return resolvedShareAmounts[id]
+		if (paid === 0 || paid === null)
+			return paymentAmount(id)
 				? [
 						{
 							id,
@@ -480,16 +485,15 @@ export function useExpenseFields(
 	}
 
 	function changePayer(nextPayerId: string) {
-		if (!itemization && splitMode === "open") {
-			if (nextPayerId && !participantIds.includes(nextPayerId)) {
-				setParticipantIds((current) => [...current, nextPayerId]);
-			}
-			if (payerId) {
-				setShareAmounts((current) => ({
-					...current,
-					[payerId]: openPayerAmount(readableTotal),
-				}));
-			}
+		// The open remainder belongs to the role. When the payer changes, leave
+		// each person's own answer (including a missing amount) in the manual fields.
+		if (
+			!itemization &&
+			splitMode === "open" &&
+			nextPayerId &&
+			!participantIds.includes(nextPayerId)
+		) {
+			setParticipantIds((current) => [...current, nextPayerId]);
 		}
 		setPayerId(nextPayerId);
 		// With receipt lines, every mark made for another payer is taken back and explained. That
@@ -503,8 +507,8 @@ export function useExpenseFields(
 			? [...participantIds, participantId]
 			: participantIds.filter((id) => id !== participantId);
 		setParticipantIds(next);
-		if (!itemization)
-			setPaidMarks((current) => current.filter((mark) => next.includes(mark.participantId)));
+		if (!itemization && !selected)
+			setPaidMarks((current) => current.filter((mark) => mark.participantId !== participantId));
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
@@ -531,7 +535,8 @@ export function useExpenseFields(
 	function togglePaid(participantId: string, paid: boolean) {
 		const others = (marks: PaidMark[]) =>
 			marks.filter((mark) => mark.participantId !== participantId);
-		const amount = resolvedShareAmounts[participantId] ?? 0;
+		const amount = paymentAmount(participantId);
+		if (paid && !amount) return;
 		setPaidMarks((current) => [
 			...others(current),
 			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),
@@ -562,7 +567,7 @@ export function useExpenseFields(
 			reopenMarks(
 				paidMarks.map((mark) => ({
 					...mark,
-					amountMinor: resolvedShareAmounts[mark.participantId] ?? 0,
+					amountMinor: paymentAmount(mark.participantId),
 					payerId,
 				})),
 			);
@@ -694,6 +699,7 @@ export function useExpenseFields(
 		setSendEmailNotifications,
 		shareAllocations,
 		shareValues,
+		sharesUnknown,
 		splitMode,
 		togglePaid,
 		toggleParticipant,
@@ -819,9 +825,7 @@ export function ExpenseFields({
 	const allocationDifference = amountMinor - allocatedTotal;
 	const shareError =
 		errors.shareAllocations?.[0] ?? (manualAllocationInvalid && errors.manualTotal?.[0]);
-	const sharesUnknown =
-		fields.hasAmountErrors ||
-		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
+	const { sharesUnknown } = fields;
 	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
 	const missingShare = draft && selectedParticipants.some(({ id }) => !hasDraftAmount(fields, id));
 	const openPayerUnavailable = Boolean(
@@ -1272,8 +1276,9 @@ export function ExpenseFields({
 							<legend className="px-1 text-sm font-semibold">¿Quién ya pagó su parte?</legend>
 							<p className="text-ink-muted flex items-start gap-2 text-xs leading-5">
 								<BadgeCheck aria-hidden className="text-positive mt-0.5 shrink-0" size={16} />
-								Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto
-								indicado arriba.
+								{itemization && sharesUnknown
+									? "Completa los precios, descuentos y participantes y revisa el total antes de marcar pagos. Puedes quitar una marca guardada."
+									: "Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto indicado arriba."}
 							</p>
 							<div className="grid min-w-0 gap-2 sm:grid-cols-2">
 								{eligibleInitialPaidParticipants.map((participant) => {

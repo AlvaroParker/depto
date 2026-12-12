@@ -815,14 +815,25 @@ function DraftForm({
 				}
 			>
 				{conflict && (fields.hasAmountErrors || mustResolve) ? (
-					<Button
-						onClick={() => {
-							if (!fields.focusAmountError()) document.getElementById("shareAllocations")?.focus();
-						}}
-						variant="secondary"
-					>
-						Revisa los montos para comparar los cambios
-					</Button>
+					<div className="grid gap-3">
+						<Button
+							id={DRAFT_CONFLICT_ID}
+							onClick={() => {
+								if (!fields.focusAmountError())
+									document.getElementById("shareAllocations")?.focus();
+							}}
+							variant="secondary"
+						>
+							Revisa los montos para comparar los cambios
+						</Button>
+						<Button
+							disabled={locked}
+							onClick={() => saveMerged(storedContent(conflict), conflict, "edits")}
+							variant="ghost"
+						>
+							Descartar mis cambios
+						</Button>
+					</div>
 				) : conflict ? (
 					<DraftConflict
 						base={base}

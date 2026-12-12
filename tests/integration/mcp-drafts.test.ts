@@ -730,6 +730,42 @@ describe("MCP expense drafts and split presets", () => {
 		});
 	});
 
+	it("asks before carrying a payment from an unfinished discounted receipt to the final split", async () => {
+		const camila = await connect("camila");
+		const receipt = (people: string[]) => ({
+			discountMinor: 1_000,
+			items: [
+				{ label: "Pan", netAmountMinor: 6_000 },
+				{ label: "Té", netAmountMinor: 4_000, participantIds: people },
+			],
+		});
+		const marked = { initialPaidParticipantIds: [CAMILA] };
+		const draft = await create(camila, {
+			...COMPLETE,
+			...marked,
+			amountMinor: 9_000,
+			participantIds: [ALVARO, CAMILA],
+			paidByParticipantId: ALVARO,
+			itemization: receipt([]),
+		});
+		const target = { draftId: draft.id, version: draft.version };
+		const finished = { itemization: receipt([ALVARO]) };
+		expect(
+			await fail(camila, "update_expense_draft", { ...target, content: finished }),
+		).toMatchObject({ code: "PAYMENT_CONFIRMATION_REQUIRED" });
+		const confirmed = DraftResult.parse(
+			await call(camila, "update_expense_draft", {
+				...target,
+				content: { ...finished, ...marked },
+			}),
+		);
+		expect(confirmed.review?.ready).toBe(true);
+		expect(confirmed.review?.shares.find((part) => part.participant.id === CAMILA)).toMatchObject({
+			shareAmountMinor: 2_700,
+			status: "paid",
+		});
+	});
+
 	it("asks again about a payment when the lines give that person another part", async () => {
 		const camila = await connect("camila");
 		// A change of payer still needs to identify both people when they have the same name.
