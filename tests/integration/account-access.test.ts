@@ -8,6 +8,7 @@ import { PUT as changeEmail } from "@/app/api/profile/email/route";
 import { POST as sendVerification } from "@/app/api/profile/email/verification/route";
 import { DELETE as endSession } from "@/app/api/profile/sessions/[id]/route";
 import { DELETE as endOtherSessions } from "@/app/api/profile/sessions/route";
+import { POST as decideConsent } from "@/app/oauth/authorize/decision/route";
 import { auth } from "@/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { accountSessionToken, accountSessionView } from "@/lib/auth/session-token";
@@ -213,6 +214,16 @@ describe("account access", () => {
 			const detail = { params: Promise.resolve({ id: device.id }) };
 			expect((await endSession(request(), detail)).status).toBe(503);
 			expect((await participants(request())).status).toBe(503);
+			const consent = (accept: string) =>
+				decideConsent(
+					request(undefined, undefined, { accept, origin: "https://expenses.example" }),
+				);
+			const browser = await consent("text/html");
+			expect(browser.status).toBe(503);
+			expect(await browser.text()).toContain("Vuelve a la página anterior");
+			const client = await consent("application/json");
+			expect(client.status).toBe(503);
+			expect(await client.json()).toMatchObject({ error: "temporarily_unavailable" });
 			const restored = await accountSessionToken({ token: unavailable! });
 			expect(accountSessionView({ token: restored!, session }).user?.id).toBe("ana");
 			actAs("ana", "another-device");

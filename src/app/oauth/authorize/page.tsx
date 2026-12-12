@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { SessionUnavailable } from "@/components/auth/auth-card";
 import { ConsentForm } from "@/components/oauth/consent-form";
 import { getPageContext } from "@/lib/auth/page";
 import { findOAuthClient } from "@/lib/db/oauth";
@@ -48,6 +49,7 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 	}));
 	const selectedHouseholdId = context.kind === "household" ? context.membership.householdId : null;
 	const client = await findOAuthClient(fields.client_id);
+	if (client.err) return <SessionUnavailable />;
 	const scopes = parseOAuthScopes(fields.scope);
 	let origin: string;
 	try {
@@ -60,7 +62,6 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		);
 	}
 	const valid =
-		client.ok &&
 		client.val &&
 		!client.val.revokedAt &&
 		client.val.redirectUris.includes(fields.redirect_uri) &&
@@ -73,7 +74,7 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		scopes &&
 		scopes.every((scope) => client.val!.scopes.includes(scope)) &&
 		(!scopes.includes("offline_access") || client.val.grantTypes.includes("refresh_token"));
-	if (!valid || !scopes || !client.ok || !client.val) {
+	if (!valid || !scopes || !client.val) {
 		return (
 			<p className="text-ink-muted mx-auto max-w-xl p-8 text-sm leading-6">
 				Esta solicitud de conexión no es válida o ya venció. Vuelve a la aplicación e inicia la

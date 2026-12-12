@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { unavailablePageResponse } from "@/lib/auth/unavailable";
 import {
 	consumeOAuthRateLimit,
 	createGrantAndAuthorizationCode,
@@ -10,15 +11,29 @@ import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { parseOAuthScopes } from "@/lib/oauth/validation";
 import { getClientAddress } from "@/lib/util/request";
 
+/** The consent form navigates here, so a browser needs a way back to its original request. */
+function consentUnavailable(request: Request, resultUncertain = false) {
+	if (request.headers.get("accept")?.includes("text/html")) {
+		return unavailablePageResponse(
+			resultUncertain
+				? "No pudimos confirmar la conexión. Revisa las aplicaciones conectadas en Ajustes antes de volver a intentarlo."
+				: "No pudimos procesar tu respuesta. Vuelve a la página anterior, espera unos segundos y revisa la solicitud antes de volver a intentarlo.",
+		);
+	}
+	return oauthErrorResponse(
+		resultUncertain ? "server_error" : "temporarily_unavailable",
+		"Authorization is unavailable.",
+		503,
+	);
+}
+
 export async function POST(request: Request) {
 	const origin = getOAuthOrigin(request);
 	if (request.headers.get("origin") !== origin) {
 		return oauthErrorResponse("invalid_request", "The consent origin is invalid.", 403);
 	}
 	const session = await auth();
-	if (session?.storageUnavailable) {
-		return oauthErrorResponse("temporarily_unavailable", "Authorization is unavailable.", 503);
-	}
+	if (session?.storageUnavailable) return consentUnavailable(request);
 	if (!session?.user) {
 		return oauthErrorResponse("access_denied", "A signed-in household member is required.", 403);
 	}
@@ -38,9 +53,7 @@ export async function POST(request: Request) {
 		await sha256Base64Url(`${clientId}:${getClientAddress(request)}`),
 		{ blockMs: 15 * 60_000, limit: 20, windowMs: 60 * 60_000 },
 	);
-	if (rateLimit.err) {
-		return oauthErrorResponse("temporarily_unavailable", "Authorization is unavailable.", 503);
-	}
+	if (rateLimit.err) return consentUnavailable(request);
 	if (!rateLimit.val) {
 		return oauthErrorResponse("temporarily_unavailable", "Too many authorization attempts.", 429);
 	}
@@ -49,8 +62,7 @@ export async function POST(request: Request) {
 	const resource = value("resource");
 	const scopes = parseOAuthScopes(value("scope"));
 	const client = await findOAuthClient(clientId);
-	if (client.err)
-		return oauthErrorResponse("temporarily_unavailable", "Client lookup is unavailable.", 503);
+	if (client.err) return consentUnavailable(request);
 	if (
 		!client.val ||
 		client.val.revokedAt ||
@@ -86,7 +98,7 @@ export async function POST(request: Request) {
 		scopes,
 		userId: session.user.id,
 	});
-	if (issued.err) return oauthErrorResponse("server_error", "Authorization is unavailable.", 503);
+	if (issued.err) return consentUnavailable(request, true);
 	if (!issued.val) {
 		return oauthErrorResponse("access_denied", "Choose a household you belong to.", 403);
 	}

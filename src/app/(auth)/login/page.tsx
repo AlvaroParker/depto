@@ -18,12 +18,12 @@ interface LoginPageProps {
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
 	const configured = await hasAnyAccount();
-	if (configured.err) throw new Error("Could not check bootstrap status.");
+	if (configured.err) return <SessionUnavailable />;
 	if (!configured.val) redirect("/setup");
 	const session = await auth();
 	if (session?.storageUnavailable) return <SessionUnavailable />;
-	if (session?.user) redirect("/");
 	const callbackUrl = safeLocalPath((await searchParams).callbackUrl);
+	if (session?.user) redirect(/^\/login\/*(?:[?#]|$)/.test(callbackUrl) ? "/" : callbackUrl);
 
 	return (
 		<div className="grid min-h-screen lg:grid-cols-[minmax(0,1.1fr)_minmax(28rem,0.9fr)]">
