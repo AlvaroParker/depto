@@ -33,8 +33,18 @@ export function readAuditedExpense(database: D1Database, householdId: string, id
 		.first<AuditedExpense>();
 }
 
+/** Labels and departures from one read of the roster, so they always describe the same people. */
+export interface ParticipantRoster {
+	actors: ReadonlyMap<string, string>;
+	inactiveIds: ReadonlySet<string>;
+	participants: ReadonlyMap<string, string>;
+}
+
 /** Everyone who ever took part in the household, so old values keep their names. */
-export async function readParticipantNames(database: D1Database, householdId: string) {
+export async function readParticipantNames(
+	database: D1Database,
+	householdId: string,
+): Promise<ParticipantRoster> {
 	const rows = await database
 		.prepare(
 			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
@@ -49,14 +59,15 @@ export async function readParticipantNames(database: D1Database, householdId: st
 	for (const { id, userId } of rows.results) {
 		if (userId) actors.set(userId, participants.get(id)!);
 	}
-	return { actors, participants };
+	const inactiveIds = new Set(rows.results.filter(({ active }) => !active).map(({ id }) => id));
+	return { actors, inactiveIds, participants };
 }
 
 export async function readHistoryNames(
 	database: D1Database,
 	householdId: string,
 	expenseId: string,
-): Promise<HistoryNames> {
+): Promise<HistoryNames & ParticipantRoster> {
 	const [people, kinds, shares, transfers] = await Promise.all([
 		readParticipantNames(database, householdId),
 		database

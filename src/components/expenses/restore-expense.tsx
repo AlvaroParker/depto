@@ -228,7 +228,10 @@ export function RestoreExpense({
 								))}
 							</dl>
 							<p className="text-ink-muted leading-5">
-								Si se devolvió el dinero, corrige el pago después de restaurar el gasto.
+								Vuelven tal como se registraron. Si se devolvió dinero o un monto no coincide,
+								resuélvanlo antes de restaurar. Después, solo quien pagó su parte completa y sigue
+								en la casa puede marcarla como pendiente. Un pago parcial o de alguien que ya salió
+								podría no tener corrección aquí.
 							</p>
 						</div>
 					) : null}

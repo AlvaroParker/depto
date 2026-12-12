@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { getDatabase } from "@/lib/db/bindings";
 import {
 	type AuditedExpense,
+	type ParticipantRoster,
 	readAuditedExpense,
 	readDeletionActors,
 	readHistoryNames,
@@ -59,7 +60,7 @@ export function getExpenseHistoryView(
 		]);
 		const [deletionActors, restoration] = await Promise.all([
 			readDeletionActors(database, householdId, [expenseId], names.actors),
-			expense.deletedAt ? reviewRestoration(actor, expense, database, names.participants) : null,
+			expense.deletedAt ? reviewRestoration(actor, expense, database, names) : null,
 		]);
 		return {
 			deletedBy: deletionActors.get(expenseId) ?? null,
@@ -107,11 +108,15 @@ async function readWholeOperations(
 	return { events, nextBeforeEventId };
 }
 
+/**
+ * Names and departures must come from the same roster. If someone leaves or rejoins afterwards, the
+ * reviewed inactive people no longer match the household and the confirmation is rejected.
+ */
 async function reviewRestoration(
 	actor: HistoryActor,
 	expense: AuditedExpense,
 	database: D1Database,
-	names: ReadonlyMap<string, string>,
+	{ inactiveIds, participants: names }: ParticipantRoster,
 ): Promise<RestorationReview | null> {
 	if (expense.currency !== "CLP") return null;
 	const [people, outstanding] = await Promise.all([
@@ -134,7 +139,7 @@ async function reviewRestoration(
 			resultingMinor: debt.resultingMinor + debt.addedMinor,
 		})),
 		expenseTotalMinor: expense.amountMinor,
-		inactiveParticipants: people.filter(({ active }) => !active).map(person),
+		inactiveParticipants: people.filter(({ id }) => inactiveIds.has(id)).map(person),
 		payer: { ...person(payer), shareMinor: payer.shareMinor },
 		// Current shares cover manual, partial and full payments even before tracking began.
 		// Previously reversed amounts are no longer part of reimbursed_minor.

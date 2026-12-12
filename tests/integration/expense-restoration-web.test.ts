@@ -262,6 +262,82 @@ describe("web expense history and restoration", () => {
 		},
 	);
 
+	it.each(["leaves", "rejoins"])(
+		"names and flags the same Alex when the one who paid part %s during the review",
+		async (change) => {
+			const payerId = "participant_trinidad";
+			await database
+				.prepare("UPDATE participants SET name='Alex' WHERE id IN (?, ?)")
+				.bind(CAMILA.participantId, payerId)
+				.run();
+			const details = {
+				...DETAILS,
+				amountMinor: 6_000,
+				paidByParticipantId: payerId,
+				participantIds: [ALVARO.participantId, CAMILA.participantId],
+			};
+			const expense = (await createExpense(HOME, details, "alvaro", database)).unwrap();
+			const payment = await recordReimbursement(
+				{ paidToParticipantId: payerId, amountMinor: 750, idempotencyKey: "part" },
+				CAMILA,
+				"hash",
+				null,
+				database,
+			);
+			expect(payment.kind).toBe("recorded");
+			await remove(expense.id);
+
+			const leave = async () =>
+				expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe(
+					"updated",
+				);
+			const rejoin = () =>
+				database
+					.prepare("UPDATE participants SET active=1, left_at=NULL WHERE id=?")
+					.bind(CAMILA.participantId)
+					.run();
+			const review = (debtorName: string, payerName: string, former: boolean) => {
+				const debtor = { id: CAMILA.participantId, name: debtorName };
+				return {
+					debts: expect.arrayContaining([
+						expect.objectContaining({
+							addedMinor: 2_250,
+							from: debtor,
+							to: { id: payerId, name: payerName },
+						}),
+					]),
+					inactiveParticipants: former ? [debtor] : [],
+					payer: { id: payerId, name: payerName, shareMinor: null },
+					payments: [{ amountMinor: 750, from: debtor, fullyPaid: false }],
+				};
+			};
+			const asMember = review("Alex (1)", "Alex (2)", false);
+			const asFormer = review("Alex (ya no está en la casa)", "Alex", true);
+			const [seen, current] = change === "leaves" ? [asMember, asFormer] : [asFormer, asMember];
+			if (change === "rejoins") await leave();
+
+			const readNames = audit.readHistoryNames;
+			const read = vi.spyOn(audit, "readHistoryNames").mockImplementationOnce(async (...input) => {
+				const names = await readNames(...input);
+				await (change === "leaves" ? leave() : rejoin());
+				return names;
+			});
+			const reviewed = await view(expense.id).finally(() => read.mockRestore());
+			expect(reviewed.restoration).toMatchObject(seen);
+
+			const confirmReview = ({ restoration }: typeof reviewed) =>
+				confirm(expense.id, {
+					expectedVersion: restoration!.version,
+					expectedInactiveParticipantIds: restoration!.inactiveParticipants.map(({ id }) => id),
+				});
+			// The people no longer match what was on screen, so nothing is restored yet.
+			expect((await confirmReview(reviewed)).status).toBe(409);
+			const fresh = await view(expense.id);
+			expect(fresh.restoration).toMatchObject(current);
+			expect(await confirmReview(fresh)).toMatchObject({ body: { status: "restored" } });
+		},
+	);
+
 	it("reports a committed restore even when the new balances cannot be read", async () => {
 		const expense = await create();
 		await remove(expense.id);

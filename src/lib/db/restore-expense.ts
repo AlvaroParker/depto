@@ -15,13 +15,19 @@ const restorationParticipantsSql = `
 	WHERE e.household_id = ?1 AND e.id = ?2 AND e.deleted_at IS NOT NULL
 	  AND (p.id = e.paid_by_participant_id OR s.id IS NOT NULL)`;
 
+/**
+ * Leaves out who is active. A review takes that from the roster that names these people, because
+ * someone can leave or rejoin between the two reads.
+ */
 export async function readRestorationParticipants(db: D1Database, householdId: string, id: string) {
 	const rows = await db
-		.prepare(`${restorationParticipantsSql} ORDER BY p.id`)
+		.prepare(
+			`SELECT id, shareMinor, paidMinor, remainingMinor, creditorId
+			 FROM (${restorationParticipantsSql}) ORDER BY id`,
+		)
 		.bind(householdId, id)
 		.all<{
 			id: string;
-			active: number;
 			shareMinor: number | null;
 			paidMinor: number | null;
 			remainingMinor: number | null;
