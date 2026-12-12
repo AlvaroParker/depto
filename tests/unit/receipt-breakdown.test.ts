@@ -74,7 +74,6 @@ describe("buildReceiptBreakdown", () => {
 		expect(buildReceiptBreakdown({ ...context, expense, itemization }).reconciles).toBe(false);
 	});
 
-
 	it("keeps charges and product offers apart from the discounted products", () => {
 		const { expense } = purchase();
 		const { itemization, shareAllocations } = allocateReceipt({

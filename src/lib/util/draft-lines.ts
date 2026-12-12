@@ -4,7 +4,10 @@ import { createId } from "@/lib/util/ids";
 export type DraftLine = DraftItemization["items"][number];
 
 /** The same product, amount, and people, whatever its ID. No people means everyone in the split. */
-export function sameLineContent(left: DraftLine | undefined, right: DraftLine | undefined): boolean {
+export function sameLineContent(
+	left: DraftLine | undefined,
+	right: DraftLine | undefined,
+): boolean {
 	if (!left || !right) return left === right;
 	const people = ({ participantIds }: DraftLine) =>
 		JSON.stringify(participantIds ? [...participantIds].sort() : null);
