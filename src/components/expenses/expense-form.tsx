@@ -18,6 +18,7 @@ import { uploadReceipt } from "@/lib/api/receipts";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
+import type { PresetCatalog } from "@/lib/split-presets";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -33,6 +34,7 @@ interface ExpenseFormProps {
 	expenseKinds: ExpenseKind[];
 	participants: Participant[];
 	payers?: Participant[];
+	presets?: PresetCatalog | null;
 }
 
 interface SavedRecord {
@@ -82,6 +84,7 @@ export function ExpenseForm({
 	expenseKinds,
 	participants,
 	payers = participants,
+	presets,
 }: ExpenseFormProps) {
 	const router = useRouter();
 	// The editable fields and the version used to save them must come from the same read.
@@ -105,6 +108,7 @@ export function ExpenseForm({
 				expenseKinds.find((kind) => kind.iconKey === "other")?.id ??
 				expenseKinds[0]?.id ??
 				"",
+			merchantName: expense?.merchantName ?? "",
 			name: expense?.name ?? "",
 			participantIds: expense
 				? (expense.itemization?.defaultParticipantIds ??
@@ -229,6 +233,7 @@ export function ExpenseForm({
 			description: fields.description.trim() || null,
 			expenseDate: fields.expenseDate,
 			kindId: fields.kindId,
+			merchantName: fields.merchantName.trim() || null,
 			name: fields.name,
 			paidByParticipantId: fields.payerId,
 			...divisionInput(),
@@ -347,7 +352,13 @@ export function ExpenseForm({
 				isNew={!expense}
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
+				onPresetApplied={() => {
+					setErrors({});
+					setFormError("");
+				}}
 				payers={payers}
+				presets={presets}
+				presetsDisabled={pending || Boolean(saved)}
 				previousShares={recordedShares}
 				receiptEditorRef={receiptEditor}
 				receiptOriginal={

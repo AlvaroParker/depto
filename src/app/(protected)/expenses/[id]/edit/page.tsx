@@ -10,17 +10,19 @@ import { ExpenseForm } from "@/components/expenses/expense-form";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findExpenseById } from "@/lib/db/expenses";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
+import { readPresetCatalog } from "@/lib/db/split-presets";
 
 export const metadata: Metadata = { title: "Editar gasto" };
 
 export default async function EditExpensePage({ params }: { params: Promise<{ id: string }> }) {
 	const { actor } = await requireHouseholdPage();
 	const id = (await params).id;
-	const [expense, participants, payers, expenseKinds] = await Promise.all([
+	const [expense, participants, payers, expenseKinds, presets] = await Promise.all([
 		findExpenseById(actor.householdId, id),
 		findParticipantsForExpense(actor.householdId, id),
 		findAvailablePayersForExpense(actor.householdId, id),
 		listExpenseKinds(actor.householdId),
+		readPresetCatalog(actor),
 	]);
 	if (expense.err || participants.err || payers.err || expenseKinds.err)
 		throw new Error("Could not load expense editor.");
@@ -54,6 +56,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 					expenseKinds={expenseKinds.val}
 					participants={participants.val}
 					payers={payers.val}
+					presets={presets.ok ? presets.val : null}
 				/>
 			) : (
 				<p className="mx-auto max-w-3xl leading-relaxed [overflow-wrap:anywhere]">

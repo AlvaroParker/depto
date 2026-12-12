@@ -21,8 +21,10 @@ import {
 import type { ReceiptOriginal } from "@/components/expenses/receipt-original";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { SplitPresetPicker } from "@/components/expenses/split-preset-picker";
 import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
+import type { PresetAllocation, PresetCatalog } from "@/lib/split-presets";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
 import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -133,6 +135,7 @@ export interface ExpenseFieldValues {
 	/** Receipt lines decide the split themselves, so they replace the split controls. */
 	itemization?: DraftItemization | null;
 	kindId: string;
+	merchantName: string;
 	name: string;
 	participantIds: string[];
 	payerId: string;
@@ -169,6 +172,7 @@ export function useExpenseFields(
 		[members, names],
 	);
 	const [name, setName] = useState(initial.name);
+	const [merchantName, setMerchantName] = useState(initial.merchantName);
 	const [description, setDescription] = useState(initial.description);
 	const [expenseDate, setExpenseDate] = useState(initial.expenseDate);
 	const [kindId, setKindId] = useState(initial.kindId);
@@ -473,6 +477,21 @@ export function useExpenseFields(
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
 
+	function applyPreset(snapshot: PresetAllocation) {
+		setParticipantIds(snapshot.participantIds);
+		setShareAmounts(
+			Object.fromEntries(
+				snapshot.shareAllocations.map(({ participantId, shareAmountMinor }) => [
+					participantId,
+					shareAmountMinor,
+				]),
+			),
+		);
+		setSplitMode(snapshot.splitMode);
+		setSharesEdited(true);
+		setInitialPaidParticipantIds([]);
+	}
+
 	function togglePaid(participantId: string, paid: boolean) {
 		const others = (marks: PaidMark[]) =>
 			marks.filter((mark) => mark.participantId !== participantId);
@@ -591,6 +610,7 @@ export function useExpenseFields(
 		amountInvalid,
 		amountMinor,
 		amountValue,
+		applyPreset,
 		changeAmount,
 		changeItemization,
 		changePayer,
@@ -615,6 +635,7 @@ export function useExpenseFields(
 		itemization,
 		kindId,
 		manualAllocationInvalid,
+		merchantName,
 		name,
 		names,
 		paidWithoutAmount,
@@ -630,6 +651,7 @@ export function useExpenseFields(
 		setDescription,
 		setExpenseDate,
 		setKindId,
+		setMerchantName,
 		setName,
 		setPendingPaste,
 		setSendEmailNotifications,
@@ -653,6 +675,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 		expenseDate: fields.expenseDate || null,
 		initialPaidParticipantIds: fields.initialPaidParticipantIds,
 		kindId: fields.kindId || null,
+		merchantName: fields.merchantName.trim() || null,
 		name: fields.name.trim() || null,
 		paidByParticipantId: fields.payerId || null,
 		participantIds: fields.participantIds,
@@ -692,7 +715,10 @@ interface ExpenseFieldsProps {
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
 	onAttachReceipt: (file: File) => void;
+	onPresetApplied?: () => void;
 	payers: Participant[];
+	presets?: PresetCatalog | null;
+	presetsDisabled?: boolean;
 	/** What each person owed before this edit. */
 	previousShares?: Record<string, number>;
 	receipt: ReactNode;
@@ -712,7 +738,10 @@ export function ExpenseFields({
 	isNew,
 	linesRequired = false,
 	onAttachReceipt,
+	onPresetApplied,
 	payers,
+	presets,
+	presetsDisabled = false,
 	previousShares,
 	receipt,
 	receiptEditorRef,
@@ -741,6 +770,7 @@ export function ExpenseFields({
 	const sharesUnknown =
 		fields.hasAmountErrors ||
 		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
+	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -867,6 +897,42 @@ export function ExpenseFields({
 							<span className="text-danger text-xs">{errors.paidByParticipantId[0]}</span>
 						) : null}
 					</div>
+
+					<div className="min-w-0 sm:col-span-2">
+						<Field
+							error={errors.merchantName?.[0]}
+							id="merchantName"
+							label="Comercio (opcional)"
+							maxLength={150}
+							name="merchantName"
+							onChange={(event) => fields.setMerchantName(event.target.value)}
+							value={fields.merchantName}
+						/>
+					</div>
+					{canUsePresets && presets === null ? (
+						<p className="text-ink-muted text-sm sm:col-span-2">
+							No se cargaron las divisiones guardadas. Puedes dividir el gasto manualmente.
+						</p>
+					) : null}
+					{canUsePresets && presets?.presets.length ? (
+						<SplitPresetPicker
+							catalog={presets}
+							amountMinor={amountMinor}
+							disabled={presetsDisabled}
+							context={{
+								name: fields.name,
+								kindId,
+								merchantName: fields.merchantName,
+								expenseDate: fields.expenseDate,
+								paidByParticipantId: payerId,
+							}}
+							clearPayments={initialPaidParticipantIds.length > 0}
+							onApply={(snapshot) => {
+								fields.applyPreset(snapshot);
+								onPresetApplied?.();
+							}}
+						/>
+					) : null}
 
 					<fieldset
 						className="border-line bg-paper-strong/45 grid max-w-full min-w-0 scroll-mt-4 gap-3 rounded-2xl border p-4 sm:col-span-2"

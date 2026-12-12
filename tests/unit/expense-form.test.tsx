@@ -9,6 +9,7 @@ import { putReceiptFile } from "@/lib/api/receipts";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -270,6 +271,58 @@ describe("saving a new draft", () => {
 
 describe("expense form payer and share recipients", () => {
 	afterEach(cleanup);
+
+	it("keeps receipt line allocations out of preset replacement", () => {
+		const participantIds = participants.slice(0, 2).map((p) => p.id);
+		const { itemization } = allocateReceipt({
+			amountMinor: 100,
+			participantIds,
+			itemization: { items: [{ label: "Pan", netAmountMinor: 100 }] },
+		});
+		render(
+			<ExpenseForm
+				defaultDate="2026-12-01"
+				expenseKinds={expenseKinds}
+				participants={participants}
+				expense={{
+					id: "receipt",
+					name: "Compra",
+					amountMinor: 100,
+					currency: "CLP",
+					description: null,
+					hasReceipt: true,
+					receiptContentType: "image/jpeg",
+					receiptFilename: "pan.jpg",
+					receiptSizeBytes: 100,
+					createdByUserId: "a",
+					createdAt: "2026-12-01",
+					updatedAt: "2026-12-01",
+					expenseDate: "2026-12-01",
+					kind: expenseKinds[0],
+					payer: participants[0],
+					shares: [share(participants[0], 50), share(participants[1], 50)],
+					splitMode: "custom",
+					itemization,
+				}}
+				presets={{
+					people: participants.map((p) => ({ ...p, active: true })),
+					rules: [],
+					presets: [
+						{
+							name: "Solo una persona",
+							id: "solo",
+							version: 1,
+							method: "equal",
+							members: [{ participantId: participantIds[0], value: null }],
+							defaults: { household: true },
+						},
+					],
+				}}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Ver divisiones" })).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("50");
+	});
 
 	it("keeps an equal-split payer outside the recipients and auto-adds them for an open split", () => {
 		renderForm();

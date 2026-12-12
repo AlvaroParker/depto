@@ -46,6 +46,7 @@ import {
 	saveDraft,
 	uploadDraftReceipt,
 } from "@/lib/api/expense-drafts";
+import type { PresetCatalog } from "@/lib/split-presets";
 import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
@@ -63,6 +64,7 @@ interface DraftEditorProps {
 	expenseKinds: ExpenseKind[];
 	/** Current members. Former members the draft still names are added so they can be removed. */
 	participants: Participant[];
+	presets?: PresetCatalog | null;
 }
 
 interface LoadedDraft {
@@ -132,6 +134,7 @@ function DraftForm({
 	loaded,
 	onReload: reload,
 	participants,
+	presets,
 	reloaded,
 }: DraftEditorProps & {
 	loaded: LoadedDraft;
@@ -619,6 +622,12 @@ function DraftForm({
 				fields={fields}
 				isNew
 				onAttachReceipt={(file) => attachToDraft.current?.(file)}
+				onPresetApplied={() => {
+					setErrors({});
+					setStatus("");
+				}}
+				presets={presets}
+				presetsDisabled={locked}
 				receiptEditorRef={receiptEditor}
 				receiptOriginal={
 					current.receipt && {
