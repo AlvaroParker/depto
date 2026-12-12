@@ -119,6 +119,8 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 					event.relatedTarget instanceof HTMLAnchorElement &&
 					event.relatedTarget.hash === "#exportar"
 				) {
+					// A smooth scroll back to the shortcut can still be in progress on repeat visits.
+					event.currentTarget.scrollIntoView({ block: "start", behavior: "instant" });
 					setScope("personal");
 					setAttachments(false);
 					resetStatus();
