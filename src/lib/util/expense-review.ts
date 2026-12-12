@@ -68,16 +68,7 @@ export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts):
 			label: "Descripción",
 		},
 	];
-	return rows.filter((row) => row.before !== row.after).map(shortenTexts);
-}
-
-/** A description can run to 2.000 characters, which would bury the figures around it. */
-function shortenTexts({ after, before, label }: FactChange): FactChange {
-	const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
-	const texts = { after: shorten(after), before: shorten(before), label };
-	return texts.after === texts.before
-		? { after: "Texto nuevo", before: "Texto anterior", label }
-		: texts;
+	return rows.filter((row) => row.before !== row.after);
 }
 
 /** What someone else changed between two versions, including parts and recorded payments. */

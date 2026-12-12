@@ -2,17 +2,22 @@
 
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { ImpactList, ReviewActions, StaleNotice } from "@/components/expenses/review/review-parts";
+import { useRef, useState, useTransition } from "react";
+import {
+	ImpactList,
+	purchaseDescription,
+	ReviewActions,
+	StaleNotice,
+} from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { deleteExpenseVersion, reviewDeletion } from "@/lib/api/expense-review";
-import type { ExpenseDeletionReview } from "@/lib/types/expense-review";
+import type { ExpenseDeletionReview, ExpenseFacts } from "@/lib/types/expense-review";
 import { describeOutsideChanges, type FactChange } from "@/lib/util/expense-review";
 
-/** As tall as the list it stands for, so the buttons stay put when the figures arrive. */
-function ImpactSkeleton({ people }: { people: number }) {
+/** Reserve the wrapped names and payment notes we already know about while balances load. */
+function ImpactSkeleton({ people }: { people: ExpenseFacts["people"] }) {
 	return (
 		<div>
 			<p className="sr-only" role="status">
@@ -21,11 +26,14 @@ function ImpactSkeleton({ people }: { people: number }) {
 			<Skeleton className="h-6 w-40" />
 			<Skeleton className="mt-0.5 h-10 w-full rounded-lg sm:h-5" />
 			<ul aria-hidden className="divide-line border-line mt-3 divide-y border-y">
-				{Array.from({ length: people }, (_, index) => (
-					<li className="h-[6.4375rem] py-3" key={index}>
-						<Skeleton className="h-5 w-28" />
-						<Skeleton className="mt-2.5 h-4 w-full" />
+				{people.map((person) => (
+					<li className="min-w-0 py-3" key={person.id}>
+						<p className="bg-ink/8 w-fit rounded-xl leading-6 font-semibold [overflow-wrap:anywhere] text-transparent">
+							{person.name}
+						</p>
 						<Skeleton className="mt-2 h-4 w-full" />
+						<Skeleton className="mt-2.5 mb-1 h-4 w-full max-[22rem]:mt-9" />
+						{person.paidMinor > 0 ? <Skeleton className="mt-3 h-10 w-full sm:h-5" /> : null}
 					</li>
 				))}
 			</ul>
@@ -35,29 +43,43 @@ function ImpactSkeleton({ people }: { people: number }) {
 
 export function DeleteExpenseButton({
 	expenseId,
-	expenseName,
-	peopleCount = 2,
+	householdName,
+	initial,
 }: {
 	expenseId: string;
-	expenseName: string;
-	peopleCount?: number;
+	householdName: string;
+	initial: Pick<ExpenseDeletionReview, "before" | "version">;
 }) {
 	const router = useRouter();
+	const [opened] = useState(initial);
+	const request = useRef(0);
 	const [open, setOpen] = useState(false);
 	const [review, setReview] = useState<ExpenseDeletionReview | null>(null);
 	const [outside, setOutside] = useState<FactChange[] | null>(null);
 	const [error, setError] = useState("");
-	const [loading, startLoading] = useTransition();
+	const [loading, setLoading] = useState(false);
 	const [pending, startTransition] = useTransition();
 
 	/** Every opening asks again, because balances move with any payment in the household. */
-	async function load(previous: ExpenseDeletionReview | null) {
+	async function load(previous = opened) {
+		const current = ++request.current;
+		setLoading(true);
+		setError("");
 		const result = await reviewDeletion(expenseId);
+		// Closing and reopening the dialog may have started a more recent review.
+		if (current !== request.current) return;
+		setLoading(false);
 		if (result.err) {
+			setReview(null);
+			setOutside(null);
 			setError(result.val.message);
 			return;
 		}
-		setOutside(previous ? describeOutsideChanges(previous.before, result.val.before) : null);
+		setOutside(
+			previous.version !== result.val.version
+				? describeOutsideChanges(previous.before, result.val.before)
+				: null,
+		);
 		setReview(result.val);
 	}
 
@@ -65,8 +87,7 @@ export function DeleteExpenseButton({
 		setOpen(true);
 		setReview(null);
 		setOutside(null);
-		setError("");
-		startLoading(() => load(null));
+		void load();
 	}
 
 	function remove(reviewed: ExpenseDeletionReview) {
@@ -83,24 +104,26 @@ export function DeleteExpenseButton({
 		});
 	}
 
-	const payments = review?.people.some((person) => person.paymentMinor > 0);
+	const current = review?.before ?? opened.before;
+	const payments = current.people.some((person) => person.paidMinor > 0);
 	return (
 		<>
 			<Button onClick={start} variant="danger">
 				<Trash2 aria-hidden size={16} /> Eliminar gasto
 			</Button>
 			<Dialog
-				description={`“${expenseName}” dejará de contar en las listas y los saldos. Su comprobante y su historial se conservan.`}
+				description={purchaseDescription(current, householdName)}
 				onClose={() => {
 					if (!pending) setOpen(false);
 				}}
 				open={open}
+				scrollableReview
 				title="¿Eliminar este gasto?"
 			>
 				<div className="grid min-w-0 gap-5">
 					{outside ? (
 						<StaleNotice changes={outside}>
-							Todavía no se elimina. Revisa las cifras actuales antes de confirmar otra vez.
+							Todavía no se elimina. Revisa el gasto actual antes de confirmar.
 						</StaleNotice>
 					) : null}
 					{review ? (
@@ -114,7 +137,7 @@ export function DeleteExpenseButton({
 							<p className="text-sm leading-6">Ningún saldo cambia.</p>
 						)
 					) : loading ? (
-						<ImpactSkeleton people={peopleCount} />
+						<ImpactSkeleton people={opened.before.people} />
 					) : null}
 					<ReviewActions
 						cancelLabel="Cancelar"
@@ -124,17 +147,16 @@ export function DeleteExpenseButton({
 						onCancel={() => setOpen(false)}
 						onConfirm={() => {
 							if (review) remove(review);
-							else {
-								setError("");
-								startLoading(() => load(null));
-							}
+							else void load();
 						}}
 						pending={pending}
 						pendingLabel="Eliminando gasto…"
 						variant={review || loading ? "danger" : "primary"}
 					>
+						El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su
+						historial.
 						{payments
-							? "Depto no devuelve dinero. Si la transferencia se hizo, habrá que devolverla fuera de la aplicación."
+							? " Si hubo una transferencia, tendrán que devolver el dinero fuera de Depto."
 							: null}
 					</ReviewActions>
 				</div>

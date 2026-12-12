@@ -2,15 +2,45 @@ import { ArrowRight, LoaderCircle, TriangleAlert, Undo2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { PersonImpact } from "@/lib/types/expense-review";
-import { cn } from "@/lib/util/cn";
+import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
 import type { FactChange } from "@/lib/util/expense-review";
-import { formatMoney } from "@/lib/util/format";
+import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+
+export function purchaseDescription(expense: ExpenseFacts, householdName?: string): string {
+	return [
+		expense.name,
+		formatExpenseDate(expense.expenseDate),
+		formatMoney(expense.amountMinor, expense.currency),
+		householdName,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
 
 function ChangeRow({ after, before, label }: { after: string; before?: string; label: string }) {
 	const changed = before !== undefined && before !== after;
+	if (changed && Math.max(before.length, after.length) > 80) {
+		return (
+			<div className="min-w-0 [overflow-wrap:anywhere]">
+				<dt className="text-ink-muted">{label}</dt>
+				<dd>
+					<details>
+						<summary className="cursor-pointer py-2.5 font-semibold underline underline-offset-4">
+							Comparar los textos completos
+						</summary>
+						<p className="whitespace-pre-wrap">
+							<strong>Antes</strong> · {before}
+						</p>
+						<p className="mt-2 whitespace-pre-wrap">
+							<strong>Después</strong> · {after}
+						</p>
+					</details>
+				</dd>
+			</div>
+		);
+	}
 	return (
-		<div className="flex min-w-0 flex-wrap justify-between gap-x-2 gap-y-0.5">
+		<div className="relative flex min-w-0 flex-wrap justify-between gap-x-2 gap-y-0.5">
 			<dt className="text-ink-muted min-w-0 [overflow-wrap:anywhere]">{label}</dt>
 			<dd className="ml-auto min-w-0 text-right [overflow-wrap:anywhere] tabular-nums">
 				{changed ? (
@@ -24,6 +54,8 @@ function ChangeRow({ after, before, label }: { after: string; before?: string; l
 						/>
 						<span className="sr-only">. Después: </span>
 					</>
+				) : before !== undefined ? (
+					<span className="text-ink-muted">Sin cambios · </span>
 				) : null}
 				<strong className="font-semibold">{after}</strong>
 			</dd>
@@ -147,6 +179,7 @@ export function StaleNotice({ changes, children }: { changes: FactChange[]; chil
 	return (
 		<div
 			className="border-warning/25 bg-warning/8 focus-visible:outline-ink min-w-0 rounded-2xl border p-4 text-sm leading-6 focus-visible:outline-2 focus-visible:outline-offset-2"
+			data-dialog-initial-focus
 			ref={ref}
 			role="alert"
 			tabIndex={-1}
@@ -162,14 +195,14 @@ export function StaleNotice({ changes, children }: { changes: FactChange[]; chil
 				</div>
 			) : (
 				<p className="text-ink-muted mt-1">
-					Cambió un detalle que no afecta los montos, como un comprobante o una línea del recibo.
+					Cambió otro detalle del gasto, como un comprobante o una línea del recibo.
 				</p>
 			)}
 		</div>
 	);
 }
 
-/** The note and the error share one space, so an error never moves the button being pressed. */
+/** Keep payment consequences visible during retries. */
 export function ReviewActions({
 	cancelLabel,
 	children,
@@ -196,15 +229,15 @@ export function ReviewActions({
 	const blocked = pending || disabled;
 	return (
 		<div className="min-w-0">
-			<div className="grid min-h-10 text-sm leading-5 *:col-start-1 *:row-start-1 sm:min-h-5">
-				<p className={cn("text-ink-muted", error && "invisible")}>{children}</p>
+			<div className="grid gap-2 text-sm leading-5">
+				{children ? <p className="text-ink-muted">{children}</p> : null}
 				{error ? (
 					<p className="text-danger" role="alert">
 						{error}
 					</p>
 				) : null}
 			</div>
-			<div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+			<div className="mt-4 flex flex-col gap-3 sm:flex-row sm:justify-end">
 				<Button disabled={pending} onClick={onCancel} variant="secondary">
 					{cancelLabel}
 				</Button>
@@ -212,7 +245,7 @@ export function ReviewActions({
 				<Button
 					aria-busy={pending}
 					aria-disabled={blocked}
-					className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+					className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
 					onClick={() => {
 						if (!blocked) onConfirm();
 					}}

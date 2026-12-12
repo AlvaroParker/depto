@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import {
 	FieldChanges,
 	ImpactList,
+	purchaseDescription,
 	ReviewActions,
 	StaleNotice,
 } from "@/components/expenses/review/review-parts";
@@ -39,7 +40,6 @@ function changesMoney({ after, before, people }: ExpenseCorrectionReview): boole
  */
 export function useCorrectionReview(expense: ExpenseDetail | undefined) {
 	const changes = useRef<ExpenseCorrection>({ details: {} });
-	const seen = useRef(expense && { facts: expenseFacts(expense), version: expense.version });
 	const [review, setReview] = useState<ExpenseCorrectionReview | null>(null);
 	const [outside, setOutside] = useState<FactChange[] | null>(null);
 	const [error, setError] = useState("");
@@ -58,12 +58,12 @@ export function useCorrectionReview(expense: ExpenseDetail | undefined) {
 		const next = result.val;
 		// Also the case when an earlier save went through but its answer was lost.
 		if (next.unchanged) return { kind: "saved" };
-		const stale = next.version !== seen.current?.version;
+		// Dismissing a review does not accept the values shown in it.
+		const stale = next.version !== expense?.version;
 		if (!stale && !changesMoney(next)) return save(id, next);
 		setOutside(
-			stale && seen.current ? describeOutsideChanges(seen.current.facts, next.before) : null,
+			stale && expense ? describeOutsideChanges(expenseFacts(expense), next.before) : null,
 		);
-		seen.current = { facts: next.before, version: next.version };
 		setError("");
 		setReview(next);
 		return { kind: "reviewing" };
@@ -90,6 +90,7 @@ export function useCorrectionReview(expense: ExpenseDetail | undefined) {
 
 export function CorrectionDialog({
 	error,
+	householdName,
 	onClose,
 	onConfirm,
 	outside,
@@ -97,6 +98,7 @@ export function CorrectionDialog({
 	review,
 }: {
 	error: string;
+	householdName?: string;
 	onClose: () => void;
 	onConfirm: () => void;
 	outside: FactChange[] | null;
@@ -107,11 +109,12 @@ export function CorrectionDialog({
 	const payments = review?.people.filter((person) => person.paymentMinor > 0).length ?? 0;
 	return (
 		<Dialog
-			description="Nada se guarda hasta que confirmes."
+			description={review ? purchaseDescription(review.before, householdName) : undefined}
 			onClose={() => {
 				if (!pending) onClose();
 			}}
 			open={Boolean(review)}
+			scrollableReview
 			title="Revisa la corrección"
 		>
 			{review ? (

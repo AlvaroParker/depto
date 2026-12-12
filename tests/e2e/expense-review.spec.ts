@@ -24,6 +24,35 @@ async function checkDialog(page: Page, context: string) {
 const person = (dialog: Locator, name: string) =>
 	dialog.getByRole("listitem").filter({ hasText: name });
 
+test("keeps a concurrent rename under review even after dismissal", async ({ page }) => {
+	await signIn(page);
+	await fillPurchase(page, uniqueName("Frutas"), "8730");
+	await saveNewExpense(page);
+	const original = page.url();
+	await page.getByRole("link", { name: "Editar" }).click();
+	await page.getByLabel("Nombre del gasto").fill("Mi corrección");
+
+	const other = await page.context().newPage();
+	await other.goto(`${original}/edit`);
+	const renamed = uniqueName("Verduras");
+	await other.getByLabel("Nombre del gasto").fill(renamed);
+	await other.getByRole("button", { name: "Guardar cambios" }).click();
+	await expect(other).toHaveURL(original);
+	await other.close();
+
+	const dialog = page.getByRole("dialog");
+	for (const attempt of [1, 2]) {
+		await page.getByRole("button", { name: "Guardar cambios" }).click();
+		await expect(dialog.getByRole("alert"), `review ${attempt}`).toContainText(renamed);
+		await page.keyboard.press("Escape");
+		await expect(dialog).not.toBeVisible();
+	}
+	await page.getByRole("button", { name: "Eliminar gasto" }).click();
+	await expect(dialog.getByRole("alert")).toContainText(renamed);
+	await expect(dialog).toHaveAccessibleDescription(new RegExp(renamed));
+	await expect(dialog).toHaveAccessibleDescription(/\$8\.730/);
+});
+
 test("asks about a similar purchase before recording it or publishing its draft", async ({
 	page,
 }) => {
@@ -71,12 +100,22 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	await saveNewExpense(page);
 	const expenseUrl = page.url();
 
+	await page.setViewportSize({ height: 480, width: 320 });
 	await page.getByRole("link", { name: "Editar" }).click();
 	await page.getByLabel("Monto (CLP)").fill("12000");
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
 	const dialog = page.getByRole("dialog", { name: "Revisa la corrección" });
 	await expect(person(dialog, "Camila")).toContainText(/\$3\.000.*\$4\.000/);
 	await expect(dialog.getByText(/Se anula/)).toHaveCount(0);
+	const close = dialog.getByRole("button", { name: "Cerrar" });
+	await expect(close).toBeFocused();
+	await page.keyboard.press("End");
+	await expect(dialog.getByRole("button", { name: "Seguir editando" })).toBeInViewport();
+	await expect(close).toBeInViewport();
+	await page.keyboard.press("Home");
+	await expect(dialog.getByText("Lo que corriges")).toBeInViewport();
+	await page.keyboard.press("Tab");
+	await expect(dialog.getByRole("region", { name: "Revisa la corrección" })).toBeFocused();
 
 	// Camila pays while the review is open, so confirming it must not reverse that payment unseen.
 	const context = await browser.newContext();

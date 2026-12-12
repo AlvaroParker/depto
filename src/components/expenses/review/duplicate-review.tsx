@@ -142,13 +142,14 @@ export function DuplicateDialog({
 		<Dialog
 			description={
 				late
-					? `Mientras revisabas apareció ${one ? "otro gasto parecido" : "otros gastos parecidos"}. ${unsaved}.`
+					? `Mientras revisabas ${one ? "apareció otro gasto parecido" : "aparecieron otros gastos parecidos"}. ${unsaved}.`
 					: `La casa ya registró ${one ? "un gasto parecido" : `${duplicates.length} gastos parecidos`}. ${unsaved}.`
 			}
 			onClose={() => {
 				if (!pending) onClose();
 			}}
 			open={duplicates.length > 0}
+			scrollableReview
 			title="¿Es la misma compra?"
 		>
 			<ul

@@ -11,11 +11,12 @@ import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findExpenseById } from "@/lib/db/expenses";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
 import { readPresetCatalog } from "@/lib/db/split-presets";
+import { expenseFacts } from "@/lib/util/expense-review";
 
 export const metadata: Metadata = { title: "Editar gasto" };
 
 export default async function EditExpensePage({ params }: { params: Promise<{ id: string }> }) {
-	const { actor } = await requireHouseholdPage();
+	const { actor, membership } = await requireHouseholdPage();
 	const id = (await params).id;
 	const [expense, participants, payers, expenseKinds, presets] = await Promise.all([
 		findExpenseById(actor.householdId, id),
@@ -47,8 +48,9 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 					</div>
 					<DeleteExpenseButton
 						expenseId={id}
-						expenseName={expense.val.name}
-						peopleCount={expense.val.shares.length}
+						householdName={membership.householdName}
+						initial={{ before: expenseFacts(expense.val), version: expense.val.version! }}
+						key={id}
 					/>
 				</header>
 			</div>
@@ -58,6 +60,8 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 					defaultDate={expense.val.expenseDate}
 					expense={expense.val}
 					expenseKinds={expenseKinds.val}
+					householdName={membership.householdName}
+					key={id}
 					participants={participants.val}
 					payers={payers.val}
 					presets={presets.ok ? presets.val : null}

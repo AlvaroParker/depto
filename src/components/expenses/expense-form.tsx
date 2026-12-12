@@ -40,6 +40,7 @@ interface ExpenseFormProps {
 	defaultDate: string;
 	expense?: ExpenseDetail;
 	expenseKinds: ExpenseKind[];
+	householdName?: string;
 	participants: Participant[];
 	payers?: Participant[];
 	presets?: PresetCatalog | null;
@@ -90,6 +91,7 @@ export function ExpenseForm({
 	defaultDate,
 	expense: initialExpense,
 	expenseKinds,
+	householdName,
 	participants: loaded,
 	payers: eligiblePayers,
 	presets,
@@ -437,7 +439,8 @@ export function ExpenseForm({
 				) : !expense && !saved ? (
 					<p className="text-ink-muted text-sm leading-6">
 						El borrador es privado y puedes guardarlo incompleto. No modifica saldos ni envía
-						correos hasta que lo publiques.
+						correos hasta que lo publiques. Si ya hay una compra parecida, te preguntaremos antes de
+						registrar el gasto.
 					</p>
 				) : null}
 				<div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
@@ -500,6 +503,7 @@ export function ExpenseForm({
 			{expense ? (
 				<CorrectionDialog
 					{...correction.dialog}
+					householdName={householdName}
 					onClose={correction.close}
 					onConfirm={() =>
 						startTransition(async () => continueCorrection(await correction.confirm()))

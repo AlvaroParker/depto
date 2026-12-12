@@ -129,7 +129,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 					</h2>
 					<p className="text-ink-muted mt-1 text-sm leading-6">
 						{ready
-							? `Se registrará el gasto y se sumará a los saldos de la casa. ${
+							? `Si hay una compra parecida, te preguntaremos antes de publicar. Al publicar, el gasto se sumará a los saldos de la casa. ${
 									sendEmail
 										? "Avisaremos por correo a quienes participan."
 										: "No enviaremos avisos por correo."
