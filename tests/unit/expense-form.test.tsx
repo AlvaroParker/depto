@@ -349,6 +349,22 @@ describe("a new expense with pasted lines", () => {
 		return user;
 	}
 
+	it("asks before leaving out a hidden receipt discount, even without products", async () => {
+		const user = userEvent.setup();
+		renderForm();
+		await user.click(screen.getByRole("radio", { name: /Por productos/ }));
+		await user.type(screen.getByLabelText("Descuento de la boleta"), "750");
+		await user.click(screen.getByRole("radio", { name: /Partes iguales/ }));
+		const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+		await user.click(screen.getByRole("button", { name: "Cancelar" }));
+		expect(ask).toHaveBeenCalledOnce();
+		await user.click(screen.getByRole("button", { name: "Guardar borrador" }));
+		expect(ask).toHaveBeenLastCalledWith(expect.stringContaining("sin el descuento"));
+		expect(fetcher).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("radio", { name: /Por productos/ }));
+		expect(screen.getByLabelText("Descuento de la boleta")).toHaveValue("750");
+	});
+
 	it("gives the same shares when a product and its offer are corrected after the rest", async () => {
 		const user = await start(
 			"Pan 10.000 (Trinidad)\nQueso 5,990 (Camila)\nOferta -1.000\nTotal 14.990",

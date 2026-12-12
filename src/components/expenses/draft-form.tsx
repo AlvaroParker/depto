@@ -375,7 +375,7 @@ function DraftForm({
 		if (fields.focusAmountError() || locked || conflict) return;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
 		// Reviewing leaves this page, and the pasted text with it. Saving alone keeps it here.
-		if (!fields.confirmWithoutReceipt({ lines: true, paste: next === "review" })) return;
+		if (!fields.confirmWithoutReceipt({ paste: next === "review" })) return;
 		const { pastedText, unusedReceipt: leftOut } = fields.extras;
 		/** Only the lines in the question. What was written while saving is still here. */
 		function dropLeftOut() {

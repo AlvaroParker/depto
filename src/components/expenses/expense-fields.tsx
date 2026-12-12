@@ -356,7 +356,7 @@ export function useExpenseFields(
 			to !== payerId && nameOf(to) && nameOf(payerId)
 				? `${before} a ${nameOf(to)}, pero ahora el gasto lo pagó ${nameOf(payerId)}. Confirma de nuevo si ya le pagó.`
 				: resolvedShareAmounts[id]
-					? `${before} y la división cambió. Confirma de nuevo si ya pagó su parte.`
+					? `${before}. Confirma de nuevo si ya pagó su parte.`
 					: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`;
 		return [{ id, message: change }];
 	});
@@ -514,10 +514,10 @@ export function useExpenseFields(
 	 * Asks before saving another division leaves out what was written for the receipt. While the lines
 	 * are shown, their editor is the one that asks. Saying no goes to the text nobody added.
 	 */
-	function confirmWithoutReceipt(losing: { lines: boolean; paste: boolean }): boolean {
+	function confirmWithoutReceipt(losing: { paste: boolean }): boolean {
 		if (itemization) return true;
-		const linesLost = losing.lines && unusedLineCount > 0;
-		const discountLost = losing.lines && unusedLineCount === 0 && unusedDiscount;
+		const linesLost = unusedLineCount > 0;
+		const discountLost = !linesLost && unusedDiscount;
 		const pasteLost = losing.paste && pastedText !== "";
 		if (!linesLost && !discountLost && !pasteLost) return true;
 		const question = linesLost
