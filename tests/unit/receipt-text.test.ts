@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Participant } from "@/lib/types/participant";
-import { parseReceiptText } from "@/lib/util/receipt-text";
+import { parseReceiptText, unreadText } from "@/lib/util/receipt-text";
 
 const people = ["Ana", "Maximiliano Fernández", "Luis"].map((name, index): Participant => ({
 	id: `p_${index}`,
@@ -57,6 +57,31 @@ describe("parseReceiptText", () => {
 		["Huevos (30 un) 7.990 (todos)", ["product", "Huevos (30 un)", 7_990]],
 	])("accepts %j", (text, expected) => {
 		expect(read(text)).toEqual([expected]);
+	});
+
+	it.each([
+		["an unreadable product", "Queso 5,990\nOferta -1.000", /producto.*pesos enteros/],
+		["an unreadable offer", "Queso 5.990\nOferta -1,000", /oferta.*signo menos/],
+		["an offer without its minus", "Queso 5.990\nOferta 1.000", /oferta.*signo menos/],
+		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],
+		["a promotion that can be from the bank", "Queso 5.990\nPromo Banco Sur -1.000", /toda la/],
+	])("holds a product and its offer back together for %s", (_, pair, message) => {
+		const [bread, held, tea, ...rest] = parseReceiptText(`Pan 1.000\n${pair}\nTé 990`, people);
+		expect([bread.kind, tea.kind, rest]).toEqual(["line", "line", []]);
+		expect(held).toMatchObject({ error: expect.stringMatching(message), source: pair });
+	});
+
+	it("never gives an offer to a product it was not printed under", () => {
+		// The card discount and the tea go in. The cheese and the lost offer stay, still apart.
+		const entries = parseReceiptText(
+			"Queso 5,990\nTé 990\nDescuento tarjeta -500\nOferta -1.000",
+			people,
+		);
+		expect(entries.map((entry) => entry.kind)).toEqual(["error", "line", "discount", "error"]);
+		expect(read(unreadText(entries).replace("5,990", "5.990"))).toEqual([
+			["product", "Queso", 5_990],
+			["error", expect.stringMatching(/no tiene un producto.*«Descuento -1.000»/)],
+		]);
 	});
 
 	it("never chooses between two different totals", () => {

@@ -1,7 +1,8 @@
 import type { DraftItem } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
 import { createId } from "@/lib/util/ids";
-import { withLineAmounts } from "@/lib/util/receipt-lines";
+import { formatMoney } from "@/lib/util/format";
+import { linePrice, withLineAmounts } from "@/lib/util/receipt-lines";
 
 /*
  * One line per product, the way a receipt prints it: the name and then the price.
@@ -15,6 +16,11 @@ import { withLineAmounts } from "@/lib/util/receipt-lines";
  *   Total                 156.050          printed total
  *
  * Columns may also be separated by tabs or semicolons, as a spreadsheet copies them.
+ *
+ * An offer lowers what some people owe, so it is read together with the product right above it. If
+ * either cannot be read, both wait. An offer with no product above, or one that could be from a bank,
+ * is never turned into a discount for the whole receipt: the person says which one it is. A blank
+ * line keeps an offer apart from what is above it.
  */
 
 export type ReceiptTextEntry = { source: string } & (
@@ -29,6 +35,16 @@ const PRICE = new RegExp(String.raw`(?:^|\s)\$?\s?${PESOS}$`);
 /** `-500`, and `500-` as some tills print it. The minus touches the number: `Pan - 500` is a price. */
 const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${PESOS}[-−–])$`);
 const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
+/** How tills name the discount printed under a product. */
+const OFFER = /^(oferta|promo|ahorro)/;
+/** Words that make an offer look like one for the payment or the whole purchase. */
+const WHOLE_RECEIPT =
+	/\b(amex|banco\w*|bci|bco|boleta|cencosud|cmr|compra|credito|cupon|debito|falabella|itau|master\s?card|mercado pago|medio de pago|ripley|santander|scotiabank|tarj\w*|tenpo|total|visa)\b/;
+/** A minus before or after the last amount, readable or not, even apart from it. */
+const WRITTEN_MINUS = /(?:[-−–]\s*\$?\s*\d[\d.,]*|\d\s*[-−–])\s*(?:\([^()]*\))?$/;
+
+/** Between texts that were not written together, so an offer never joins another product. */
+export const PASTE_SEPARATOR = "\n\n";
 
 function fold(text: string): string {
 	return text.normalize("NFD").replaceAll(/\p{M}/gu, "").trim().toLowerCase();
@@ -59,11 +75,11 @@ function findPeople(names: string, participants: Participant[]): string[] | { un
 	return [...ids];
 }
 
-function parseLine(
-	source: string,
-	participants: Participant[],
-):
-	Exclude<ReceiptTextEntry, { kind: "discount" }> | { amount: number; kind: "off"; label: string } {
+type ParsedLine =
+	| Exclude<ReceiptTextEntry, { kind: "discount" }>
+	| { amount: number; kind: "off"; label: string; source: string };
+
+function parseLine(source: string, participants: Participant[]): ParsedLine {
 	const fail = (error: string) => ({ error, kind: "error" as const, source });
 	const charge = /^\+\s*/.test(source);
 	// A separator is kept as a tab, to tell a separate column from a number inside the name.
@@ -94,9 +110,21 @@ function parseLine(
 	if (!price) {
 		if (discount && !charge) {
 			if (!rest) return fail("Falta el nombre antes del descuento.");
-			return { amount: discount.amount, kind: "off", label: rest };
+			if (participantIds)
+				return fail("Un descuento no lleva personas. Indícalas en la línea del producto.");
+			return {
+				amount: discount.amount,
+				kind: "off",
+				label: rest.replaceAll(/\s+/g, " "),
+				source,
+			};
 		}
-		if (DECIMALS.test(rest)) return fail("Escribe el precio en pesos enteros, como 1.290.");
+		if (DECIMALS.test(rest))
+			return fail(
+				/[-−–]\$?\d[\d.,]*$/.test(rest)
+					? "Escribe el descuento en pesos enteros y con signo menos, como -1.000."
+					: "Escribe el precio en pesos enteros, como 1.290.",
+			);
 		return fail("Falta el precio al final, como 1.290.");
 	}
 	if (/\t/.test(price.rest) && takeAmount(price.rest, PRICE))
@@ -124,44 +152,111 @@ function parseLine(
 	};
 }
 
-/** Reads each written line on its own, so one mistake never discards the rest. */
-export function parseReceiptText(text: string, participants: Participant[]): ReceiptTextEntry[] {
-	const entries: ReceiptTextEntry[] = [];
-	for (const source of text.split(/\r?\n/).map((line) => line.trim())) {
-		if (!source) continue;
-		const parsed = parseLine(source, participants);
-		if (parsed.kind !== "off") {
-			entries.push(parsed);
-			continue;
-		}
-		// "Oferta -500" belongs to the product printed right above it.
-		const above = entries.at(-1);
-		if (
-			/^(oferta|promo|ahorro)/.test(fold(parsed.label)) &&
-			above?.kind === "line" &&
-			above.item.netAmountMinor !== null
-		) {
-			const { item } = above;
-			const price = item.originalAmountMinor ?? item.netAmountMinor;
-			const total = (item.lineDiscountMinor ?? 0) + parsed.amount;
-			if (total > price!) {
-				entries.push({ error: "El descuento supera el precio.", kind: "error", source });
-				continue;
-			}
-			entries[entries.length - 1] = {
-				...above,
-				item: withLineAmounts(item, price, total),
-				source: `${above.source}\n${source}`,
-			};
-			continue;
-		}
-		entries.push({
-			amountMinor: parsed.amount,
-			kind: "discount",
-			label: parsed.label.replaceAll(/\s+/g, " "),
-			source,
-		});
+/**
+ * Reads a line as the offer of a product, or `null` when it is something else, such as a product
+ * called "Promo pack". `unsure` is a line that cannot be read and could be either of them.
+ */
+function readOffer(
+	parsed: ParsedLine,
+): { amount: number } | { error: string; unsure: boolean } | null {
+	if (!OFFER.test(fold(parsed.source))) return null;
+	if (parsed.kind === "off") {
+		const amount = formatMoney(parsed.amount).replace("$", "-");
+		return WHOLE_RECEIPT.test(fold(parsed.label))
+			? {
+					error: `No sabemos si «${parsed.label}» es del producto o de toda la boleta. Para el producto, escribe «Oferta ${amount}» justo debajo. Para toda la boleta, escribe «Descuento ${amount}».`,
+					unsure: false,
+				}
+			: { amount: parsed.amount };
 	}
+	const minus = WRITTEN_MINUS.test(parsed.source);
+	if (parsed.kind === "error") return { error: parsed.error, unsure: !minus };
+	if (parsed.kind !== "line" || parsed.item.lineDiscountMinor) return null;
+	if (!minus && !/^(oferta|promo|promocion|ahorro)s?$/.test(fold(parsed.item.label))) return null;
+	return {
+		error:
+			"Si es un descuento, escribe el signo menos junto al monto, como -1.000. Si es un producto, escribe su nombre y el precio sin guion.",
+		unsure: false,
+	};
+}
+
+/** A product with the offers printed under it, or any other line by itself. */
+function readGroup([first, ...rest]: ParsedLine[]): ReceiptTextEntry {
+	if (rest.length === 0) {
+		const offer = readOffer(first);
+		if (first.kind === "off" && !offer)
+			return {
+				amountMinor: first.amount,
+				kind: "discount",
+				label: first.label,
+				source: first.source,
+			};
+		if (first.kind === "off") {
+			const amount = formatMoney(first.amount).replace("$", "-");
+			return {
+				error:
+					offer && "error" in offer
+						? offer.error
+						: `Esta oferta no tiene un producto justo arriba. Escríbela debajo del suyo. Si es de toda la boleta, escribe «Descuento ${amount}».`,
+				kind: "error",
+				source: first.source,
+			};
+		}
+		return offer && "error" in offer
+			? { error: offer.error, kind: "error", source: first.source }
+			: first;
+	}
+	const source = [first, ...rest].map((line) => line.source).join("\n");
+	const problems = first.kind === "error" ? [`Corrige el producto: ${first.error}`] : [];
+	let discount = 0;
+	for (const line of rest) {
+		const offer = readOffer(line)!;
+		if ("error" in offer) problems.push(`Corrige la oferta: ${offer.error}`);
+		else discount += offer.amount;
+	}
+	if (first.kind === "line") {
+		const { item } = first;
+		const price = linePrice(item)!;
+		discount += item.lineDiscountMinor ?? 0;
+		if (discount > price) problems.push("El descuento supera el precio.");
+		if (problems.length === 0)
+			return { ...first, item: withLineAmounts(item, price, discount), source };
+	}
+	return {
+		error: `${problems.join(" ")} Producto y oferta se agregan juntos.`,
+		kind: "error",
+		source,
+	};
+}
+
+/** What could not be read, to correct it. The blank lines keep offers away from other products. */
+export function unreadText(entries: ReceiptTextEntry[]): string {
+	return entries
+		.flatMap((entry) => (entry.kind === "error" ? [entry.source] : []))
+		.join(PASTE_SEPARATOR);
+}
+
+/** Reads each product on its own, so one mistake never discards the rest. */
+export function parseReceiptText(text: string, participants: Participant[]): ReceiptTextEntry[] {
+	const groups: ParsedLine[][] = [];
+	/** An offer on the next line belongs to the last group. */
+	let open = false;
+	for (const source of text.split(/\r?\n/).map((line) => line.trim())) {
+		if (!source) {
+			open = false;
+			continue;
+		}
+		const parsed = parseLine(source, participants);
+		const offer = readOffer(parsed);
+		if (open && offer) {
+			groups.at(-1)!.push(parsed);
+			continue;
+		}
+		groups.push([parsed]);
+		const lost = offer && !("unsure" in offer && offer.unsure);
+		open = !lost && (parsed.kind === "line" || parsed.kind === "error");
+	}
+	const entries = groups.map(readGroup);
 	// Choosing one of several totals would be a guess, so each one waits for a person to decide.
 	const totals = new Set(
 		entries.flatMap((entry) => (entry.kind === "total" ? [entry.amountMinor] : [])),

@@ -8,11 +8,12 @@ import type { Participant } from "@/lib/types/participant";
 import { cn } from "@/lib/util/cn";
 import { formatMoney } from "@/lib/util/format";
 import { isCharge, linePrice } from "@/lib/util/receipt-lines";
-import { parseReceiptText, type ReceiptTextEntry } from "@/lib/util/receipt-text";
+import { parseReceiptText, type ReceiptTextEntry, unreadText } from "@/lib/util/receipt-text";
 
 const formatGuide = [
 	["Leche entera 1 L 6.540", "Nombre y precio"],
 	["Café 8.990 -2.000", "Con descuento propio"],
+	["Oferta -300", "Descuento del producto justo arriba"],
 	["Vino 4.990 (Ana)", "Solo para esas personas"],
 	["+ Despacho 2.990", "Cargo"],
 	["Descuento tarjeta -5.000", "Descuento de toda la boleta"],
@@ -110,9 +111,7 @@ export function ReceiptPaste({
 			totalMinor: valid.find((entry) => entry.kind === "total")?.amountMinor || null,
 		});
 		// What could not be read stays here to be corrected.
-		onTextChange(
-			entries.flatMap((entry) => (entry.kind === "error" ? [entry.source] : [])).join("\n"),
-		);
+		onTextChange(unreadText(entries));
 		if (errorCount === 0) onClose();
 		else textarea.current?.focus();
 	}
@@ -179,7 +178,10 @@ export function ReceiptPaste({
 									size={16}
 								/>
 								<span className="min-w-0 flex-1">
-									<span className="block [overflow-wrap:anywhere]">{shown.label}</span>
+									{/* A product held back with its offer shows both, as they were written. */}
+									<span className="block [overflow-wrap:anywhere] whitespace-pre-line">
+										{shown.label}
+									</span>
 									{shown.note ? (
 										<span
 											className={cn(
@@ -211,7 +213,7 @@ export function ReceiptPaste({
 						: discountTooLarge
 							? "La suma de los descuentos de la boleta es demasiado grande. Revisa los montos."
 							: errorCount
-								? `${errorCount === 1 ? "1 línea necesita corrección" : `${errorCount} líneas necesitan corrección`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
+								? `${errorCount === 1 ? "Hay algo por corregir" : `Hay ${errorCount} cosas por corregir`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
 								: ""}
 				</p>
 				<div className="flex flex-col-reverse gap-2 @xl:flex-row">
