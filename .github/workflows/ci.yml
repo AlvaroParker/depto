@@ -181,6 +181,8 @@ jobs:
         run: pnpm exec playwright install --only-shell chromium
       - name: Run first-deployment browser test
         run: pnpm test:e2e:bootstrap
+      - name: Run household registration browser test
+        run: pnpm test:e2e:registration
       - name: Upload failure traces
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
