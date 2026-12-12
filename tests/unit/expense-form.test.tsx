@@ -18,6 +18,7 @@ vi.mock("next/navigation", () => ({
 // jsdom cannot send a file. What matters here is whether the form decides to.
 vi.mock("@/lib/api/receipts", () => ({ putReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
 
+const CAMILA = "participant_camila";
 const participants: Participant[] = [
 	{ id: "participant_alvaro", name: "Alvaro", slug: "alvaro", sortOrder: 1 },
 	{ id: "participant_camila", name: "Camila", slug: "camila", sortOrder: 2 },
@@ -314,6 +315,83 @@ describe("expense form payer and share recipients", () => {
 		expect(within(recipients).queryByRole("checkbox", { name: "Alvaro" })).not.toBeInTheDocument();
 		expect(within(recipients).getByRole("checkbox", { name: "Camila" })).toBeChecked();
 	});
+});
+
+describe("a new expense with pasted lines", () => {
+	const fetcher = vi.fn(() => Promise.reject(new TypeError("offline")));
+	beforeEach(() => {
+		fetcher.mockClear();
+		vi.stubGlobal("fetch", fetcher);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
+	const body = () =>
+		JSON.parse(String((fetcher.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body));
+
+	async function start(text: string) {
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_alvaro");
+		await user.click(screen.getByRole("radio", { name: /Por productos/ }));
+		await user.click(screen.getByRole("button", { name: /^Pegar\s*líneas/ }));
+		await user.click(paste());
+		await user.paste(text);
+		return user;
+	}
+
+	it("gives the same shares when a product and its offer are corrected after the rest", async () => {
+		const user = await start(
+			"Pan 10.000 (Trinidad)\nQueso 5,990 (Camila)\nOferta -1.000\nTotal 14.990",
+		);
+		await user.click(screen.getByRole("button", { name: "Agregar 1 línea" }));
+		expect(paste()).toHaveValue("Queso 5,990 (Camila)\nOferta -1.000");
+		expect(screen.getByLabelText("Descuento de la boleta")).toHaveValue("");
+		fireEvent.change(paste(), { target: { value: "Queso 5.990 (Camila)\nOferta -1.000" } });
+		await user.click(screen.getByRole("button", { name: "Agregar 1 línea" }));
+		expect(screen.getByText("Cuadra con el total")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(body()).toMatchObject({
+			amountMinor: 14_990,
+			itemization: {
+				discountMinor: 0,
+				items: [
+					{ netAmountMinor: 10_000, participantIds: ["participant_trinidad"] },
+					{ lineDiscountMinor: 1_000, netAmountMinor: 4_990, participantIds: [CAMILA] },
+				],
+			},
+		});
+	});
+
+	it.each(["Guardar gasto", "Guardar borrador"])(
+		"brings back the text of a closed panel before «%s»",
+		async (button) => {
+			const user = await start("Pan 10.000");
+			await user.type(screen.getByLabelText("Total de la boleta (CLP)"), "9000");
+			await user.click(screen.getByRole("button", { name: /^Pegar\s*líneas/ }));
+			expect(screen.queryByRole("textbox", { name: /Pega o escribe/ })).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: button }));
+			expect(paste()).toHaveFocus();
+			expect(paste()).toHaveValue("Pan 10.000");
+
+			// Another division has no place for that text, so leaving it out is a decision.
+			await user.click(screen.getByRole("radio", { name: /Partes iguales/ }));
+			const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+			await user.click(screen.getByRole("button", { name: button }));
+			expect(paste()).toHaveFocus();
+			expect(fetcher).not.toHaveBeenCalled();
+			await user.click(screen.getByRole("radio", { name: /Partes iguales/ }));
+			ask.mockReturnValueOnce(true);
+			await user.click(screen.getByRole("button", { name: button }));
+			expect(fetcher).toHaveBeenCalledOnce();
+			expect(JSON.stringify(body())).not.toContain("Pan");
+		},
+	);
 });
 
 describe("expense form with receipt lines", () => {

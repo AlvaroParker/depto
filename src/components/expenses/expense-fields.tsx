@@ -3,6 +3,7 @@
 import {
 	BadgeCheck,
 	Check,
+	CircleAlert,
 	Equal,
 	HandCoins,
 	Mail,
@@ -12,7 +13,11 @@ import {
 } from "lucide-react";
 import { type ReactNode, type Ref, useCallback, useMemo, useState } from "react";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
-import { ReceiptEditor, type ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
+import {
+	type PendingPaste,
+	ReceiptEditor,
+	type ReceiptEditorHandle,
+} from "@/components/expenses/receipt-editor";
 import type { ReceiptOriginal } from "@/components/expenses/receipt-original";
 import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
@@ -74,6 +79,7 @@ const CLOSED_OPTION = "has-disabled:cursor-not-allowed has-disabled:opacity-60";
 
 const paidInputId = (participantId: string) => `paid-${participantId}`;
 const paidErrorId = (participantId: string) => `paid-${participantId}-error`;
+const paidNoticeId = (participantId: string) => `paid-${participantId}-notice`;
 
 /** Local text that cannot be represented by a stored peso amount. */
 export interface InvalidAmounts {
@@ -84,10 +90,30 @@ export interface InvalidAmounts {
 	shares: Record<string, string>;
 }
 
+/** Someone already paid this amount to whoever paid the expense. */
+export interface PaidMark {
+	amountMinor: number;
+	participantId: string;
+	payerId: string;
+}
+
+/**
+ * What a form holds besides the fields of the expense. It stays in this tab's memory: text from a
+ * receipt is only stored as the lines someone added.
+ */
+export interface FormExtras {
+	/** Pasted lines nobody has added yet. */
+	pastedText: string;
+	/** Payment marks taken back because what they settled changed. */
+	reopenedMarks: PaidMark[];
+}
+
 export interface ExpenseFieldValues {
 	amountMinor: number | null;
 	description: string;
 	expenseDate: string;
+	/** Kept from before this form started again. */
+	extras?: FormExtras;
 	initialPaidParticipantIds: string[];
 	invalidAmounts?: InvalidAmounts;
 	/** Receipt lines decide the split themselves, so they replace the split controls. */
@@ -154,14 +180,35 @@ export function useExpenseFields(
 		initial.invalidAmounts?.receipt ?? {},
 	);
 	// Text pasted but not added yet. Like the lines, it waits here while another split is chosen.
-	const [pendingPaste, setPendingPaste] = useState({ open: false, text: "" });
+	const [pendingPaste, setPendingPaste] = useState<PendingPaste>(() => {
+		const text = initial.extras?.pastedText ?? "";
+		return { open: text !== "", text };
+	});
+	const pastedText = pendingPaste.text.trim() ? pendingPaste.text : "";
 	const lineTotals = useMemo(
 		() => (itemization ? sumReceipt(itemization, participantIds) : null),
 		[itemization, participantIds],
 	);
-	const [paidParticipantIds, setInitialPaidParticipantIds] = useState(
-		initial.initialPaidParticipantIds,
+	// The lines of a receipt can give someone another amount, so there each mark keeps the one it was
+	// made for. Other divisions keep the marks and show the new amount next to them.
+	const [paidMarks, setPaidMarks] = useState<PaidMark[]>(() =>
+		initial.initialPaidParticipantIds.map((participantId) => ({
+			amountMinor: lineTotals?.shares[participantId] ?? 0,
+			participantId,
+			payerId: initial.payerId,
+		})),
 	);
+	/** Marks taken back because what they settled changed. The person decides again. */
+	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
+	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
+	function reopenMarks(stale: PaidMark[]) {
+		const ids = new Set(stale.map((mark) => mark.participantId));
+		setPaidMarks((current) => current.filter((mark) => !ids.has(mark.participantId)));
+		setReopenedMarks((current) => [
+			...current.filter((mark) => !ids.has(mark.participantId)),
+			...stale,
+		]);
+	}
 
 	const parsedAmount = parseClpAmount(amountValue);
 	const amountMinor = parsedAmount ?? 0;
@@ -240,10 +287,16 @@ export function useExpenseFields(
 		return shareAmounts;
 	})();
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
-	// Someone whose last line was reassigned no longer takes part in the expense.
-	const initialPaidParticipantIds = itemization
-		? paidParticipantIds.filter((id) => participantIds.includes(id) || linePeople.includes(id))
-		: paidParticipantIds;
+	// Whatever moved the amount, the payer or the person out of the receipt, the mark never follows it.
+	const staleMarks = itemization
+		? paidMarks.filter(
+				({ amountMinor: paid, participantId: id, payerId: to }) =>
+					to !== payerId ||
+					paid !== (resolvedShareAmounts[id] ?? 0) ||
+					!(participantIds.includes(id) || linePeople.includes(id)),
+			)
+		: [];
+	if (staleMarks.length > 0) reopenMarks(staleMarks);
 	const paidWithoutAmount =
 		hasAmountErrors || amountMinor <= 0
 			? []
@@ -268,6 +321,31 @@ export function useExpenseFields(
 			(participant.id !== payerId &&
 				(participantIds.includes(participant.id) || linePeople.includes(participant.id))),
 	);
+
+	const nameOf = (id: string) => participants.find((person) => person.id === id)?.name;
+	/** Why each mark was taken back, until the person is marked again or becomes the payer. */
+	const reopenedNotices = reopenedMarks.flatMap((mark) => {
+		const { amountMinor: paid, participantId: id, payerId: to } = mark;
+		const name = nameOf(id);
+		if (!name || id === payerId || initialPaidParticipantIds.includes(id)) return [];
+		if (paid === 0)
+			return resolvedShareAmounts[id]
+				? [
+						{
+							id,
+							message: `Marcaste a ${name} cuando su parte aún no tenía monto. Confirma si ya la pagó.`,
+						},
+					]
+				: [];
+		const before = `${name} había pagado ${formatMoney(paid)}`;
+		const change =
+			to !== payerId && nameOf(to) && nameOf(payerId)
+				? `${before} a ${nameOf(to)}, pero ahora el gasto lo pagó ${nameOf(payerId)}. Confirma de nuevo si ya le pagó.`
+				: resolvedShareAmounts[id]
+					? `${before} y la división cambió. Confirma de nuevo si ya pagó su parte.`
+					: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`;
+		return [{ id, message: change }];
+	});
 
 	const changeItemization = useCallback(
 		(update: (current: DraftItemization) => DraftItemization) =>
@@ -336,9 +414,7 @@ export function useExpenseFields(
 			}
 		}
 		setPayerId(nextPayerId);
-		setInitialPaidParticipantIds((current) =>
-			current.filter((participantId) => participantId !== nextPayerId),
-		);
+		setPaidMarks((current) => current.filter((mark) => mark.participantId !== nextPayerId));
 	}
 
 	function toggleParticipant(participantId: string, selected: boolean) {
@@ -347,9 +423,8 @@ export function useExpenseFields(
 			: participantIds.filter((id) => id !== participantId);
 		setParticipantIds(next);
 		if (selected) setShareAmounts((current) => ({ ...current, [participantId]: 0 }));
-		setInitialPaidParticipantIds((current) =>
-			current.filter((id) => next.includes(id) || linePeople.includes(id)),
-		);
+		if (!itemization)
+			setPaidMarks((current) => current.filter((mark) => next.includes(mark.participantId)));
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
@@ -359,20 +434,62 @@ export function useExpenseFields(
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
-		setInitialPaidParticipantIds((current) =>
-			paid ? [...current, participantId] : current.filter((id) => id !== participantId),
-		);
+		const others = (marks: PaidMark[]) =>
+			marks.filter((mark) => mark.participantId !== participantId);
+		const amount = resolvedShareAmounts[participantId] ?? 0;
+		setPaidMarks((current) => [
+			...others(current),
+			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),
+		]);
+		setReopenedMarks(others);
 	}
 
 	function changeSplitChoice(choice: SplitChoice) {
 		if (financialFieldsLocked) return;
+		// Dividing by products, or no longer doing it, is another division even for the same amounts.
+		if ((choice === "products") !== byProducts)
+			reopenMarks(
+				paidMarks.map((mark) => ({
+					...mark,
+					amountMinor: resolvedShareAmounts[mark.participantId] ?? 0,
+					payerId,
+				})),
+			);
 		setByProducts(choice === "products");
+		// Coming back to the lines leaves the focus on this choice.
+		setPendingPaste((current) => ({ ...current, focus: false }));
 		if (choice === "products") {
 			setLines((current) => current ?? { discountMinor: null, items: [blankLine()] });
 			return;
 		}
-		setInitialPaidParticipantIds((current) => current.filter((id) => participantIds.includes(id)));
 		changeSplitMode(choice);
+	}
+
+	/** Lines written before another split was chosen. Saving now leaves them out. */
+	const unusedLineCount = itemization
+		? 0
+		: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)).length ?? 0);
+
+	/**
+	 * Asks before saving another division leaves out what was written for the receipt. While the lines
+	 * are shown, their editor is the one that asks. Saying no goes to the text nobody added.
+	 */
+	function confirmWithoutReceipt(losing: { lines: boolean; paste: boolean }): boolean {
+		if (itemization) return true;
+		const linesLost = losing.lines && unusedLineCount > 0;
+		const pasteLost = losing.paste && pastedText !== "";
+		if (!linesLost && !pasteLost) return true;
+		const question = !pasteLost
+			? "Al guardar esta división se quitarán las líneas y sus asignaciones. El comprobante se conserva. ¿Quieres guardar sin las líneas?"
+			: linesLost
+				? "Al guardar esta división se quitarán las líneas, sus asignaciones y el texto pegado que no agregaste. El comprobante se conserva. ¿Quieres guardar sin ellos?"
+				: "El texto pegado que no agregaste se perderá al guardar esta división. ¿Quieres guardar sin ese texto?";
+		if (window.confirm(question)) return true;
+		if (pasteLost) {
+			changeSplitChoice("products");
+			setPendingPaste((current) => ({ ...current, focus: true, open: true }));
+		}
+		return false;
 	}
 
 	const shareAllocations: ExpenseShareAllocation[] | undefined =
@@ -394,9 +511,11 @@ export function useExpenseFields(
 		changeShareAmount,
 		changeSplitChoice,
 		changeUnreadable,
+		confirmWithoutReceipt,
 		description,
 		eligibleInitialPaidParticipants,
 		expenseDate,
+		extras: { pastedText, reopenedMarks } satisfies FormExtras,
 		financialFieldsLocked,
 		focusAmountError,
 		focusPaidError,
@@ -414,6 +533,7 @@ export function useExpenseFields(
 		payerId,
 		pendingPaste,
 		receiptTotals,
+		reopenedNotices,
 		resolvedShareAmounts,
 		selectedParticipants,
 		sendEmailNotifications,
@@ -429,10 +549,7 @@ export function useExpenseFields(
 		togglePaid,
 		toggleParticipant,
 		unreadableAmounts,
-		/** Lines written before another split was chosen. Saving now leaves them out. */
-		unusedLineCount: itemization
-			? 0
-			: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)).length ?? 0),
+		unusedLineCount,
 	};
 }
 
@@ -760,7 +877,7 @@ export function ExpenseFields({
 									Si guardas con esta división, se descartan.
 								</p>
 							) : null}
-							{!itemization && fields.pendingPaste.text.trim() ? (
+							{!itemization && fields.extras.pastedText ? (
 								<p className="text-ink-muted text-xs leading-5">
 									El texto pegado que no agregaste sigue en «Por productos». No se guarda.
 								</p>
@@ -898,7 +1015,9 @@ export function ExpenseFields({
 						</fieldset>
 					) : null}
 
-					{isNew && payerId && eligibleInitialPaidParticipants.length > 0 ? (
+					{isNew &&
+					payerId &&
+					(eligibleInitialPaidParticipants.length > 0 || fields.reopenedNotices.length > 0) ? (
 						<fieldset
 							className="border-positive/20 bg-positive/5 grid max-w-full min-w-0 scroll-mt-4 gap-3 rounded-2xl border p-4 sm:col-span-2"
 							id="initialPaidParticipantIds"
@@ -914,6 +1033,7 @@ export function ExpenseFields({
 									const paid = initialPaidParticipantIds.includes(participant.id);
 									const shareAmount = resolvedShareAmounts[participant.id] ?? 0;
 									const withoutAmount = paidWithoutAmount.includes(participant);
+									const reopened = fields.reopenedNotices.some(({ id }) => id === participant.id);
 									return (
 										<label
 											className={`flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 ${
@@ -922,7 +1042,13 @@ export function ExpenseFields({
 											key={participant.id}
 										>
 											<input
-												aria-describedby={withoutAmount ? paidErrorId(participant.id) : undefined}
+												aria-describedby={
+													withoutAmount
+														? paidErrorId(participant.id)
+														: reopened
+															? paidNoticeId(participant.id)
+															: undefined
+												}
 												aria-invalid={withoutAmount}
 												checked={paid}
 												// Leaves room for the messages below when focus scrolls here.
@@ -943,6 +1069,21 @@ export function ExpenseFields({
 										</label>
 									);
 								})}
+							</div>
+							<div
+								className={fields.reopenedNotices.length ? "grid gap-2" : "sr-only"}
+								role="status"
+							>
+								{fields.reopenedNotices.map(({ id, message }) => (
+									<p
+										className="text-pending-strong flex items-start gap-2 text-xs leading-5 [overflow-wrap:anywhere]"
+										id={paidNoticeId(id)}
+										key={id}
+									>
+										<CircleAlert aria-hidden className="mt-0.5 shrink-0" size={16} />
+										<span className="min-w-0">{message}</span>
+									</p>
+								))}
 							</div>
 							{paidWithoutAmount.map(({ id, name }) => (
 								<p

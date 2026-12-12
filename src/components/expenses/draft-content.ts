@@ -1,4 +1,4 @@
-import type { ExpenseFieldValues } from "@/components/expenses/expense-fields";
+import type { ExpenseFieldValues, FormExtras } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { sameLineContent } from "@/lib/util/draft-lines";
 import { mergeReceiptLines } from "@/lib/util/receipt-lines";
@@ -130,6 +130,16 @@ export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
 	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
 }
 
+/** What decides how much each person owes, and to whom. */
+const DEBT = [
+	"amountMinor",
+	"paidByParticipantId",
+	"participantIds",
+	"itemization",
+	"splitMode",
+	"shareAllocations",
+] as const satisfies DraftField[];
+
 /**
  * Amounts written by hand must add up to the total for a specific set of people, and in an open
  * account they also depend on who paid. Mixing those from two versions would produce a split that
@@ -146,12 +156,11 @@ function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): Dr
 	const people: DraftField[] = ["participantIds"];
 	const split: DraftField[] = ["itemization", "splitMode", "shareAllocations"];
 	const paid: DraftField[] = ["initialPaidParticipantIds"];
-	const debt = [...amount, ...payer, ...people, ...split];
 	const paidApart =
 		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
-		debt.every((field) => sameField(field, mine, theirs));
+		DEBT.every((field) => sameField(field, mine, theirs));
 	const money: DraftFieldGroup[] = !paidApart
-		? [{ fields: [...debt, ...paid], label: "Monto, división y quién ya pagó" }]
+		? [{ fields: [...DEBT, ...paid], label: "Monto, división y quién ya pagó" }]
 		: [
 				...(manual.length === 0
 					? [
@@ -275,6 +284,21 @@ export function compareDrafts(
 		record(group, differs(base, mine), differs(base, theirs));
 	}
 	return comparison;
+}
+
+/**
+ * What the form keeps when it starts again with other content. A payment mark taken back only means
+ * something for the division it was on.
+ */
+export function carryExtras(
+	extras: FormExtras | undefined,
+	mine: ExpenseDraftContent,
+	next: ExpenseDraftContent,
+): FormExtras | undefined {
+	const sameDivision = ([...DEBT, "initialPaidParticipantIds"] as const).every((field) =>
+		sameField(field, mine, next),
+	);
+	return extras && { ...extras, reopenedMarks: sameDivision ? extras.reopenedMarks : [] };
 }
 
 /** Their version, with the given groups taken from mine. */

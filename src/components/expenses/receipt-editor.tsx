@@ -56,6 +56,7 @@ import {
 	type UnreadableAmounts,
 	unreadableFields,
 } from "@/lib/util/receipt-lines";
+import { PASTE_SEPARATOR } from "@/lib/util/receipt-text";
 
 const WIDE = "(min-width: 80rem)";
 
@@ -115,7 +116,9 @@ export interface ReceiptEditorHandle {
 	check: (options?: { allowUnfinished: boolean }) => boolean;
 }
 
-interface PendingPaste {
+export interface PendingPaste {
+	/** The panel takes the focus when it opens, unless the person is only coming back to it. */
+	focus?: boolean;
 	open: boolean;
 	text: string;
 }
@@ -179,7 +182,6 @@ export function ReceiptEditor({
 	} | null>(null);
 	/** Where the keyboard continues once the picker closes. */
 	const afterPicker = useRef<HTMLElement | null>(null);
-	const [pasteOpened, setPasteOpened] = useState(false);
 	const [originalOpen, setOriginalOpen] = useState(false);
 	const [peopleOpen, setPeopleOpen] = useState(false);
 	const [announcement, setAnnouncement] = useState("");
@@ -273,7 +275,7 @@ export function ReceiptEditor({
 	}, []);
 	// The message makes the line taller. Waiting keeps a button below from moving while it is pressed.
 	const leaveAmount = useCallback((id: string) => setTimeout(flagAmounts, 250, id), [flagAmounts]);
-	const pendingPaste = paste.open && Boolean(paste.text.trim());
+	const pendingPaste = Boolean(paste.text.trim());
 	// What a blocked save reported. Any change to the receipt clears it.
 	const situation = JSON.stringify([amountMinor, discountMinor, items, pendingPaste]);
 	const [blocked, setBlocked] = useState<{ message: string; situation: string } | null>(null);
@@ -286,11 +288,14 @@ export function ReceiptEditor({
 			return false;
 		};
 		setBlocked(null);
-		if (pendingPaste)
+		if (pendingPaste) {
+			// A closed panel takes the focus by itself once it is back on the page.
+			if (!paste.open) setPaste((before) => ({ ...before, focus: true, open: true }));
 			return block(
 				"Tienes líneas pegadas sin agregar. Agrégalas o descártalas.",
 				"[data-paste-text]",
 			);
+		}
 		if (allowUnfinished) return true;
 		if (written.length === 0)
 			return block("Agrega al menos una línea o elige otra división.", '[data-cell="label"]');
@@ -502,8 +507,11 @@ export function ReceiptEditor({
 		// A spreadsheet also puts a picture of the cells in the clipboard, so the text goes first.
 		if (/\S[^\n]*\n[^\n]*\S/.test(text) && target.dataset.cell === "label") {
 			event.preventDefault();
-			setPasteOpened(true);
-			setPaste((before) => ({ open: true, text: [before.text, text].filter(Boolean).join("\n") }));
+			setPaste((before) => ({
+				focus: true,
+				open: true,
+				text: [before.text, text].filter((part) => part.trim()).join(PASTE_SEPARATOR),
+			}));
 			return;
 		}
 		const image = Array.from(event.clipboardData.files).find((file) =>
@@ -756,17 +764,28 @@ export function ReceiptEditor({
 								<Button
 									aria-expanded={paste.open}
 									className="min-w-11 shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3"
-									onClick={() => {
-										setPasteOpened(true);
-										setPaste((before) => ({ ...before, open: !before.open }));
-									}}
+									onClick={() =>
+										setPaste((before) => ({ ...before, focus: true, open: !before.open }))
+									}
 									variant="ghost"
 								>
-									<ClipboardPaste aria-hidden size={17} />
+									<span className="relative">
+										<ClipboardPaste aria-hidden size={17} />
+										{/* Closed with text inside. The mark takes no room, so nothing moves. */}
+										{pendingPaste && !paste.open ? (
+											<span
+												aria-hidden
+												className="bg-pending-strong ring-paper absolute -top-1 -right-1 size-2 rounded-full ring-2"
+											/>
+										) : null}
+									</span>
 									<span
 										className={removed.length ? "@max-[20rem]:sr-only" : "@max-[14rem]:sr-only"}
 									>
 										Pegar<span className="@max-lg:sr-only"> líneas</span>
+										{pendingPaste && !paste.open ? (
+											<span className="sr-only">, hay texto sin agregar</span>
+										) : null}
 									</span>
 								</Button>
 							</>
@@ -789,7 +808,7 @@ export function ReceiptEditor({
 							capacity={MAX_RECEIPT_LINES - written.length}
 							currentDiscountMinor={discountMinor ?? 0}
 							currentTotalMinor={amountMinor}
-							focusOnMount={pasteOpened}
+							focusOnMount={Boolean(paste.focus)}
 							onAdd={addPasted}
 							onClose={() => setPaste({ open: false, text: "" })}
 							onTextChange={(text) => setPaste((before) => ({ ...before, text }))}

@@ -157,7 +157,7 @@ export function ExpenseForm({
 		Boolean(fields.itemization) &&
 		(fields.hasAmountErrors || receiptLines(content) !== receiptLines(initialContent));
 	const hasReceiptWork =
-		linesChanged || fields.unusedLineCount > 0 || Boolean(fields.pendingPaste.text.trim());
+		linesChanged || fields.unusedLineCount > 0 || fields.extras.pastedText !== "";
 	const confirmLeaving = useUnsavedChanges(
 		!leaving && (saved ? Boolean(saved.another) : hasReceiptWork || draftUnconfirmed),
 		pending,
@@ -218,6 +218,7 @@ export function ExpenseForm({
 			return;
 		}
 		if (fields.focusPaidError()) return;
+		if (!fields.confirmWithoutReceipt({ lines: false, paste: true })) return;
 		const input: ExpenseInput = {
 			amountMinor: fields.amountMinor,
 			currency: "CLP",
@@ -274,6 +275,7 @@ export function ExpenseForm({
 	function saveAsDraft() {
 		if (!resetErrors()) return;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
+		if (!fields.confirmWithoutReceipt({ lines: false, paste: true })) return;
 		// Keeping the key makes a retry find the draft an earlier attempt created. A new one is a
 		// choice to save what is written here as a separate draft.
 		if (saved?.another || !draftKey.current) draftKey.current = createId();

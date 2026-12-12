@@ -41,7 +41,13 @@ a normal expense exactly once.
 - **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
   expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
   all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
-  form, changing the total keeps the marks and shows the new amount next to each one.
+  form, changing the total keeps the marks and shows the new amount next to each one. With receipt
+  lines, or when switching to or from them, a share can change without anyone looking at it. There a
+  mark is cleared when that person's amount changes, they stop having a share, or someone else is the
+  payer. The form says who has to be confirmed again, and why.
+- **Pasted lines.** Text left in the "Pegar líneas" panel stops every save until it is added or
+  discarded, even with the panel closed. It stays in the memory of the tab like other unsaved edits,
+  and never goes into a draft or an expense.
 - **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
   removing a stored file asks first, because the old one is deleted.
 

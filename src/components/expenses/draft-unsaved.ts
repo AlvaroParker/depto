@@ -2,6 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import {
+	carryExtras,
 	carryLaterEdits,
 	changedFields,
 	compareRevisions,
@@ -10,7 +11,7 @@ import {
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
-import type { InvalidAmounts } from "@/components/expenses/expense-fields";
+import type { FormExtras, InvalidAmounts } from "@/components/expenses/expense-fields";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
@@ -22,6 +23,7 @@ interface UnsavedDraft {
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
+	extras?: FormExtras;
 	knownPeople?: Participant[];
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
@@ -83,6 +85,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	knownPeople?: Participant[];
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
+	extras?: FormExtras;
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
 	recovered?: boolean;
@@ -95,6 +98,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		return {
 			base: stored,
 			content: unsaved.content,
+			extras: unsaved.extras,
 			knownPeople: unsaved.knownPeople,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
@@ -109,9 +113,12 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		return { ...unsaved, recovered: true };
 	const content = withoutOverlap(unsaved, stored);
 	if (!content) return { ...unsaved, conflict: stored, recovered: true };
-	const pending = Object.keys(changedFields(content, storedContent(stored))).length > 0;
+	const extras = carryExtras(unsaved.extras, unsaved.content, content);
+	const pending =
+		Boolean(extras?.pastedText) ||
+		Object.keys(changedFields(content, storedContent(stored))).length > 0;
 	return pending
-		? { base: stored, content, knownPeople: unsaved.knownPeople, recovered: true }
+		? { base: stored, content, extras, knownPeople: unsaved.knownPeople, recovered: true }
 		: { base: stored };
 }
 
@@ -126,6 +133,7 @@ export function settleUnsaved(
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
 	if (
 		!unsaved.invalidAmounts &&
+		!unsaved.extras?.pastedText &&
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)
 		forgetUnsaved(stored.id);
@@ -133,6 +141,7 @@ export function settleUnsaved(
 		keepUnsaved({
 			base: stored,
 			content,
+			extras: carryExtras(unsaved.extras, unsaved.content, content),
 			invalidAmounts: unsaved.invalidAmounts,
 			knownPeople: unsaved.knownPeople,
 		});

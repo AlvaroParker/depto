@@ -421,6 +421,101 @@ describe("editing a stored draft", () => {
 		expect(saves.at(-1)).toMatchObject({ version: 3, content: mine });
 	});
 
+	describe("with receipt lines", () => {
+		const bread = { id: "bread", label: "Pan", netAmountMinor: 1_000, participantIds: [CAMILA] };
+		const meat = { id: "meat", label: "Carne", netAmountMinor: 5_000, participantIds: [ALVARO] };
+		const receipt = (items: (typeof bread)[]) => ({
+			amountMinor: 6_000,
+			itemization: { discountMinor: null, items },
+			participantIds: [ALVARO],
+		});
+		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*\$/ });
+		const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
+
+		it("never moves a paid mark to another amount, even after saving without the person", async () => {
+			const saves = serve(
+				draftWith(2, receipt([meat])),
+				draftWith(3, receipt([{ ...meat, participantIds: [CAMILA] }])),
+			);
+			const user = edit(draftWith(1, receipt([bread, meat])));
+			await user.click(mark());
+			await user.click(screen.getByRole("button", { name: "Quitar producto 1: Pan" }));
+			expect(
+				screen.getByText(/Camila había pagado \$1\.000 y ya no tiene una parte/),
+			).toBeVisible();
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+			// jsdom has no popovers, so it takes the open picker for a hidden one.
+			const picker = within(
+				screen.getByText("Carne es para…").closest<HTMLElement>('[role="dialog"]')!,
+			);
+			await user.click(picker.getByLabelText("Alvaro"));
+			await user.click(picker.getByLabelText("Camila"));
+			await user.keyboard("{Enter}");
+			expect(mark()).not.toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/había pagado \$1\.000.*Confirma de nuevo/);
+			await user.click(save());
+			await waitFor(() => expect(saves).toHaveLength(2));
+			for (const { content } of saves)
+				expect(content.initialPaidParticipantIds ?? []).not.toContain(CAMILA);
+		});
+
+		it("keeps a mark through a lost answer, and takes it back when someone else paid", async () => {
+			const content = { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] };
+			const saves = serve(null, draftWith(2, { ...content, name: "Feria libre" }));
+			const people = [
+				...participants,
+				{ id: "participant_trinidad", name: "Trinidad", slug: "trinidad", sortOrder: 3 },
+			];
+			const user = edit(draftWith(1, receipt([bread, meat])), people);
+			await user.click(mark());
+			await user.type(name(), " libre");
+			await user.click(save());
+			await screen.findByRole("alert");
+			expect(mark()).toBeChecked();
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			expect(saves[1].content).toMatchObject({ initialPaidParticipantIds: [CAMILA] });
+			await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_trinidad");
+			expect(mark()).not.toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/a Alvaro, pero ahora el gasto lo pagó Trinidad/);
+			// The explanation is still there after Back.
+			cleanup();
+			edit(draftWith(2, content), people);
+			expect(mark()).toHaveAccessibleDescription(/a Alvaro/);
+		});
+
+		it("holds the review, a conflict and Back until pasted text is added or discarded", async () => {
+			const other = draftWith(2, { ...receipt([bread, meat]), name: "Mercado" });
+			const saves = serve({ conflict: other });
+			const user = edit(draftWith(1, receipt([bread, meat])));
+			const toggle = () => screen.getByRole("button", { name: /^Pegar\s*líneas/ });
+			await user.type(name(), " libre");
+			await user.click(save());
+			await screen.findByRole("region", { name: /guardó cambios/ });
+			await user.click(toggle());
+			await user.type(paste(), "Queso 990");
+			await user.click(toggle());
+			expect(toggle()).toHaveAccessibleName(/hay texto sin agregar/);
+			await user.click(screen.getByRole("button", { name: "Descartar mis cambios" }));
+			await screen.findByText("Estás viendo la última versión guardada.");
+			expect(name()).toHaveValue("Mercado");
+			expect(paste()).toHaveValue("Queso 990");
+
+			await user.click(toggle());
+			await user.click(screen.getByRole("button", { name: /Guardar y revisar/ }));
+			expect(paste()).toHaveFocus();
+			cleanup();
+			edit(other);
+			expect(screen.getByText(/Recuperamos el texto de la boleta/)).toBeVisible();
+			expect(paste()).toHaveValue("Queso 990");
+			await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+			expect(screen.queryByRole("textbox", { name: /Pega o escribe/ })).not.toBeInTheDocument();
+			expect(JSON.stringify(saves)).not.toContain("Queso");
+		});
+	});
+
 	it("keeps a former member's selected share through an interrupted merge and Back", async () => {
 		const active = participants.slice(0, 1);
 		const earlier = draftWith(1, {
