@@ -75,7 +75,13 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await page.keyboard.press("Escape");
 	await expect(dialog).toBeHidden();
 	await expect(review).toBeFocused();
-	await review.press("Enter");
+	// The opener and the confirmation can overlap on a short screen. Chromium can report
+	// two single clicks when the second lands on the newly opened dialog.
+	const tap = { detail: 1, clientX: 483, clientY: 345 };
+	await review.dispatchEvent("click", tap);
+	const confirm = dialog.getByRole("button", { name: "Restaurar gasto" });
+	await confirm.dispatchEvent("click", tap);
+	await expect(confirm).toHaveAttribute("aria-disabled", "false");
 
 	// Meanwhile Camila restores it and deletes it again from another browser.
 	const other = await browser.newContext();
@@ -91,7 +97,6 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	// Start at the bottom on a short screen, where the changed impact is out of sight.
 	const viewport = page.viewportSize()!;
 	await page.setViewportSize({ width: viewport.width, height: 320 });
-	const confirm = dialog.getByRole("button", { name: "Restaurar gasto" });
 	await confirm.press("Enter");
 	const warning = dialog.getByRole("alert");
 	await expect(warning).toContainText("Revisa los datos actualizados");

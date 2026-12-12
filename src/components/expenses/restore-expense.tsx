@@ -4,7 +4,11 @@ import { ArrowRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
-import { ReviewActions } from "@/components/expenses/review/review-parts";
+import {
+	ReviewActions,
+	ReviewTaps,
+	useReviewTrigger,
+} from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/api/client";
@@ -60,6 +64,7 @@ export function RestoreExpense({
 	review,
 }: RestoreExpenseProps) {
 	const router = useRouter();
+	const trigger = useReviewTrigger();
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<ApiError | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -159,7 +164,8 @@ export function RestoreExpense({
 			</div>
 			<Button
 				className="sm:justify-self-end"
-				onClick={() => {
+				onClick={(event) => {
+					trigger.remember(event);
 					setError(null);
 					setOpen(true);
 				}}
@@ -270,19 +276,21 @@ export function RestoreExpense({
 							</dl>
 						</div>
 					) : null}
-					<ReviewActions
-						cancelLabel="Cancelar"
-						confirmLabel={unavailable ? "Volver a gastos eliminados" : "Restaurar gasto"}
-						error={stale ? "" : (error?.message ?? "")}
-						onCancel={() => setOpen(false)}
-						onConfirm={unavailable ? () => router.push("/expenses/deleted") : restore}
-						pending={busy}
-						pendingLabel={refreshing ? "Actualizando…" : "Restaurando…"}
-					>
-						{review.debts.length ? null : "Las deudas no cambian. "}
-						Se conservan los comprobantes y el historial. Los pagos revertidos siguen anulados.
-						Restaurar el gasto no transfiere dinero.
-					</ReviewActions>
+					<ReviewTaps value={trigger.lastTap}>
+						<ReviewActions
+							cancelLabel="Cancelar"
+							confirmLabel={unavailable ? "Volver a gastos eliminados" : "Restaurar gasto"}
+							error={stale ? "" : (error?.message ?? "")}
+							onCancel={() => setOpen(false)}
+							onConfirm={unavailable ? () => router.push("/expenses/deleted") : restore}
+							pending={busy}
+							pendingLabel={refreshing ? "Actualizando…" : "Restaurando…"}
+						>
+							{review.debts.length ? null : "Las deudas no cambian. "}
+							Se conservan los comprobantes y el historial. Los pagos revertidos siguen anulados.
+							Restaurar el gasto no transfiere dinero.
+						</ReviewActions>
+					</ReviewTaps>
 				</div>
 			</Dialog>
 		</section>
