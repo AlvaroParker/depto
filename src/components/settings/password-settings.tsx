@@ -1,7 +1,6 @@
 "use client";
 
 import { KeyRound, LoaderCircle, Save } from "lucide-react";
-import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
@@ -10,6 +9,7 @@ import { focusLinkedSection } from "@/components/settings/focus-linked-section";
 import { Field } from "@/components/ui/field";
 import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { apiRequest } from "@/lib/api/client";
+import { signInWithCredentials } from "@/lib/api/credential-sign-in";
 
 interface PasswordSettingsProps {
 	/** Whether this device stays remembered after the change signs it in again. */
@@ -41,13 +41,12 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 				return;
 			}
 			// The change ends every earlier session, this one included, so sign this tab back in.
-			const renewed = await signIn("credentials", {
-				password: String(data.get("newPassword")),
-				redirect: false,
-				remember: String(remembered),
+			const renewed = await signInWithCredentials(
 				username,
-			}).catch(() => null);
-			if (!renewed?.ok || renewed.error) {
+				String(data.get("newPassword")),
+				remembered,
+			);
+			if (renewed !== "signed_in") {
 				setSignInRequired(true);
 				return;
 			}

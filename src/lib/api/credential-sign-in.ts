@@ -1,28 +1,44 @@
 import { getCsrfToken } from "next-auth/react";
 
 /**
- * After an account change the UI must be able to confirm the change even if sign-in fails.
  * Auth.js's client signIn redirects to its error page when provider discovery fails, even
- * with redirect disabled. Submit directly to our configured Auth.js credentials callback.
+ * with redirect disabled. Keep the user on the form so an interrupted request can be retried
+ * or a committed account change can be confirmed without submitting it again.
  */
-export async function signInAfterAccountChange(
+export async function signInWithCredentials(
 	username: string,
 	password: string,
-): Promise<boolean> {
+	remember = false,
+): Promise<"signed_in" | "rejected" | "unavailable"> {
 	try {
 		const csrfToken = await getCsrfToken();
-		if (!csrfToken) return false;
+		if (!csrfToken) return "unavailable";
 		const response = await fetch("/api/auth/callback/credentials", {
-			body: new URLSearchParams({ callbackUrl: "/", csrfToken, password, username }),
+			body: new URLSearchParams({
+				callbackUrl: "/",
+				csrfToken,
+				password,
+				remember: String(remember),
+				username,
+			}),
 			headers: { "X-Auth-Return-Redirect": "1" },
 			method: "POST",
 			redirect: "error",
 		});
-		if (!response.ok) return false;
+		if (!response.ok) return "unavailable";
 		const result = await response.json();
-		if (!result || typeof result !== "object" || !("url" in result)) return false;
-		return typeof result.url === "string" && new URL(result.url).pathname === "/";
+		if (
+			!result ||
+			typeof result !== "object" ||
+			!("url" in result) ||
+			typeof result.url !== "string"
+		) {
+			return "unavailable";
+		}
+		const url = new URL(result.url);
+		if (url.searchParams.get("error") === "CredentialsSignin") return "rejected";
+		return url.pathname === "/" && !url.searchParams.has("error") ? "signed_in" : "unavailable";
 	} catch {
-		return false;
+		return "unavailable";
 	}
 }

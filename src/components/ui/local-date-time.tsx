@@ -7,6 +7,7 @@ const subscribe = () => () => undefined;
 function format(value: string, timeZone?: string): string {
 	return new Intl.DateTimeFormat("es-CL", {
 		dateStyle: "medium",
+		hourCycle: "h23",
 		timeStyle: "short",
 		timeZone,
 	}).format(new Date(value));

@@ -1,12 +1,12 @@
 "use client";
 
 import { KeyRound } from "lucide-react";
-import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { signInWithCredentials } from "@/lib/api/credential-sign-in";
 import type { SessionPolicy } from "@/lib/auth/session-policy";
 import { formatCount } from "@/lib/util/format";
 
@@ -27,17 +27,16 @@ export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 		setRemember(rememberDevice);
 		setError("");
 		startTransition(async () => {
-			const result = await signIn("credentials", {
-				password: formData.get("password"),
-				redirect: false,
-				remember: String(rememberDevice),
-				username: formData.get("username"),
-			}).catch(() => null);
-			if (!result) {
+			const result = await signInWithCredentials(
+				String(formData.get("username") ?? ""),
+				String(formData.get("password") ?? ""),
+				rememberDevice,
+			);
+			if (result === "unavailable") {
 				setError("No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo.");
 				return;
 			}
-			if (!result.ok || result.error) {
+			if (result === "rejected") {
 				setError(
 					"El usuario o la contraseña no son válidos. Revisa ambos datos e inténtalo nuevamente.",
 				);
