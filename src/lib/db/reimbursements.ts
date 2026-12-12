@@ -35,7 +35,7 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 	);
 }
 
-/** Finds a transfer's file: the one recorded with it, or else the last one attached to a share. */
+/** Only the two parties can read the transfer file. Share files stay with their own expense. */
 export function findReimbursementProof(
 	actor: MemberActor,
 	expenseId: string,

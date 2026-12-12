@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findRecordedBulkPayment } from "@/lib/db/bulk-payments";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import { findReimbursementProof } from "@/lib/db/reimbursements";
 import {
 	applyTransfer,
 	findTransfer,
@@ -298,6 +299,17 @@ describe("backfill of payments made before the transfer ledger", () => {
 				replayed,
 			});
 		await setStatus("share-owed", "paid", "2026-03-01T10:00:00.000Z");
+
+		// Moving the transfer does not move the proof originally attached to the share.
+		const proof = async (expense: string) =>
+			(await findReimbursementProof(ALVARO, expense, transferId, database)).unwrap();
+		expect(await proof("marked")).toMatchObject({ filename: "pago.png" });
+		expect(await proof("mixed")).toBeNull();
+		await database
+			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+			.bind(ALVARO.participantId)
+			.run();
+		expect(await proof("marked")).toBeNull();
 
 		const recorded = async (expense: string) =>
 			(await paymentHistory(expense)).filter(({ action }) => action === "reimbursement_recorded");

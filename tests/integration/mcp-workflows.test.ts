@@ -594,7 +594,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
-	it("keeps a transfer proof between its sender and recipient even when an admin can read the expense", async () => {
+	it("limits transfer files to the parties while keeping share files in the household", async () => {
 		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
 		await insertTestUser(bindings.database, {
 			id: "trinidad",
@@ -617,15 +617,27 @@ describe("Authenticated MCP SDK workflows", () => {
 			.object({ payment: z.object({ id: z.string() }) })
 			.parse(recorded.structuredContent);
 		const args = { expenseId, kind: "reimbursement_proof", reimbursementId: payment.id };
-		for (const party of [debtor, creditor]) {
-			expect((await call(party, "read_expense_file", args)).structuredContent).toMatchObject({
-				file: { filename: "proof.png" },
-			});
-		}
-		await call(admin, "get_expense", { expenseId });
 		expect(await admin.callTool({ name: "read_expense_file", arguments: args })).toMatchObject({
 			isError: true,
 			structuredContent: { code: "NOT_FOUND" },
+		});
+
+		await call(debtor, "mark_my_payment_paid_with_proof", {
+			expenseId,
+			proofInline: { ...proofInline, filename: "share.png" },
+		});
+		await call(debtor, "set_my_payment_status", { expenseId, status: "pending" });
+		const read = async (client: Client) =>
+			(await call(client, "read_expense_file", args)).structuredContent;
+		expect(await read(debtor)).toMatchObject({ file: { filename: "proof.png" } });
+		expect(await read(creditor)).toMatchObject({ file: { filename: "proof.png" } });
+		expect(await read(admin)).toMatchObject({ file: { filename: "share.png" } });
+		const detail = await call(admin, "get_expense", { expenseId });
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+		await call(admin, "read_expense_file", {
+			expenseId,
+			kind: "payment_proof",
+			proofId: expense.previousPaymentProofs[0].id,
 		});
 	});
 

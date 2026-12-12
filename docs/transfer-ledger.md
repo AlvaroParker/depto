@@ -34,6 +34,21 @@ una corrección del gasto o una anulación, Depto registra un pago nuevo.
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
 si el gasto se restaura.
 
+## Quién puede ver los comprobantes
+
+Solo quien pagó y quien recibió el dinero pueden abrir el comprobante adjunto a la transferencia
+(`reimbursement_proofs.expense_id` nulo). Quien lo consulta debe seguir en la casa. El rol de
+administrador no da acceso adicional.
+
+Los recibos y los comprobantes de cada parte, incluidos los anteriores, siguen disponibles para
+quienes integran la casa. Si una transferencia se aplica a otro gasto, el comprobante de la parte
+se queda en el gasto original.
+
+En MCP, `read_expense_file` requiere el permiso `expenses:read` para la casa autorizada. Con
+`reimbursement_proof` verifica la membresía al buscar el archivo. Si no hay un comprobante de
+transferencia visible, busca el último de esa transferencia adjunto al gasto solicitado. Si no
+encuentra ninguno, devuelve `NOT_FOUND`.
+
 ## Actualizar una instalación
 
 Aplica las migraciones antes de publicar el Worker, como en cualquier actualización:
@@ -53,9 +68,10 @@ ejecutar el comando. No la dividas ni ejecutes sus instrucciones por separado: u
 se reabriera a mitad de camino se quedaría sin transferencia.
 
 La versión anterior del Worker sigue leyendo y escribiendo después de migrar, también sobre los pagos
-antiguos. Si la publicación falla, puedes dejarla en servicio: los disparadores de la base registran
-sus pagos, y reabrir o corregir una parte libera su transferencia. La única diferencia es que deja de
-borrar los comprobantes reemplazados.
+antiguos. Los disparadores de la base registran sus pagos, liberan el dinero al reabrir o corregir
+una parte y conservan los comprobantes reemplazados. La restricción de lectura en MCP entra en vigor
+al publicar el Worker nuevo. Si la publicación falla o vuelves a la versión anterior, esa versión
+sigue permitiendo que otros integrantes de la casa lean los comprobantes de transferencia.
 
 ### Qué se reconstruye
 
