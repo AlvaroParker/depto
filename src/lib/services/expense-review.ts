@@ -209,7 +209,11 @@ function describeImpact(
 		const balanceAfterMinor = balanceMinor - (before.get(id) ?? 0) + (after.get(id) ?? 0);
 		const creditorChange =
 			payerAfter && payerAfterId !== expense.payer.id && change && change.remainingAfterMinor > 0
-				? { after: payerAfter.name, before: id === expense.payer.id ? null : payerBefore }
+				? {
+						after: payerAfter.name,
+						before:
+							id !== expense.payer.id && (change.shareBeforeMinor ?? 0) > 0 ? payerBefore : null,
+					}
 				: null;
 		if (
 			balanceAfterMinor === balanceMinor &&

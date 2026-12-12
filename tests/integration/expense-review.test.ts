@@ -373,6 +373,19 @@ describe("expense reviews", () => {
 	});
 
 	describe("corrections", () => {
+		it("does not assign a previous creditor to someone added while changing the payer", async () => {
+			const expense = await record({ participantIds: [ALVARO, CAMILA] });
+			const { body: review } = await reviewCorrection(expense, {
+				paidByParticipantId: CAMILA,
+				participantIds: [ALVARO, CAMILA, TRINIDAD],
+			});
+			expect(review.people.find(({ id }) => id === TRINIDAD)).toMatchObject({
+				shareBeforeMinor: null,
+				shareAfterMinor: 3000,
+				creditorChange: { before: null, after: review.after.payerName },
+			});
+		});
+
 		it("predicts the parts, balances, and reversed payments that saving produces", async () => {
 			await record({ amountMinor: 600, name: "Pan", paidByParticipantId: TRINIDAD });
 			const expense = await record();
