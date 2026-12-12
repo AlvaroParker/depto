@@ -305,8 +305,11 @@ household, and grants no access by itself. After publication it opens the expens
 - A new draft is always private. Repeat an uncertain creation with the same `idempotencyKey` and
   `content` to get the same draft with `replayed: true`. The same key with other content returns
   `IDEMPOTENCY_CONFLICT` with the existing draft.
-- If the receipt cannot be stored, the draft is kept and `warning` explains it. Repeating the same
-  call attaches the file only while nobody has changed the draft.
+- Creating with a receipt stores the draft first. The answer always carries the current draft, even
+  when the same request was sent twice at once. `warning` appears only if that draft is still open and
+  lacks the requested file: the file was not readable, storage failed, or someone changed the draft
+  first. Repeating the same call attaches the file only while nobody has changed the draft. After
+  that, use `update_expense_draft`.
 - `update_expense_draft` accepts one kind of change per call: `content` and/or `visibility`, a new
   receipt, or `removeReceipt: true`.
 - Only the creator can change `visibility`. `household` lets every member see, edit and publish the
@@ -315,6 +318,10 @@ household, and grants no access by itself. After publication it opens the expens
   and its receipt.
 - Every change names the `version` the user was looking at. If it is no longer current, nothing
   changes and `DRAFT_VERSION_CONFLICT` returns the current `draft`.
+- After a lost answer or `TEMPORARILY_UNAVAILABLE`, repeat the same call with the same `version`. If
+  the first attempt was stored, the repetition returns `DRAFT_VERSION_CONFLICT`. Compare the attached
+  draft with what was sent. If it already holds the change, continue from its `version` without
+  sending it again. If not, review it with the user.
 
 ### Publishing
 
@@ -330,18 +337,18 @@ only `reviewUrl` and a challenge for that scope.
 
 ### Errors
 
-| Code                      | Extra field                | Meaning                                                     |
-| ------------------------- | -------------------------- | ----------------------------------------------------------- |
-| `DRAFT_NOT_FOUND`         |                            | Missing, private to someone else, or from another household |
-| `DRAFT_VERSION_CONFLICT`  | `draft`                    | Someone changed it. Review the attached draft first         |
-| `DRAFT_ALREADY_PUBLISHED` | `expenseId`                | Already recorded from another version                       |
-| `DRAFT_DISCARDED`         |                            | Discarded                                                   |
-| `IDEMPOTENCY_CONFLICT`    | `draft`                    | The key already created a draft with other content          |
-| `POSSIBLE_DUPLICATE`      | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                        |
-| `FORBIDDEN`               |                            | Only the creator, or an admin for a shared draft, can do it |
-| `VALIDATION_ERROR`        | `issues`                   | Invalid content, or not ready to publish                    |
-| `INVALID_FILE`            |                            | The receipt is not a readable JPG, PNG, WebP or PDF         |
-| `TEMPORARILY_UNAVAILABLE` |                            | Storage failed. Repeat the same call                        |
+| Code                      | Extra field                | Meaning                                                                  |
+| ------------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `DRAFT_NOT_FOUND`         |                            | Missing, private to someone else, or from another household              |
+| `DRAFT_VERSION_CONFLICT`  | `draft`                    | Someone changed it. Review the attached draft first                      |
+| `DRAFT_ALREADY_PUBLISHED` | `expenseId`                | Already recorded from another version                                    |
+| `DRAFT_DISCARDED`         |                            | Discarded                                                                |
+| `IDEMPOTENCY_CONFLICT`    | `draft`                    | The key already created a draft with other content                       |
+| `POSSIBLE_DUPLICATE`      | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                                     |
+| `FORBIDDEN`               |                            | Only the creator, or an admin for a shared draft, can do it              |
+| `VALIDATION_ERROR`        | `issues`                   | Invalid content, or not ready to publish                                 |
+| `INVALID_FILE`            |                            | The receipt is not a readable JPG, PNG, WebP or PDF                      |
+| `TEMPORARILY_UNAVAILABLE` |                            | Storage failed and the change may have been stored. Repeat the same call |
 
 ### `list_split_presets`
 

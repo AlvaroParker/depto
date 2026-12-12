@@ -545,6 +545,122 @@ describe("MCP expense drafts and split presets", () => {
 		expect((await state.receipts!.list()).objects).toEqual([]);
 	});
 
+	describe("when the draft moves while its first receipt is being stored", () => {
+		const request = { content: { name: "Feria" }, idempotencyKey: "feria", receiptInline };
+
+		/** Runs `before` each time a file is about to be stored. */
+		function onUpload(before: () => Promise<unknown> | undefined) {
+			const receipts = bindings.receipts;
+			state.receipts = new Proxy(receipts, {
+				get(target, property) {
+					if (property !== "put") {
+						const value = Reflect.get(target, property) as unknown;
+						return typeof value === "function" ? value.bind(target) : value;
+					}
+					return async (...args: Parameters<R2Bucket["put"]>) => {
+						await before();
+						return target.put(...args);
+					};
+				},
+			});
+		}
+
+		it("answers the same request sent twice at once with the one stored receipt", async () => {
+			const clients = [await connect("camila"), await connect("camila")];
+			// Both uploads wait for each other, so both requests saw the new draft without a file.
+			const both = Promise.withResolvers<void>();
+			let uploads = 0;
+			onUpload(() => {
+				if (++uploads === 2) both.resolve();
+				return both.promise;
+			});
+			const results = await Promise.all(
+				clients.map((client) => call(client, "create_expense_draft", request)),
+			);
+			expect(results.map(({ replayed }) => replayed).sort()).toEqual([false, true]);
+			for (const result of results) {
+				expect(result).not.toHaveProperty("warning");
+				expect(result).toMatchObject({
+					draft: { receipt: { filename: "boleta.png" }, version: 2 },
+				});
+			}
+			expect((await bindings.receipts.list()).objects).toHaveLength(1);
+		});
+
+		it("returns the current draft, and says when it still lacks the receipt", async () => {
+			const camila = await connect("camila");
+			const other = await connect("camila");
+			const current = async () => {
+				const { drafts } = z
+					.object({ drafts: z.array(z.object({ id: z.string() })) })
+					.parse(await call(other, "list_expense_drafts"));
+				return { draftId: drafts[0].id, version: 1 };
+			};
+			onUpload(async () =>
+				call(other, "update_expense_draft", {
+					...(await current()),
+					content: { name: "Feria del sábado" },
+				}),
+			);
+			const edited = DraftResult.parse(await call(camila, "create_expense_draft", request));
+			expect(edited).toMatchObject({
+				draft: { content: { name: "Feria del sábado" }, receipt: null, version: 2 },
+				warning: expect.stringContaining("update_expense_draft"),
+			});
+			// A retry says so too, and never adds the file to what someone has changed.
+			state.receipts = bindings.receipts;
+			expect(DraftResult.parse(await call(camila, "create_expense_draft", request))).toEqual(
+				edited,
+			);
+			const target = { draftId: edited.draft.id, version: 2 };
+			const another = { ...receiptInline, filename: "otra.png" };
+			await call(camila, "update_expense_draft", { ...target, receiptInline: another });
+			expect(await call(camila, "create_expense_draft", request)).toMatchObject({
+				draft: { receipt: { filename: "otra.png" }, version: 3 },
+				warning: expect.stringContaining("otra.png"),
+			});
+
+			await call(camila, "discard_expense_draft", { ...target, version: 3 });
+			onUpload(async () => call(other, "discard_expense_draft", await current()));
+			const closed = await call(camila, "create_expense_draft", {
+				...request,
+				idempotencyKey: "feria-2",
+			});
+			expect(closed).toMatchObject({ draft: { status: "discarded" }, review: null });
+			expect(closed).not.toHaveProperty("warning");
+		});
+
+		it("tells a storage failure from an unreadable file", async () => {
+			const camila = await connect("camila");
+			onUpload(() => Promise.reject(new Error("R2 is down")));
+			const failed = DraftResult.parse(await call(camila, "create_expense_draft", request));
+			expect(failed.draft).toMatchObject({ receipt: null, version: 1 });
+			expect(failed.warning).toContain("problema temporal");
+			expect(failed.warning).not.toContain("JPG");
+
+			// The answer to the write is lost after it was committed.
+			state.receipts = bindings.receipts;
+			onUpload(() => {
+				state.database = new Proxy(bindings.database, {
+					get(target, property) {
+						const value = Reflect.get(target, property) as unknown;
+						if (property !== "batch")
+							return typeof value === "function" ? value.bind(target) : value;
+						return async (statements: D1PreparedStatement[]) => {
+							await target.batch(statements);
+							state.database = bindings.database;
+							throw new Error("The answer was lost.");
+						};
+					},
+				});
+				return undefined;
+			});
+			const stored = await call(camila, "create_expense_draft", request);
+			expect(stored).toMatchObject({ draft: { receipt: { filename: "boleta.png" }, version: 2 } });
+			expect(stored).not.toHaveProperty("warning");
+		});
+	});
+
 	it("suggests a household's presets and calculates shares that a draft can copy", async () => {
 		const admin = { householdId: HOME, participantId: ALVARO, userId: "alvaro" };
 		const preset = (

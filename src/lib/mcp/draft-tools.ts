@@ -24,6 +24,7 @@ import {
 	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
 import type { PossibleDuplicate } from "@/lib/types/expense-review";
+import { sanitizeReceiptFilename } from "@/lib/util/receipts";
 import {
 	acquireFile,
 	connectedHousehold,
@@ -32,7 +33,7 @@ import {
 	requireScopes,
 } from "./context";
 import { type PresetQuerySchema, toDraftDto } from "./draft-schemas";
-import { type McpFileInput } from "./files";
+import type { AcquiredMcpFile, McpFileInput } from "./files";
 import { mcpBusinessError, mcpSuccess } from "./results";
 
 type DraftContentPatch = Partial<ExpenseDraftContent>;
@@ -79,7 +80,7 @@ function draftFailure(
 				: mcpBusinessError("Este borrador se descartó.", "DRAFT_DISCARDED");
 		case "version_conflict":
 			return mcpBusinessError(
-				"El borrador cambió. Esta solicitud no se aplicó. Revisa con el usuario la versión actual antes de hacer otro cambio.",
+				"El borrador cambió. Esta solicitud no se aplicó, aunque un intento anterior sin respuesta pudo guardarse. Compara draft con lo que enviaste: si ya lo tiene, no lo repitas. Si no, revísalo con el usuario antes de hacer otro cambio.",
 				"DRAFT_VERSION_CONFLICT",
 				{ draft: draftDto(failure.draft, actor) },
 			);
@@ -119,6 +120,73 @@ async function draftResult(
 
 const INVALID_RECEIPT = "No pudimos leer el recibo. Adjunta JPG, PNG, WebP o PDF de hasta 10 MB.";
 
+/** Why a draft that changed after it was created does not hold the requested receipt, if so. */
+function missingReceiptWarning(
+	{ receipt: stored }: ExpenseDraft,
+	requested: McpFileInput,
+	file?: AcquiredMcpFile,
+): string | undefined {
+	if (!stored)
+		return "El borrador cambió después de crearse y no tiene el recibo de esta solicitud. Revisa la versión actual y agrégalo con update_expense_draft.";
+	const named =
+		"base64" in requested ? requested.filename : (requested.file_name ?? requested.filename);
+	const same = file
+		? stored.filename === file.filename && stored.sizeBytes === file.bytes.byteLength
+		: !named || stored.filename === sanitizeReceiptFilename(named);
+	return same
+		? undefined
+		: `El borrador ya tiene otro recibo (${stored.filename}) y no lo reemplazamos por el de esta solicitud. Si corresponde, cámbialo con update_expense_draft.`;
+}
+
+/**
+ * Adds the requested file to a draft nobody has changed since it was created, so a retry finishes a
+ * failed upload. A changed draft is never given the file. The draft returned is the current one:
+ * the same request sent twice can find the file already stored by the other.
+ */
+async function attachFirstReceipt(
+	created: ExpenseDraft,
+	receipt: McpFileInput,
+	actor: OAuthActor,
+): Promise<{ draft: ExpenseDraft; warning?: string } | { failure: CallToolResult }> {
+	const untouched = (draft: ExpenseDraft) => draft.status === "open" && draft.version === 1;
+	let draft = created;
+	let file: AcquiredMcpFile | undefined;
+	if (untouched(draft)) {
+		try {
+			file = await acquireFile(receipt, receiptTypes);
+		} catch {
+			// The draft exists either way. The warning says how to attach the file.
+		}
+		if (file) {
+			const attached = await attachDraftReceipt(actor, draft.id, draft.version, file);
+			if (attached.kind === "updated") return { draft: attached.draft };
+		}
+		// A failed answer can follow a stored file, and someone may have changed the draft meanwhile.
+		const current = await findExpenseDraft(actor, draft.id);
+		if (current.err) return { failure: storageError() };
+		if (!current.val) return { failure: draftFailure({ kind: "not_found" }, actor) };
+		({ draft } = current.val);
+	}
+	if (draft.status !== "open") return { draft };
+	if (!untouched(draft)) return { draft, warning: missingReceiptWarning(draft, receipt, file) };
+	return {
+		draft,
+		warning: file
+			? "El borrador se guardó, pero un problema temporal impidió guardar el recibo. El archivo es válido: reintenta con la misma clave."
+			: `${INVALID_RECEIPT} El borrador se guardó sin recibo. Reintenta con la misma clave o usa update_expense_draft.`,
+	};
+}
+
+/** What a creation key led to. A retry can arrive after the draft was published or discarded. */
+function creationText({ status }: ExpenseDraft, replayed: boolean): string {
+	if (status === "published")
+		return "Esta clave creó un borrador que ya se publicó. Revisa en el gasto sus datos y su recibo.";
+	if (status === "discarded") return "Esta clave creó un borrador que ya se descartó.";
+	return replayed
+		? "Esta clave ya había creado este borrador. Revisa su estado actual."
+		: "Borrador privado guardado. No cambia saldos hasta publicarlo.";
+}
+
 export async function createExpenseDraftTool(
 	input: { content: DraftContentPatch; idempotencyKey: string; receipt?: McpFileInput },
 	actor: OAuthActor,
@@ -137,31 +205,16 @@ export async function createExpenseDraftTool(
 	if (created.kind !== "created" && created.kind !== "replayed")
 		return draftFailure(created, actor);
 
-	let { draft } = created;
-	let warning: string | undefined;
-	// A retry finishes a failed upload, but never adds a file to a draft someone has changed since.
-	if (input.receipt && draft.status === "open" && draft.version === 1) {
-		warning = `${INVALID_RECEIPT} El borrador se guardó sin recibo. Reintenta con la misma clave o usa update_expense_draft.`;
-		try {
-			const file = await acquireFile(input.receipt, receiptTypes);
-			const attached = await attachDraftReceipt(actor, draft.id, draft.version, file);
-			if (attached.kind === "updated") {
-				({ draft } = attached);
-				warning = undefined;
-			}
-		} catch {
-			// The draft exists either way. The warning says how to attach the file.
-		}
-	}
+	const result = input.receipt
+		? await attachFirstReceipt(created.draft, input.receipt, actor)
+		: { draft: created.draft };
+	if ("failure" in result) return result.failure;
+	const { draft, warning } = result;
 	const replayed = created.kind === "replayed";
-	return draftResult(
-		replayed
-			? "Esta clave ya había creado este borrador. Revisa su estado actual."
-			: "Borrador privado guardado. No cambia saldos hasta publicarlo.",
-		draft,
-		actor,
-		{ replayed, ...(warning ? { warning } : {}) },
-	);
+	return draftResult(creationText(draft, replayed), draft, actor, {
+		replayed,
+		...(warning ? { warning } : {}),
+	});
 }
 
 export async function getExpenseDraftTool(draftId: string, actor: OAuthActor) {
