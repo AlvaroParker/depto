@@ -558,7 +558,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const february = await read("2026-02");
 		expect(february).toMatchObject({
 			cash: [],
-			received: { datedMinor: 0, heldMinor: 600 },
+			received: { datedMinor: 0, heldMinor: 600, undatedAmountIncomplete: true },
 			due: { opening: { amountMinor: 0 }, closing: { amountMinor: null } },
 		});
 		expect(
@@ -765,5 +765,39 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const dated = await similarTo(900, "2026-03-10");
 		expect(dated.similar.map(({ id }) => id)).toEqual(["newer-0"]);
 		expect((await similarTo(900, "2026-02-03")).similar.map(({ id }) => id)).toEqual([older]);
+	});
+
+	it("dates a new application of reconstructed money without inventing a cash movement", async () => {
+		await applyMigrations(database, [BACKFILL]);
+		const debtor = { id: "user_alvaro", participantId: "participant_alvaro" };
+		const share = "share-bulk-left";
+		const reopened = new Date("2026-03-03T12:00:00Z");
+		const reapplied = new Date("2026-04-04T12:00:00Z");
+		(
+			await updateShareStatus(TEST_HOUSEHOLD_ID, share, "pending", debtor, database, reopened)
+		).unwrap();
+		(
+			await updateShareStatus(TEST_HOUSEHOLD_ID, share, "paid", debtor, database, reapplied)
+		).unwrap();
+		const actor = {
+			householdId: TEST_HOUSEHOLD_ID,
+			participantId: debtor.participantId,
+			userId: debtor.id,
+		};
+		const april = (await getMonthlyStatement(actor, "2026-04", database)).unwrap()!;
+		expect(april).toMatchObject({
+			cash: [],
+			owed: { appliedMinor: 500 },
+			adjustments: [
+				{
+					paidOn: null,
+					evidence: "reconstructed_unverified",
+					allocations: [
+						{ releasedAt: reopened.toISOString() },
+						{ appliedAt: reapplied.toISOString() },
+					],
+				},
+			],
+		});
 	});
 });

@@ -47,6 +47,8 @@ salieron. No habilita acceso de exintegrantes, permisos de exportación ni herra
 la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMinor` es nulo, usa
 `minimumMinor` y `beforeUndatedMinor`. Las líneas de `counterparties` enlazan `expenseId`, `shareId`,
 `transferId` y `allocationId`. `changes` incluye `eventId`. Solo `cash` suma al flujo del mes.
+`sent` y `received` separan montos con fecha y sin ella. Cuando `datedAmountIncomplete` o
+`undatedAmountIncomplete` es verdadero, el total correspondiente es solo el mínimo documentado.
 `undated` y `reserved` abarcan todo el historial y `adjustments` identifica las transferencias con
 cambios ese mes. Estas listas pueden compartir una misma transferencia. Usa su `id` para identificarla.
 Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo

@@ -143,7 +143,14 @@ function shareBalance(share: StatementShare, applications: Application[], month:
 }
 
 function paymentTotals() {
-	return { datedMinor: 0, undatedMinor: 0, heldMinor: 0, unappliedMinor: 0 };
+	return {
+		datedMinor: 0,
+		datedAmountIncomplete: false,
+		undatedMinor: 0,
+		undatedAmountIncomplete: false,
+		heldMinor: 0,
+		unappliedMinor: 0,
+	};
 }
 
 /** Restate live obligations using today's split and allocations. Never replay expense
@@ -177,9 +184,11 @@ export function calculateMonthlyStatement(input: {
 		if (!payment.paidOn) {
 			undated.push(payment);
 			totals.undatedMinor = add(totals.undatedMinor, payment.amountMinor);
+			totals.undatedAmountIncomplete ||= payment.evidence === "reconstructed_unverified";
 		} else if (payment.paidOn.startsWith(month)) {
 			cash.push(payment);
 			totals.datedMinor = add(totals.datedMinor, payment.amountMinor);
+			totals.datedAmountIncomplete ||= payment.evidence === "reconstructed_unverified";
 		}
 		if (payment.heldMinor || payment.unappliedMinor) {
 			reserved.push(payment);

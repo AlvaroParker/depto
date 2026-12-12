@@ -92,6 +92,7 @@ export default async function DashboardPage() {
 					</p>
 					<Link
 						href="/statements"
+						prefetch={false}
 						className="border-line-strong bg-paper text-accent-strong hover:border-accent focus-visible:outline-accent inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
 					>
 						<CalendarDays aria-hidden size={17} /> Estado de cuenta

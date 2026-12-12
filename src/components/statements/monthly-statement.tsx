@@ -186,11 +186,22 @@ export function StatementBalances({ statement }: Props) {
 	);
 }
 
-function Amount({ children, value }: { children: ReactNode; value: number }) {
+function Amount({
+	children,
+	value,
+	incomplete,
+}: {
+	children: ReactNode;
+	value: number;
+	incomplete?: boolean;
+}) {
 	return (
 		<div className="flex flex-wrap justify-between gap-x-3 py-1">
 			<dt>{children}</dt>
-			<dd className="ml-auto text-right font-semibold">{money(value)}</dd>
+			<dd className="ml-auto text-right font-semibold">
+				{incomplete && "Al menos "}
+				{money(value)}
+			</dd>
 		</div>
 	);
 }
@@ -221,7 +232,10 @@ function Payments({ statement, payments }: Props & { payments: StatementPayment[
 								{sent ? "A " : "De "}
 								{other}
 							</span>
-							<span className="ml-auto">{money(payment.amountMinor)}</span>
+							<span className="ml-auto">
+								{payment.evidence === "reconstructed_unverified" && "Al menos "}
+								{money(payment.amountMinor)}
+							</span>
 						</div>
 						<p>
 							{payment.paidOn ? "Pago del " + date(payment.paidOn) : "Sin fecha de pago"} ·{" "}
@@ -341,8 +355,12 @@ export function StatementMovements({ statement: s }: Props) {
 					<h2 className={heading}>Transferencias del mes</h2>
 					<p className={hint}>Según la fecha de pago informada.</p>
 					<dl className="mt-3">
-						<Amount value={s.sent.datedMinor}>Enviaste</Amount>
-						<Amount value={s.received.datedMinor}>Recibiste</Amount>
+						<Amount value={s.sent.datedMinor} incomplete={s.sent.datedAmountIncomplete}>
+							Enviaste
+						</Amount>
+						<Amount value={s.received.datedMinor} incomplete={s.received.datedAmountIncomplete}>
+							Recibiste
+						</Amount>
 					</dl>
 					{s.undated.length > 0 && (
 						<p className="text-pending-strong py-1">Se excluyen los pagos sin fecha.</p>
@@ -386,6 +404,17 @@ export function StatementMovements({ statement: s }: Props) {
 							La fecha de registro solo indica cuándo se anotó el pago. No sabemos en qué mes se
 							movió el dinero.
 						</p>
+						<dl className="mt-3">
+							<Amount value={s.sent.undatedMinor} incomplete={s.sent.undatedAmountIncomplete}>
+								Enviados sin fecha
+							</Amount>
+							<Amount
+								value={s.received.undatedMinor}
+								incomplete={s.received.undatedAmountIncomplete}
+							>
+								Recibidos sin fecha
+							</Amount>
+						</dl>
 						<Payments statement={s} payments={s.undated} />
 					</details>
 				)}
