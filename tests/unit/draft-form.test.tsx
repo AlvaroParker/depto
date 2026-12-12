@@ -466,7 +466,6 @@ describe("editing a stored draft", () => {
 				{ participantId: CAMILA, shareAmountMinor: 12_000 },
 			],
 		});
-		saved.participants[1].active = false;
 		const saves = serve(saved, draftWith(3, { ...saved.content, description: "Fruta" }));
 		const user = userEvent.setup();
 		const page = render(
@@ -477,11 +476,15 @@ describe("editing a stored draft", () => {
 		await user.type(screen.getByLabelText("Monto de Camila"), "12000");
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
-		page.rerender(
-			<DraftEditor draft={saved} expenseKinds={[]} participants={participants.slice(0, 1)} />,
-		);
-		expect(screen.getByLabelText(/Monto de Camila/)).toHaveValue("12000");
+		const refreshed = draftWith(2, saved.content);
+		refreshed.participants[1].active = false;
+		const active = participants.slice(0, 1);
+		page.rerender(<DraftEditor draft={refreshed} expenseKinds={[]} participants={active} />);
+		expect(screen.getByLabelText(/Monto de Camila .*ya no está/)).toHaveValue("12000");
 		await user.type(description(), "Fruta");
+		page.unmount();
+		edit(refreshed, active);
+		expect(screen.getByLabelText(/Monto de Camila .*ya no está/)).toHaveValue("12000");
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves.at(-1)?.content).toEqual({ description: "Fruta" });

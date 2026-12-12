@@ -78,6 +78,7 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 	);
 	return (
 		<DraftForm
+			draft={draft}
 			key={revision}
 			loaded={loaded}
 			onReload={(next) =>
@@ -92,12 +93,12 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 /** A member leaving the house must not remove their share from a split already being edited. */
 function draftRoster(
 	active: Participant[],
-	base: ExpenseDraft,
+	referenced: ExpenseDraft["participants"],
 	content: ExpenseDraftContent,
 	previous: Participant[] = [],
 ) {
 	const needed = new Set(draftParticipantIds(content));
-	const known = new Map([...previous, ...base.participants].map((person) => [person.id, person]));
+	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
 	for (const person of active) known.delete(person.id);
 	const retained = [...known.values()].filter((person) => needed.has(person.id));
 	const people = [
@@ -108,7 +109,7 @@ function draftRoster(
 				: person,
 		),
 	].sort((left, right) => left.sortOrder - right.sortOrder);
-	return { active, people, knownPeople: [...active, ...retained] };
+	return { active, referenced, people, knownPeople: [...active, ...retained] };
 }
 
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
@@ -117,12 +118,13 @@ function isClosed({ code }: ExpenseDraftApiError): boolean {
 }
 
 function DraftForm({
+	draft,
 	expenseKinds,
 	loaded,
 	onReload: reload,
 	participants,
 	reloaded,
-}: Omit<DraftEditorProps, "draft"> & {
+}: DraftEditorProps & {
 	loaded: LoadedDraft;
 	onReload: (next: LoadedDraft) => void;
 	reloaded: boolean;
@@ -131,8 +133,14 @@ function DraftForm({
 	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
+	// Membership can change without changing the draft version. Refresh names and
+	// membership on return without replacing the financial revision under edit.
+	const referenced = draft.version >= base.version ? draft.participants : base.participants;
 	const [roster, setRoster] = useState(() =>
-		draftRoster(participants, base, initial, loaded.knownPeople),
+		draftRoster(participants, referenced, initial, [
+			...(loaded.knownPeople ?? []),
+			...base.participants,
+		]),
 	);
 	const { people, knownPeople } = roster;
 	function onReload(next: LoadedDraft) {
@@ -162,8 +170,8 @@ function DraftForm({
 	} as ExpenseDraftContent;
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
-	if (participants !== roster.active)
-		setRoster(draftRoster(participants, base, content, knownPeople));
+	if (participants !== roster.active || referenced !== roster.referenced)
+		setRoster(draftRoster(participants, referenced, content, knownPeople));
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
