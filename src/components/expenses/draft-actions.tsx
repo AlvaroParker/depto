@@ -150,7 +150,14 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						</p>
 					) : null}
 					{ready ? (
-						<Button className="mt-4 w-full" disabled={pending} onClick={publish}>
+						// Not `disabled`, so closing the review returns keyboard focus here.
+						<Button
+							aria-disabled={pending}
+							className="mt-4 w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+							onClick={() => {
+								if (!pending) publish();
+							}}
+						>
 							<Send aria-hidden size={17} />
 							{pending && action === "publish" ? "Publicando gasto…" : "Publicar gasto"}
 						</Button>

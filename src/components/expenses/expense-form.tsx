@@ -357,7 +357,7 @@ export function ExpenseForm({
 			className="max-w-full min-w-0"
 			onSubmit={(event) => {
 				event.preventDefault();
-				submit();
+				if (!locked) submit();
 			}}
 		>
 			<ExpenseFields
@@ -476,7 +476,13 @@ export function ExpenseForm({
 									: "Guardar borrador"}
 						</Button>
 					)}
-					<Button className="sm:min-w-48" disabled={locked} type="submit">
+					{/* Keep the trigger focusable while saving so the review can restore focus. */}
+					<Button
+						aria-disabled={pending}
+						className="sm:min-w-48 aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+						disabled={leaving || Boolean(saved)}
+						type="submit"
+					>
 						<Save aria-hidden size={18} />{" "}
 						{pending && saving === "expense"
 							? "Guardando…"
