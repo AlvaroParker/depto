@@ -5,7 +5,7 @@ import { ConsentForm } from "@/components/oauth/consent-form";
 import { getPageContext } from "@/lib/auth/page";
 import { findOAuthClient } from "@/lib/db/oauth";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
-import { parseOAuthScopes } from "@/lib/oauth/validation";
+import { canRequestScopes, parseOAuthScopes } from "@/lib/oauth/validation";
 
 interface AuthorizePageProps {
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -72,7 +72,7 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		fields.code_challenge_method === "S256" &&
 		/^[A-Za-z0-9_-]{43}$/.test(fields.code_challenge) &&
 		scopes &&
-		scopes.every((scope) => client.val!.scopes.includes(scope)) &&
+		canRequestScopes(client.val, scopes) &&
 		(!scopes.includes("offline_access") || client.val.grantTypes.includes("refresh_token"));
 	if (!valid || !scopes || !client.val) {
 		return (

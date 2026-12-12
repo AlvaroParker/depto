@@ -5,6 +5,8 @@ export const OAuthScopeSchema = z.enum([
 	"expenses:read",
 	"expenses:write",
 	"reimbursements:write",
+	"drafts:read",
+	"drafts:write",
 	"offline_access",
 ]);
 

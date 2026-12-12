@@ -8,7 +8,7 @@ import {
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { oauthErrorResponse } from "@/lib/oauth/errors";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
-import { parseOAuthScopes } from "@/lib/oauth/validation";
+import { canRequestScopes, parseOAuthScopes } from "@/lib/oauth/validation";
 import { getClientAddress } from "@/lib/util/request";
 
 /** The consent form navigates here, so a browser needs a way back to its original request. */
@@ -74,7 +74,7 @@ export async function POST(request: Request) {
 		!/^[A-Za-z0-9_-]{43}$/.test(value("code_challenge")) ||
 		!scopes ||
 		!client.val.grantTypes.includes("authorization_code") ||
-		scopes.some((scope) => !client.val!.scopes.includes(scope)) ||
+		!canRequestScopes(client.val, scopes) ||
 		(scopes.includes("offline_access") && !client.val.grantTypes.includes("refresh_token"))
 	) {
 		return oauthErrorResponse("invalid_request", "The authorization request is invalid.");

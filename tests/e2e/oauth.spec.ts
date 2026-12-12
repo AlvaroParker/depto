@@ -24,7 +24,7 @@ function authorizationUrl(clientId: string, state: string, origin: string) {
 		redirect_uri: `${origin}/oauth/callback`,
 		resource: origin,
 		response_type: "code",
-		scope: "expenses:read offline_access",
+		scope: "drafts:read drafts:write expenses:read offline_access",
 		state,
 	}).toString()}`;
 }
@@ -46,6 +46,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	const approved = await register(page, approvedName, origin);
 	await page.goto(authorizationUrl(approved.client_id, "approve-state", origin));
 	await expect(page.getByText("Permisos solicitados", { exact: true })).toBeVisible();
+	await expect(page.getByText("Ver tus borradores, incluso los privados")).toBeVisible();
 	await page.getByRole("button", { name: "Permitir conexión" }).click();
 	await expect(page).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=approve-state/);
 
@@ -54,6 +55,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	await expectNoHorizontalOverflow(page, "connected applications at 200x700");
 	const application = page.getByRole("listitem").filter({ hasText: approvedName });
 	await expect(application).toContainText("Lectura de gastos");
+	await expect(application).toContainText("Lectura de borradores");
 	await expect(application).toContainText("Esperando que la aplicación complete la conexión");
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
 	const disconnectDialog = page.getByRole("dialog", { name: "Desconectar aplicación" });
