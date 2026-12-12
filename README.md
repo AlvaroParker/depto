@@ -97,7 +97,6 @@ El Worker anterior sigue funcionando con `0029`. Antes de aplicar `0030`, despli
 Worker que reconoce esta columna. A partir de `0030`, esa es la versión más antigua a la que puedes
 volver sin que un reintento cuente dos veces el dinero reasignado.
 
-
 Desde `0030`, Depto conserva los
 comprobantes de pago reemplazados. Consulta [cómo actualizar y comprobar el registro de
 transferencias](docs/transfer-ledger.md#actualizar-una-instalación).

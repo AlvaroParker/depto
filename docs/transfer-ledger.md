@@ -89,7 +89,12 @@ revisar y volver a registrar a mano lo que se perdió.
 
 ### Migrar y publicar
 
-Aplica las migraciones antes de publicar el Worker, como en cualquier actualización:
+En una instalación con pagos, verifica que ya esté publicada la versión compatible con
+`0029_reimbursement_application_date.sql`. Su lector reconoce el reparto original por
+`applied_at IS NULL`. Si necesitas volver atrás, usa esa versión. Las anteriores pueden mostrar
+dos veces el mismo monto al reintentar un pago que se liberó y se volvió a aplicar.
+
+Aplica la migración antes de publicar el Worker nuevo:
 
 ```bash
 pnpm cf:build
