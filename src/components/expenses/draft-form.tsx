@@ -86,8 +86,8 @@ interface LoadedDraft {
 	roster?: DraftRoster;
 	/** A newer stored draft whose changes clash with these edits. */
 	conflict?: ExpenseDraft;
-	/** A submitted choice that could not be confirmed. The fields now show that choice. */
-	interrupted?: ExpenseDraftApiError;
+	/** Keep the submitted choice editable after a refusal or an interrupted save. */
+	saveError?: ExpenseDraftApiError;
 	/** What the form starts with, when it is not simply the stored draft. */
 	content?: ExpenseDraftContent;
 	extras?: FormExtras;
@@ -304,8 +304,10 @@ function DraftForm({
 	/** Pasted text, and lines behind another split, are never saved, but leaving would lose them. */
 	const hasUnsent = hasUnsentReceipt(fields.extras);
 
-	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
-	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
+	const [errors, setErrors] = useState<Record<string, string[] | undefined>>(
+		loaded.saveError?.errors ?? {},
+	);
+	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.saveError ?? null);
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
@@ -384,7 +386,9 @@ function DraftForm({
 	// The review page links to the field that needs attention.
 	useEffect(() => {
 		if (reloaded) {
-			const focusId = loaded.conflict ? DRAFT_CONFLICT_ID : loaded.focusId;
+			const focusId = loaded.conflict
+				? DRAFT_CONFLICT_ID
+				: (loaded.focusId ?? Object.keys(loaded.saveError?.errors ?? {})[0]);
 			const typing = focusId ? document.getElementById(focusId) : null;
 			(typing ?? failureRef.current ?? statusRef.current)?.focus({
 				preventScroll: Boolean(loaded.focusId),
@@ -396,7 +400,7 @@ function DraftForm({
 		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
-	}, [loaded.conflict, loaded.focusId, reloaded]);
+	}, [loaded.conflict, loaded.focusId, loaded.saveError, reloaded]);
 
 	// Saving disables the button that started it, which would leave a keyboard user nowhere.
 	useEffect(() => {
@@ -645,7 +649,7 @@ function DraftForm({
 					});
 					return;
 				}
-				if (error.errors || isClosed(error)) {
+				if (isClosed(error)) {
 					setUnanswered(unanswered);
 					return fail(error);
 				}
@@ -653,7 +657,7 @@ function DraftForm({
 				// later amount edit must never copy payment marks from the rejected split.
 				onReload({
 					...selected,
-					interrupted: error,
+					saveError: error,
 					recovered: true,
 					unanswered: unresolved,
 				});
@@ -729,8 +733,10 @@ function DraftForm({
 					className={`${FORM_COLUMN} border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between`}
 				>
 					<p role="status">
-						{loaded.interrupted && failure && !conflict
-							? "Conservamos lo que elegiste. Revisa el borrador y vuelve a guardar para confirmar."
+						{loaded.saveError && failure && !conflict
+							? failure.errors
+								? "Conservamos lo que elegiste. Corrige los datos indicados antes de guardar."
+								: "Conservamos lo que elegiste. Revisa el borrador y vuelve a guardar para confirmar."
 							: conflict
 								? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
 								: dirty

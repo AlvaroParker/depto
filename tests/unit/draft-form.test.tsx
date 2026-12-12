@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftActions } from "@/components/expenses/draft-actions";
@@ -221,27 +221,35 @@ describe("editing a stored draft", () => {
 		await waitFor(() => expect(saves[1]?.content).toEqual({ merchantName: "Sur" }));
 	});
 
-	it("continues after a save that landed without an answer, keeping what came later", async () => {
-		const saves = serve(
-			null,
-			{ conflict: draftWith(2, { description: "Clavos" }), ours: true },
-			draftWith(3, { description: "Clavos y pintura" }),
-		);
-		const user = edit(draftWith(1));
-		await user.type(description(), "Clavos");
-		await user.click(save());
-		await screen.findByRole("alert");
-		await user.type(description(), " y pintura");
-		await user.click(save());
+	it.each(["lost", "unreadable", "wrong revision"])(
+		"keeps later edits when the save response is %s",
+		async (reply) => {
+			const saves = serve(
+				reply === "lost"
+					? null
+					: reply === "unreadable"
+						? Promise.resolve(new Response("OK"))
+						: draftWith(1),
+				{ conflict: draftWith(2, { description: "Clavos" }), ours: true },
+				draftWith(3, { description: "Clavos y pintura" }),
+			);
+			const user = edit(draftWith(1));
+			await user.type(description(), "Clavos");
+			await user.click(save());
+			const warning = await screen.findByRole("alert");
+			if (reply !== "lost") expect(warning).toHaveTextContent(/No pudimos confirmar/);
+			await user.type(description(), " y pintura");
+			await user.click(save());
 
-		await screen.findByText("Borrador guardado.");
-		expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
-		expect(description()).toHaveValue("Clavos y pintura");
-		expect(saves.at(-1)).toMatchObject({
-			content: { description: "Clavos y pintura" },
-			version: 2,
-		});
-	});
+			await screen.findByText("Borrador guardado.");
+			expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
+			expect(description()).toHaveValue("Clavos y pintura");
+			expect(saves.at(-1)).toMatchObject({
+				content: { description: "Clavos y pintura" },
+				version: 2,
+			});
+		},
+	);
 
 	it.each(["conflict", "return", "own revision"] as const)(
 		"compares a follow-up save with the confirmed payment on %s",
@@ -744,6 +752,30 @@ describe("editing a stored draft", () => {
 			expect(saves[0]?.content.itemization?.items[0]).toMatchObject(corrected);
 		});
 
+		it.each([null, 0])("resumes a missing price with the discount left at %s", async (discount) => {
+			const line = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
+			const saved = { ...line, originalAmountMinor: null, lineDiscountMinor: discount };
+			const resumed = draftWith(2, receipt([saved]));
+			const saves = serve(resumed);
+			const user = edit(draftWith(1, receipt([line])));
+			const field = screen.getByLabelText("Descuento del producto 1");
+			await user.clear(field);
+			if (discount === 0) await user.type(field, "0");
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			expect(saves[0].content.itemization?.items[0]).toMatchObject(saved);
+			cleanup();
+			edit(resumed);
+			await user.type(screen.getByLabelText("Precio del producto 1"), "6000");
+			if (discount === null) {
+				expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
+				expect(mark()).toBeDisabled();
+			} else {
+				expect(mark()).toBeEnabled();
+				expect(mark()).toHaveAccessibleName(/Camila.*\$6\.000/);
+			}
+		});
+
 		it("does not answer a missing discount when retyping the printed price", async () => {
 			const item = { ...bread, netAmountMinor: 4_000, originalAmountMinor: 4_900 };
 			const corrected = { ...item, originalAmountMinor: 6_000 };
@@ -1068,6 +1100,41 @@ describe("editing a stored draft", () => {
 				description: "Del sábado",
 				initialPaidParticipantIds: [CAMILA],
 			});
+		});
+
+		it("keeps a rejected payment choice through Back with a newer revision", async () => {
+			const paid = draftWith(1, { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] });
+			const pending = draftWith(2, receipt([bread, meat]));
+			const refused = Response.json(
+				{
+					code: "VALIDATION_ERROR",
+					message: "Revisa los datos del borrador.",
+					errors: { expenseDate: ["La fecha no es válida."] },
+				},
+				{ status: 400 },
+			);
+			const response = Promise.withResolvers<Response>();
+			const saves = serve({ conflict: pending }, response.promise);
+			const user = edit(paid);
+			await user.click(mark());
+			await user.click(mark());
+			await user.click(save());
+			await user.click(await screen.findByRole("radio", { name: /Guardado por.*Nadie/ }));
+			fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "0026-12-12" } });
+			expect(screen.getByRole("region", { name: /guardó cambios/ })).toHaveTextContent(
+				"0026-12-12 (fecha no válida)",
+			);
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			expect(saves[1]).toMatchObject({ version: 2, content: { expenseDate: "0026-12-12" } });
+			await act(async () => response.resolve(refused));
+			expect(await screen.findByText("La fecha no es válida.")).toBeVisible();
+			expect(mark()).not.toBeChecked();
+			expect(screen.getByLabelText("Fecha")).toHaveFocus();
+			cleanup();
+			edit({ ...paid, version: 3 });
+			expect(screen.getByRole("radio", { name: /Tu cambio.*Nadie/ })).toBeVisible();
+			expect(screen.getByRole("radio", { name: /Guardado por.*Camila.*\$1\.000/ })).toBeVisible();
+			expect(screen.getByLabelText("Fecha")).toHaveValue("0026-12-12");
 		});
 
 		it.each([
@@ -2006,11 +2073,13 @@ describe("editing a stored draft", () => {
 		await user.click(camila);
 		const share = screen.getByLabelText("Monto de Camila");
 		expect(share).toHaveValue("");
+		expect(screen.getByRole("checkbox", { name: /Camila.*Por revisar/ })).toBeDisabled();
 		expect(save()).toBeDisabled();
 		await user.type(share, "1");
 		await user.clear(share);
 		expect(save()).toBeDisabled();
 		await user.type(share, "0");
+		expect(screen.getByRole("checkbox", { name: /Camila.*\$0/ })).toBeDisabled();
 		await user.click(save());
 		expect(saves[0]?.content).toEqual({ shareAllocations: allocations });
 	});

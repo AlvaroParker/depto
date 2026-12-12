@@ -202,6 +202,7 @@ describe("saving a new draft", () => {
 		return {
 			content: { ...EMPTY_DRAFT_CONTENT, name: "Feria" },
 			id: "draft-1",
+			participants: [],
 			publishedExpenseId: null,
 			receipt: null,
 			status: "open",
@@ -213,7 +214,6 @@ describe("saving a new draft", () => {
 
 	const uploadedDraft = () =>
 		storedDraft({
-			participants: [],
 			receipt: { filename: file.name, contentType: file.type, sizeBytes: file.size },
 			version: 2,
 		});
@@ -278,7 +278,7 @@ describe("saving a new draft", () => {
 		);
 	});
 
-	it.each(["offline", "gateway"])(
+	it.each(["offline", "gateway", "unreadable"])(
 		"attaches the file only to the untouched draft after a failed save (%s)",
 		async (failure) => {
 			const fetcher = vi
@@ -286,7 +286,9 @@ describe("saving a new draft", () => {
 				.mockImplementationOnce(() =>
 					failure === "offline"
 						? Promise.reject(new TypeError("offline"))
-						: answer(502, { message: "Error de conexión." }),
+						: failure === "unreadable"
+							? Promise.resolve(new Response("OK"))
+							: answer(502, { message: "Error de conexión." }),
 				)
 				.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
 			vi.stubGlobal("fetch", fetcher);

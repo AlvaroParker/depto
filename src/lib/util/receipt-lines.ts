@@ -147,10 +147,10 @@ export function withLineAmounts(
 	// Only an explicit value, including zero, authorizes recalculating the net.
 	if (item.originalAmountMinor !== undefined && item.lineDiscountMinor == null && discount == null)
 		return { ...item, originalAmountMinor: price };
-	// A supplied net cannot become the printed price when a discount is cleared
-	// and retyped. An explicit zero keeps the missing price visible in between.
+	// Keep a reported net separate from the missing printed price. Clearing the
+	// discount leaves it unanswered even if the draft is saved and reopened.
 	if (price === null && linePrice(item) === null && item.netAmountMinor !== null)
-		return { ...item, lineDiscountMinor: discount ?? 0 };
+		return { ...item, originalAmountMinor: null, lineDiscountMinor: discount };
 	if (!discount)
 		return {
 			...item,

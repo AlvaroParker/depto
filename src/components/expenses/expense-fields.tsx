@@ -891,7 +891,13 @@ export function ExpenseFields({
 		errors.shareAllocations?.[0] ?? (manualAllocationInvalid && errors.manualTotal?.[0]);
 	const { sharesUnknown } = fields;
 	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
-	const missingShare = draft && selectedParticipants.some(({ id }) => !hasDraftAmount(fields, id));
+	const awaitingAmount = (id: string) =>
+		draft &&
+		!itemization &&
+		splitMode !== "equal" &&
+		participantIds.includes(id) &&
+		!hasDraftAmount(fields, id);
+	const missingShare = selectedParticipants.some(({ id }) => awaitingAmount(id));
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -1379,7 +1385,9 @@ export function ExpenseFields({
 											<span className="min-w-0">
 												<strong className="block text-sm">{participant.name}</strong>
 												<span className="text-ink-muted text-xs tabular-nums">
-													{sharesUnknown ? "Por revisar" : formatMoney(shareAmount)}
+													{sharesUnknown || awaitingAmount(participant.id)
+														? "Por revisar"
+														: formatMoney(shareAmount)}
 												</span>
 											</span>
 										</label>
@@ -1410,7 +1418,9 @@ export function ExpenseFields({
 									id={paidErrorId(id)}
 									key={id}
 								>
-									{paidWithoutAmountError(name)}
+									{awaitingAmount(id)
+										? `Falta el monto de ${name}. Escríbelo o quita la marca de que ya pagó.`
+										: paidWithoutAmountError(name)}
 								</p>
 							))}
 							{errors.initialPaidParticipantIds?.[0] && paidWithoutAmount.length === 0 ? (

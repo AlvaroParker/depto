@@ -14,6 +14,29 @@ import type { AcknowledgedDuplicate } from "@/lib/types/expense-review";
 
 type DraftResult<T> = Promise<Result<T, ExpenseDraftApiError>>;
 
+// A gateway can return a successful status without the server's JSON. Keep
+// the original key or edit ID until we can identify the saved revision.
+function returnedDraft(draft?: ExpenseDraft): boolean {
+	return Boolean(
+		draft?.id &&
+		Number.isSafeInteger(draft.version) &&
+		draft.version > 0 &&
+		Array.isArray(draft.content?.participantIds) &&
+		Array.isArray(draft.content.initialPaidParticipantIds) &&
+		Array.isArray(draft.content.shareAllocations) &&
+		Array.isArray(draft.participants),
+	);
+}
+
+function nextRevision(response: ExpenseDraftResponse, id: string, version: number): boolean {
+	const draft = response?.draft;
+	return returnedDraft(draft) && draft.id === id && draft.version === version + 1;
+}
+
+function unconfirmed(message: string) {
+	return Err({ code: "NETWORK_ERROR", message });
+}
+
 function draftUrl(id: string, action = ""): string {
 	return `/api/expense-drafts/${encodeURIComponent(id)}${action}`;
 }
@@ -48,6 +71,10 @@ export async function createDraft(
 		{ body: JSON.stringify({ content, idempotencyKey }), method: "POST" },
 	);
 	if (created.ok) {
+		if (!returnedDraft(created.val?.draft))
+			return unconfirmed(
+				"No pudimos confirmar si se guardó el borrador. Vuelve a guardar desde aquí para comprobarlo.",
+			);
 		const { draft } = created.val;
 		return Ok({ draft, saved: true, untouched: isUntouched(draft) });
 	}
@@ -71,39 +98,55 @@ function holdsAll(draft: ExpenseDraft, content: ExpenseDraftPatch): boolean {
 	);
 }
 
-export function saveDraft(
+export async function saveDraft(
 	id: string,
 	content: ExpenseDraftPatch,
 	version: number,
 	editId?: string,
 ): DraftResult<ExpenseDraftResponse> {
-	return apiRequest(draftUrl(id), {
+	const result = await apiRequest<ExpenseDraftResponse>(draftUrl(id), {
 		body: JSON.stringify({ content, editId, version }),
 		method: "PATCH",
 	});
+	if (result.err || nextRevision(result.val, id, version)) return result;
+	return unconfirmed(
+		"No pudimos confirmar si se guardaron los cambios. Vuelve a guardar desde aquí para comprobarlo.",
+	);
 }
 
-export function setDraftVisibility(
+export async function setDraftVisibility(
 	id: string,
 	visibility: ExpenseDraftVisibility,
 	version: number,
 ): DraftResult<ExpenseDraftResponse> {
-	return apiRequest(draftUrl(id, "/visibility"), {
+	const result = await apiRequest<ExpenseDraftResponse>(draftUrl(id, "/visibility"), {
 		body: JSON.stringify({ version, visibility }),
 		method: "PUT",
 	});
+	if (
+		result.err ||
+		(nextRevision(result.val, id, version) && result.val.draft.visibility === visibility)
+	)
+		return result;
+	return unconfirmed(
+		"No pudimos confirmar quién puede ver el borrador. Revisa si está compartido antes de continuar.",
+	);
 }
 
 /** Safe to repeat with the same version: a retry returns the expense already created. */
-export function publishDraft(
+export async function publishDraft(
 	id: string,
 	version: number,
 	acknowledgedDuplicates: AcknowledgedDuplicate[] = [],
 ): DraftResult<PublishDraftResponse> {
-	return apiRequest(draftUrl(id, "/publish"), {
+	const result = await apiRequest<PublishDraftResponse>(draftUrl(id, "/publish"), {
 		body: JSON.stringify({ acknowledgedDuplicates, version }),
 		method: "POST",
 	});
+	if (result.err || result.val?.expenseId) return result;
+	return unconfirmed(
+		"No pudimos confirmar la publicación. Revisa este borrador antes de continuar.",
+	);
 }
 
 export function discardDraft(id: string, version: number): DraftResult<null> {
@@ -122,16 +165,9 @@ async function checkedReceipt(
 ): DraftResult<ExpenseDraftResponse> {
 	const result = await request;
 	if (result.err && result.val.httpStatus && result.val.httpStatus < 500) return result;
-	if (result.ok) {
-		const draft = result.val?.draft;
-		if (
-			draft?.id === id &&
-			draft.version === version + 1 &&
-			draft.content &&
-			Array.isArray(draft.participants) &&
-			(upload ? Boolean(draft.receipt?.filename) : draft.receipt === null)
-		)
-			return result;
+	if (result.ok && nextRevision(result.val, id, version)) {
+		const { receipt } = result.val.draft;
+		if (upload ? Boolean(receipt?.filename) : receipt === null) return result;
 	}
 	return Err({ code: "RECEIPT_UNCONFIRMED", message: DRAFT_RECEIPT_UNCONFIRMED });
 }

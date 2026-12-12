@@ -15,6 +15,7 @@ import {
 } from "@/components/expenses/draft-content";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import { Button } from "@/components/ui/button";
+import { ExpenseDateSchema } from "@/lib/types/expense";
 import type { DraftItem, ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
@@ -188,7 +189,10 @@ function describer(
 			case "amountMinor":
 				return content.amountMinor ? formatMoney(content.amountMinor) : "Sin monto";
 			case "expenseDate":
-				return content.expenseDate ? formatExpenseDate(content.expenseDate) : "Sin fecha";
+				if (!content.expenseDate) return "Sin fecha";
+				return ExpenseDateSchema.safeParse(content.expenseDate).success
+					? formatExpenseDate(content.expenseDate)
+					: `${content.expenseDate} (fecha no válida)`;
 			case "initialPaidParticipantIds":
 				return paid(content);
 			case "participantIds":
