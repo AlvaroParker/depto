@@ -773,7 +773,22 @@ describe("Authenticated MCP SDK workflows", () => {
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
 		expect((await client.listTools()).tools).toHaveLength(29);
-		await call(client, "get_expense_reference_data");
+		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
+			capabilities: {
+				canReadExpenses: true,
+				canWriteExpenses: true,
+				canWriteReimbursements: true,
+				canRecalculateOpenSplits: false,
+			},
+			categories: expect.arrayContaining([expect.objectContaining({ id: "kind-other" })]),
+			currencies: ["CLP"],
+			fileLimits: {
+				maxBytes: 10_485_760,
+				proofTypes: ["image/jpeg", "image/png", "image/webp"],
+				receiptTypes: ["image/jpeg", "image/png", "image/webp", "application/pdf"],
+			},
+			splitModes: ["equal", "custom", "open"],
+		});
 		const input = {
 			...expenseInput(),
 			splitMode: "open",
@@ -977,6 +992,18 @@ describe("Authenticated MCP SDK workflows", () => {
 			}
 		}
 	});
+	it("requires expenses:read for reference data even when the token can write", async () => {
+		const client = await connect(["expenses:write", "reimbursements:write"]);
+		const result = await client.callTool({ name: "get_expense_reference_data", arguments: {} });
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toEqual({
+			code: "INSUFFICIENT_SCOPE",
+			message: expect.any(String),
+		});
+		expect(result._meta?.["mcp/www_authenticate"]).toEqual([
+			expect.stringContaining('scope="expenses:read"'),
+		]);
+	});
 	it("returns actionable challenges for every write tool with read-only credentials", async () => {
 		const client = await connect(["expenses:read"]);
 		for (const [name, args] of [
@@ -1036,18 +1063,22 @@ describe("Authenticated MCP SDK workflows", () => {
 		};
 		const open = await call(client, "create_expense", openInput);
 		const openId = z.object({ expense: ExpenseSchema }).parse(open.structuredContent).expense.id;
-		const forbidden = await client.callTool({
-			name: "update_expense",
-			arguments: {
-				...openInput,
-				expenseId: openId,
-				shareAllocations: [
-					{ participantId: "participant_alvaro", shareAmountMinor: 1500 },
-					{ participantId: "participant_camila", shareAmountMinor: 1500 },
-				],
-			},
-		});
-		expect(forbidden.structuredContent).toMatchObject({ code: "FORBIDDEN" });
+		for (const name of ["preview_expense_update", "update_expense"]) {
+			const forbidden = await client.callTool({
+				name,
+				arguments: {
+					expenseId: openId,
+					shareAllocations: [
+						{ participantId: "participant_alvaro", shareAmountMinor: 1500 },
+						{ participantId: "participant_camila", shareAmountMinor: 1500 },
+					],
+				},
+			});
+			expect(forbidden.structuredContent, name).toMatchObject({
+				code: "FORBIDDEN",
+				message: expect.stringContaining("inicia sesión en Depto como administrador"),
+			});
+		}
 		const locked = await client.callTool({
 			name: "update_my_open_share_amount",
 			arguments: { expenseId, amountMinor: 1000 },

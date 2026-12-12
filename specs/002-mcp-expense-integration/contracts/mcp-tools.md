@@ -34,7 +34,18 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `{}`
-- Output: active participants, categories, currencies, split modes, file type/size limits, and caller participant.
+- Output: `household: {id, name}`, `householdRole` (`admin` or `member`), `callerParticipant`
+  (the caller's participant in that household), active `participants`, `categories`, `currencies`,
+  `splitModes`, `fileLimits`, and `capabilities`.
+- `capabilities.canReadExpenses`, `canWriteExpenses`, and `canWriteReimbursements` reflect the
+  access token's `expenses:read`, `expenses:write`, and `reimbursements:write` scopes, respectively.
+  The flags describe connection permissions. Each tool still checks its expense, share, and payment
+  rules. `canRecalculateOpenSplits` is `false` for MCP because financially recalculating an existing
+  open split requires an administrator signed in to the web app. A connected participant with
+  `reimbursements:write` can still use `update_my_open_share_amount` for their own pending share.
+- The household comes from OAuth consent. Its current name and the caller's active membership role
+  are resolved on each call, so renames and role changes appear on the same connection. Browser
+  household selection only affects the web app. Membership removal ends access to that household.
 
 ### `get_my_balance`
 
@@ -110,7 +121,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 
 | Tool                     | Scope            | Input / behavior                                                                                                                                                                                   |
 | ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_expense`         | `expenses:write` | `expenseId`, complete expense fields, `resetPaidReimbursements=false`. Preserves web rules: regular users cannot financially recalculate open expenses; paid resets require explicit confirmation. |
+| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Paid resets require explicit confirmation. |
 | `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                |
 | `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                               |
 | `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                 |

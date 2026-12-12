@@ -6,6 +6,7 @@ import {
 	type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
@@ -134,11 +135,19 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"get_expense_reference_data",
 		"expenses:read",
-		"Obtiene IDs de participantes y categorías, monedas, divisiones y límites de archivo. Consulta antes de crear o editar un gasto.",
+		"Identifica la casa autorizada, tu participante y rol actual, y las operaciones permitidas a la conexión. Incluye participantes, categorías, monedas, divisiones y límites de archivo. Consulta antes de crear o editar un gasto.",
 		{},
 		{
 			callerParticipant: ParticipantSchema.nullable(),
+			capabilities: z.object({
+				canReadExpenses: z.boolean(),
+				canWriteExpenses: z.boolean(),
+				canWriteReimbursements: z.boolean(),
+				canRecalculateOpenSplits: z.boolean(),
+			}),
 			categories: z.array(KindSchema),
+			household: z.object({ id: z.string(), name: z.string() }),
+			householdRole: z.enum(HOUSEHOLD_ROLES),
 			participants: z.array(ParticipantSchema),
 			currencies: z.array(z.string()),
 			splitModes: z.array(z.string()),

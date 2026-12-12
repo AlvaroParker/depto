@@ -5,7 +5,12 @@ import {
 } from "@/lib/types/expense-update";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
-import { previewExpenseUpdate, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import {
+	canChangeOpenSplitFinancials,
+	previewExpenseUpdate,
+	softDeleteExpense,
+	updateExpense,
+} from "@/lib/db/expenses";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import {
 	getExpenseComparison,
@@ -168,9 +173,18 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 	]);
 	if (participants.err || categories.err)
 		return mcpBusinessError("No pudimos cargar los datos de referencia.");
-	return mcpSuccess("Datos de referencia listos.", {
+	const canWriteExpenses = actor.scopes.has("expenses:write");
+	return mcpSuccess(`Datos de referencia de ${actor.householdName}.`, {
 		callerParticipant: participants.val.find(({ id }) => id === actor.participantId) ?? null,
+		capabilities: {
+			canReadExpenses: actor.scopes.has("expenses:read"),
+			canWriteExpenses,
+			canWriteReimbursements: actor.scopes.has("reimbursements:write"),
+			canRecalculateOpenSplits: canWriteExpenses && canChangeOpenSplitFinancials(actor),
+		},
 		categories: categories.val,
+		household: { id: actor.householdId, name: actor.householdName },
+		householdRole: actor.householdRole,
 		currencies: ["CLP"],
 		fileLimits: {
 			maxBytes: 10_485_760,
@@ -446,9 +460,12 @@ export async function updateExpenseTool(
 		return mcpBusinessError("La categoría no existe.", "VALIDATION_ERROR", {
 			issues: [{ path: "kindId", message: "Consulta las categorías disponibles." }],
 		});
+	const openSplitRestriction =
+		"Para recalcular una cuenta abierta, inicia sesión en Depto como administrador de la casa. Si tienes permiso para registrar reembolsos, puedes ajustar tu parte pendiente con update_my_open_share_amount.";
 	if (preview) {
 		const result = await previewExpenseUpdate(actor.householdId, existing.val, parsed.data, actor);
 		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
+		if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 		if (result.val.kind !== "preview")
 			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
 		return mcpSuccess("Impacto del cambio propuesto.", {
@@ -478,11 +495,7 @@ export async function updateExpenseTool(
 			"Confirma con el usuario el reinicio de reembolsos antes de enviar resetPaidReimbursements=true.",
 			"PAID_RESET_REQUIRED",
 		);
-	if (result.val.kind === "forbidden")
-		return mcpBusinessError(
-			"Solo quienes administran la casa pueden recalcular una cuenta abierta. Puedes ajustar tu parte pendiente con update_my_open_share_amount.",
-			"FORBIDDEN",
-		);
+	if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 	await deletePaymentProofObjectsIfUnreferenced(result.val.removedPaymentProofObjectKeys);
 	return mcpSuccess("Gasto actualizado.", { expense: result.val.expense });
 }
