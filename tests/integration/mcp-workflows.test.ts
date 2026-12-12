@@ -269,11 +269,19 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 		expect(inconsistent.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" });
 
+		// Older receipts stored the distributed discount only on their lines.
+		await bindings.database
+			.prepare(
+				"UPDATE expenses SET itemization = json_remove(itemization, '$.discountMinor') WHERE id = ?",
+			)
+			.bind(expense.id)
+			.run();
 		const updated = await call(client, "update_expense", {
 			expenseId: expense.id,
 			itemEdits: [{ id: "cafe", originalAmountMinor: 1_200, lineDiscountMinor: 300 }],
 		});
 		const after = z.object({ expense: ExpenseSchema }).parse(updated.structuredContent).expense;
+		expect(after.itemization?.discountMinor).toBe(100);
 		expect(after.shares).toEqual(expense.shares);
 		const history = await call(client, "get_expense_history", { expenseId: expense.id });
 		const { events } = z
