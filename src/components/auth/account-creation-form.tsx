@@ -1,12 +1,12 @@
 "use client";
 
 import { House, UserPlus } from "lucide-react";
-import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { signInAfterAccountChange } from "@/lib/api/credential-sign-in";
 import { registerHousehold, registerWithInvitation } from "@/lib/api/households";
 import { bootstrapInstallation } from "@/lib/api/users";
 import type { ApiError } from "@/lib/types/api";
@@ -67,10 +67,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 				return;
 			}
 			// The account is committed even if the automatic sign-in response is lost.
-			const signedIn = await signIn("credentials", { password, redirect: false, username }).catch(
-				() => null,
-			);
-			if (!signedIn?.ok || signedIn.error) {
+			if (!(await signInAfterAccountChange(username, password))) {
 				setCreated(true);
 				return;
 			}

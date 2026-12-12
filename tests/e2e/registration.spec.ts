@@ -55,6 +55,8 @@ test("lets a visitor create a household, correcting a rejected form on the way",
 	await expect(page.getByLabel("Nombre de la casa")).toHaveValue(householdName);
 
 	const own = `nueva-${Date.now()}`;
+	// Losing provider discovery must never send the newly registered person to an Auth.js error page.
+	await page.route("**/api/auth/providers", (route) => route.abort());
 	await username.fill(own);
 	await page.getByLabel("Correo").fill(`${own}@example.com`);
 	await page.keyboard.press("Enter");
