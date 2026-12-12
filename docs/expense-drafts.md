@@ -1,0 +1,159 @@
+# Expense drafts
+
+A draft is an expense someone has not finished yet. It lives in `expense_drafts`, outside the ledger
+tables, so balances, payments, reports, and expense history cannot read it. Publishing turns it into
+a normal expense exactly once.
+
+## Rules
+
+- **Access.** The creator sees the draft. Once shared, every active member of the household can see,
+  edit, and publish it. Anyone else gets the same `404` as for a draft that does not exist. Someone
+  who leaves the household or whose account is disabled loses access on the next request.
+- **Sharing and discarding.** Only the creator changes who can see a draft. The creator can discard
+  it, and so can an admin once it is shared.
+- **Versions.** Saving, sharing, changing the file, publishing, and discarding all name the version
+  the person was looking at. If it is no longer current, nothing changes and the answer carries the
+  current draft.
+- **Publishing.** The expense, its shares, its receipt lines, its file, and the closed draft commit
+  in one D1 batch. It uses the same validation, allocation, and idempotency record as any new
+  expense. Repeating the request with the same version returns the same expense. Notification emails
+  are sent only by the attempt that created it.
+- **Closed drafts.** A published or discarded draft never changes again. Database triggers enforce
+  this.
+- **People.** A draft keeps naming someone who left the household, but cannot be published until that
+  person is removed from it.
+- **Files.** The private R2 object belongs to the draft until publication hands it to the expense,
+  without a copy. Replacing, removing, or discarding deletes an object only after D1 confirms that no
+  draft or expense uses it. If that check fails, the file stays.
+
+## Editing on the web
+
+- **Unsaved edits.** Links ask before dropping them. Back and Forward ask too when the browser lets a
+  page stop them, which needs a recent interaction. Otherwise the edits stay in the memory of that tab
+  and the editor brings them back when the person returns. They are never written to browser storage,
+  they belong to one account and household, and reloading, closing the tab, or signing out erases them.
+- **Two people editing.** A save that names an old version is compared with what both started from.
+  What only one person changed is kept. Where both changed the same thing, the person chooses.
+  `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
+  one total and one group of people, so the total, the people, and the split are chosen together. In
+  an open account, who paid is part of that choice too. On reopening a draft, positive manual
+  shares stay fixed even if they happen to match an equal split.
+- **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
+  expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
+  all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
+  form, changing the total keeps the marks and shows the new amount next to each one.
+- **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
+  removing a stored file asks first, because the old one is deleted.
+
+## Repeating a request
+
+An answer can be lost after the server did the work. What is safe to repeat depends on the request.
+
+| Request            | Repeating it                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| Create, with a key | Returns the same draft, as it is now. Other content with that key is a conflict     |
+| Save, share, file  | `409 DRAFT_VERSION_CONFLICT` with the current draft, even if it holds what was sent |
+| Publish            | Returns the same expense                                                            |
+| Discard            | `204` again                                                                         |
+
+Each successful change answers with the version it wrote, read in the same transaction, so a later
+change by someone else never appears in it.
+
+The web editor sends a random `editId` (UUID) for each version it edits. After a lost response it
+keeps that ID until the save is resolved, even if someone undoes the edit in the form. Only the
+account that wrote the current version can see its `lastEditId`. A retry can continue on the next
+version only when that ID matches. Equal values alone could reflect a decision made in another tab.
+Sharing or changing a receipt clears the ID. If the user reverted everything, the editor sends an
+empty versioned patch. That either supersedes an outstanding request or lets the editor reconcile
+the version already saved. Discarding edits in the form follows the same rule. If a later revision
+has replaced the ID, the editor asks about conflicting changes to any field in the unanswered save,
+including changes undone locally. The same comparison applies when returning to the form.
+If a retry confirms an earlier save, further comparisons and attachment changes use that
+confirmed revision, even if the next request is interrupted. This keeps a collaborator's
+later reversal visible, including when they restored the value the editor started with.
+If a merge or discard is interrupted, the form shows the submitted choice. Editing, retrying and
+returning through Back all start from that choice. An editor that has already closed can receive a
+response but cannot send a follow-up write over the returning editor's decision.
+Discard restores the saved version shown in the editor. If a fresh read has already confirmed
+an earlier save, that confirmed version is the one the user can return to.
+Other clients can omit the ID and handle every conflict explicitly.
+
+**The first save.** The web form keeps one key until it leaves the page, and its fields stay closed
+while the draft and its file are being saved. A retry attaches the chosen file only to a draft nobody
+has touched: version 1, private, open, and without a file. If the person wrote something else before
+retrying, that is first saved on version 1, which the server applies or refuses as a whole. A draft
+that was edited, shared, given a file, or closed in the meantime is left as it is. The form explains
+it, links to it, and can save what is written as a separate draft.
+
+## HTTP API
+
+These routes require a browser session. Bearer tokens are refused.
+
+| Request                                                            | Result                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------ |
+| `GET /api/expense-drafts`                                          | `{ drafts }`, open drafts the person can resume        |
+| `POST /api/expense-drafts` `{ content, idempotencyKey? }`          | `201 { draft }`, or `200` when repeated                |
+| `GET /api/expense-drafts/:id`                                      | `{ draft, review }`; a closed draft has no review      |
+| `PATCH /api/expense-drafts/:id` `{ content, version, editId? }`    | `{ draft }`                                            |
+| `DELETE /api/expense-drafts/:id?version=`                          | `204`                                                  |
+| `PUT /api/expense-drafts/:id/visibility` `{ version, visibility }` | `{ draft }`; visibility is `private` or `household`    |
+| `POST /api/expense-drafts/:id/publish` `{ version }`               | `201 { expense, expenseId, replayed }`, `200` repeated |
+| `GET /api/expense-drafts/:id/receipt`                              | The private file                                       |
+| `PUT /api/expense-drafts/:id/receipt?version=`                     | `{ draft }`; same body and headers as expense files    |
+| `DELETE /api/expense-drafts/:id/receipt?version=`                  | `{ draft }`                                            |
+
+`review` is either `{ ready: true, shares }`, with the exact amounts publishing would record, or
+`{ ready: false, errors }`, with Spanish messages by field.
+
+| Status | Code                      | Extra field | Meaning                                              |
+| ------ | ------------------------- | ----------- | ---------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`        | `errors`    | Invalid content, or not ready to publish             |
+| 404    | `DRAFT_NOT_FOUND`         |             | Missing, or not visible to this person               |
+| 409    | `DRAFT_VERSION_CONFLICT`  | `draft`     | Someone changed it; the current draft is attached    |
+| 409    | `DRAFT_ALREADY_PUBLISHED` | `expenseId` | Published from another version                       |
+| 409    | `DRAFT_DISCARDED`         |             | Discarded                                            |
+| 409    | `IDEMPOTENCY_CONFLICT`    | `draft`     | The creation key was already used with other content |
+
+## Content
+
+`ExpenseDraftPatchSchema` in `src/lib/types/expense-draft.ts` defines the content. Every field is
+optional and may be incomplete. A save replaces only the top-level fields it sends, so an editor
+never erases a field it does not know. Unknown fields are refused.
+
+`itemization` holds the receipt lines: a label, an amount, the people who share it, and an optional
+discount for the whole receipt. Lines get a stable `id` the first time they are saved. A line sent
+without one keeps the `id` of a stored line with the same label, amount, and people. If nothing
+matches, it is a new line. Repeated IDs are refused. When there are lines, they decide the split and
+`splitMode` and `shareAllocations` are ignored.
+
+Nobody can start as paid with $0. An equal split can produce that by itself, when the total has fewer
+pesos than people. `review` and publishing then return an `initialPaidParticipantIds` error that
+names each person.
+
+## Building on drafts
+
+**An editor for receipt lines** can send `{ itemization }` with `PATCH` and leave the other fields
+alone. It should always send back the `id` of each stored line: without it, a line whose label, amount,
+or people changed becomes a new one. After a save, take the new IDs from the answer. Until it merges
+line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a
+summary of the lines where the editor would go. A new field per line, such as the original price, must
+first be added to `DraftItemSchema`, to the expense itemization schema, and to `sameLineContent` in
+`src/lib/util/draft-lines.ts`, which decides whether two lines are the same.
+
+**Other entry points**, such as MCP tools, should call the functions in
+`src/lib/services/expense-drafts.ts` with an authenticated actor. They check membership themselves,
+but the caller must check its own scopes:
+
+- `createDraftForActor`, `saveDraftForActor`, `discardDraftForActor`
+- `attachDraftReceipt`, `removeDraftReceipt`
+- `reviewExpenseDraft`, `publishDraftForActor`
+
+`findExpenseDraft`, `listExpenseDrafts`, and `setExpenseDraftVisibility` are in
+`src/lib/db/expense-drafts.ts`.
+
+A tool that saves should return the whole current draft on `version_conflict`, and let the caller
+compare it before trying again. It should not repeat the same patch on the newer version by itself.
+
+**Links.** `expenseDraftReviewUrl(appBaseUrl, householdId, draftId)` returns a stable link for use
+outside the app. It selects the draft's household and opens the review page. After publication the
+same link opens the expense. The link grants no access by itself.

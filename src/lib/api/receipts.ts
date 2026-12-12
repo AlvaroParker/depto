@@ -3,14 +3,15 @@ import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDetail } from "@/lib/types/expense";
 
-export function uploadReceipt(
-	expenseId: string,
+/** Sends a receipt file with progress, which fetch cannot report. */
+export function putReceiptFile<T>(
+	path: string,
 	file: File,
 	onProgress?: (percent: number) => void,
-): Promise<Result<ExpenseDetail, ApiError>> {
+): Promise<Result<T, ApiError>> {
 	return new Promise((resolve) => {
 		const request = new XMLHttpRequest();
-		request.open("PUT", `/api/expenses/${expenseId}/receipt`);
+		request.open("PUT", path);
 		request.setRequestHeader("content-type", file.type);
 		for (const [name, value] of Object.entries(householdRequestHeaders())) {
 			request.setRequestHeader(name, value);
@@ -27,7 +28,7 @@ export function uploadReceipt(
 			} catch {
 				payload = null;
 			}
-			if (request.status >= 200 && request.status < 300) resolve(Ok(payload as ExpenseDetail));
+			if (request.status >= 200 && request.status < 300) resolve(Ok(payload as T));
 			else
 				resolve(
 					Err(
@@ -42,4 +43,12 @@ export function uploadReceipt(
 		);
 		request.send(file);
 	});
+}
+
+export function uploadReceipt(
+	expenseId: string,
+	file: File,
+	onProgress?: (percent: number) => void,
+): Promise<Result<ExpenseDetail, ApiError>> {
+	return putReceiptFile(`/api/expenses/${expenseId}/receipt`, file, onProgress);
 }

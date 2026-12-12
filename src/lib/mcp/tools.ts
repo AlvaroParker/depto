@@ -328,6 +328,11 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 	if (created.kind === "invalid_kind") {
 		return mcpBusinessError("La categoría no es válida.", "VALIDATION_ERROR");
 	}
+	if (created.kind === "invalid_payment") {
+		return mcpBusinessError(created.message, "VALIDATION_ERROR", {
+			issues: [{ path: "initialPaidParticipantIds", message: created.message }],
+		});
+	}
 	if (created.kind !== "created" && created.kind !== "replayed") {
 		return mcpBusinessError("No pudimos crear el gasto.");
 	}

@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Ok } from "ts-results";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
+import { putReceiptFile } from "@/lib/api/receipts";
 import type { ExpenseDetail } from "@/lib/types/expense";
+import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
-	useRouter: () => ({ back: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+	useRouter: () => ({ back: vi.fn(), push: navigate, refresh: vi.fn() }),
 }));
+// jsdom cannot send a file. What matters here is whether the form decides to.
+vi.mock("@/lib/api/receipts", () => ({ putReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
 
 const participants: Participant[] = [
 	{ id: "participant_alvaro", name: "Alvaro", slug: "alvaro", sortOrder: 1 },
@@ -48,6 +55,213 @@ function share(participant: Participant, amount: number) {
 		status: "pending" as const,
 	};
 }
+
+describe("expense form amounts", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const total = () => screen.getByLabelText("Monto (CLP)");
+	const part = (name: string) => screen.getByLabelText(`Monto de ${name}`);
+
+	/** Alvaro paid and shares with Camila. */
+	async function startSplit() {
+		const user = userEvent.setup();
+		renderForm();
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_alvaro");
+		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
+		await user.click(within(recipients).getByRole("checkbox", { name: "Trinidad" }));
+		return user;
+	}
+
+	// The total is unreadable after each of these prefixes until the last digit arrives.
+	it.each([
+		["before the total", "", "30.000"],
+		["halfway through the total", "30.", "000"],
+		["over a pasted total that needs correcting", "30.000,00", "{Backspace>3/}"],
+	])("splits the whole total when the mode is chosen %s", async (_moment, before, after) => {
+		for (const mode of [/Cuenta abierta/, /Montos específicos/]) {
+			const user = await startSplit();
+			if (before) await user.type(total(), before);
+			await user.click(screen.getByRole("radio", { name: mode }));
+			await user.type(total(), after);
+			expect(total()).toHaveValue("30.000");
+			expect(part("Camila")).toHaveValue("15000");
+			expect(part("Alvaro")).toHaveValue("15000");
+			cleanup();
+		}
+	});
+
+	it("never replaces an amount someone wrote, even an unreadable one", async () => {
+		const user = await startSplit();
+		await user.type(total(), "10.000");
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
+		// The same amount the split had already worked out.
+		await user.clear(part("Camila"));
+		await user.type(part("Camila"), "5.000");
+		await user.clear(total());
+		await user.type(total(), "30.000");
+		expect(part("Camila")).toHaveValue("5.000");
+		expect(part("Alvaro")).toHaveValue("25000");
+
+		await user.type(part("Camila"), ",5");
+		await user.type(total(), "0");
+		expect(part("Camila")).toHaveValue("5.000,5");
+	});
+
+	it("asks to fix a paid mark that a lower total leaves at $0", async () => {
+		const fetcher = vi.fn();
+		vi.stubGlobal("fetch", fetcher);
+		const user = await startSplit();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(total(), "2");
+		const paid = screen.getByRole("group", { name: "¿Quién ya pagó su parte?" });
+		await user.click(within(paid).getByRole("checkbox", { name: /Camila/ }));
+		await user.clear(total());
+		await user.type(total(), "1");
+		expect(screen.getByText(/^Camila tiene \$0 en esta división/)).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(within(paid).getByRole("checkbox", { name: /Camila/ })).toHaveFocus();
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
+
+describe("saving a new draft", () => {
+	const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
+	const answer = (status: number, body: unknown) =>
+		Promise.resolve(Response.json(body, { status }));
+
+	/** The draft as the server holds it now, created from a form that only had a name. */
+	function storedDraft(changes: Partial<ExpenseDraft> = {}): ExpenseDraft {
+		return {
+			content: { ...EMPTY_DRAFT_CONTENT, name: "Feria" },
+			id: "draft-1",
+			publishedExpenseId: null,
+			receipt: null,
+			status: "open",
+			version: 1,
+			visibility: "private",
+			...changes,
+		} as ExpenseDraft;
+	}
+
+	async function writeDraft() {
+		const user = userEvent.setup();
+		const { container } = renderForm();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
+		await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file);
+		return user;
+	}
+
+	const save = () => screen.getByRole("button", { name: "Guardar borrador" });
+
+	beforeEach(() => {
+		vi.mocked(putReceiptFile)
+			.mockReset()
+			.mockResolvedValue(Ok({ draft: storedDraft() }));
+		navigate.mockReset();
+	});
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("keeps the fields closed until the draft and its file are saved", async () => {
+		let answerCreation: (response: Response) => void = () => {};
+		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answerCreation = resolve)));
+		let finishUpload = () => {};
+		vi.mocked(putReceiptFile).mockReturnValue(
+			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: storedDraft() })))),
+		);
+		const user = await writeDraft();
+		const name = screen.getByLabelText("Nombre del gasto");
+		await user.click(save());
+		expect(name).toBeDisabled();
+		answerCreation(Response.json({ draft: storedDraft() }, { status: 201 }));
+		await waitFor(() => expect(putReceiptFile).toHaveBeenCalled());
+		expect(name).toBeDisabled();
+		finishUpload();
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
+		expect(name).toBeDisabled();
+	});
+
+	it.each(["offline", "gateway"])(
+		"attaches the file only to the untouched draft after a failed save (%s)",
+		async (failure) => {
+			const fetcher = vi
+				.fn()
+				.mockImplementationOnce(() =>
+					failure === "offline"
+						? Promise.reject(new TypeError("offline"))
+						: answer(502, { message: "Error de conexión." }),
+				)
+				.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
+			vi.stubGlobal("fetch", fetcher);
+			const user = await writeDraft();
+			await user.click(save());
+			await screen.findByRole("alert");
+			const list = screen.getByRole("link", { name: /Revisar borradores en otra pestaña/ });
+			expect(list).toHaveAttribute("href", "/expenses/drafts");
+			expect(list).toHaveAttribute("target", "_blank");
+			await waitFor(() => expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled());
+			await user.click(save());
+			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
+			expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
+				expect.stringContaining("version=1"),
+				file,
+				expect.any(Function),
+			);
+		},
+	);
+
+	const newerFile = { contentType: "image/png", filename: "nueva.png", sizeBytes: 9 };
+	it.each<[string, number, Partial<ExpenseDraft>, boolean]>([
+		["shared", 200, { version: 2, visibility: "household" }, false],
+		["given a newer file", 200, { receipt: newerFile, version: 2 }, false],
+		[
+			"edited, with something else written here",
+			409,
+			{ content: { ...EMPTY_DRAFT_CONTENT, name: "Feria libre" }, version: 2 },
+			true,
+		],
+	])("leaves alone a draft that was %s before the retry", async (_c, status, changes, another) => {
+		const fetcher = vi
+			.fn()
+			.mockReturnValue(
+				answer(status, { code: "IDEMPOTENCY_CONFLICT", draft: storedDraft(changes), message: "" }),
+			);
+		vi.stubGlobal("fetch", fetcher);
+		const user = await writeDraft();
+		await user.click(save());
+
+		const explanation = await screen.findByRole("alert");
+		expect(explanation).toHaveTextContent("Conservamos su última versión");
+		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
+		const saved = screen.getByRole("link", { name: /Abrir el borrador guardado/ });
+		expect(saved).toHaveAttribute("href", "/expenses/drafts/draft-1/edit#receipt");
+		if (another) {
+			expect(saved).toHaveAccessibleName(/en otra pestaña/);
+			expect(saved).toHaveAttribute("target", "_blank");
+		}
+		// One request: nothing was written over the draft and no file was sent.
+		expect(fetcher).toHaveBeenCalledOnce();
+		expect(putReceiptFile).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+
+		const separate = screen.queryByRole("button", { name: "Guardar como otro borrador" });
+		expect(Boolean(separate)).toBe(another);
+		if (!another) return;
+		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
+		await user.click(separate!);
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-2"));
+		const [first, second] = fetcher.mock.calls.map(
+			([, init]) => (JSON.parse(init.body) as { idempotencyKey: string }).idempotencyKey,
+		);
+		expect(second).not.toBe(first);
+	});
+});
 
 describe("expense form payer and share recipients", () => {
 	afterEach(cleanup);

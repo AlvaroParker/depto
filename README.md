@@ -97,6 +97,11 @@ a quien registró el gasto. Después, solo quien debe una parte puede marcarla c
 su comprobante o volver a dejarla pendiente. Ser administrador no permite actuar en nombre de otra
 persona.
 
+Si falta algún dato, guarda el gasto como borrador y termínalo después en **Gastos → Borradores**.
+Un borrador no cambia saldos, pagos ni historial hasta que lo publicas. Al principio solo lo ve quien
+lo creó. Si lo comparte, cualquier integrante de la casa puede verlo, editarlo y publicarlo.
+[Detalles técnicos](docs/expense-drafts.md)
+
 Cualquier integrante puede corregir un gasto dividido en partes iguales o con montos específicos.
 Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Si la corrección
 afecta partes con pagos registrados, Depto pide confirmación antes de revertir los pagos aplicados

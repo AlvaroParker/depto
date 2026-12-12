@@ -11,13 +11,32 @@ test("creates an expense with exact participant-specific amounts", async ({ page
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await page.getByLabel("Montos específicos").check();
 	await page.getByLabel("Monto de Alvaro").fill("7000");
-	await page.getByLabel("Monto de Camila").fill("3000");
+	await expect(page.getByText("Excede por $2.000", { exact: true })).toBeVisible();
+	await page.getByLabel("Monto de Camila").fill("3.000");
 	await expect(page.getByText("Total completo", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Guardar gasto" }).click();
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	await expect(page.getByText("Montos específicos", { exact: true })).toBeVisible();
 	await expect(page.getByText("$7.000")).toBeVisible();
 	await expect(page.getByText("$3.000")).toBeVisible();
+});
+
+test("splits a total typed key by key across a change of split mode", async ({ page }) => {
+	await signIn(page);
+	await page.goto("/expenses/new");
+	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
+	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
+	const total = page.getByLabel("Monto (CLP)");
+
+	// "30." cannot be read as pesos, and that is where the split mode changes.
+	await total.pressSequentially("30.");
+	await page.getByLabel("Montos específicos").check();
+	await total.press("End");
+	await total.pressSequentially("000");
+	await expect(total).toHaveValue("30.000");
+	await expect(page.getByLabel("Monto de Camila")).toHaveValue("15000");
+	await expect(page.getByLabel("Monto de Alvaro")).toHaveValue("15000");
+	await expect(page.getByText("Total completo", { exact: true })).toBeVisible();
 });
 
 test("creates and reopens a custom expense whose payer is outside the share recipients", async ({
@@ -88,6 +107,10 @@ test("lets an open-share owner adjust their amount while the payer absorbs the r
 		await participantPage.goto(expenseUrl);
 		await participantPage.getByRole("button", { name: "Cambiar monto: Camila" }).click();
 		const dialog = participantPage.getByRole("dialog", { name: "Ajustar monto abierto" });
+		await dialog.getByLabel("Monto que pagará").fill("40,00");
+		await dialog.getByRole("button", { name: "Guardar monto" }).click();
+		await expect(dialog.getByLabel("Monto que pagará")).toBeFocused();
+		await expect(dialog.getByText(/sin decimales/)).toBeVisible();
 		await dialog.getByLabel("Monto que pagará").fill("4000");
 		await dialog.getByRole("button", { name: "Guardar monto" }).click();
 		await expect(dialog).not.toBeVisible();

@@ -30,11 +30,10 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<A
 			? await response.json()
 			: null;
 		if (!response.ok) {
-			return Err(
-				isApiError(payload)
-					? payload
-					: { message: "No pudimos completar la solicitud. Inténtalo nuevamente." },
-			);
+			const error = isApiError(payload)
+				? payload
+				: { message: "No pudimos completar la solicitud. Inténtalo nuevamente." };
+			return Err({ ...error, httpStatus: response.status });
 		}
 		return Ok(payload as T);
 	} catch {
