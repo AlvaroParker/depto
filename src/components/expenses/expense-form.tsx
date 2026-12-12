@@ -325,9 +325,14 @@ export function ExpenseForm({
 				<p className="text-sm leading-6">
 					Es posible que tu borrador ya esté guardado. Vuelve a guardar el borrador o revisa la
 					lista antes de registrar el gasto para evitar duplicarlo.{" "}
-					<Link className="font-semibold underline" href="/expenses/drafts">
-						Revisar borradores
-					</Link>
+					<a
+						className="font-semibold underline"
+						href="/expenses/drafts"
+						rel="noreferrer"
+						target="_blank"
+					>
+						Revisar borradores en otra pestaña
+					</a>
 				</p>
 			) : !expense && !saved ? (
 				<p className="text-ink-muted text-sm leading-6">

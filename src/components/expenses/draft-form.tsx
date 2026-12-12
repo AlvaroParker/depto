@@ -123,12 +123,19 @@ function DraftForm({
 	const stored = storedContent(base);
 	const written = draftContentFromFields(fields);
 	const content = {
-		...stored,
+		// A recovered choice can have different receipt lines and split details from
+		// the stored version. Keep the values shown, including fields this form can't edit.
+		...initial,
 		...written,
 		// A category that was deleted looks empty here, but nobody chose to clear it.
-		kindId: written.kindId ?? stored.kindId,
+		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
 	const [unanswered, setUnanswered] = useState(loaded.unanswered);
+	const [choice, setChoice] = useState<{
+		base: ExpenseDraft;
+		before: ExpenseDraftContent;
+		selected: ExpenseDraftContent;
+	}>();
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
@@ -167,9 +174,18 @@ function DraftForm({
 		};
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
-		if (dirty) keepUnsaved({ base, ...current, unanswered });
-		else forgetUnsaved(base.id);
-	}, [base, dirty, snapshot, unanswered]);
+		if (!dirty) return forgetUnsaved(base.id);
+		if (choice && unanswered) {
+			// The panel still displays both versions while it saves. Back must recover
+			// what the person chose, plus anything typed after an interrupted attempt.
+			keepUnsaved({
+				base: choice.base,
+				content: carryLaterEdits(choice.before, current.content, choice.selected),
+				invalidAmounts: current.invalidAmounts,
+				unanswered,
+			});
+		} else keepUnsaved({ base, ...current, unanswered });
+	}, [base, choice, dirty, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -201,13 +217,16 @@ function DraftForm({
 	}
 
 	/** Keep the edit in the tab even if Back takes the form away before the response arrives. */
-	function startEdit(from: ExpenseDraft, sent: ExpenseDraftContent): DraftEdit {
-		const retry = unanswered?.from.version === from.version ? unanswered : undefined;
+	function startEdit(
+		from: ExpenseDraft,
+		sent: ExpenseDraftContent,
+		previous = unanswered,
+	): DraftEdit {
 		const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
 		const edit = {
-			id: retry?.id ?? createId(),
+			id: previous?.from.version === from.version ? previous.id : createId(),
 			from,
-			fields: [...new Set([...(retry?.fields ?? []), ...changed])],
+			fields: [...new Set([...(previous?.fields ?? []), ...changed])],
 		};
 		setUnanswered(edit);
 		return edit;
@@ -242,7 +261,7 @@ function DraftForm({
 		}
 		setUnanswered(undefined);
 		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) return Ok(current);
-		return store(current, sent, startEdit(current, sent));
+		return store(current, sent, startEdit(current, sent, edit));
 	}
 
 	function fail(error: ExpenseDraftApiError, from: ExpenseDraft) {
@@ -335,6 +354,7 @@ function DraftForm({
 		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
 			return load(latest);
 		begin("merge");
+		setChoice({ base: latest, before: content, selected: merged });
 		const from = attempt?.from ?? latest;
 		const edit = startEdit(from, merged);
 		startTransition(async () => {
@@ -350,7 +370,7 @@ function DraftForm({
 				return fail(error, base);
 			}
 			if (!mounted.current) {
-				settleUnsaved(base, content, result.val);
+				settleUnsaved(latest, merged, result.val);
 				router.refresh();
 				return;
 			}

@@ -185,7 +185,7 @@ describe("editing a stored draft", () => {
 		},
 	);
 
-	it.each(["latest", "superseded"])(
+	it.each(["latest", "superseded", "interrupted twice"])(
 		"checks a lost merge before discarding it when %s",
 		async (revision) => {
 			const other = draftWith(2, { description: "Con fruta" });
@@ -193,6 +193,7 @@ describe("editing a stored draft", () => {
 			const saves = serve(
 				{ conflict: other },
 				null,
+				...(revision === "interrupted twice" ? [{ conflict: merged, ours: true }, null] : []),
 				revision === "latest"
 					? { conflict: merged, ours: true }
 					: { conflict: draftWith(4, merged.content) },
@@ -203,8 +204,13 @@ describe("editing a stored draft", () => {
 			await user.click(save());
 			await user.click(await screen.findByRole("button", { name: /Guardar mis cambios/ }));
 			await screen.findByRole("alert");
+			if (revision === "interrupted twice") {
+				await user.type(name(), " semanal");
+				await user.click(screen.getByRole("button", { name: /Guardar mis cambios/ }));
+				await screen.findByRole("alert");
+			}
 			await user.click(screen.getByRole("button", { name: /Descartar mis cambios/ }));
-			if (revision === "superseded") {
+			if (revision !== "latest") {
 				const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
 				await user.click(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ }));
 				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
@@ -220,6 +226,49 @@ describe("editing a stored draft", () => {
 			expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).not.toBeChecked();
 		},
 	);
+
+	it("recovers the selected split after a lost merge without reviving a rejected paid mark", async () => {
+		const other = draftWith(2, { amountMinor: 30_000 });
+		serve({ conflict: other }, null);
+		const user = edit(draftWith(1));
+		await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
+		await user.type(description(), "Con fruta");
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Guardado por/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await screen.findByRole("alert");
+		await user.type(name(), " semanal");
+		cleanup();
+		edit(draftWith(4, { description: "Con fruta" }));
+		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).not.toBeChecked();
+		expect(name()).toHaveValue("Feria semanal");
+		expect(description()).toHaveValue("Con fruta");
+	});
+
+	it("keeps the selected receipt behind a paid mark through a second conflict", async () => {
+		const itemization = {
+			discountMinor: null,
+			items: [
+				{ id: "apples", label: "Manzanas", netAmountMinor: 12_000, participantIds: [CAMILA] },
+				{ id: "pears", label: "Peras", netAmountMinor: 8_000, participantIds: [ALVARO] },
+			],
+		};
+		const other = draftWith(3, { description: "Con fruta" });
+		const mine = { itemization, initialPaidParticipantIds: [CAMILA] };
+		const saves = serve(
+			{ conflict: draftWith(2) },
+			{ conflict: other },
+			draftWith(4, { ...other.content, ...mine }),
+		);
+		const user = edit(draftWith(1, { itemization }));
+		await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$12\.000/ }));
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Tu cambio/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await user.click(await screen.findByRole("button", { name: /Guardar mis cambios/ }));
+		await screen.findByText(/Borrador guardado\. También/);
+		expect(saves.at(-1)).toMatchObject({ version: 3, content: mine });
+	});
 
 	it("keeps a stored open share fixed even when it originally matched an equal split", async () => {
 		const user = edit(

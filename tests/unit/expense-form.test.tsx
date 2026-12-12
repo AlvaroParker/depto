@@ -202,10 +202,9 @@ describe("saving a new draft", () => {
 			const user = await writeDraft();
 			await user.click(save());
 			await screen.findByRole("alert");
-			expect(screen.getByRole("link", { name: "Revisar borradores" })).toHaveAttribute(
-				"href",
-				"/expenses/drafts",
-			);
+			const list = screen.getByRole("link", { name: /Revisar borradores en otra pestaña/ });
+			expect(list).toHaveAttribute("href", "/expenses/drafts");
+			expect(list).toHaveAttribute("target", "_blank");
 			expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled();
 			await user.click(save());
 			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));

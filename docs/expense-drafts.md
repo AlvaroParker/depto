@@ -68,6 +68,9 @@ empty versioned patch. That either supersedes an outstanding request or lets the
 the version already saved. Discarding edits in the form follows the same rule. If a later revision
 has replaced the ID, the editor asks about conflicting changes to any field in the unanswered save,
 including changes undone locally. The same comparison applies when returning to the form.
+Recovery uses the choices submitted in the last merge or discard plus edits made afterwards.
+Discard restores the saved version shown in the editor. If a fresh read has already confirmed
+an earlier save, that confirmed version is the one the user can return to.
 Other clients can omit the ID and handle every conflict explicitly.
 
 **The first save.** The web form keeps one key until it leaves the page, and its fields stay closed
