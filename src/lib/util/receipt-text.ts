@@ -95,7 +95,8 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 	let rest = source.replace(/^\+\s*/, "").replaceAll(/\s*[;\t]\s*/g, "\t");
 
 	let participantIds: string[] | undefined;
-	const people = /^(.*\d\s?[-−–]?)\s*\(([^()]+)\)$/.exec(rest);
+	// Namesakes use the same number as the picker, for example «(Camila (2))».
+	const people = /^(.*\d\s?[-−–]?)\s*\(((?:[^()]|\(\d+\))+)\)$/.exec(rest);
 	if (people) {
 		rest = people[1].trim();
 		if (fold(people[2]) !== "todos") {

@@ -79,6 +79,7 @@ function summarizePeople(ids: string[] | undefined, participants: Participant[])
 	if (people.length === 0) return "Nadie";
 	if (people.length > 1) return `${people.length} personas`;
 	const [{ id, name }] = people;
+	if (/\(\d+\)$/.test(name)) return name;
 	const others = participants.filter((other) => other.id !== id);
 	const words = name.split(/\s+/);
 	const [first] = words;

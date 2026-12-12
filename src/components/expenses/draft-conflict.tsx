@@ -20,6 +20,7 @@ import type { Participant } from "@/lib/types/participant";
 import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 import { isCharge, linePrice, withLineIds } from "@/lib/util/receipt-lines";
 
 interface Change {
@@ -46,7 +47,7 @@ function describer(
 	participants: Participant[],
 	numbers: Map<string, number>,
 ): Describe {
-	const names = new Map(participants.map((person) => [person.id, person.name]));
+	const names = participantNames(participants);
 	const people = (ids: string[]) =>
 		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
 
@@ -281,8 +282,7 @@ export function DraftConflict({
 	} = compareRevisions(base, mine, latest, edit);
 	const describe = describer(
 		expenseKinds,
-		// Leftover pesos of an equal split follow this order.
-		[...participants].sort((left, right) => left.sortOrder - right.sortOrder),
+		participants,
 		lineNumbers(storedContent(edit?.from ?? base), theirs, mine),
 	);
 	const edited = onlyMine.length > 0 || overlapping.length > 0;

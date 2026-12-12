@@ -19,6 +19,8 @@ import {
 	type ReceiptEditorHandle,
 } from "@/components/expenses/receipt-editor";
 import type { ReceiptOriginal } from "@/components/expenses/receipt-original";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
@@ -28,6 +30,7 @@ import type { Participant } from "@/lib/types/participant";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import { equalShares, paidWithoutAmountError, type Shares } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 import { cn } from "@/lib/util/cn";
 import {
 	blankLine,
@@ -101,6 +104,8 @@ export interface PaidMark {
 /** What was written for the receipt before another split was chosen, readable or not. */
 export interface UnusedReceipt {
 	itemization: DraftItemization;
+	/** Who «Todos» meant when the lines were last visible. */
+	participantIds: string[];
 	unreadable: UnreadableAmounts;
 }
 
@@ -139,16 +144,23 @@ export interface ExpenseFieldValues {
 /** State and rules shared by every form that describes an expense. */
 export function useExpenseFields(
 	initial: ExpenseFieldValues,
-	participants: Participant[],
+	members: Participant[],
 	{
 		financialFieldsLocked = false,
+		payers = members,
 		recordedShares,
 	}: {
 		financialFieldsLocked?: boolean;
+		payers?: Participant[];
 		/** What each person owes in a saved expense. It holds until something that decides it changes. */
 		recordedShares?: Shares;
 	} = {},
 ) {
+	const names = useMemo(() => participantNames([...payers, ...members]), [payers, members]);
+	const participants = useMemo(
+		() => members.map((person) => ({ ...person, name: names.get(person.id)! })),
+		[members, names],
+	);
 	const [name, setName] = useState(initial.name);
 	const [description, setDescription] = useState(initial.description);
 	const [expenseDate, setExpenseDate] = useState(initial.expenseDate);
@@ -186,6 +198,10 @@ export function useExpenseFields(
 		return receipt ? withLineIds(receipt) : null;
 	});
 	const [byProducts, setByProducts] = useState(Boolean(initial.itemization));
+	const [receiptPeople, setReceiptPeople] = useState(
+		initial.extras?.unusedReceipt?.participantIds ?? initial.participantIds,
+	);
+	const [choosingPeople, setChoosingPeople] = useState(false);
 	const itemization = byProducts ? lines : null;
 	// Receipt amounts that are not whole pesos, kept as they were written until someone fixes them.
 	const [unreadableAmounts, setUnreadableAmounts] = useState<UnreadableAmounts>(
@@ -461,8 +477,24 @@ export function useExpenseFields(
 		setReopenedMarks(others);
 	}
 
-	function changeSplitChoice(choice: SplitChoice) {
+	function changeSplitChoice(choice: SplitChoice, usePeople?: "receipt" | "current") {
 		if (financialFieldsLocked) return;
+		if (choice === "products" && !byProducts) {
+			// A different split can change the recipients while these lines are out of sight.
+			if (
+				!usePeople &&
+				unusedReceipt?.itemization.items.some((line) => !line.participantIds) &&
+				(receiptPeople.length !== participantIds.length ||
+					receiptPeople.some((id) => !participantIds.includes(id)))
+			) {
+				setChoosingPeople(true);
+				return;
+			}
+			if (usePeople === "receipt") setParticipantIds(receiptPeople);
+			setChoosingPeople(false);
+		} else if (byProducts && choice !== "products") {
+			setReceiptPeople(participantIds);
+		}
 		// Dividing by products, or no longer doing it, is another division even for the same amounts.
 		if ((choice === "products") !== byProducts)
 			reopenMarks(
@@ -483,9 +515,10 @@ export function useExpenseFields(
 	}
 
 	/** Lines written before another split was chosen. Saving now leaves them out. */
-	const unusedLineCount = itemization
-		? 0
-		: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)).length ?? 0);
+	const unusedLines = itemization
+		? []
+		: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)) ?? []);
+	const unusedLineCount = unusedLines.length;
 	const unusedDiscount = Boolean(
 		!itemization &&
 		lines &&
@@ -494,7 +527,8 @@ export function useExpenseFields(
 	const unusedReceipt: UnusedReceipt | undefined =
 		lines && (unusedLineCount > 0 || unusedDiscount)
 			? {
-					itemization: lines,
+					itemization: { ...lines, items: unusedLines },
+					participantIds: receiptPeople,
 					unreadable: Object.fromEntries(
 						unreadableFields(lines, unreadableAmounts).map((field) => [
 							field,
@@ -556,6 +590,8 @@ export function useExpenseFields(
 		changeShareAmount,
 		changeSplitChoice,
 		changeUnreadable,
+		choosingPeople,
+		cancelPeopleChoice: () => setChoosingPeople(false),
 		confirmWithoutReceipt,
 		description,
 		dropUnusedReceipt,
@@ -573,6 +609,7 @@ export function useExpenseFields(
 		kindId,
 		manualAllocationInvalid,
 		name,
+		names,
 		paidWithoutAmount,
 		participantIds,
 		participants,
@@ -700,6 +737,11 @@ export function ExpenseFields({
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
+	const listNames = (ids: string[]) =>
+		participants
+			.filter((person) => ids.includes(person.id))
+			.map((person) => person.name)
+			.join(", ") || "Sin personas";
 
 	// The same elements in both layouts: choosing the lines never restarts a field or moves what is
 	// above them.
@@ -810,7 +852,7 @@ export function ExpenseFields({
 							</option>
 							{payers.map((participant) => (
 								<option key={participant.id} value={participant.id}>
-									{participant.name}
+									{fields.names.get(participant.id) ?? participant.name}
 								</option>
 							))}
 						</select>
@@ -1226,6 +1268,34 @@ export function ExpenseFields({
 				</fieldset>
 				{children ? <div className="grid min-w-0 gap-5 pt-2 sm:col-span-2">{children}</div> : null}
 			</div>
+			{fields.choosingPeople && fields.extras.unusedReceipt ? (
+				<Dialog
+					description="Cambió el grupo mientras editabas otra división. Elige quién comparte las líneas para todos. Las demás conservan sus asignaciones."
+					onClose={fields.cancelPeopleChoice}
+					open
+					title="¿Quiénes son «Todos» en esta boleta?"
+				>
+					<div className="grid min-w-0 gap-3">
+						<Button
+							className="rounded-2xl py-3"
+							onClick={() => fields.changeSplitChoice("products", "receipt")}
+							variant="secondary"
+						>
+							Grupo original · {listNames(fields.extras.unusedReceipt.participantIds)}
+						</Button>
+						<Button
+							className="rounded-2xl py-3"
+							onClick={() => fields.changeSplitChoice("products", "current")}
+							variant="secondary"
+						>
+							Selección actual · {listNames(participantIds)}
+						</Button>
+						<Button onClick={fields.cancelPeopleChoice} variant="ghost">
+							Cancelar
+						</Button>
+					</div>
+				</Dialog>
+			) : null}
 		</div>
 	);
 }

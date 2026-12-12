@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import { comparableName, participantNames } from "@/lib/util/participant-names";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 export interface ReceiptPerson {
@@ -51,11 +52,6 @@ function sum(amounts: number[]): number {
 /** Names up to this length fit in a collapsed row as they are. */
 const LONG_NAME_LENGTH = 24;
 
-/** Ignores case and accents, because "José" and "jose" do not tell two people apart. */
-function comparable(name: string): string {
-	return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
 /** The fewest leading words of a very long name that nobody else in the purchase shares. */
 function shortenName(name: string, otherNames: string[]): string {
 	if (name.length <= LONG_NAME_LENGTH) return name;
@@ -64,8 +60,9 @@ function shortenName(name: string, otherNames: string[]): string {
 		// "Camila de" is not a name, so never stop at a lowercase particle.
 		if (/^\p{Ll}/u.test(words[count - 1])) continue;
 		const candidate = words.slice(0, count).join(" ");
-		const prefix = `${comparable(candidate)} `;
-		if (otherNames.every((other) => !`${comparable(other)} `.startsWith(prefix))) return candidate;
+		const prefix = `${comparableName(candidate)} `;
+		if (otherNames.every((other) => !`${comparableName(other)} `.startsWith(prefix)))
+			return candidate;
 	}
 	return name;
 }
@@ -91,12 +88,8 @@ export function buildReceiptBreakdown({
 	// Someone can advance the purchase without consuming any of it. Include them
 	// when distinguishing names, but only actual shares belong in the totals.
 	if (!participants.some(({ id }) => id === expense.payer.id)) participants.push(expense.payer);
-	const names = participants.map(({ id, name }) => {
-		const matches = participants.filter((other) => comparable(other.name) === comparable(name));
-		return matches.length > 1
-			? `${name} (${matches.findIndex((other) => other.id === id) + 1})`
-			: name;
-	});
+	const displayNames = participantNames(participants);
+	const names = participants.map(({ id }) => displayNames.get(id)!);
 	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
 		chargeCount: 0,
 		id: participant.id,

@@ -35,6 +35,7 @@ import {
 	ExpenseFields,
 	type FormExtras,
 	type InvalidAmounts,
+	type UnusedReceipt,
 	useExpenseFields,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
@@ -109,8 +110,10 @@ function draftRoster(
 	referenced: ExpenseDraft["participants"],
 	content: ExpenseDraftContent,
 	previous: Participant[] = [],
+	unused?: UnusedReceipt,
 ) {
 	const needed = new Set(draftParticipantIds(content));
+	if (unused) for (const id of draftParticipantIds(unused)) needed.add(id);
 	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
 	for (const person of active) known.delete(person.id);
 	const retained = [...known.values()].filter((person) => needed.has(person.id));
@@ -150,10 +153,13 @@ function DraftForm({
 	// membership on return without replacing the financial revision under edit.
 	const referenced = draft.version >= base.version ? draft.participants : base.participants;
 	const [roster, setRoster] = useState(() =>
-		draftRoster(participants, referenced, initial, [
-			...(loaded.knownPeople ?? []),
-			...base.participants,
-		]),
+		draftRoster(
+			participants,
+			referenced,
+			initial,
+			[...(loaded.knownPeople ?? []), ...base.participants],
+			loaded.extras?.unusedReceipt,
+		),
 	);
 	const { people, knownPeople } = roster;
 	/** What is never sent survives any choice about the stored draft: neither version has it. */
@@ -191,7 +197,9 @@ function DraftForm({
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
 	if (participants !== roster.active || referenced !== roster.referenced)
-		setRoster(draftRoster(participants, referenced, content, knownPeople));
+		setRoster(
+			draftRoster(participants, referenced, content, knownPeople, fields.extras.unusedReceipt),
+		);
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||

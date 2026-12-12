@@ -401,7 +401,15 @@ export function losesUnusedReceipt(
 	if (!unused || !next.itemization) return false;
 	return (
 		Object.keys(unused.unreadable).length > 0 ||
-		![next, stored].some((version) => sameLines(version.itemization, unused.itemization))
+		![next, stored].some(
+			(version) =>
+				sameLines(version.itemization, unused.itemization) &&
+				(!unused.itemization.items.some(isForEveryone) ||
+					sameField("participantIds", version, {
+						...version,
+						participantIds: unused.participantIds,
+					})),
+		)
 	);
 }
 

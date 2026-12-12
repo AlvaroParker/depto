@@ -103,6 +103,17 @@ describe("parseReceiptText", () => {
 		]);
 	});
 
+	it("accepts the picker number for namesakes and leaves an ambiguous first name for correction", () => {
+		const namesakes = people
+			.slice(0, 2)
+			.map((person, i) => ({ ...person, name: `Ana (${i + 1})` }));
+		const entries = parseReceiptText("Pan 1.000 (Ana)\nCafé 1.200 (Ana (2))", namesakes);
+		expect(entries).toMatchObject([
+			{ kind: "error", source: "Pan 1.000 (Ana)" },
+			{ kind: "line", item: { participantIds: ["p_1"] } },
+		]);
+	});
+
 	it("never chooses between two different totals", () => {
 		expect(read("Pan 1.000\nTotal 1.000\nTotal a pagar 1.000")).not.toContainEqual([
 			"error",

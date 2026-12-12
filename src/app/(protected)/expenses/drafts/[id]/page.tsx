@@ -14,6 +14,7 @@ import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { reviewExpenseDraft } from "@/lib/services/expense-drafts";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const metadata: Metadata = { title: "Revisar borrador" };
 
@@ -55,7 +56,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 	if ("kind" in review) throw new Error("Could not review expense draft.");
 	const { content } = draft;
 	const kind = expenseKinds.val.find((candidate) => candidate.id === content.kindId);
-	const payer = draft.participants.find((person) => person.id === content.paidByParticipantId);
+	const payer = participantNames(draft.participants).get(content.paidByParticipantId ?? "");
 	const facts = [
 		"Borrador",
 		...(kind ? [kind.name] : []),
@@ -87,7 +88,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 						<p className="text-ink-muted mt-3 [overflow-wrap:anywhere]">
 							{payer ? (
 								<>
-									Pagó <strong className="text-ink">{payer.name}</strong>
+									Pagó <strong className="text-ink">{payer}</strong>
 								</>
 							) : (
 								"Falta indicar quién pagó"

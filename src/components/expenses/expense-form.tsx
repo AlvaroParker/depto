@@ -120,6 +120,7 @@ export function ExpenseForm({
 		participants,
 		{
 			financialFieldsLocked: Boolean(expense?.splitMode === "open" && !canEditFinancials),
+			payers,
 			recordedShares: expense?.itemization ? recordedShares : undefined,
 		},
 	);

@@ -41,7 +41,12 @@ a normal expense exactly once.
   people its author was looking at. If the two versions divide between different people, a changed
   line for everyone and those people are one choice, and so is switching to or from receipt lines.
   Lines that name their own people are still combined. A choice that covers a whole split lists the
-  lines, discount, amount, and people that differ.
+  lines, discount, amount, and people that differ. Restoring a removed line puts it back in its
+  original place because receipt order breaks rounding ties. If either editor reordered lines,
+  the whole receipt stays together.
+  When another division hides lines, this tab remembers who "Todos" meant. If those people change,
+  returning to the products asks whether to keep the original people or use the current selection.
+  Only an explicit choice applies the new group to those lines.
 - **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
   expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
   all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one

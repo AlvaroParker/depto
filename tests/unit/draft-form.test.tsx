@@ -579,6 +579,31 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("identifies namesakes consistently in the picker and both sides of a line conflict", async () => {
+			const people = [...participants, { ...trinidad, name: "Camila" }];
+			const latest = draftWith(2, {
+				...receipt([{ ...meat, participantIds: [TRINIDAD] }]),
+			});
+			serve({ conflict: latest });
+			const user = edit(draftWith(1, receipt([meat])), people);
+			await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+			const picker = within(
+				screen.getByText("Carne es para…").closest<HTMLElement>('[role="dialog"]')!,
+			);
+			await user.click(picker.getByLabelText("Alvaro"));
+			await user.click(picker.getByLabelText("Camila (1)"));
+			expect(picker.getByLabelText("Camila (2)")).not.toBeChecked();
+			await user.keyboard("{Enter}");
+			await user.click(save());
+			const choices = within(await screen.findByRole("group", { name: "Línea 1" }));
+			expect(choices.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(
+				/Camila \(1\)/,
+			);
+			expect(choices.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+				/Camila \(2\)/,
+			);
+		});
+
 		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {
 			const tea = { id: "tea", label: "Té", netAmountMinor: 5_000 };
 			const version = (owner: string) =>
@@ -625,6 +650,40 @@ describe("editing a stored draft", () => {
 			const price = () => screen.getByLabelText("Precio del producto 1");
 
 			afterEach(() => vi.restoreAllMocks());
+
+			it.each([true, false])(
+				"asks whose «Todos» to use on return after the people changed (keep original: %s)",
+				async (original) => {
+					const people = [...participants, trinidad];
+					const saves = serve();
+					let user = edit(draftWith(1), people);
+					await user.click(products());
+					await user.type(screen.getByLabelText("Nombre del producto 1"), "Queso");
+					await user.type(price(), "6000");
+					await user.click(equal());
+					cleanup();
+					user = edit(draftWith(2, { participantIds: [CAMILA, TRINIDAD] }), people);
+					await user.click(products());
+					const decision = within(screen.getByRole("dialog", { name: /«Todos»/ }));
+					expect(saves).toHaveLength(0);
+					await user.click(
+						decision.getByRole("button", {
+							name: original ? /Alvaro, Camila/ : /Camila, Trinidad/,
+						}),
+					);
+					expect(products()).toBeChecked();
+					expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Queso");
+					await user.click(save());
+					expect(saves[0].version).toBe(2);
+					expect(saves[0].content.participantIds ?? [CAMILA, TRINIDAD]).toEqual(
+						original ? [ALVARO, CAMILA] : [CAMILA, TRINIDAD],
+					);
+					expect(saves[0].content.itemization?.items[0]).toMatchObject({
+						label: "Queso",
+						netAmountMinor: 6_000,
+					});
+				},
+			);
 
 			it("brings back a line with an unreadable price after Back", async () => {
 				const saves = serve(draftWith(2, { description: "Fruta" }));
@@ -717,6 +776,7 @@ describe("editing a stored draft", () => {
 				const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
 				serve();
 				const user = edit(draftWith(1, receipt([bread, meat])));
+				await user.click(screen.getByRole("button", { name: "Agregar producto" }));
 				await user.click(equal());
 				cleanup();
 				edit(draftWith(2, receipt([bread, { ...meat, netAmountMinor: 4_000 }])));

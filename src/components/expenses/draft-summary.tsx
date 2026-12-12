@@ -8,6 +8,7 @@ import {
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import { formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 /** Where the editor shows each problem. Anything else opens the editor at the top. */
 const editorAnchors: Record<string, string> = {
@@ -58,9 +59,11 @@ function MissingData({ draftId, errors }: { draftId: string; errors: DraftErrors
 
 function SplitPreview({
 	draft,
+	names,
 	review,
 }: {
 	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
 	review: Extract<ExpenseDraftReview, { ready: true }>;
 }) {
 	const payerId = draft.content.paidByParticipantId;
@@ -73,7 +76,7 @@ function SplitPreview({
 				>
 					<span className="min-w-0">
 						<strong className="block text-sm [overflow-wrap:anywhere]">
-							{share.participant.name}
+							{names.get(share.participant.id) ?? share.participant.name}
 						</strong>
 						<span className="text-ink-muted text-xs">
 							{share.participant.id === payerId
@@ -94,10 +97,15 @@ function SplitPreview({
 	);
 }
 
-function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
+function ReceiptLines({
+	draft,
+	names,
+}: {
+	draft: ExpenseDraft;
+	names: ReadonlyMap<string, string>;
+}) {
 	const { itemization } = draft.content;
 	if (!itemization || itemization.items.length === 0) return null;
-	const names = new Map(draft.participants.map((person) => [person.id, person.name]));
 	return (
 		<section aria-labelledby="lines-title">
 			<h2 className="font-display text-2xl font-semibold" id="lines-title">
@@ -148,6 +156,7 @@ export function DraftSummary({
 	draft: ExpenseDraft;
 	review: ExpenseDraftReview;
 }) {
+	const names = participantNames(draft.participants);
 	return (
 		<div className="grid min-w-0 gap-9">
 			<section aria-labelledby="review-title">
@@ -163,13 +172,13 @@ export function DraftSummary({
 				) : null}
 				<div className="border-line mt-3 border-y">
 					{review.ready ? (
-						<SplitPreview draft={draft} review={review} />
+						<SplitPreview draft={draft} names={names} review={review} />
 					) : (
 						<MissingData draftId={draft.id} errors={review.errors} />
 					)}
 				</div>
 			</section>
-			<ReceiptLines draft={draft} />
+			<ReceiptLines draft={draft} names={names} />
 			<section aria-labelledby="receipt-title">
 				<h2 className="font-display text-2xl font-semibold" id="receipt-title">
 					Comprobante
