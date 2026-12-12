@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdMember } from "@/lib/api/authorization";
+import { unsupportedPaymentCurrencyResponse } from "@/lib/api/server";
 import {
 	invalidTransferRequestResponse,
 	readTransferForm,
@@ -22,6 +23,7 @@ export async function POST(
 	const result = await attachActorTransferProof(authorization.actor, (await params).id, body.proof);
 	if (result.err) return transferServiceErrorResponse(result.val);
 	if (result.val.kind === "not_found") return transferNotFoundResponse();
+	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "voided") {
 		return NextResponse.json(
 			{

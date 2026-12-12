@@ -5,6 +5,11 @@ import type { z } from "zod";
 import { getDatabase } from "@/lib/db/bindings";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import {
+	HAS_FOREIGN_ALLOCATION,
+	HAS_FOREIGN_DEBT,
+	hasForeignDebtSql,
+} from "@/lib/db/payment-currency";
 import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
@@ -31,27 +36,33 @@ const ELIGIBLE_LINES = `SELECT s.id AS shareId, e.id AS expenseId, e.version AS 
 	       e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor,
 	       (SELECT key FROM json_each(?4) WHERE value = e.id) AS position
 	FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-	WHERE e.household_id = ?1 AND e.deleted_at IS NULL
+	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND NOT ${HAS_FOREIGN_DEBT}
 	  AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3 AND s.remaining_minor > 0
 	  AND (?4 IS NULL OR e.id IN (SELECT value FROM json_each(?4)))
 	ORDER BY position, e.expense_date, e.created_at, e.id`;
+
+type UnsupportedCurrency = { kind: "unsupported_currency" };
 
 async function eligibleLines(
 	database: D1Database,
 	people: { creditorId: string; debtorId: string; householdId: string },
 	expenseIds: string[] | undefined,
-): Promise<PayableExpense[] | null> {
+): Promise<PayableExpense[] | UnsupportedCurrency> {
+	const pair = [people.householdId, people.debtorId, people.creditorId];
 	const rows = await database
 		.prepare(ELIGIBLE_LINES)
-		.bind(
-			people.householdId,
-			people.debtorId,
-			people.creditorId,
-			expenseIds ? JSON.stringify(expenseIds) : null,
-		)
+		.bind(...pair, expenseIds ? JSON.stringify(expenseIds) : null)
 		.all<PayableExpense>();
+	if (
+		!rows.results.length &&
+		(await database
+			.prepare(`SELECT 1 WHERE ${HAS_FOREIGN_DEBT}`)
+			.bind(...pair)
+			.first())
+	)
+		return { kind: "unsupported_currency" };
 	// A selection that includes something unpayable is refused instead of paying only the rest.
-	return expenseIds && rows.results.length !== expenseIds.length ? null : rows.results;
+	return expenseIds && rows.results.length !== expenseIds.length ? [] : rows.results;
 }
 
 /**
@@ -62,7 +73,9 @@ export async function previewTransfer(
 	actor: MemberActor,
 	input: { amountMinor: number; expenseIds?: string[]; paidToParticipantId: string },
 	database: D1Database = getDatabase(),
-): Promise<Result<TransferPreview | { kind: "insufficient_balance" }, DbError>> {
+): Promise<
+	Result<TransferPreview | UnsupportedCurrency | { kind: "insufficient_balance" }, DbError>
+> {
 	return safeDbCall(async () => {
 		const people = {
 			creditorId: input.paidToParticipantId,
@@ -70,7 +83,8 @@ export async function previewTransfer(
 			householdId: actor.householdId,
 		};
 		const eligible = await eligibleLines(database, people, input.expenseIds);
-		const lines = eligible && allocateTransfer(eligible, input.amountMinor);
+		if (!Array.isArray(eligible)) return eligible;
+		const lines = allocateTransfer(eligible, input.amountMinor);
 		if (!lines) return { kind: "insufficient_balance" };
 		return {
 			amountMinor: input.amountMinor,
@@ -108,6 +122,7 @@ export async function recordReviewedTransfer(
 		if (existing) return existing;
 		const preview = (await previewTransfer(actor, input, database)).unwrap();
 		// The debt may differ only because an identical submission has just paid it.
+		if (preview.kind === "unsupported_currency") return (await replay()) ?? preview;
 		if (preview.kind !== "preview" || preview.confirmationToken !== input.confirmationToken)
 			return (await replay()) ?? ({ kind: "changed" } as const);
 		const recorded = await recordReimbursement(
@@ -135,6 +150,7 @@ interface TransferRow {
 	recordedByUserId: string;
 	source: Transfer["source"];
 	unappliedMinor: number;
+	unsupportedCurrency: number;
 	voidedAt: string | null;
 	voidedByUserId: string | null;
 }
@@ -152,7 +168,7 @@ async function readTransfer(
 				        r.created_at AS recordedAt, r.user_id AS recordedByUserId,
 				        r.voided_at AS voidedAt, r.voided_by_user_id AS voidedByUserId,
 				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor,
-				        t.unapplied_minor AS unappliedMinor
+				        t.unapplied_minor AS unappliedMinor, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency
 				 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 WHERE r.household_id = ? AND r.id = ?`,
 			)
@@ -181,6 +197,7 @@ async function readTransfer(
 	if (!transfer) return null;
 	return {
 		...transfer,
+		unsupportedCurrency: Boolean(transfer.unsupportedCurrency),
 		allocations: (
 			allocations.results as unknown as (Omit<TransferAllocation, "held"> & { held: number })[]
 		).map((allocation) => ({
@@ -212,7 +229,7 @@ export async function listUnappliedTransfers(
 				        t.unapplied_minor AS unappliedMinor
 				 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
-				   AND t.unapplied_minor > 0
+				   AND t.unapplied_minor > 0 AND NOT ${HAS_FOREIGN_ALLOCATION}
 				 ORDER BY r.created_at, r.id`,
 			)
 			.bind(householdId, participantId)
@@ -229,16 +246,20 @@ export async function previewTransferApplication(
 	actor: MemberActor,
 	input: { expenseIds?: string[]; transferId: string },
 	database: D1Database = getDatabase(),
-): Promise<Result<TransferApplicationPreview | { kind: "not_found" }, DbError>> {
+): Promise<
+	Result<TransferApplicationPreview | UnsupportedCurrency | { kind: "not_found" }, DbError>
+> {
 	return safeDbCall(async () => {
 		const transfer = await readTransfer(database, actor.householdId, input.transferId);
 		if (transfer?.debtorId !== actor.participantId) return { kind: "not_found" };
+		if (transfer.unsupportedCurrency) return { kind: "unsupported_currency" };
 		const people = {
 			creditorId: transfer.creditorId,
 			debtorId: transfer.debtorId,
 			householdId: actor.householdId,
 		};
-		const eligible = (await eligibleLines(database, people, input.expenseIds)) ?? [];
+		const eligible = await eligibleLines(database, people, input.expenseIds);
+		if (!Array.isArray(eligible)) return eligible;
 		const owed = eligible.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 		const amountMinor = Math.min(owed, transfer.unappliedMinor);
 		const lines = allocateTransfer(eligible, amountMinor) ?? [];
@@ -255,12 +276,17 @@ export async function previewTransferApplication(
 }
 
 export type TransferChange =
+	| UnsupportedCurrency
 	| { kind: "done"; replayed: boolean; transfer: Transfer }
 	/** Something reviewed is different now. Nothing was written. */
 	| { kind: "changed" }
 	/** A deleted expense still holds the money. Restore the expense first. Nothing was written. */
 	| { kind: "held" }
 	| { kind: "not_found" };
+
+const UNSUPPORTED_APPLICATION = `SELECT 1 FROM reimbursements r WHERE r.id = ?2 AND (
+	${HAS_FOREIGN_ALLOCATION} OR ${hasForeignDebtSql("r.household_id", "r.debtor_id", "r.creditor_id")}
+)`;
 
 /**
  * Applies released money exactly as previewed. The confirmation identifies the application, so
@@ -291,14 +317,15 @@ export async function applyTransfer(
 			transfer: (await readTransfer(database, actor.householdId, input.transferId))!,
 		});
 		// Anything that looks different may only mean that an identical submission has just won.
-		const changed = async (): Promise<TransferChange> =>
-			(await alreadyApplied()) ? done(true) : { kind: "changed" };
+		const unlessApplied = async (otherwise: TransferChange): Promise<TransferChange> =>
+			(await alreadyApplied()) ? done(true) : otherwise;
 		if (await alreadyApplied()) return done(true);
 		const preview = (await previewTransferApplication(actor, input, database)).unwrap();
-		if (preview.kind === "not_found") return preview;
-		if (preview.confirmationToken !== input.confirmationToken) return changed();
+		if (preview.kind !== "preview") return unlessApplied(preview);
+		if (preview.confirmationToken !== input.confirmationToken)
+			return unlessApplied({ kind: "changed" });
 		const timestamp = now.toISOString();
-		const [applied] = await expenseActorBatch(
+		const [applied, , unsupported] = await expenseActorBatch(
 			database,
 			actor.householdId,
 			actor.userId,
@@ -317,6 +344,7 @@ export async function applyTransfer(
 						    applied_at, applied_by_user_id, operation_token)
 						 SELECT ?2, expense_id, share_id, amount, remaining, ?3, ?4, ?5 FROM reviewed
 						 WHERE (SELECT unapplied_minor FROM reimbursement_totals WHERE reimbursement_id = ?2) = ?6
+						   AND NOT EXISTS (${UNSUPPORTED_APPLICATION})
 						   AND (SELECT COUNT(*) FROM reviewed) = (
 						     SELECT COUNT(*) FROM reviewed v
 						     JOIN expense_shares s ON s.id = v.share_id AND s.remaining_minor = v.owed
@@ -347,10 +375,13 @@ export async function applyTransfer(
 						   AND a.share_id = s.id`,
 					)
 					.bind(timestamp, actor.userId, input.transferId, input.confirmationToken),
+				database
+					.prepare(`${UNSUPPORTED_APPLICATION} AND r.household_id = ?1`)
+					.bind(actor.householdId, input.transferId),
 			],
 		);
 		if (applied.results.length) return done(false);
-		return changed();
+		return unlessApplied({ kind: unsupported.results.length ? "unsupported_currency" : "changed" });
 	});
 }
 
@@ -362,6 +393,7 @@ export async function applyTransfer(
 function settleReleasedShares(database: D1Database, transferId: string, at: string) {
 	const affected = `SELECT a.share_id FROM reimbursement_allocations a
 		JOIN expense_share_coverage c ON c.share_id = a.share_id AND c.uncovered_minor > 0
+		JOIN expenses e ON e.id = a.expense_id AND e.currency = 'CLP'
 		WHERE a.reimbursement_id = ? AND a.reversed_at = ? AND a.release_reason IN ('released', 'voided')`;
 	return [
 		// The share is no longer paid as a whole, so what still applies counts as partial payments.
@@ -410,6 +442,7 @@ export async function releaseAllocation(
 					   AND EXISTS (
 					     SELECT 1 FROM reimbursements r
 					     WHERE r.id = reimbursement_id AND r.household_id = ? AND r.debtor_id = ?
+					       AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   )
 					   AND EXISTS (SELECT 1 FROM expenses e WHERE e.id = expense_id AND e.deleted_at IS NULL)
 					 RETURNING id`,
@@ -428,6 +461,8 @@ export async function releaseAllocation(
 		const allocation = transfer?.allocations.find(({ id }) => id === input.allocationId);
 		if (!transfer || transfer.debtorId !== actor.participantId || !allocation)
 			return { kind: "not_found" };
+		if (!allocation.releasedAt && transfer.unsupportedCurrency)
+			return { kind: "unsupported_currency" };
 		if (!allocation.releasedAt) return { kind: allocation.held ? "held" : "changed" };
 		return { kind: "done", replayed: released.results.length === 0, transfer };
 	});
@@ -455,6 +490,7 @@ export async function voidTransfer(
 					   AND EXISTS (
 					     SELECT 1 FROM reimbursements r
 					     WHERE r.id = ?3 AND r.household_id = ?4 AND r.debtor_id = ?5 AND r.voided_at IS NULL
+					       AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   )
 					   AND (SELECT json_group_array(id) FROM (
 					         SELECT a.id FROM reimbursement_allocations a
@@ -471,8 +507,9 @@ export async function voidTransfer(
 			...settleReleasedShares(database, input.transferId, at),
 			database
 				.prepare(
-					`UPDATE reimbursements SET voided_at = ?1, voided_by_user_id = ?2
+					`UPDATE reimbursements AS r SET voided_at = ?1, voided_by_user_id = ?2
 					 WHERE id = ?3 AND household_id = ?4 AND debtor_id = ?5 AND voided_at IS NULL
+					   AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   AND NOT EXISTS (
 					     SELECT 1 FROM reimbursement_allocations
 					     WHERE reimbursement_id = ?3 AND reversed_at IS NULL
@@ -487,6 +524,7 @@ export async function voidTransfer(
 		]);
 		const transfer = await readTransfer(database, actor.householdId, input.transferId);
 		if (transfer?.debtorId !== actor.participantId) return { kind: "not_found" };
+		if (!transfer.voidedAt && transfer.unsupportedCurrency) return { kind: "unsupported_currency" };
 		if (!transfer.voidedAt) return { kind: transfer.heldMinor > 0 ? "held" : "changed" };
 		return { kind: "done", replayed: results.at(-1)!.results.length === 0, transfer };
 	});

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdMember } from "@/lib/api/authorization";
-import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	unsupportedPaymentCurrencyResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { transferNotFoundResponse } from "@/lib/api/transfer-responses";
 import { previewTransferApplication } from "@/lib/db/transfers";
 import { TransferApplicationInputSchema } from "@/lib/types/transfer";
@@ -19,6 +23,7 @@ export async function POST(
 		transferId: (await params).id,
 	});
 	if (result.err) return databaseErrorResponse();
+	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "not_found") return transferNotFoundResponse();
 	return NextResponse.json(result.val, { headers: { "Cache-Control": "no-store" } });
 }

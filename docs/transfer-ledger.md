@@ -202,6 +202,12 @@ y no acepta tokens. El contrato está en
 | `voidTransfer`                                | Anular la transferencia. Recibe las asignaciones activas que se revisaron. |
 
 - Solo quien debe el dinero puede corregir su transferencia, y solo mientras integra la casa.
+- Si hay una deuda pendiente en otra moneda entre las dos personas, en cualquier dirección,
+  Depto rechaza la revisión, el registro y la aplicación de dinero con `422 UNSUPPORTED_CURRENCY`,
+  aunque se hayan elegido solo gastos en CLP. Los reintentos de operaciones ya confirmadas siguen
+  devolviendo el resultado original.
+- Una transferencia vinculada a un gasto en otra moneda queda disponible solo para consulta.
+  Sus montos quedan fuera del dinero en pesos que se puede aplicar a otros gastos.
 - `changed` significa que algo cambió desde la revisión y no se escribió nada. Muestra los datos
   nuevos y pide otra confirmación.
 - `held` significa que un gasto eliminado retiene el dinero. Hay que restaurarlo primero.

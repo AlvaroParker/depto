@@ -109,6 +109,8 @@ export interface Transfer {
 	source: ExpenseReimbursement["source"];
 	/** Money that no expense uses. It lowers no debt until someone applies it. */
 	unappliedMinor: number;
+	/** A linked expense uses another currency, so the transfer cannot be treated as CLP. */
+	unsupportedCurrency: boolean;
 	voidedAt: string | null;
 	voidedByUserId: string | null;
 }

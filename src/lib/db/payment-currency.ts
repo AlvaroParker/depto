@@ -1,8 +1,18 @@
-/** ?1 household, ?2 and ?3 participants. A review includes both directions, even without netting. */
-export const HAS_FOREIGN_DEBT = `EXISTS (
+/** A review includes both directions, even without netting. Pass SQL expressions, never user input. */
+export function hasForeignDebtSql(household: string, debtor: string, creditor: string) {
+	return `EXISTS (
 	SELECT 1 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND e.currency <> 'CLP'
+	WHERE e.household_id = ${household} AND e.deleted_at IS NULL AND e.currency <> 'CLP'
 	  AND s.remaining_minor > 0
-	  AND ((s.participant_id = ?2 AND s.paid_to_participant_id = ?3)
-	    OR (s.participant_id = ?3 AND s.paid_to_participant_id = ?2))
+	  AND ((s.participant_id = ${debtor} AND s.paid_to_participant_id = ${creditor})
+	    OR (s.participant_id = ${creditor} AND s.paid_to_participant_id = ${debtor}))
+)`;
+}
+
+export const HAS_FOREIGN_DEBT = hasForeignDebtSql("?1", "?2", "?3");
+
+/** Transfers have no currency column. Even a released allocation can identify legacy money. */
+export const HAS_FOREIGN_ALLOCATION = `EXISTS (
+	SELECT 1 FROM reimbursement_allocations a JOIN expenses e ON e.id = a.expense_id
+	WHERE a.reimbursement_id = r.id AND e.currency <> 'CLP'
 )`;

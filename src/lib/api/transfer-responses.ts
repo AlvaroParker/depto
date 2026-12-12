@@ -2,7 +2,11 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import type { Result } from "ts-results";
-import { databaseErrorResponse, forbiddenResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	unsupportedPaymentCurrencyResponse,
+} from "@/lib/api/server";
 import { MAX_PAYMENT_PROOF_SIZE_BYTES } from "@/lib/const/payment-proofs";
 import {
 	INSUFFICIENT_BALANCE_CODE,
@@ -55,6 +59,8 @@ type Unreviewable = Exclude<TransferReviewOutcome, { kind: "review" }>;
 /** Why an amount cannot be reviewed. */
 export function transferReviewErrorResponse(outcome: Unreviewable, status = 422) {
 	switch (outcome.kind) {
+		case "unsupported_currency":
+			return unsupportedPaymentCurrencyResponse();
 		case "not_found":
 			return transferError(404, { message: "No encontramos a esa persona." });
 		case "self_target":
@@ -111,6 +117,8 @@ export function transferChangeResponse(result: Result<TransferChange, DbError>) 
 			: databaseErrorResponse();
 	}
 	switch (result.val.kind) {
+		case "unsupported_currency":
+			return unsupportedPaymentCurrencyResponse();
 		case "done":
 			return NextResponse.json(
 				{ replayed: result.val.replayed, transfer: result.val.transfer },

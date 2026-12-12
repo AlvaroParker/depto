@@ -50,9 +50,10 @@ components:
   responses:
     UnsupportedPaymentCurrency:
       description: >-
-        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk reviews and
-        payments require all pending balances between both participants to be in CLP,
-        in both directions. No payment review is returned and no changes are made.
+        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk payments,
+        exact transfers and applications (including previews) require all pending balances between both
+        participants to be in CLP, in both directions. A transfer linked to a non-CLP expense cannot be
+        changed. No payment review is returned and no changes are made.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ApiError" }
@@ -500,6 +501,7 @@ components:
         creditorId: { type: string }
         amountMinor: { type: integer }
         appliedMinor: { type: integer }
+        unsupportedCurrency: { type: boolean, description: Linked to a non-CLP expense }
         heldMinor: { type: integer, description: Kept by deleted expenses }
         unappliedMinor: { type: integer }
         paidOn: { type: [string, "null"], format: date }
@@ -1504,8 +1506,9 @@ paths:
         "404": { description: Recipient not found in this household }
         "422":
           description: >-
-            The amount exceeds availableMinor (INSUFFICIENT_BALANCE), or a chosen expense is not
-            pending with that person (SELECTION_UNAVAILABLE)
+            The amount exceeds availableMinor (INSUFFICIENT_BALANCE), a chosen expense is not
+            pending with that person (SELECTION_UNAVAILABLE), or either person has pending debt
+            in another currency with the other (UNSUPPORTED_CURRENCY).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TransferError" }
@@ -1570,6 +1573,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TransferError" }
         "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503": { description: Storage unavailable. Safe to retry with the same key. }
   /transfers/{transferId}/application/preview:
     post:
@@ -1604,6 +1608,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/TransferLine" }
         "404": { description: Not a transfer the actor sent }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/application:
     post:
       operationId: applyTransfer
@@ -1625,6 +1630,7 @@ paths:
         "404": { description: Not a transfer the actor sent }
         "409":
           { description: Something reviewed changed and nothing was applied (TRANSFER_CHANGED) }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/allocations/{allocationId}/release:
     post:
       operationId: releaseTransferAllocation
@@ -1636,6 +1642,7 @@ paths:
         "200": { $ref: "#/components/responses/ChangedTransfer" }
         "404": { description: Not a transfer the actor sent }
         "409": { description: A deleted expense holds the money (TRANSFER_HELD) }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/void:
     post:
       operationId: voidTransfer
@@ -1661,6 +1668,7 @@ paths:
           description: >-
             Nothing was voided. The allocations changed (TRANSFER_CHANGED) or a deleted expense
             holds part of the money (TRANSFER_HELD).
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/proofs:
     post:
       operationId: addTransferProof
@@ -1682,6 +1690,7 @@ paths:
         "404": { description: Not a transfer the actor sent }
         "409": { description: The transfer was voided }
         "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503": { description: Storage unavailable }
   /transfers/{transferId}/proofs/{proofId}:
     get:

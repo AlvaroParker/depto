@@ -17,12 +17,14 @@ vi.mock("@/auth", () => ({
 }));
 
 import { POST as release } from "@/app/api/transfers/[id]/allocations/[allocationId]/release/route";
+import { POST as previewApplication } from "@/app/api/transfers/[id]/application/preview/route";
 import { POST as applyMoney } from "@/app/api/transfers/[id]/application/route";
 import { GET as readProof } from "@/app/api/transfers/[id]/proofs/[proofId]/route";
 import { POST as addProof } from "@/app/api/transfers/[id]/proofs/route";
 import { POST as voidRoute } from "@/app/api/transfers/[id]/void/route";
 import { POST as preview } from "@/app/api/transfers/preview/route";
 import { POST as record } from "@/app/api/transfers/route";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { findTransferDetail, listTransfers } from "@/lib/db/transfer-history";
 import type { TransferReview } from "@/lib/types/transfer";
@@ -124,6 +126,26 @@ describe("transfers on the web", () => {
 	const storedFiles = async () => (await bindings.receipts.list()).objects.length;
 	const alvaro = { householdId: TEST_HOUSEHOLD_ID, participantId: ALVARO };
 	const detail = async (id: string) => (await findTransferDetail(alvaro, id)).unwrap()!;
+	const financialState = async () => ({
+		files: (await bindings.receipts.list()).objects.map(({ key }) => key),
+		rows: (
+			await database.batch(
+				[
+					"reimbursements",
+					"reimbursement_allocations",
+					"reimbursement_proofs",
+					"expense_share_payment_proofs",
+					"expense_shares",
+					"expense_history",
+				].map((table) => database.prepare(`SELECT * FROM ${table} ORDER BY rowid`)),
+			)
+		).map(({ results }) => results),
+	});
+
+	const expectUnsupported = async (response: Response) => {
+		expect(response.status).toBe(422);
+		expect(await response.json()).toEqual(UNSUPPORTED_PAYMENT_CURRENCY);
+	};
 
 	const voidAll = async (id: string) =>
 		voidRoute(
@@ -172,6 +194,137 @@ describe("transfers on the web", () => {
 		});
 		expect((await detail(id)).proofs).toHaveLength(1);
 		expect((await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().total).toBe(1);
+	});
+
+	it.each(["outgoing", "incoming"])(
+		"refuses unselected %s foreign debt even after upload and still replays the original payment",
+		async (direction) => {
+			const selected = await owe("Luz", 3_000);
+			const other = (
+				await createExpense(
+					TEST_HOUSEHOLD_ID,
+					{
+						...fields("Agua", 8_000, "2026-07-12"),
+						paidByParticipantId: direction === "incoming" ? ALVARO : CAMILA,
+					},
+					"user_camila",
+					database,
+				)
+			).unwrap();
+			const input = { amountMinor: 1_000, expenseIds: [selected], paidToParticipantId: CAMILA };
+			const first = { ...input, confirmationToken: (await review(input)).confirmationToken };
+			expect((await send(first, png())).status).toBe(201);
+			const next = {
+				...input,
+				confirmationToken: (await review(input)).confirmationToken,
+				idempotencyKey: "next",
+			};
+			const before = await financialState();
+			state.receipts = {
+				delete: bindings.receipts.delete.bind(bindings.receipts),
+				put: async (key: string, value: ArrayBuffer) => {
+					const stored = await bindings.receipts.put(key, value);
+					await database
+						.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+						.bind(other.id)
+						.run();
+					return stored;
+				},
+			} as unknown as R2Bucket;
+			await expectUnsupported(await record(submission(next, png(OTHER_PNG))));
+			await expectUnsupported(await preview(json("/api/transfers/preview", input)));
+			await expectUnsupported(await record(submission(next)));
+			expect(await send(first, png())).toMatchObject({ body: { replayed: true }, status: 200 });
+			expect(await financialState()).toEqual(before);
+			state.userId = "user_trinidad";
+			(
+				await createExpense(
+					TEST_HOUSEHOLD_ID,
+					{ ...fields("Gas", 4_000, "2026-07-12"), participantIds: [TRINIDAD, CAMILA] },
+					"user_camila",
+					database,
+				)
+			).unwrap();
+			const { confirmationToken } = await review({ amountMinor: 2_000 });
+			expect((await send({ amountMinor: 2_000, confirmationToken })).status).toBe(201);
+		},
+	);
+
+	it("rechecks the pair in the application transaction and preserves committed retries", async () => {
+		const source = await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 3_000 });
+		const { body } = await send({ amountMinor: 3_000, confirmationToken }, png());
+		const { id } = body.payment as { id: string };
+		const allocationId = String((await detail(id)).allocations[0].id);
+		const path = `/api/transfers/${id}/application`;
+		const released = await release(
+			json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
+			params({ id, allocationId }),
+		);
+		expect(released.status).toBe(200);
+		(
+			await createExpense(
+				TEST_HOUSEHOLD_ID,
+				{ ...fields("Agua", 8_000, "2026-07-12"), paidByParticipantId: ALVARO },
+				"user_alvaro",
+				database,
+			)
+		).unwrap();
+		const selection = { expenseIds: [source] };
+		const preview = () => previewApplication(json(`${path}/preview`, selection), params({ id }));
+		const response = await preview();
+		expect(response.status).toBe(200);
+		const { confirmationToken: token } = (await response.json()) as { confirmationToken: string };
+		const apply = () =>
+			applyMoney(json(path, { ...selection, confirmationToken: token }), params({ id }));
+		const before = await financialState();
+		// The reciprocal debt changes after all reads, just as the D1 write batch starts.
+		await database
+			.prepare(
+				`CREATE TRIGGER change_currency AFTER INSERT ON expense_history_actor BEGIN
+			   UPDATE expenses SET currency='USD' WHERE name='Agua';
+			 END`,
+			)
+			.run();
+		await expectUnsupported(await apply());
+		await expectUnsupported(await preview());
+		await expectUnsupported(await apply());
+		expect(await financialState()).toEqual(before);
+		await database.prepare("DROP TRIGGER change_currency").run();
+		await database.prepare("UPDATE expenses SET currency='CLP' WHERE name='Agua'").run();
+		expect(await (await apply()).json()).toMatchObject({ replayed: false });
+		await database.prepare("UPDATE expenses SET currency='USD' WHERE name='Agua'").run();
+		const committed = await financialState();
+		expect(await (await apply()).json()).toMatchObject({ replayed: true });
+		expect(await financialState()).toEqual(committed);
+	});
+
+	it("keeps a mixed transfer and all paid shares intact on release or void", async () => {
+		const first = await owe("Luz", 3_000);
+		await owe("Agua", 2_000);
+		const { confirmationToken } = await review({ amountMinor: 5_000 });
+		const { body } = await send({ amountMinor: 5_000, confirmationToken }, png());
+		const { id } = body.payment as { id: string };
+		await database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(first).run();
+		const before = await financialState();
+		const allocation = (await detail(id)).allocations.find(({ expenseId }) => expenseId === first)!;
+		const allocationId = String(allocation.id);
+		await expectUnsupported(
+			await release(
+				json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
+				params({ id, allocationId }),
+			),
+		);
+		await expectUnsupported(await voidAll(id));
+		const form = new FormData();
+		form.set("proof", png(OTHER_PNG));
+		await expectUnsupported(
+			await addProof(
+				new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
+				params({ id }),
+			),
+		);
+		expect(await financialState()).toEqual(before);
 	});
 
 	it("stores nothing and returns the new review when the debt changed", async () => {

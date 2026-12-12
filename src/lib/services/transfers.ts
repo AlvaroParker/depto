@@ -41,7 +41,8 @@ export type TransferServiceError =
 	| { kind: "invalid_proof"; message: string }
 	| { kind: "storage_error" };
 
-type InvalidTarget = { kind: "not_found" } | { kind: "self_target" };
+type InvalidTarget =
+	{ kind: "not_found" } | { kind: "self_target" } | { kind: "unsupported_currency" };
 
 export type TransferReviewOutcome =
 	| InvalidTarget
@@ -65,6 +66,14 @@ export interface TransferProofFile {
 }
 
 type RecordInput = z.infer<typeof RecordReimbursementSchema> & { confirmationToken: string };
+
+function invalidTarget(outcome: TransferReviewOutcome): outcome is InvalidTarget {
+	return (
+		outcome.kind === "not_found" ||
+		outcome.kind === "self_target" ||
+		outcome.kind === "unsupported_currency"
+	);
+}
 
 function databaseError({ cause }: DbError): TransferServiceError {
 	return { kind: isExpenseActorForbidden(cause) ? "forbidden" : "database_error" };
@@ -90,6 +99,7 @@ export async function reviewActorTransfer(
 		findUnappliedMoney(actor),
 	]);
 	if (preview.err || similar.err || unapplied.err) return Err({ kind: "database_error" });
+	if (preview.val.kind === "unsupported_currency") return Ok(preview.val);
 	if (preview.val.kind !== "preview") {
 		const owed = new Map(
 			obligations.map(({ expenseId, remainingMinor }) => [expenseId, remainingMinor]),
@@ -191,8 +201,7 @@ export async function recordActorTransfer(
 	// Checked before uploading, so a stale review or a wrong amount never stores a file.
 	const current = await reviewActorTransfer(actor, input);
 	if (current.err) return current;
-	if (current.val.kind === "not_found" || current.val.kind === "self_target")
-		return Ok(current.val);
+	if (invalidTarget(current.val)) return Ok(current.val);
 	if (
 		current.val.kind !== "review" ||
 		current.val.review.confirmationToken !== input.confirmationToken
@@ -211,12 +220,12 @@ export async function recordActorTransfer(
 	// Keeps the upload only if the transfer uses it, which a competing retry may have prevented.
 	if (proof) await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	if (recorded.err) return Err(databaseError(recorded.val));
-	if (recorded.val.kind === "recorded") return Ok(recorded.val);
+	if (recorded.val.kind === "recorded" || recorded.val.kind === "unsupported_currency")
+		return Ok(recorded.val);
 	if (recorded.val.kind === "conflict") return conflict();
 	const changed = await reviewActorTransfer(actor, input);
 	if (changed.err) return changed;
-	if (changed.val.kind === "not_found" || changed.val.kind === "self_target")
-		return Ok(changed.val);
+	if (invalidTarget(changed.val)) return Ok(changed.val);
 	return Ok({ current: changed.val, kind: "changed" });
 }
 
@@ -227,13 +236,19 @@ export async function attachActorTransferProof(
 	actor: MemberActor,
 	transferId: string,
 	file: TransferProofFile,
-): Promise<Result<{ kind: "attached" | "not_found" | "voided" }, TransferServiceError>> {
+): Promise<
+	Result<
+		{ kind: "attached" | "not_found" | "unsupported_currency" | "voided" },
+		TransferServiceError
+	>
+> {
 	const metadata = readProof(file);
 	if (metadata.err) return metadata;
 	const transfer = await findTransferDetail(actor, transferId);
 	if (transfer.err) return Err(databaseError(transfer.val));
 	if (transfer.val?.debtorId !== actor.participantId) return Ok({ kind: "not_found" });
 	if (transfer.val.voidedAt) return Ok({ kind: "voided" });
+	if (transfer.val.unsupportedCurrency) return Ok({ kind: "unsupported_currency" });
 	const proof = {
 		...metadata.val,
 		objectKey: createTransferProofObjectKey(
@@ -247,5 +262,7 @@ export async function attachActorTransferProof(
 	if (!(await storeProof(proof, file.bytes))) return Err({ kind: "storage_error" });
 	const attached = await attachTransferProof(actor, transferId, proof);
 	if (attached.err) return Err(databaseError(attached.val));
-	return Ok({ kind: attached.val ? "attached" : "voided" });
+	if (attached.val === "unsupported_currency")
+		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	return Ok({ kind: attached.val });
 }

@@ -4,6 +4,7 @@ import type { Result } from "ts-results";
 import { TRANSFERS_PAGE_SIZE } from "@/lib/const/transfers";
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { findTransfer, listUnappliedTransfers } from "@/lib/db/transfers";
 import type { MemberActor } from "@/lib/types/actor";
@@ -200,7 +201,7 @@ export async function findTransferProof(
 
 /**
  * Adds a file to a transfer that is already recorded. The object key names the file's content, so
- * repeating an upload adds nothing. Returns false if the actor may not add it or it was voided.
+ * repeating an upload adds nothing. Recheck linked expenses before saving the proof.
  */
 export async function attachTransferProof(
 	actor: MemberActor,
@@ -208,7 +209,7 @@ export async function attachTransferProof(
 	proof: PaymentProofStorageMetadata,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<boolean, DbError>> {
+): Promise<Result<"attached" | "unsupported_currency" | "voided", DbError>> {
 	return safeDbCall(async () => {
 		const [, attached] = await database.batch([
 			database
@@ -218,6 +219,7 @@ export async function attachTransferProof(
 					    uploaded_by_user_id, uploaded_at)
 					 SELECT r.id, ?4, ?5, ?6, ?7, ?2, ?8 FROM reimbursements r
 					 WHERE r.id = ?3 AND r.household_id = ?1 AND r.voided_at IS NULL
+					   AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   AND r.debtor_id = (${activeParticipantIdSql("?1", "?2")})
 					   AND NOT EXISTS (SELECT 1 FROM reimbursement_proofs WHERE object_key = ?4)`,
 				)
@@ -233,13 +235,17 @@ export async function attachTransferProof(
 				),
 			database
 				.prepare(
-					`SELECT 1 FROM reimbursement_proofs p JOIN reimbursements r ON r.id = p.reimbursement_id
-					 WHERE p.object_key = ?4 AND r.id = ?3 AND r.household_id = ?1
+					`SELECT EXISTS (SELECT 1 FROM reimbursement_proofs p
+					               WHERE p.reimbursement_id = r.id AND p.object_key = ?4) AS saved,
+					        ${HAS_FOREIGN_ALLOCATION} AS unsupported
+					 FROM reimbursements r WHERE r.id = ?3 AND r.household_id = ?1
 					   AND r.debtor_id = (${activeParticipantIdSql("?1", "?2")})`,
 				)
 				.bind(actor.householdId, actor.userId, transferId, proof.objectKey),
 		]);
-		return attached.results.length > 0;
+		const row = attached.results[0] as { saved: number; unsupported: number } | undefined;
+		if (row?.saved) return "attached";
+		return row?.unsupported ? "unsupported_currency" : "voided";
 	});
 }
 
@@ -276,9 +282,9 @@ export async function findSimilarTransfers(
 	return safeDbCall(async () => {
 		const rows = await database
 			.prepare(
-				`SELECT id, paid_on AS paidOn, created_at AS recordedAt FROM reimbursements
+				`SELECT id, paid_on AS paidOn, created_at AS recordedAt FROM reimbursements r
 				 WHERE household_id = ? AND debtor_id = ? AND creditor_id = ? AND amount_minor = ?
-				   AND voided_at IS NULL
+				   AND voided_at IS NULL AND NOT ${HAS_FOREIGN_ALLOCATION}
 				 ORDER BY created_at DESC, id LIMIT 50`,
 			)
 			.bind(householdId, participantId, input.paidToParticipantId, input.amountMinor)
