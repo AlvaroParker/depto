@@ -2,9 +2,9 @@
 
 ## Upgrade to 2.3.0
 
-Apply D1 migrations `0030` and `0031` before deploying the Worker. Every change is additive, so calls
-from a cached 2.0.0 definition keep working. `0031` gives older payments their transfer, with an
-`evidence` other than `recorded`.
+Apply D1 migration `0030` before deploying the Worker. Refresh cached 2.2.0 tool definitions to
+accept the new response fields. The 36 tools keep their scopes. The migration reconstructs
+older payments where possible and marks their `evidence` separately from `recorded` transfers.
 
 - Every payment is now a transfer. `get_expense` lists in `reimbursements` those made by marking a
   share, paying a reviewed set, or creating an expense with paid shares, not only exact amounts.
@@ -211,7 +211,7 @@ exact reimbursements still replay with their original confirmation or idempotenc
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
 - `BULK_PAYMENT_CHANGED` includes the consented `household` and a refreshed `preview` when the connection also has `expenses:read`. Show them and ask the user to confirm again before sending the new token.
-- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. This holds even after every share in the payment was reopened: `unappliedMinor` says how much of it no longer pays anything. A payment made before migration `0030` is found if any of its shares was still paid when `0031` was applied.
+- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. This holds even after every share in the payment was reopened: `unappliedMinor` says how much of it no longer pays anything. A payment made before migration `0030` is found if any of its shares was still paid when that migration was applied.
 
 ## Additional tools
 

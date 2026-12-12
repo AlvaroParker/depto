@@ -42,23 +42,24 @@ pnpm db:migrate:remote
 pnpm run deploy:cf --secrets-file=.env.deploy
 ```
 
-La versión anterior del Worker sigue leyendo y escribiendo después de migrar. Si la publicación
-falla, puedes dejarla en servicio: los disparadores de la base registran también sus pagos. La única
-diferencia es que deja de borrar los comprobantes reemplazados.
+Es una sola migración, `0030_reimbursement_ledger.sql`. Amplía las tablas, crea la transferencia de
+cada parte que ya estaba pagada y registra los pagos desde ese momento. No cambia saldos, versiones,
+historial ni reintentos.
 
-Son dos migraciones, y ninguna cambia saldos, versiones, historial ni reintentos:
+Wrangler la aplica completa o no aplica nada. Si falla, la base queda como estaba y puedes volver a
+ejecutar el comando. No la dividas ni ejecutes sus instrucciones por separado: un pago antiguo que
+se reabriera a mitad de camino se quedaría sin transferencia.
 
-1. `0030_reimbursement_ledger.sql` amplía las tablas y registra los pagos **desde ese momento**.
-2. `0031_backfill_legacy_transfers.sql` crea la transferencia de cada parte que ya estaba pagada.
-
-Puedes aplicarlas juntas o por separado. Si las separas, no dejes pasar mucho tiempo: un pago antiguo
-que se reabra entre ambas conserva su historial, pero no tendrá transferencia.
+La versión anterior del Worker sigue leyendo y escribiendo después de migrar, también sobre los pagos
+antiguos. Si la publicación falla, puedes dejarla en servicio: los disparadores de la base registran
+sus pagos, y reabrir o corregir una parte libera su transferencia. La única diferencia es que deja de
+borrar los comprobantes reemplazados.
 
 ### Qué se reconstruye
 
-`0031` solo usa lo que la parte pagada ya decía: quién la marcó, cuándo, por cuánto y en qué pago
-completo. Esas transferencias no tienen `paid_on`, porque nadie indicó el día, y se distinguen por
-`evidence`:
+La migración solo usa lo que la parte pagada ya decía: quién la marcó, cuándo, por cuánto y en qué
+pago completo. Esas transferencias no tienen `paid_on`, porque nadie indicó el día, y se distinguen
+por `evidence`:
 
 - `recorded`: se registró en el momento del pago.
 - `reconstructed`: se reconstruyó y cubre todo lo que se sabe del pago.
@@ -68,14 +69,19 @@ completo. Esas transferencias no tienen `paid_on`, porque nadie indicó el día,
 Los pagos que se reabrieron o recalcularon antes de `0030` no se reconstruyen. Los montos exactos ya
 tenían su transferencia. Si alguno se revirtió antes, su dinero aparece sin aplicar y sin motivo.
 
+Reconstruir una transferencia no agrega eventos al historial del gasto, porque no es algo que ocurrió
+al migrar. Lo que pase después sí queda: cada vez que se libere o se vuelva a aplicar, a ese gasto o
+a otro, el historial guarda un evento con la fecha y la persona de ese momento. La transferencia
+conserva su fecha de registro original.
+
 Si revisas el espacio de R2, recuerda que los comprobantes reemplazados y los de pagos reabiertos
 se conservan. No apliques reglas de expiración al prefijo `payment-proofs/`.
 
 ## Comprobar el registro
 
 Esta consulta cuenta las partes cuyo monto pagado no coincide con sus transferencias. Después de
-`0031` no debe devolver filas. Si solo aplicaste `0030`, los pagos anteriores aparecen con un valor
-positivo, y es normal. Un valor negativo siempre es un error:
+migrar no debe devolver filas. Un valor positivo es un pago antiguo con datos imposibles, que la
+migración omitió sin cambiar su saldo. Un valor negativo siempre es un error:
 
 ```bash
 pnpm exec wrangler d1 execute expenses-db --remote --command \
