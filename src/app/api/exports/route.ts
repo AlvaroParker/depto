@@ -27,11 +27,9 @@ export async function GET(request: Request) {
 	if (!result.val) return forbiddenResponse();
 
 	const file = scope === "household" ? "casa" : "personal";
-	const files = financialExportFiles(
-		result.val,
-		attachments === "1" ? getBindings().RECEIPTS : undefined,
-	);
-	return new Response(makeZip(files), {
+	const { deliverExport, RECEIPTS } = getBindings();
+	const files = financialExportFiles(result.val, attachments === "1" ? RECEIPTS : undefined);
+	const archive = new Response(makeZip(files), {
 		headers: {
 			"Cache-Control": "private, no-store",
 			"Content-Disposition": `attachment; filename="depto-${file}.zip"`,
@@ -39,4 +37,7 @@ export async function GET(request: Request) {
 			"X-Content-Type-Options": "nosniff",
 		},
 	});
+	if (!deliverExport) return archive;
+	deliverExport(archive);
+	return new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store" } });
 }

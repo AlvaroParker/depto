@@ -40,3 +40,31 @@ test("keeps export controls above navigation and starts a fresh visit with perso
 	expect(file.suggestedFilename()).toBe("depto-personal.zip");
 	expect(await file.failure()).toBeNull();
 });
+
+test("rejects an interrupted ZIP even with a successful status and lets the user retry without files", async ({
+	page,
+}) => {
+	await signIn(page);
+	await page.goto("/settings#exportar");
+	const section = page.getByRole("region", { name: "Exportar datos" });
+	const attachments = section.getByRole("checkbox");
+	await attachments.check();
+	await page.route(
+		"**/api/exports?*",
+		(route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/zip",
+				body: "PK\u0003\u0004partial archive with no directory",
+			}),
+		{ times: 1 },
+	);
+	const button = section.getByRole("button", { name: "Descargar ZIP personal" });
+	await button.click();
+	await expect(section.getByRole("alert")).toContainText("incompleto");
+	await expect(attachments).toBeChecked();
+	await attachments.uncheck();
+	const ready = page.waitForEvent("download");
+	await button.click();
+	expect(await (await ready).failure()).toBeNull();
+});

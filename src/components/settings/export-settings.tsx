@@ -23,6 +23,14 @@ const choices = [
 	},
 ] as const;
 
+/** client-zip ends every archive with an uncommented 22-byte directory record, including ZIP64.
+ * A response stream can end normally after a storage interruption, even with a 200 status. */
+async function hasZipDirectory(file: Blob) {
+	if (file.size < 22) return false;
+	const tail = new DataView(await file.slice(-22).arrayBuffer());
+	return tail.getUint32(0) === 0x504b0506 && tail.getUint16(20) === 0;
+}
+
 export function ExportSettings({ canManage, householdName }: ExportSettingsProps) {
 	const active = useRef<AbortController | null>(null);
 	const [scope, setScope] = useState<"personal" | "household">("personal");
@@ -70,6 +78,7 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 				return;
 			}
 			const file = await response.blob();
+			if (!(await hasZipDirectory(file))) throw new Error("Incomplete ZIP");
 			if (controller.signal.aborted) return;
 			const link = document.createElement("a");
 			link.href = URL.createObjectURL(file);
@@ -79,7 +88,12 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 			setNotice("Archivo listo. Revisa las descargas de tu navegador.");
 		} catch {
 			if (controller.signal.aborted) setNotice("Descarga cancelada.");
-			else setError("La descarga se interrumpió. Revisa tu conexión e inténtalo otra vez.");
+			else
+				setError(
+					attachments
+						? "El archivo quedó incompleto. Vuelve a intentarlo o desmarca los adjuntos para descargar solo los datos."
+						: "La descarga se interrumpió. Revisa tu conexión e inténtalo otra vez.",
+				);
 		} finally {
 			active.current = null;
 			setPending(false);
