@@ -3,7 +3,7 @@
 import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
@@ -76,29 +76,39 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 	const [{ loaded, revision }, setEditor] = useState<{ loaded: LoadedDraft; revision: number }>(
 		() => ({ loaded: recoverUnsaved(draft), revision: 0 }),
 	);
-	const knownPeople = useMemo(() => {
-		const people = [
-			...(loaded.knownPeople ?? []),
-			...loaded.base.participants,
-			...props.participants,
-		];
-		return [...new Map(people.map((person) => [person.id, person])).values()];
-	}, [loaded, props.participants]);
 	return (
 		<DraftForm
 			key={revision}
-			knownPeople={knownPeople}
 			loaded={loaded}
 			onReload={(next) =>
-				setEditor((current) => ({
-					loaded: { ...next, knownPeople },
-					revision: current.revision + 1,
-				}))
+				setEditor((current) => ({ loaded: next, revision: current.revision + 1 }))
 			}
 			reloaded={revision > 0}
 			{...props}
 		/>
 	);
+}
+
+/** A member leaving the house must not remove their share from a split already being edited. */
+function draftRoster(
+	active: Participant[],
+	base: ExpenseDraft,
+	content: ExpenseDraftContent,
+	previous: Participant[] = [],
+) {
+	const needed = new Set(draftParticipantIds(content));
+	const known = new Map([...previous, ...base.participants].map((person) => [person.id, person]));
+	for (const person of active) known.delete(person.id);
+	const retained = [...known.values()].filter((person) => needed.has(person.id));
+	const people = [
+		...active,
+		...retained.map((person) =>
+			"active" in person && person.active === false
+				? { ...person, name: `${person.name} (ya no está en la casa)` }
+				: person,
+		),
+	].sort((left, right) => left.sortOrder - right.sortOrder);
+	return { active, people, knownPeople: [...active, ...retained] };
 }
 
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
@@ -108,34 +118,26 @@ function isClosed({ code }: ExpenseDraftApiError): boolean {
 
 function DraftForm({
 	expenseKinds,
-	knownPeople,
 	loaded,
-	onReload,
+	onReload: reload,
 	participants,
 	reloaded,
 }: Omit<DraftEditorProps, "draft"> & {
-	knownPeople: Participant[];
 	loaded: LoadedDraft;
 	onReload: (next: LoadedDraft) => void;
 	reloaded: boolean;
 }) {
 	const router = useRouter();
+	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
-	const referenced = new Set(draftParticipantIds(initial));
-	const people: Participant[] = [
-		...participants,
-		...knownPeople
-			.filter(
-				(person) =>
-					referenced.has(person.id) &&
-					!participants.some((participant) => participant.id === person.id),
-			)
-			.map((person) => ({
-				...person,
-				name: `${person.name} (ya no está en la casa)`,
-			})),
-	];
+	const [roster, setRoster] = useState(() =>
+		draftRoster(participants, base, initial, loaded.knownPeople),
+	);
+	const { people, knownPeople } = roster;
+	function onReload(next: LoadedDraft) {
+		reload({ ...next, knownPeople });
+	}
 	const fields = useExpenseFields(
 		{
 			...fieldValues(initial),
@@ -158,6 +160,10 @@ function DraftForm({
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
+	// Read the selection with the previous roster before using a refreshed one. Otherwise
+	// someone who left while this form was open would vanish from the manual amounts.
+	if (participants !== roster.active)
+		setRoster(draftRoster(participants, base, content, knownPeople));
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
@@ -165,7 +171,12 @@ function DraftForm({
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
-	const [conflict, setConflict] = useState(loaded.conflict ?? null);
+	// The request in flight is based on the newer version. It must not replace
+	// the comparison the person is looking at while their choice is being saved.
+	const [comparison, setComparison] = useState(() =>
+		loaded.conflict ? { latest: loaded.conflict, edit: loaded.unanswered } : null,
+	);
+	const conflict = comparison?.latest ?? null;
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
@@ -202,8 +213,8 @@ function DraftForm({
 		if (!dirty) return forgetUnsaved(base.id);
 		// During a merge the old fields are disabled. Only the submitted choice can
 		// survive a navigation, including discarding a malformed amount.
-		keepUnsaved({ ...(merging ?? { base, ...current }), knownPeople, unanswered });
-	}, [base, dirty, knownPeople, merging, snapshot, unanswered]);
+		keepUnsaved({ ...(merging ?? { base, ...current }), editor, knownPeople, unanswered });
+	}, [base, dirty, editor, knownPeople, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -307,7 +318,7 @@ function DraftForm({
 			return;
 		}
 		setConflictNote("");
-		setConflict(error.draft);
+		setComparison({ latest: error.draft, edit: unresolved });
 	}
 
 	function save(next: "review" | "save") {
@@ -323,7 +334,7 @@ function DraftForm({
 				}
 				const saved = result.val;
 				if (!mounted.current) {
-					settleUnsaved(base, content, saved);
+					settleUnsaved(editor, content, saved);
 					router.refresh();
 					return;
 				}
@@ -395,7 +406,10 @@ function DraftForm({
 					});
 					return;
 				}
-				if (error.errors || isClosed(error)) return fail(error);
+				if (error.errors || isClosed(error)) {
+					setUnanswered(unanswered);
+					return fail(error);
+				}
 				// Keep one editable version for both retry and Back. In particular, a
 				// later amount edit must never copy payment marks from the rejected split.
 				onReload({
@@ -408,7 +422,7 @@ function DraftForm({
 				return;
 			}
 			if (!mounted.current) {
-				settleUnsaved(latest, merged, result.val);
+				settleUnsaved(editor, merged, result.val);
 				router.refresh();
 				return;
 			}
@@ -431,7 +445,7 @@ function DraftForm({
 		if (result.ok) {
 			setUnanswered(undefined);
 			setBase(result.val.draft);
-			if (!mounted.current) settleUnsaved(base, stored, result.val.draft);
+			if (!mounted.current) settleUnsaved(editor, stored, result.val.draft);
 			router.refresh();
 			return;
 		}
@@ -443,7 +457,7 @@ function DraftForm({
 				router.refresh();
 				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
 			}
-			setConflict(error.draft);
+			setComparison({ latest: error.draft, edit: unanswered });
 			// It may be this same change, from an attempt that landed without an answer. A name and a
 			// size cannot prove it, so the person looks at the stored file before deciding.
 			if (!sameReceipt(error.draft, confirmed)) {
@@ -514,7 +528,7 @@ function DraftForm({
 					payers={people.filter(
 						(person) =>
 							participants.some((participant) => participant.id === person.id) ||
-							person.id === initial.paidByParticipantId,
+							person.id === fields.payerId,
 					)}
 					receipt={
 						<DraftReceipt
@@ -536,7 +550,7 @@ function DraftForm({
 			) : conflict ? (
 				<DraftConflict
 					base={base}
-					edit={unanswered}
+					edit={comparison?.edit}
 					expenseKinds={expenseKinds}
 					focusOnMount={conflict !== loaded.conflict}
 					key={conflict.version}

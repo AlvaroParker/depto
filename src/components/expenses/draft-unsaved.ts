@@ -16,6 +16,8 @@ import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draf
 import type { Participant } from "@/lib/types/participant";
 
 interface UnsavedDraft {
+	/** A reopened form can share a version and an edit ID with the form that closed. */
+	editor?: symbol;
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
@@ -114,18 +116,18 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 
 /** A save that finishes after leaving the form only leaves behind what was written after it. */
 export function settleUnsaved(
-	base: ExpenseDraft,
+	editor: symbol,
 	sent: ExpenseDraftContent,
 	stored: ExpenseDraft,
 ): void {
-	const unsaved = readUnsaved(base.id);
-	if (unsaved?.base.version !== base.version) return;
+	const unsaved = readUnsaved(stored.id);
+	if (unsaved?.editor !== editor) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
 	if (
 		!unsaved.invalidAmounts &&
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)
-		forgetUnsaved(base.id);
+		forgetUnsaved(stored.id);
 	else
 		keepUnsaved({
 			base: stored,

@@ -48,13 +48,16 @@ type Save = { content: ExpenseDraftPatch; version: number; editId?: string };
 
 /** Answers each save in turn. `null` drops the connection after the request was sent. */
 function serve(
-	...answers: Array<ExpenseDraft | { conflict: ExpenseDraft; ours?: boolean } | null>
+	...answers: Array<
+		ExpenseDraft | { conflict: ExpenseDraft; ours?: boolean } | Promise<Response> | null
+	>
 ): Save[] {
 	const saves: Save[] = [];
 	vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
 		saves.push(JSON.parse(String(init.body)) as Save);
 		const answer = answers.shift();
 		if (!answer) throw new TypeError("offline");
+		if (answer instanceof Promise) return answer;
 		return "conflict" in answer
 			? Response.json(
 					{
@@ -270,13 +273,22 @@ describe("editing a stored draft", () => {
 		"keeps a rejected payment off after an interrupted merge and %s",
 		async (change) => {
 			const other = draftWith(2, { amountMinor: 30_000 });
-			const saves = serve({ conflict: other }, null);
+			const delayed = Promise.withResolvers<Response>();
+			const saves = serve({ conflict: other }, delayed.promise);
 			const user = edit(draftWith(1));
 			await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
 			await user.type(description(), "Con fruta");
 			await user.click(save());
 			await user.click(await screen.findByRole("radio", { name: /Guardado por/ }));
 			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			// The disabled panel must keep showing the decision being submitted.
+			try {
+				const selected = screen.getByRole("radio", { name: /Guardado por.*Nadie/ });
+				expect(selected).toBeChecked();
+				expect(selected).toBeDisabled();
+			} finally {
+				await act(async () => delayed.reject(new TypeError("offline")));
+			}
 			await screen.findByRole("alert");
 			expect(total()).toHaveValue("30000");
 			if (change === "a later amount edit") {
@@ -360,6 +372,30 @@ describe("editing a stored draft", () => {
 		]);
 	});
 
+	it("keeps a newer unresolved reversal when the first editor receives a late success", async () => {
+		const delayed = Promise.withResolvers<Response>();
+		const paid = draftWith(2, { initialPaidParticipantIds: [CAMILA] });
+		const saves = serve(delayed.promise, { conflict: paid, ours: true }, null);
+		const mark = () => screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+		const user = edit(draftWith(1));
+		await user.click(mark());
+		await user.click(save());
+		cleanup();
+		edit(draftWith(1));
+		await user.click(mark());
+		await user.click(save());
+		await screen.findByRole("alert");
+		expect(saves.at(-1)).toMatchObject({ version: 2, content: { initialPaidParticipantIds: [] } });
+		cleanup();
+		await act(async () => {
+			delayed.resolve(Response.json({ draft: { ...paid, lastEditId: saves[0].editId } }));
+		});
+		// Our reversal landed, then a collaborator restored the payment.
+		edit({ ...paid, version: 4, updatedByName: "Camila" });
+		const choice = screen.getByRole("group", { name: "Quién ya pagó su parte" });
+		expect(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ })).not.toBeChecked();
+	});
+
 	it("keeps the selected receipt behind a paid mark through a second conflict", async () => {
 		const itemization = {
 			discountMinor: null,
@@ -414,6 +450,41 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves.at(-1)?.content.shareAllocations).toEqual(chosen.shareAllocations);
+	});
+
+	it("keeps a newly selected manual share when the active roster refreshes after a save", async () => {
+		const draft = draftWith(1, {
+			participantIds: [ALVARO],
+			splitMode: "custom",
+			shareAllocations: [{ participantId: ALVARO, shareAmountMinor: 8_000 }],
+		});
+		draft.participants = draft.participants.slice(0, 1);
+		const saved = draftWith(2, {
+			splitMode: "custom",
+			shareAllocations: [
+				...draft.content.shareAllocations,
+				{ participantId: CAMILA, shareAmountMinor: 12_000 },
+			],
+		});
+		saved.participants[1].active = false;
+		const saves = serve(saved, draftWith(3, { ...saved.content, description: "Fruta" }));
+		const user = userEvent.setup();
+		const page = render(
+			<DraftEditor draft={draft} expenseKinds={[]} participants={participants} />,
+		);
+		await user.click(screen.getByRole("checkbox", { name: "Camila" }));
+		await user.clear(screen.getByLabelText("Monto de Camila"));
+		await user.type(screen.getByLabelText("Monto de Camila"), "12000");
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		page.rerender(
+			<DraftEditor draft={saved} expenseKinds={[]} participants={participants.slice(0, 1)} />,
+		);
+		expect(screen.getByLabelText(/Monto de Camila/)).toHaveValue("12000");
+		await user.type(description(), "Fruta");
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves.at(-1)?.content).toEqual({ description: "Fruta" });
 	});
 
 	it("keeps a stored open share fixed even when it originally matched an equal split", async () => {
