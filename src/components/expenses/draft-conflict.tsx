@@ -52,9 +52,22 @@ function describer(
 	const people = (ids: string[]) =>
 		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
 
+	// An unassigned line can still absorb part of the global discount. Wait for
+	// the complete split before quoting an amount, even for a single paid mark.
+	function reviewedShares(content: ExpenseDraftContent) {
+		const receipt = content.itemization;
+		if (
+			receipt &&
+			(itemizationProblem(receipt) ||
+				receipt.items.some((item) => (item.participantIds ?? content.participantIds).length === 0))
+		)
+			return {};
+		return draftShares(content, [...names.keys()]);
+	}
+
 	/** The amount is what the mark settles, and it can differ while the people are the same. */
 	function paid(content: ExpenseDraftContent): string {
-		const shares = draftShares(content, [...names.keys()]);
+		const shares = reviewedShares(content);
 		return (
 			content.initialPaidParticipantIds
 				.map((id) => `${people([id])}${shares[id] ? ` ${formatMoney(shares[id])}` : ""}`)
@@ -148,11 +161,7 @@ function describer(
 					value: item ? line(item, content) : "Sin línea",
 				});
 			}
-			const complete =
-				content.itemization &&
-				!itemizationProblem(content.itemization) &&
-				items.every((item) => (item.participantIds ?? content.participantIds).length > 0);
-			const shares = complete ? draftShares(content, [...names.keys()]) : {};
+			const shares = reviewedShares(content);
 			changes.push({
 				label: "Por persona",
 				value:

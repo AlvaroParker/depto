@@ -475,6 +475,7 @@ describe("editing a stored draft", () => {
 			await user.click(save());
 			await screen.findByRole("alert");
 			expect(mark()).toBeChecked();
+			await waitFor(() => expect(save()).toBeEnabled());
 			await user.click(save());
 			await screen.findByText("Borrador guardado.");
 			expect(saves[1].content).toMatchObject({ initialPaidParticipantIds: [CAMILA] });
@@ -634,13 +635,19 @@ describe("editing a stored draft", () => {
 		it("withholds partial totals when a reordered product still needs recipients", () => {
 			const tea = { ...meat, label: "Té", netAmountMinor: 1_000, participantIds: [] };
 			const version = (number: number, items: (typeof bread)[]) =>
-				draftWith(number, { ...receipt(items), amountMinor: 2_000 });
+				draftWith(number, {
+					...receipt(items),
+					amountMinor: 1_800,
+					itemization: { discountMinor: 200, items },
+					initialPaidParticipantIds: [CAMILA],
+				});
 			const base = version(1, [bread, tea]);
 			keepUnsaved({ base, content: version(1, [{ ...bread, label: "Pan amasado" }, tea]).content });
 			edit(version(2, [tea, bread]));
-			expect(screen.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
-				/Posición 1:\s*Té.*Nadie.*Por persona:\s*Faltan datos/,
-			);
+			const option = screen.getByRole("radio", { name: /Guardado por/ });
+			expect(option).toHaveAccessibleName(/Posición 1:\s*Té.*Nadie.*Por persona:\s*Faltan datos/);
+			expect(option).toHaveAccessibleName(/Ya pagó su parte:\s*Camila/);
+			expect(option).not.toHaveAccessibleName(/Camila \$/);
 		});
 
 		it("shows who owes each line when a paid mark joins the whole split in one choice", async () => {

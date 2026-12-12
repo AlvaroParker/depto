@@ -36,10 +36,10 @@ const PRICE = new RegExp(String.raw`(?:^|\s)\$?\s?${PESOS}$`);
 const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${PESOS}[-−–])$`);
 const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
 /** A minus alone cannot tell us whether a price is missing or the whole purchase is cheaper. */
-const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|cupon|bonificacion)s?\b/;
+const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|bonificacion)s?\b/;
 /** In a positive line distinguish "Promo pack" from a promotion missing its minus. */
 const WHOLE_RECEIPT =
-	/\b(amex|banco\w*|bci|bco|boleta|canje\w*|cencosud|club|cmr|compra|credito|cuenta|cupon|debito|falabella|fidelidad|global(?:es)?|itau|lealtad|master\s?card|mercado pago|medio de pago|puntos?|ripley|santander|scotiabank|socios?|tarj\w*|tenpo|total|visa)\b/;
+	/\b(amex|banco\w*|bci|bco|boleta|canje\w*|cencosud|club|cmr|compra|credito|cuenta|cupon(?:es)?|debito|falabella|fidelidad|global(?:es)?|itau|lealtad|master\s?card|mercado pago|medio de pago|puntos?|ripley|santander|scotiabank|socios?|tarj\w*|tenpo|total|visa)\b/;
 /** A minus before or after the last amount, readable or not, even apart from it. */
 const WRITTEN_MINUS = /(?:[-−–]\s*\$?\s*\d[\d.,]*|\d\s*[-−–])\s*(?:\([^()]*\))?$/;
 
@@ -54,8 +54,8 @@ function fold(text: string): string {
 function isOffer(text: string): boolean {
 	const name = fold(text).replaceAll(/[;\s]+/g, " ");
 	return (
-		/^[•*·–\s-]*(?:oferta|promo|ahorro)/.test(name) ||
-		(GLOBAL_DISCOUNT.test(name) && /\b(?:oferta|promo|ahorro)/.test(name))
+		/^[•*·–\s-]*(?:oferta|promo|ahorro|cupon(?:es)?\b)/.test(name) ||
+		(GLOBAL_DISCOUNT.test(name) && /\b(?:oferta|promo|ahorro|cupon(?:es)?\b)/.test(name))
 	);
 }
 
