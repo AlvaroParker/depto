@@ -5,7 +5,8 @@ import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./u
 test("a member can trace an undated payment without counting it as monthly cash", async ({
 	page,
 }, testInfo) => {
-	const year = testInfo.project.name === "chromium" ? 2023 : 2024;
+	// The projects share a household and run in this order. A later year would also carry this debt.
+	const year = testInfo.project.name === "chromium" ? 2023 : 2021;
 	await signIn(page);
 	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
 	const { participants } = (await (await page.request.get("/api/participants")).json()) as {
