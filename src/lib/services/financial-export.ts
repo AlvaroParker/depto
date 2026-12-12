@@ -82,6 +82,11 @@ sus aplicaciones a las cuotas. Los pagos históricos anotados directamente en un
 pueden no tener una transferencia separada. Los gastos eliminados se conservan para
 consulta y no se suman al resumen.
 
+En la copia personal se incluyen también los gastos en que antes participabas. Una
+cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala
+por shareId en los valores anteriores. Los números de pago grupal solo sirven para
+relacionar cuotas dentro de esta copia. No se incluyen adjuntos de gastos eliminados.
+
 Relaciona las tablas por sus identificadores. En adjuntos, referencia_id apunta al gasto
 para una boleta y a la cuota o transferencia para un comprobante. Varios pagos pueden
 compartir el mismo archivo. Revisa la columna estado antes de guardar esta copia.
@@ -89,20 +94,25 @@ Las fechas de gastos son locales y los instantes con Z están en UTC.
 `;
 
 // R2 streams go directly into the ZIP. No filename or object key from a user becomes a path.
-export async function* financialExportFiles(snapshot: FinancialExport, bucket?: R2Bucket) {
+export async function* financialExportFiles(
+	snapshot: FinancialExport,
+	bucket?: { get(key: string): Promise<R2ObjectBody | null> },
+) {
 	const files = new Map<string, string | null>();
 	const adjuntos: ExportRow[] = [];
 	for (const { object_key, ...metadata } of snapshot.files) {
 		const key = String(object_key);
 		if (bucket && !files.has(key)) {
-			const object = await bucket.get(key);
+			// A missing or temporarily unreadable attachment should leave a usable financial
+			// snapshot. A failure after streaming starts is detected when verifying the ZIP.
+			const object = await bucket.get(key).catch(() => null);
 			const extension = RECEIPT_EXTENSION_BY_TYPE[metadata.formato as ReceiptContentType];
 			if (object && object.size === metadata.bytes && extension) {
 				const name = `adjuntos/${files.size + 1}.${extension}`;
 				files.set(key, name);
 				yield { name, input: object.body, size: object.size };
 			} else {
-				await object?.body.cancel();
+				await object?.body.cancel().catch(() => undefined);
 				files.set(key, null);
 			}
 		}

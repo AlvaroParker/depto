@@ -14,6 +14,33 @@ export interface FinancialExport {
 	scope: ExportScope;
 }
 
+const visibleBulkPayment =
+	"s.bulk_payment_id IS NOT NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
+
+// The personal archive needs names for historical counterparties too, but never
+// contains the unrelated roster or membership administration data.
+function personalParticipants(data: FinancialExport["data"]) {
+	const ids = new Set<ExportRow[string]>();
+	for (const row of data.casa) ids.add(row.participante_id);
+	for (const row of data.gastos) ids.add(row.pagado_por);
+	for (const row of data.cuotas) ids.add(row.participante_id).add(row.acreedor_id);
+	for (const row of data.transferencias) ids.add(row.deudor_id).add(row.acreedor_id);
+	for (const row of data.aplicaciones) ids.add(row.revertida_por);
+	for (const row of data.reglas) ids.add(row.pagador_id);
+	for (const row of data.historial) {
+		ids.add(row.autor_id);
+		for (const snapshot of [row.antes, row.despues]) {
+			if (typeof snapshot !== "string") continue;
+			const record = JSON.parse(snapshot);
+			ids.add(record.participantId).add(record.paidByParticipantId).add(record.paidToParticipantId);
+			for (const id of record.participantIds ?? []) ids.add(id);
+		}
+	}
+	return data.participantes
+		.filter(({ id }) => ids.has(id))
+		.map(({ id, nombre }) => ({ id, nombre }));
+}
+
 // Keep the projection explicit. Account details, bank accounts, storage keys, invitation
 // tokens and idempotency records never belong in a portable financial dataset.
 const tables = {
@@ -53,8 +80,11 @@ const tables = {
 	cuotas: `SELECT s.id, s.expense_id AS gasto_id, s.participant_id AS participante_id,
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
 		s.status AS estado, s.paid_at AS pagado, s.reimbursed_minor AS reembolsado_clp,
-		s.remaining_minor AS pendiente_clp, s.bulk_payment_id AS pago_grupal_id,
-		CASE WHEN s.bulk_payment_id IS NOT NULL THEN s.bulk_paid_minor END AS pago_grupal_clp
+		s.remaining_minor AS pendiente_clp,
+		CASE WHEN ${visibleBulkPayment} THEN
+			DENSE_RANK() OVER (ORDER BY CASE WHEN ${visibleBulkPayment} THEN s.bulk_payment_id END)
+		END AS pago_grupal_id,
+		CASE WHEN ${visibleBulkPayment} THEN COALESCE(s.bulk_paid_minor, s.share_amount_minor) END AS pago_grupal_clp
 		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
 		ORDER BY e.id, s.id`,
 	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
@@ -93,15 +123,18 @@ const tables = {
 // The same proof may settle many shares. Keep every reference, then stream each object once.
 const attachments = `SELECT 'boleta' AS tipo, id AS referencia_id, receipt_filename AS nombre,
 	receipt_content_type AS formato, receipt_size_bytes AS bytes, receipt_object_key AS object_key
-	FROM selected_expenses WHERE receipt_object_key IS NOT NULL AND (?4 OR deleted_at IS NULL)
+	FROM current_expenses WHERE receipt_object_key IS NOT NULL AND deleted_at IS NULL
 	UNION ALL
 	SELECT 'cuota', s.id, f.filename, f.content_type, f.size_bytes, f.object_key
-	FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
+	FROM current_expenses e JOIN expense_shares s ON s.expense_id = e.id
 	JOIN expense_share_payment_proofs f ON f.share_id = s.id
-	WHERE ?4 OR (e.deleted_at IS NULL AND ?3 IN (s.participant_id, s.paid_to_participant_id))
+	WHERE e.deleted_at IS NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))
 	UNION ALL
 	SELECT 'transferencia', id, proof_filename, proof_type, proof_size, proof_key
-	FROM selected_transfers WHERE proof_key IS NOT NULL
+	FROM selected_transfers r WHERE proof_key IS NOT NULL AND EXISTS (
+		SELECT 1 FROM reimbursement_allocations t JOIN expenses e ON e.id = t.expense_id
+		WHERE t.reimbursement_id = r.id AND e.household_id = r.household_id AND e.deleted_at IS NULL
+	)
 	ORDER BY tipo, referencia_id`;
 
 /** D1 runs the batch in one transaction, including the live role and membership check. */
@@ -111,13 +144,26 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		const context = `WITH actor AS (
 			SELECT id, household_id FROM participants
 			WHERE id = ?3 AND id = (${activeParticipantIdSql("?1", "?2", household)})
-		), selected_expenses AS (
+		), current_expenses AS (
 			SELECT e.* FROM actor a JOIN expenses e ON e.household_id = a.household_id
 			WHERE ?4 OR e.paid_by_participant_id = a.id
 				OR EXISTS (SELECT 1 FROM expense_shares s WHERE s.expense_id = e.id AND s.participant_id = a.id)
 		), selected_transfers AS (
 			SELECT r.* FROM actor a JOIN reimbursements r ON r.household_id = a.household_id
 			WHERE ?4 OR a.id IN (r.debtor_id, r.creditor_id)
+		), selected_expenses AS (
+			SELECT * FROM current_expenses
+			UNION ALL
+			SELECT e.* FROM actor a JOIN expenses e ON e.household_id = a.household_id
+			WHERE NOT ?4 AND e.id NOT IN (SELECT id FROM current_expenses)
+			  AND (e.id IN (
+			    SELECT t.expense_id FROM selected_transfers r
+			    JOIN reimbursement_allocations t ON t.reimbursement_id = r.id
+			  ) OR EXISTS (
+			    SELECT 1 FROM expense_history h WHERE h.expense_id = e.id
+			      AND h.action IN ('participant_removed', 'expense_updated')
+			      AND a.id IN (json_extract(h.before_json, '$.participantId'), json_extract(h.before_json, '$.paidByParticipantId'))
+			  ))
 		)`;
 		const statements = [attachments, ...Object.values(tables)].map((query) =>
 			db
@@ -129,6 +175,7 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			Object.keys(tables).map((name, i) => [name, results[i].results]),
 		);
 		if (!data.casa.length) return null;
+		if (!household) data.participantes = personalParticipants(data);
 		for (const row of data.resumen) {
 			if (
 				Object.values(row).some(
