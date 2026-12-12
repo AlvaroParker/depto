@@ -51,6 +51,13 @@ describe("financial export snapshot", () => {
 		const current = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
 		const removed = (await createExpense(householdId, purchase, admin.userId, db)).unwrap();
 		(await softDeleteExpense(householdId, removed.id, admin.userId, db)).unwrap();
+		// Older reopened shares can retain a bulk amount after the payment ID was cleared.
+		await db
+			.prepare(
+				"UPDATE expense_shares SET bulk_paid_minor = 2250 WHERE expense_id = ? AND participant_id = ?",
+			)
+			.bind(current.id, member.participantId)
+			.run();
 		await recordReimbursement(
 			{ paidToParticipantId: admin.participantId, amountMinor: 500, idempotencyKey: "partial" },
 			member,
@@ -76,6 +83,14 @@ describe("financial export snapshot", () => {
 			},
 		]);
 		expect(personal?.data.aplicaciones).toMatchObject([{ gasto_id: current.id, monto_clp: 500 }]);
+		expect(personal?.data.cuotas).toContainEqual(
+			expect.objectContaining({
+				gasto_id: current.id,
+				participante_id: member.participantId,
+				reembolsado_clp: 500,
+				pago_grupal_clp: null,
+			}),
+		);
 		expect(personal?.data.historial).toContainEqual(
 			expect.objectContaining({
 				gasto_id: removed.id,

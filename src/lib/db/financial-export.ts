@@ -54,7 +54,7 @@ const tables = {
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
 		s.status AS estado, s.paid_at AS pagado, s.reimbursed_minor AS reembolsado_clp,
 		s.remaining_minor AS pendiente_clp, s.bulk_payment_id AS pago_grupal_id,
-		s.bulk_paid_minor AS pago_grupal_clp
+		CASE WHEN s.bulk_payment_id IS NOT NULL THEN s.bulk_paid_minor END AS pago_grupal_clp
 		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
 		ORDER BY e.id, s.id`,
 	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
