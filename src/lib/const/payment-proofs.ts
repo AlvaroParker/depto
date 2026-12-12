@@ -1,4 +1,27 @@
+import type { ExpenseShare } from "@/lib/types/expense";
+
 export const MAX_PAYMENT_PROOF_SIZE_BYTES = 10 * 1024 * 1024;
+export const PAYMENT_CHANGED = {
+	code: "PAYMENT_CHANGED",
+	message:
+		"El pago o su comprobante cambió. Revisa el monto, a quién le debes y el archivo actual antes de volver a intentarlo.",
+};
+export const PAYMENT_REVIEW_HEADER = "x-payment-review";
+
+/** Public values from the displayed share. Only the server knows the underlying object key. */
+export function paymentReview(share: ExpenseShare) {
+	return encodeURIComponent(
+		JSON.stringify([
+			share.id,
+			share.shareAmountMinor,
+			share.remainingMinor,
+			share.paidToParticipantId,
+			share.status,
+			share.paidAt,
+			share.paymentProof?.uploadedAt,
+		]),
+	);
+}
 export const PAYMENT_PROOF_UNCONFIRMED = {
 	code: "PAYMENT_PROOF_UNCONFIRMED",
 	message:

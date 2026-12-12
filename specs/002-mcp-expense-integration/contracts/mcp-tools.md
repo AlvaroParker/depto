@@ -124,11 +124,20 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
 
+An unanswered expense or payment write returns `TEMPORARILY_UNAVAILABLE` and may still commit.
+Retry `create_expense` with the same key and the same data. For changes to an existing record,
+check the current expense, payment and receipt before deciding whether to retry.
+
 If an upload times out, the file may still be saved. For `create_expense`, the expense is
 already recorded and the response includes a warning. For `attach_expense_receipt` and
 `mark_my_payment_paid_with_proof`, an unanswered write returns `TEMPORARILY_UNAVAILABLE`.
 Check the expense, payment and file in Depto before replacing anything. To retry
 `record_reimbursement`, send the original data and idempotency key.
+
+An individual proof is tied to the share, creditor, amount, balance, payment status and previous
+file seen before the upload. If any of these change, `PAYMENT_CHANGED` requires a new review.
+The web proof endpoint also checks the optional `x-payment-review` sent by the editor and
+returns `PAYMENT_PROOF_UNCONFIRMED` if storage cannot confirm the result.
 
 ### Payment currency
 

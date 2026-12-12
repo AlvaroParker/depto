@@ -12,6 +12,16 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await saveNewExpense(page);
 
+	// Leave a second confirmation open against the original, unpaid share.
+	const stale = await page.context().newPage();
+	await stale.goto(page.url());
+	await stale.getByRole("button", { name: "Marcar pagado: Camila" }).click();
+	await stale.getByLabel("Comprobante de pago (opcional)").setInputFiles({
+		buffer: Buffer.from(PNG_BYTES),
+		mimeType: "image/png",
+		name: "otra.png",
+	});
+
 	// The receipt can finish uploading while the payment dialog is already open.
 	const receipt = Promise.withResolvers<void>();
 	await page.route(
@@ -45,6 +55,11 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	const href = await proofLink.getAttribute("href");
 	expect(href).toMatch(/\/expense-shares\/[^/]+\/proof$/);
 	expect(await page.evaluate(async (url) => (await fetch(url)).status, href!)).toBe(200);
+
+	await stale.getByRole("button", { name: "Marcar pagado y subir comprobante" }).click();
+	await expect(stale.getByText(/El pago o su comprobante cambió/)).toBeVisible();
+	await expect(stale.getByText("transferencia.png")).toBeVisible();
+	await stale.close();
 
 	const anonymous = await page.context().browser()!.newContext();
 	expect((await anonymous.request.get(new URL(href!, page.url()).toString())).status()).toBe(401);

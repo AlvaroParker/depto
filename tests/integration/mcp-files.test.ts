@@ -22,8 +22,9 @@ vi.mock("@/lib/db/bindings", () => ({
 import { createExpense } from "@/lib/db/expenses";
 import { findExpenseReceipt } from "@/lib/db/receipts";
 import { findShareByExpenseAndParticipant } from "@/lib/db/expense-shares";
+import * as context from "@/lib/mcp/context";
 import { acquireMcpFile } from "@/lib/mcp/files";
-import { attachActorPaymentProof, attachMcpReceipt } from "@/lib/services/files";
+import { attachMcpReceipt, attachPaymentProofToShare } from "@/lib/services/files";
 import type { OAuthActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
@@ -34,6 +35,7 @@ import {
 	createExpenseTool,
 	markMyPaymentPaidWithProofTool,
 	recordReimbursementTool,
+	updateExpenseTool,
 } from "@/lib/mcp/tools";
 
 describe("MCP private file services", () => {
@@ -85,6 +87,7 @@ describe("MCP private file services", () => {
 	});
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		state.database = null;
 		state.receipts = null;
 		await bindings.dispose();
@@ -129,7 +132,7 @@ describe("MCP private file services", () => {
 		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(
 			"failed",
 		);
-		expect(await attachActorPaymentProof(expenseId, file, actor)).toBeNull();
+		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toBeNull();
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
 		).toEqual(original);
@@ -138,12 +141,94 @@ describe("MCP private file services", () => {
 		]);
 	});
 
+	const proofFile = { base64: PNG_BASE64, filename: "pago.png", mimeType: "image/png" };
+	const myShare = async () =>
+		(
+			await findShareByExpenseAndParticipant(
+				actor.householdId,
+				expenseId,
+				actor.participantId,
+				bindings.database,
+			)
+		).unwrap()!;
+
+	it("refuses a proof when a correction replaces the debt during file acquisition", async () => {
+		const previous = await myShare();
+		const acquire = context.acquireFile;
+		vi.spyOn(context, "acquireFile").mockImplementationOnce(async (...args) => {
+			const file = await acquire(...args);
+			await updateExpenseTool(
+				expenseId,
+				{
+					amountMinor: 10_000,
+					paidByParticipantId: "participant_trinidad",
+				},
+				actor,
+			);
+			return file;
+		});
+		const attempt = await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		const corrected = await myShare();
+		expect(corrected.id).not.toBe(previous.id);
+		expect(attempt.structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
+		expect(corrected).toMatchObject({
+			remainingMinor: 5_000,
+			status: "pending",
+			paymentProof: null,
+		});
+		expect((await bindings.receipts.list()).objects).toHaveLength(0);
+	});
+
+	it.each(["partial payment", "replacement proof"])(
+		"checks for a concurrent %s inside the payment batch",
+		async (change) => {
+			const db = bindings.database;
+			const attach = () => markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+			const replacing = change === "replacement proof";
+			if (replacing) await attach();
+			// Intervene after storage and the last preflight. A same-name replacement
+			// changes only the upload identity, not the amount or the payment status.
+			let winner: string | null = null;
+			state.database = {
+				prepare: (sql: string) => db.prepare(sql),
+				batch: async (statements: D1PreparedStatement[]) => {
+					state.database = db;
+					if (replacing) {
+						await attach();
+						winner = await db
+							.prepare("SELECT object_key FROM expense_share_payment_proofs")
+							.first<string>("object_key");
+					} else {
+						await recordReimbursementTool(
+							{
+								amountMinor: 500,
+								idempotencyKey: "pago-parcial",
+								paidToParticipantId: "participant_alvaro",
+							},
+							undefined,
+							actor,
+						);
+					}
+					return db.batch(statements);
+				},
+			} as unknown as D1Database;
+			expect((await attach()).structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
+			expect((await myShare()).remainingMinor).toBe(replacing ? 0 : 1_000);
+			if (replacing) expect(winner).toBeTruthy();
+			expect((await bindings.receipts.list()).objects.map(({ key }) => key)).toEqual(
+				replacing ? [winner] : [],
+			);
+		},
+	);
+
 	it.each([
+		["creation", null],
+		["correction", null],
 		["receipt", "SELECT receipt_object_key AS object_key FROM expenses WHERE id = ?"],
 		["payment", "SELECT object_key FROM expense_share_payment_proofs"],
 		["transfer", "SELECT proof_key AS object_key FROM reimbursements"],
 	] as const)(
-		"keeps a %s file and asks for verification if D1 commits after the reply",
+		"reports an unconfirmed %s and preserves any file if D1 commits after the reply",
 		async (kind, sql) => {
 			const db = bindings.database;
 			const file = { base64: PNG_BASE64, filename: "feria.png", mimeType: "image/png" };
@@ -172,17 +257,45 @@ describe("MCP private file services", () => {
 					};
 				},
 			} as unknown as D1Database;
-			const response = await (kind === "receipt"
-				? attachReceiptTool(expenseId, file, actor)
-				: kind === "payment"
-					? markMyPaymentPaidWithProofTool(expenseId, file, actor)
-					: recordReimbursementTool(transfer, file, actor));
+			const creation = {
+				idempotencyKey: "feria-demorada",
+				amountMinor: 3_000,
+				expenseDate: "2026-09-30",
+				kindId: "kind-other",
+				name: "Feria",
+				paidByParticipantId: "participant_alvaro",
+				participantIds: ["participant_camila"],
+				sendEmailNotifications: false,
+			};
+			const operations = {
+				creation: () => createExpenseTool(creation, actor),
+				correction: () => updateExpenseTool(expenseId, { amountMinor: 8_000 }, actor),
+				receipt: () => attachReceiptTool(expenseId, file, actor),
+				payment: () => markMyPaymentPaidWithProofTool(expenseId, file, actor),
+				transfer: () => recordReimbursementTool(transfer, file, actor),
+			};
+			const response = await operations[kind]();
 			state.database = db;
 			await finish();
 			expect(response.structuredContent).toMatchObject({
 				code: "TEMPORARILY_UNAVAILABLE",
-				message: expect.stringMatching(/no pudimos confirmar.*revisa/i),
+				message: expect.stringMatching(
+					kind === "creation"
+						? /no pudimos confirmar.*misma clave.*mismos datos/i
+						: /no pudimos confirmar.*revisa/i,
+				),
 			});
+			if (kind === "creation") {
+				expect((await operations.creation()).structuredContent).toMatchObject({ replayed: true });
+				expect(
+					await db.prepare("SELECT count(*) AS n FROM expenses WHERE name = 'Feria'").first("n"),
+				).toBe(1);
+				return;
+			}
+			if (kind === "correction") {
+				expect((await myShare()).shareAmountMinor).toBe(4_000);
+				return;
+			}
 			const query = db.prepare(sql);
 			const key = await (kind === "receipt" ? query.bind(expenseId) : query).first<string>(
 				"object_key",
@@ -204,7 +317,7 @@ describe("MCP private file services", () => {
 			{ base64: PNG_BASE64, filename: "proof.png", mimeType: "image/png" },
 			new Set(["image/png"]),
 		);
-		const updated = await attachActorPaymentProof(expenseId, proof, actor);
+		const updated = await attachPaymentProofToShare((await myShare()).id, proof, actor);
 		expect(updated).toMatchObject({
 			participant: { id: "participant_camila" },
 			paymentProof: { contentType: "image/png", filename: "proof.png" },

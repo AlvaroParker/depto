@@ -8,8 +8,9 @@ import {
 } from "@/lib/db/receipts";
 import {
 	attachSharePaymentProof,
+	authorizeSharePaymentProofUpload,
 	countPaymentProofObjectReferences,
-	findShareByExpenseAndParticipant,
+	type PaymentProofTarget,
 } from "@/lib/db/expense-shares";
 import { getBindings, getDatabase } from "@/lib/db/bindings";
 import { isReceiptObjectReferenced } from "@/lib/db/expense-drafts";
@@ -288,30 +289,22 @@ export async function deletePaymentProofObjectsIfUnreferenced(objectKeys: string
 	await Promise.all([...new Set(objectKeys)].map(deletePaymentProofObjectIfUnreferenced));
 }
 
-export async function attachActorPaymentProof(
-	expenseId: string,
-	file: AcquiredMcpFile,
-	actor: MemberActor,
-) {
-	const share = await findShareByExpenseAndParticipant(
-		actor.householdId,
-		expenseId,
-		actor.participantId,
-	);
-	if (share.err || !share.val) return null;
-	return attachPaymentProofToShare(share.val.id, file, actor);
-}
-
 export async function attachPaymentProofToShare(
-	shareId: string,
+	reviewed: string | PaymentProofTarget,
 	file: AcquiredMcpFile,
 	actor: MemberActor,
 ) {
+	const user = { id: actor.userId, participantId: actor.participantId };
+	if (typeof reviewed === "string") {
+		const access = await authorizeSharePaymentProofUpload(actor.householdId, reviewed, user);
+		if (access.err || access.val.kind !== "allowed") return null;
+		reviewed = access.val.target;
+	}
 	const bindings = getBindings();
 	const metadata = validatePaymentProofMetadata({ ...file, sizeBytes: file.bytes.byteLength });
 	validateReceiptSignature(file.bytes, metadata.contentType);
 	const contentType = metadata.contentType;
-	const objectKey = createPaymentProofObjectKey(shareId, contentType);
+	const objectKey = createPaymentProofObjectKey(reviewed.share.id, contentType);
 	try {
 		await bindings.RECEIPTS.put(objectKey, file.bytes, {
 			httpMetadata: { contentType: file.contentType },
@@ -322,14 +315,14 @@ export async function attachPaymentProofToShare(
 	}
 	const result = await attachSharePaymentProof(
 		actor.householdId,
-		shareId,
+		reviewed,
 		{
 			contentType,
 			filename: metadata.filename,
 			objectKey,
 			sizeBytes: file.bytes.byteLength,
 		},
-		{ id: actor.userId, participantId: actor.participantId },
+		user,
 	);
 	if (result.err) {
 		if (!isExpenseActorForbidden(result.val.cause)) return { kind: "unconfirmed" } as const;
@@ -338,7 +331,9 @@ export async function attachPaymentProofToShare(
 	}
 	if (result.val.kind !== "updated") {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return result.val.kind === "unsupported_currency" ? result.val : null;
+		return result.val.kind === "unsupported_currency" || result.val.kind === "changed"
+			? result.val
+			: null;
 	}
 	if (result.val.previousObjectKey) {
 		await deletePaymentProofObjectIfUnreferenced(result.val.previousObjectKey);

@@ -22,7 +22,9 @@ import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
+	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
+	PAYMENT_PROOF_UNCONFIRMED,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
@@ -185,7 +187,7 @@ export function ReimbursementList({
 		}
 		startTransition(async () => {
 			const result = file
-				? await uploadPaymentProof(paymentShare.id, file, setProgress)
+				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
 						body: JSON.stringify({ status: "paid" }),
 						method: "PATCH",
@@ -193,6 +195,14 @@ export function ReimbursementList({
 			setProgress(null);
 			if (result.err) {
 				setError(result.val.message);
+				if (
+					result.val.code === PAYMENT_CHANGED.code ||
+					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
+				) {
+					setDialog(null);
+					setFile(null);
+					router.refresh();
+				}
 				return;
 			}
 			finishUpdate(result.val);

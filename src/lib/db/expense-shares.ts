@@ -61,9 +61,18 @@ export type PaymentProofMutation =
 			previousObjectKey: string | null;
 			share: ExpenseShare;
 	  }
+	| { kind: "changed" }
 	| ShareMutationDenied;
 
-export type ShareMutationAccess = { kind: "allowed" } | ShareMutationDenied;
+/** Server-side snapshot taken before reading the file. The R2 key stays on the server. */
+export interface PaymentProofTarget {
+	share: ExpenseShare;
+	payerId: string;
+	proofKey: string | null;
+}
+
+export type ShareMutationAccess =
+	{ kind: "allowed"; target: PaymentProofTarget } | ShareMutationDenied;
 
 export type OpenShareAmountMutation =
 	| { kind: "updated"; shares: ExpenseShare[] }
@@ -177,16 +186,25 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 	if (!canMutateShare(row, actor)) return { kind: "forbidden" };
 	if (row.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
-	return { kind: "allowed" };
+	return {
+		kind: "allowed",
+		target: { share: mapShare(row), payerId: row.expense_payer_id, proofKey: row.proof_object_key },
+	};
 }
 
 export async function authorizeSharePaymentProofUpload(
 	householdId: string,
-	id: string,
+	reference: string | { expenseId: string },
 	actor: ShareMutationActor,
 	database: D1Database = getDatabase(),
 ): Promise<Result<ShareMutationAccess, DbError>> {
-	return safeDbCall(async () => accessFor(await readShare(database, householdId, id), actor));
+	return safeDbCall(async () => {
+		const row =
+			typeof reference === "string"
+				? await readShare(database, householdId, reference)
+				: await readActorShare(database, householdId, reference.expenseId, actor.participantId);
+		return accessFor(row, actor);
+	});
 }
 
 export async function findSharePaymentProof(
@@ -215,6 +233,18 @@ export async function countPaymentProofObjectReferences(
 	});
 }
 
+function readActorShare(
+	database: D1Database,
+	householdId: string,
+	expenseId: string,
+	participantId: string,
+) {
+	return database
+		.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? AND s.participant_id = ?`)
+		.bind(householdId, expenseId, participantId)
+		.first<ShareRow>();
+}
+
 export async function findShareByExpenseAndParticipant(
 	householdId: string,
 	expenseId: string,
@@ -222,10 +252,7 @@ export async function findShareByExpenseAndParticipant(
 	database: D1Database = getDatabase(),
 ): Promise<Result<ExpenseShare | null, DbError>> {
 	return safeDbCall(async () => {
-		const row = await database
-			.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? AND s.participant_id = ?`)
-			.bind(householdId, expenseId, participantId)
-			.first<ShareRow>();
+		const row = await readActorShare(database, householdId, expenseId, participantId);
 		return row ? mapShare(row) : null;
 	});
 }
@@ -401,34 +428,61 @@ export async function updateOpenShareAmount(
 
 export async function attachSharePaymentProof(
 	householdId: string,
-	id: string,
+	reviewed: string | PaymentProofTarget,
 	metadata: PaymentProofStorageMetadata,
 	actor: ShareMutationActor,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<PaymentProofMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await readShare(database, householdId, id);
-		const access = accessFor(existing, actor);
+		const access =
+			typeof reviewed === "string"
+				? accessFor(await readShare(database, householdId, reviewed), actor)
+				: { kind: "allowed" as const, target: reviewed };
 		if (access.kind !== "allowed") return access;
-		if (!existing) throw new Error("Allowed share access requires an existing share.");
-		const previousObjectKey = mapStoredProof(existing)?.objectKey ?? null;
+		const { share, payerId, proofKey: previousObjectKey } = access.target;
+		const { id } = share;
 		const timestamp = now.toISOString();
-		await expenseActorBatch(database, householdId, actor.id, timestamp, [
-			database
-				.prepare(
-					`UPDATE expense_shares
+		// A correction may have replaced the share. A partial payment or another
+		// proof can also change the same row while we are acquiring these bytes.
+		const [marked, , saved] = await expenseActorBatch<ShareRow>(
+			database,
+			householdId,
+			actor.id,
+			timestamp,
+			[
+				database
+					.prepare(
+						`UPDATE expense_shares
 					 SET status = 'paid',
 					     paid_at = CASE WHEN status = 'paid' THEN paid_at ELSE ? END,
 					     marked_by_user_id = CASE WHEN status = 'paid' THEN marked_by_user_id ELSE ? END,
 					     bulk_payment_id = CASE WHEN status = 'paid' THEN bulk_payment_id ELSE NULL END,
 					     updated_at = ?
-					 WHERE id = (${CLP_SHARE}) AND status != 'settled'`,
-				)
-				.bind(timestamp, actor.id, timestamp, id, householdId),
-			database
-				.prepare(
-					`INSERT INTO expense_share_payment_proofs
+					 WHERE id = (${CLP_SHARE} AND e.paid_by_participant_id = ?)
+					   AND participant_id = ? AND status = ? AND status != 'settled'
+					   AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
+					   AND (SELECT object_key FROM expense_share_payment_proofs
+					        WHERE share_id = expense_shares.id) IS ?
+					 RETURNING id`,
+					)
+					.bind(
+						timestamp,
+						actor.id,
+						timestamp,
+						id,
+						householdId,
+						payerId,
+						actor.participantId,
+						share.status,
+						share.shareAmountMinor,
+						share.remainingMinor,
+						share.paidAt,
+						previousObjectKey,
+					),
+				database
+					.prepare(
+						`INSERT INTO expense_share_payment_proofs
 					 (share_id, object_key, filename, content_type, size_bytes,
 					  uploaded_by_user_id, uploaded_at)
 					 SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1
@@ -439,20 +493,23 @@ export async function attachSharePaymentProof(
 					   size_bytes = excluded.size_bytes,
 					   uploaded_by_user_id = excluded.uploaded_by_user_id,
 					   uploaded_at = excluded.uploaded_at`,
-				)
-				.bind(
-					id,
-					metadata.objectKey,
-					metadata.filename,
-					metadata.contentType,
-					metadata.sizeBytes,
-					actor.id,
-					timestamp,
-				),
-		]);
-		const updated = await readShare(database, householdId, id);
-		if (!updated) return { kind: "not_found" };
-		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
+					)
+					.bind(
+						id,
+						metadata.objectKey,
+						metadata.filename,
+						metadata.contentType,
+						metadata.sizeBytes,
+						actor.id,
+						timestamp,
+					),
+				database.prepare(`${SHARE_SELECT} WHERE s.id = ?`).bind(householdId, id),
+			],
+		);
+		if (marked.results.length === 0) return { kind: "changed" };
+		const updated = saved.results[0];
+		if (updated?.proof_object_key !== metadata.objectKey)
+			throw new Error("Payment proof was not confirmed.");
 		return { kind: "updated", previousObjectKey, share: mapShare(updated) };
 	});
 }

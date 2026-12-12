@@ -7,7 +7,12 @@ import {
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
-import { PAYMENT_PROOF_UNCONFIRMED } from "@/lib/const/payment-proofs";
+import {
+	PAYMENT_CHANGED,
+	PAYMENT_PROOF_UNCONFIRMED,
+	PAYMENT_REVIEW_HEADER,
+	paymentReview,
+} from "@/lib/const/payment-proofs";
 import {
 	authorizeSharePaymentProofUpload,
 	findSharePaymentProof,
@@ -52,7 +57,12 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		participantId: actor.participantId,
 	});
 	if (access.err) return databaseErrorResponse();
+	const reviewed = request.headers.get(PAYMENT_REVIEW_HEADER);
+	if (reviewed !== null && access.val.kind === "not_found")
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
+	if (reviewed !== null && reviewed !== paymentReview(access.val.target.share))
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 
 	let metadata;
 	try {
@@ -80,7 +90,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		);
 	}
 	const attached = await attachPaymentProofToShare(
-		shareId,
+		access.val.target,
 		{ bytes, contentType: metadata.contentType, filename: metadata.filename },
 		actor,
 	);
@@ -91,6 +101,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		);
 	}
 	if ("kind" in attached) {
+		if (attached.kind === "changed") return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 		if (attached.kind === "unconfirmed")
 			return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
 		return accessErrorResponse(attached);

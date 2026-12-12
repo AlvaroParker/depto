@@ -9,6 +9,7 @@ import {
 	canChangeOpenSplitFinancials,
 	previewExpenseUpdate,
 	softDeleteExpense,
+	UnavailableExpenseParticipant,
 	updateExpense,
 } from "@/lib/db/expenses";
 import { getExpenseReport } from "@/lib/db/expense-reports";
@@ -24,13 +25,10 @@ import {
 } from "@/lib/types/spending-insights";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
-import {
-	findSharePaymentProof,
-	findShareByExpenseAndParticipant,
-	authorizeSharePaymentProofUpload,
-} from "@/lib/db/expense-shares";
+import { findSharePaymentProof, authorizeSharePaymentProofUpload } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
+import { PAYMENT_CHANGED } from "@/lib/const/payment-proofs";
 import {
 	UNSUPPORTED_PAYMENT_CURRENCY,
 	UNSUPPORTED_RESTORATION_CURRENCY,
@@ -48,7 +46,7 @@ import {
 	listExpensesForActor,
 } from "@/lib/services/expenses";
 import {
-	attachActorPaymentProof,
+	attachPaymentProofToShare,
 	attachMcpReceipt,
 	deletePaymentProofObjectsIfUnreferenced,
 } from "@/lib/services/files";
@@ -68,7 +66,11 @@ import { McpFileInputSchema } from "./files";
 
 import { allocateReceipt, ItemizationInputSchema } from "@/lib/types/itemization";
 
-import { DuplicateExpenseQuery, findDuplicateExpenses } from "@/lib/db/duplicate-expenses";
+import {
+	DuplicateExpenseQuery,
+	findDuplicateExpenses,
+	rejectedByAmountCheck,
+} from "@/lib/db/duplicate-expenses";
 
 import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-search";
 
@@ -96,6 +98,25 @@ import {
 	configureExpectation,
 	listExpectedExpenses,
 } from "@/lib/db/expected-expenses";
+
+/** A storage error can arrive before or after commit. A fresh key could duplicate the purchase. */
+function writeError(
+	cause: unknown,
+	action: string,
+	advice = "Revisa el estado actual del gasto en Depto antes de volver a intentarlo.",
+) {
+	if (isExpenseActorForbidden(cause))
+		return mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
+	if (cause instanceof UnavailableExpenseParticipant || rejectedByAmountCheck(cause))
+		return mcpBusinessError(
+			"No se aplicó el cambio. Revisa las personas y los montos del gasto.",
+			"VALIDATION_ERROR",
+		);
+	return mcpBusinessError(
+		`No pudimos confirmar si ${action}. ${advice}`,
+		"TEMPORARILY_UNAVAILABLE",
+	);
+}
 
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
@@ -316,9 +337,17 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 			issues: [{ path: "initialPaidParticipantIds", message: created.message }],
 		});
 	}
-	if (created.kind !== "created" && created.kind !== "replayed") {
-		return mcpBusinessError("No pudimos crear el gasto.");
-	}
+	if (created.kind === "deleted")
+		return mcpBusinessError(
+			"El gasto se creó y después se eliminó. Revisa el historial antes de registrarlo otra vez.",
+			"EXPENSE_DELETED",
+		);
+	if (created.kind === "storage_error")
+		return writeError(
+			created.cause,
+			"se creó el gasto",
+			"Reintenta con la misma clave de idempotencia y los mismos datos para evitar duplicarlo.",
+		);
 	let warning: string | undefined;
 	let expense = created.expense;
 	if ((input.receipt || input.receiptInline) && !expense.hasReceipt) {
@@ -365,25 +394,24 @@ export async function markMyPaymentPaidWithProofTool(
 	const parsed = McpFileInputSchema.safeParse(proof);
 	if (!parsed.success)
 		return mcpBusinessError("El descriptor del comprobante no es válido.", "VALIDATION_ERROR");
-	const ownShare = await findShareByExpenseAndParticipant(
+	const access = await authorizeSharePaymentProofUpload(
 		actor.householdId,
-		expenseId,
-		actor.participantId,
+		{ expenseId },
+		{
+			id: actor.userId,
+			participantId: actor.participantId,
+		},
 	);
-	if (ownShare.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
-	if (!ownShare.val) return reimbursementError("not_found");
-	const access = await authorizeSharePaymentProofUpload(actor.householdId, ownShare.val.id, {
-		id: actor.userId,
-		participantId: actor.participantId,
-	});
 	if (access.err) return mcpBusinessError("No pudimos validar tu reembolso.");
 	if (access.val.kind !== "allowed") return reimbursementError(access.val.kind);
 	try {
 		const file = await acquireFile(parsed.data, proofTypes);
-		const share = await attachActorPaymentProof(expenseId, file, actor);
+		const share = await attachPaymentProofToShare(access.val.target, file, actor);
 		if (!share)
 			return mcpBusinessError("No pudimos adjuntar el comprobante.", "INVALID_TRANSITION");
 		if ("kind" in share) {
+			if (share.kind === "changed")
+				return mcpBusinessError(PAYMENT_CHANGED.message, PAYMENT_CHANGED.code);
 			if (share.kind === "unconfirmed")
 				return mcpBusinessError(
 					"No pudimos confirmar si se guardaron el pago y su comprobante. Revisa el gasto y el archivo en Depto antes de volver a intentarlo.",
@@ -408,7 +436,7 @@ export async function setMyPaymentStatusTool(
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
 	const result = await setActorPaymentStatus(expenseId, status, actor);
-	if (result.err) return mcpBusinessError("No pudimos actualizar el reembolso.");
+	if (result.err) return writeError(result.val.cause, "se actualizó el reembolso");
 	if (!result.val || !("kind" in result.val) || result.val.kind !== "updated") {
 		return reimbursementError(result.val && "kind" in result.val ? result.val.kind : "not_found");
 	}
@@ -423,7 +451,7 @@ export async function updateMyOpenShareAmountTool(
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
 	const result = await updateActorOpenShareAmount(expenseId, amountMinor, actor);
-	if (result.err) return mcpBusinessError("No pudimos actualizar el monto.");
+	if (result.err) return writeError(result.val.cause, "se actualizó el monto");
 	if (!result.val || !("kind" in result.val) || result.val.kind !== "updated") {
 		return reimbursementError(result.val && "kind" in result.val ? result.val.kind : "not_found");
 	}
@@ -491,7 +519,7 @@ export async function updateExpenseTool(
 		undefined,
 		existing.val.version,
 	);
-	if (result.err) return mcpBusinessError("No pudimos actualizar el gasto.");
+	if (result.err) return writeError(result.val.cause, "se actualizó el gasto");
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "not_found")
 		return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
@@ -519,7 +547,13 @@ export async function restoreExpenseTool(
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
 	const result = await restoreExpense(actor.householdId, expenseId, actor.userId, previewOnly);
-	if (result.err) return mcpBusinessError("No pudimos restaurar el gasto.");
+	if (result.err)
+		return previewOnly
+			? mcpBusinessError(
+					"No pudimos calcular el impacto de la restauración.",
+					"TEMPORARILY_UNAVAILABLE",
+				)
+			: writeError(result.val.cause, "se restauró el gasto");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (result.val.status === "unsupported_currency")
 		return mcpBusinessError(
@@ -541,7 +575,7 @@ export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
 	const result = await softDeleteExpense(actor.householdId, expenseId, actor.userId);
-	if (result.err) return mcpBusinessError("No pudimos eliminar el gasto.");
+	if (result.err) return writeError(result.val.cause, "se eliminó el gasto");
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind !== "deleted")
 		return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
@@ -587,7 +621,7 @@ export async function removeReceiptTool(expenseId: string, actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
 	const detached = await detachExpenseReceipt(actor, expenseId);
-	if (detached.err) return mcpBusinessError("No pudimos quitar el recibo.");
+	if (detached.err) return writeError(detached.val.cause, "se quitó el recibo");
 	if (!detached.val.found) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (detached.val.objectKey)
 		await getBindings()
