@@ -80,6 +80,46 @@ describe("receipt lines being written", () => {
 });
 
 describe("receipt draft conflicts", () => {
+	it("keeps the rounding peso on the same product when its deletion is rejected", () => {
+		const bread = line("pan", 1_000, { participantIds: ["ana"] });
+		const tea = line("té", 1_000, { participantIds: ["luis"] });
+		const version = (...items: DraftItem[]) => ({
+			...EMPTY_DRAFT_CONTENT,
+			itemization: { discountMinor: 1, items },
+			participantIds: ["ana", "luis"],
+		});
+		const base = version(bread, tea);
+		const edited = version({ ...bread, label: "Marraqueta" }, tea);
+		const deleted = version(tea);
+		for (const [mine, theirs] of [
+			[edited, deleted],
+			[deleted, edited],
+		]) {
+			const changes = compareDrafts(base, mine, theirs);
+			expect(changes.overlapping).toHaveLength(1);
+			const keep = mine === edited ? changes.overlapping : [];
+			const result = mergeDrafts(mine, theirs, keep);
+			expect(sumReceipt(result.itemization!, result.participantIds).shares).toEqual({
+				ana: 999,
+				luis: 1_000,
+			});
+		}
+	});
+
+	it("keeps a reordered receipt together when another editor changes a line", () => {
+		const bread = line("pan", 100);
+		const tea = line("té", 100);
+		const version = (...items: DraftItem[]) => ({
+			...EMPTY_DRAFT_CONTENT,
+			itemization: { discountMinor: 1, items },
+		});
+		const mine = version(tea, bread);
+		const theirs = version(bread, { ...tea, netAmountMinor: 150 });
+		const { overlapping } = compareDrafts(version(bread, tea), mine, theirs);
+		expect(overlapping).toHaveLength(1);
+		expect(mergeDrafts(mine, theirs, overlapping).itemization).toEqual(mine.itemization);
+	});
+
 	it("combines independent edits and requires a choice for changed or removed lines", () => {
 		const base = {
 			discountMinor: null,

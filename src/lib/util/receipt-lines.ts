@@ -339,19 +339,21 @@ export function sumReceipt(
 }
 
 /**
- * Apply only the chosen line edits. Keep the order in the latest saved receipt and append
- * additions in the order they were entered locally. An absent chosen line is a deletion.
+ * Follow the line numbers shown in the comparison. Restored lines get their original place,
+ * followed by new lines in the saved receipt and finally the ones added locally.
  */
 export function mergeReceiptLines(
 	mine: DraftItem[],
 	theirs: DraftItem[],
 	chosen: Set<string>,
+	order: ReadonlyMap<string, number>,
 ): DraftItem[] {
-	const merged = new Map(theirs.map((item) => [item.id, item]));
-	for (const item of mine) {
-		if (item.id && chosen.has(item.id)) merged.set(item.id, item);
+	const own = new Map(mine.map((item) => [item.id, item]));
+	const saved = new Map(theirs.map((item) => [item.id, item]));
+	const merged: DraftItem[] = [];
+	for (const id of order.keys()) {
+		const item = (chosen.has(id) ? own : saved).get(id);
+		if (item) merged.push(item);
 	}
-	const kept = new Set(mine.map((item) => item.id));
-	for (const id of chosen) if (!kept.has(id)) merged.delete(id);
-	return [...merged.values()];
+	return merged;
 }

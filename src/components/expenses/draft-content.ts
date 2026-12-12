@@ -14,7 +14,7 @@ export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
 	/** Parts of the receipt decided here. Its other lines are decided apart. */
-	receipt?: { lineIds: string[] } | "discount";
+	receipt?: { lineIds: string[]; order: ReadonlyMap<string, number> } | "discount";
 }
 
 export interface DraftComparison {
@@ -286,6 +286,16 @@ function compareReceipt(
 		return false;
 	const [before, own, latest] = lines;
 	const numbers = lineNumbers(base, theirs, mine);
+	// Receipt order breaks rounding ties. If a client reordered the receipt, keep that decision
+	// with the whole split rather than interleaving lines from two incompatible orders.
+	for (const { items } of [mine.itemization, theirs.itemization]) {
+		if (
+			items.some(
+				(item, index) => index > 0 && numbers.get(item.id!)! < numbers.get(items[index - 1].id!)!,
+			)
+		)
+			return false;
+	}
 	const changedIn = (version: typeof before, id: string) =>
 		!sameLineContent(before.get(id), version.get(id));
 	const withPeople = new Set<string>();
@@ -303,7 +313,7 @@ function compareReceipt(
 			{
 				fields: ["participantIds"],
 				...(lineIds.length
-					? { label: group.label, receipt: { lineIds } }
+					? { label: group.label, receipt: { lineIds, order: numbers } }
 					: { label: PEOPLE_LABEL }),
 			},
 			!sameField("participantIds", base, mine) || lineIds.some((id) => changedIn(own, id)),
@@ -313,7 +323,7 @@ function compareReceipt(
 	for (const [id, number] of numbers) {
 		if (withPeople.has(id) || sameLineContent(own.get(id), latest.get(id))) continue;
 		record(
-			{ fields: [], label: `Línea ${number}`, receipt: { lineIds: [id] } },
+			{ fields: [], label: `Línea ${number}`, receipt: { lineIds: [id], order: numbers } },
 			changedIn(own, id),
 			changedIn(latest, id),
 		);
@@ -419,12 +429,19 @@ export function mergeDrafts(
 	};
 	const parts = keepMine.flatMap(({ receipt }) => (receipt ? [receipt] : []));
 	if (parts.length && mine.itemization && theirs.itemization) {
-		const ids = new Set(parts.flatMap((part) => (part === "discount" ? [] : part.lineIds)));
+		const lines = parts.filter((part) => part !== "discount");
 		merged.itemization = {
 			discountMinor: parts.includes("discount")
 				? mine.itemization.discountMinor
 				: theirs.itemization.discountMinor,
-			items: mergeReceiptLines(mine.itemization.items, theirs.itemization.items, ids),
+			items: lines.length
+				? mergeReceiptLines(
+						mine.itemization.items,
+						theirs.itemization.items,
+						new Set(lines.flatMap((part) => part.lineIds)),
+						lines[0].order,
+					)
+				: theirs.itemization.items,
 		};
 	}
 	return merged;
