@@ -122,6 +122,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
+	const household = z.object({ id: z.string(), name: z.string() });
 	const write = { mutation: true };
 	const destructive = { mutation: true, destructive: true };
 	const fileInput = {
@@ -146,7 +147,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				canRecalculateOpenSplits: z.boolean(),
 			}),
 			categories: z.array(KindSchema),
-			household: z.object({ id: z.string(), name: z.string() }),
+			household,
 			householdRole: z.enum(HOUSEHOLD_ROLES),
 			participants: z.array(ParticipantSchema),
 			currencies: z.array(z.string()),
@@ -164,7 +165,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Obtiene cuánto debe el usuario conectado y cuánto le deben, por persona, en pesos CLP.",
 		{},
-		{ balance: BalanceSchema },
+		{ balance: BalanceSchema, household },
 		() => handlers.getMyBalance(actor),
 	);
 	register(
@@ -423,7 +424,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Lista los gastos pendientes entre el usuario conectado y otra persona, en una dirección, con totales y paginación.",
 		DebtInputSchema.shape,
-		{ debt: DebtSchema },
+		{ debt: DebtSchema, household },
 		(input) => handlers.getMyDebtBreakdownTool(input, actor),
 	);
 	register(
@@ -431,7 +432,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Suma los gastos de toda la casa en un rango de fechas inclusivo, agrupados por categoría y pagador. Los importes son pesos CLP enteros, no deudas ni cuotas personales.",
 		ReportInputSchema.shape,
-		{ report: ReportSchema },
+		{ report: ReportSchema, household },
 		(input) => handlers.getExpenseReportTool(input, actor),
 	);
 	register(

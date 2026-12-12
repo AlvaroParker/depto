@@ -164,6 +164,10 @@ export async function listExpectedExpensesTool(input: unknown, actor: OAuthActor
 			);
 }
 
+function connectedHousehold(actor: OAuthActor) {
+	return { id: actor.householdId, name: actor.householdName };
+}
+
 export async function getExpenseReferenceData(actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
@@ -183,7 +187,7 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 			canRecalculateOpenSplits: canWriteExpenses && canChangeOpenSplitFinancials(actor),
 		},
 		categories: categories.val,
-		household: { id: actor.householdId, name: actor.householdName },
+		household: connectedHousehold(actor),
 		householdRole: actor.householdRole,
 		currencies: ["CLP"],
 		fileLimits: {
@@ -204,7 +208,10 @@ export async function getMyBalance(actor: OAuthActor) {
 		householdId: actor.householdId,
 	});
 	if (result.err) return mcpBusinessError("No pudimos calcular tu saldo.");
-	return mcpSuccess("Tu saldo está actualizado.", { balance: result.val });
+	return mcpSuccess(`Tu saldo en ${actor.householdName} está actualizado.`, {
+		balance: result.val,
+		household: connectedHousehold(actor),
+	});
 }
 
 export async function listExpenseTool(input: unknown, actor: OAuthActor) {
@@ -780,8 +787,9 @@ export async function getMyDebtBreakdownTool(input: unknown, actor: OAuthActor) 
 		householdId: actor.householdId,
 	});
 	if (result.err) return mcpBusinessError("No pudimos cargar los detalles de deuda.");
-	return mcpSuccess("Detalle de los reembolsos pendientes.", {
+	return mcpSuccess(`Reembolsos pendientes en ${actor.householdName}.`, {
 		debt: { ...result.val, page: parsed.data.page, pageSize: parsed.data.pageSize },
+		household: connectedHousehold(actor),
 	});
 }
 
@@ -792,7 +800,8 @@ export async function getExpenseReportTool(input: unknown, actor: OAuthActor) {
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const report = await getExpenseReport(actor.householdId, parsed.data);
 	if (report.err) return mcpBusinessError("No pudimos calcular el informe.");
-	return mcpSuccess("Informe de gastos de la casa por categoría y pagador.", {
+	return mcpSuccess(`Gastos de ${actor.householdName} por categoría y pagador.`, {
+		household: connectedHousehold(actor),
 		report: report.val,
 	});
 }

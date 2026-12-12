@@ -731,6 +731,8 @@ describe("households, memberships, and roles", () => {
 			).toEqual({ kind: "updated" });
 			const renamed = await renameHousehold(CABIN, "carla", "Cabaña del Lago", database);
 			expect(renamed.unwrap()).toEqual({ id: CABIN, name: "Cabaña del Lago" });
+			const balance = await cabinMcp.callTool({ arguments: {}, name: "get_my_balance" });
+			expect(balance.structuredContent).toMatchObject({ household: renamed.unwrap() });
 			expect((await reference(cabinMcp)).structuredContent).toMatchObject({
 				callerParticipant: { id: ACCOUNTS.ana.cabin },
 				capabilities: cabinCapabilities,

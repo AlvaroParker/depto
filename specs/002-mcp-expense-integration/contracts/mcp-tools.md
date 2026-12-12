@@ -46,6 +46,9 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - The household comes from OAuth consent. Its current name and the caller's active membership role
   are resolved on each call, so renames and role changes appear on the same connection. Browser
   household selection only affects the web app. Membership removal ends access to that household.
+- `get_my_balance`, `get_my_debt_breakdown` and `get_expense_report` also return the same
+  top-level `household` object alongside the requested figures. Use its ID when several houses
+  have the same name.
 
 ### `get_my_balance`
 
