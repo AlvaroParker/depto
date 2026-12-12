@@ -346,6 +346,13 @@ interface PreparedExpenseCreation {
 	statements: D1PreparedStatement[];
 }
 
+/** Equal splits use the stored household order, so only the resolved shares establish who owes $0. */
+export class ZeroPaidShareError extends Error {
+	constructor(readonly participantName: string) {
+		super("Zero-value shares cannot start paid.");
+	}
+}
+
 /** Checks the people involved and computes each share exactly as it will be recorded. */
 async function resolveExpenseCreation(
 	householdId: string,
@@ -380,14 +387,10 @@ async function resolveExpenseCreation(
 		throw new Error("Initial paid participants must be unique selected non-payers.");
 	}
 	const amounts = resolveShareAmounts(input, participants, splitMode);
-	if (
-		initialPaidParticipantIds.some(
-			(participantId) =>
-				amounts[participants.findIndex((participant) => participant.id === participantId)] === 0,
-		)
-	) {
-		throw new Error("Zero-value shares cannot start paid.");
-	}
+	const invalidPayment = participants.find(
+		(person, index) => amounts[index] === 0 && initialPaidParticipantIdSet.has(person.id),
+	);
+	if (invalidPayment) throw new ZeroPaidShareError(invalidPayment.name);
 	const shares = participants.map((participant, index) => {
 		const status: ExpenseShare["status"] =
 			participant.id === input.paidByParticipantId

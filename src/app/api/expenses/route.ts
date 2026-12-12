@@ -41,11 +41,15 @@ export async function POST(request: Request): Promise<NextResponse> {
 	const result = await createExpenseForActor(parsed.data, authenticated.actor);
 	if (result.kind === "forbidden") return forbiddenResponse();
 	if (result.kind === "storage_error") return databaseErrorResponse();
-	if (result.kind === "invalid_kind") {
+	if (result.kind === "invalid_kind" || result.kind === "invalid_payment") {
+		const errors =
+			result.kind === "invalid_payment"
+				? { initialPaidParticipantIds: [result.message] }
+				: { kindId: ["Selecciona una categoría válida."] };
 		return NextResponse.json(
 			{
 				code: "VALIDATION_ERROR",
-				errors: { kindId: ["Selecciona una categoría válida."] },
+				errors,
 				message: "Revisa los datos ingresados.",
 			},
 			{ status: 400 },

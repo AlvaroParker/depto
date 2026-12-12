@@ -9,6 +9,7 @@ import {
 	type ExpenseCreationExtras,
 	findExpenseById,
 	listExpenses,
+	ZeroPaidShareError,
 } from "@/lib/db/expenses";
 import { getBindings } from "@/lib/db/bindings";
 import { findExpenseNotificationRecipients } from "@/lib/db/participants";
@@ -16,12 +17,19 @@ import { type ExpenseEmailConfig, sendExpenseCreatedEmails } from "@/lib/email/e
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
 import type { ExpenseQuery } from "@/lib/types/expense";
 import type { MemberActor } from "@/lib/types/actor";
+import { paidWithoutAmountError } from "@/lib/util/expense-shares";
+
+function paymentFailure(cause: unknown) {
+	return cause instanceof ZeroPaidShareError
+		? { kind: "invalid_payment" as const, message: paidWithoutAmountError(cause.participantName) }
+		: { kind: "storage_error" as const };
+}
 
 export type CreateExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
 	| { kind: "forbidden" }
 	| { kind: "invalid_kind" }
-	| { kind: "storage_error" };
+	| ReturnType<typeof paymentFailure>;
 
 export type CreateIdempotentExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
@@ -29,7 +37,7 @@ export type CreateIdempotentExpenseServiceResult =
 	| { kind: "conflict" }
 	| { kind: "in_progress" }
 	| { kind: "invalid_kind" }
-	| { kind: "storage_error" };
+	| ReturnType<typeof paymentFailure>;
 
 export interface ExpenseServiceDependencies {
 	database?: D1Database;
@@ -90,7 +98,9 @@ export async function createExpenseForActor(
 		dependencies.database,
 	);
 	if (created.err)
-		return { kind: isExpenseActorForbidden(created.val.cause) ? "forbidden" : "storage_error" };
+		return isExpenseActorForbidden(created.val.cause)
+			? { kind: "forbidden" }
+			: paymentFailure(created.val.cause);
 	return {
 		expense: created.val,
 		kind: "created",
@@ -116,7 +126,7 @@ export async function createIdempotentExpenseForActor(
 		new Date(),
 		extras,
 	);
-	if (created.err) return { kind: "storage_error" };
+	if (created.err) return paymentFailure(created.val.cause);
 	if (created.val.kind !== "created") return created.val;
 	return {
 		expense: created.val.expense,

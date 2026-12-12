@@ -268,6 +268,9 @@ export async function publishDraftForActor(
 			replayed: false,
 		};
 	}
+	if (created.kind === "invalid_payment") {
+		return { kind: "invalid", errors: { initialPaidParticipantIds: [created.message] } };
+	}
 	// Nothing was written by this attempt. The draft itself says whether someone else got there
 	// first, changed it, or discarded it in the meantime.
 	const current = await findExpenseDraft(actor, id, database);

@@ -142,6 +142,24 @@ describe("Authenticated MCP SDK workflows", () => {
 		return z.object({ preview: BulkPaymentPreviewSchema }).parse(reviewed.structuredContent)
 			.preview;
 	}
+	it("rejects a paid $0 share in household order and accepts a correction with the same key", async () => {
+		const client = await connect();
+		const input = {
+			...expenseInput(),
+			amountMinor: 1,
+			paidByParticipantId: "participant_alvaro",
+			participantIds: ["participant_camila", "participant_alvaro"],
+			initialPaidParticipantIds: ["participant_camila"],
+		};
+		const rejected = await client.callTool({ name: "create_expense", arguments: input });
+		expect(rejected.structuredContent).toMatchObject({
+			code: "VALIDATION_ERROR",
+			issues: [{ path: "initialPaidParticipantIds", message: expect.stringContaining("Camila") }],
+		});
+		const corrected = await call(client, "create_expense", { ...input, amountMinor: 2 });
+		expect(corrected.structuredContent).toMatchObject({ replayed: false });
+	});
+
 	it("previews, persists and corrects discounted itemized receipts", async () => {
 		const client = await connect();
 		const input = {
