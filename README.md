@@ -46,8 +46,8 @@ Edita [`wrangler.jsonc`](wrangler.jsonc) para tu cuenta.
 - Para activar el **correo**, verifica tu dominio en Resend y configura `vars.RESEND_FROM_EMAIL`. Si
   prescindes del correo, elimina `RESEND_API_KEY` de `secrets.required`. Sin correo, nadie podrá
   recuperar una contraseña olvidada.
-- Para cambiar **cuánto duran las sesiones**, agrega `SESSION_IDLE_HOURS` o `SESSION_REMEMBERED_DAYS`
-  a `vars`. Consulta [Acceso a la cuenta](docs/account-access.md).
+- Para cambiar **cuánto duran las sesiones**, ajusta `SESSION_IDLE_HOURS` o `SESSION_REMEMBERED_DAYS`
+  en `vars`. Consulta [Acceso a la cuenta](docs/account-access.md).
 
 ### 3. Aplica las migraciones y publica
 

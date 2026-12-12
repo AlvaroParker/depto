@@ -11,11 +11,9 @@ export default {
 		if (access.err) console.error(JSON.stringify({ event: "account_access_cleanup_failed" }));
 		else console.info(JSON.stringify({ event: "account_access_cleanup", ...access.val }));
 		const result = await cleanupOAuthRecords(env.DB);
-		if (result.err) {
-			console.error(JSON.stringify({ event: "oauth_cleanup_failed" }));
-			throw new Error("OAuth maintenance failed.");
-		}
-		console.info(JSON.stringify({ event: "oauth_cleanup", ...result.val }));
+		if (result.err) console.error(JSON.stringify({ event: "oauth_cleanup_failed" }));
+		else console.info(JSON.stringify({ event: "oauth_cleanup", ...result.val }));
+		if (access.err || result.err) throw new Error("Scheduled account maintenance failed.");
 	},
 } satisfies ExportedHandler<CloudflareEnv>;
 

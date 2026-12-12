@@ -5,7 +5,7 @@ import { z } from "zod";
 import { SESSION_REMEMBERED_DAYS } from "@/lib/const/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { getSecureCookieOverride } from "@/lib/auth/cookies";
-import { accountSessionToken } from "@/lib/auth/session-token";
+import { accountSessionToken, accountSessionView } from "@/lib/auth/session-token";
 import { endAccountSession, startAccountSession } from "@/lib/db/account-sessions";
 import { describeDevice } from "@/lib/util/device-label";
 import { getClientAddress } from "@/lib/util/request";
@@ -23,19 +23,7 @@ const signInSchema = z.object({
 export const { auth, handlers, signIn, signOut } = NextAuth({
 	callbacks: {
 		jwt: accountSessionToken,
-		session({ session, token }) {
-			session.recoveryEmailVerified = token.recoveryEmailVerified === true;
-			session.remembered = token.remembered === true;
-			session.sessionId = token.sessionId ?? "";
-			if (token.sessionExpiresAt) {
-				Object.assign(session, { expires: new Date(token.sessionExpiresAt).toISOString() });
-			}
-			session.user.id = token.sub ?? "";
-			session.user.displayName =
-				typeof token.displayName === "string" ? token.displayName : (session.user.name ?? "");
-			session.user.username = typeof token.username === "string" ? token.username : "";
-			return session;
-		},
+		session: accountSessionView,
 	},
 	events: {
 		async signOut(message) {

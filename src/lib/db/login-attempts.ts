@@ -130,27 +130,3 @@ export async function clearUsernameLoginAttempts(
 	});
 	return result.ok ? Ok.EMPTY : result;
 }
-
-/**
- * A completed password reset proves who is asking, so the wrong guesses that led to it stop
- * blocking the sign-in that follows, from this address too.
- */
-export async function clearLoginAttemptsAfterReset({
-	clientAddress,
-	database = getDatabase(),
-	username,
-}: Omit<LoginAttemptInput, "now">): Promise<Result<void, DbError>> {
-	return safeDbCall(async () => {
-		const [usernameKey, addressKey] = await Promise.all([
-			scopeKey("username", normalizeUsername(username)),
-			scopeKey("ip", clientAddress),
-		]);
-		await database
-			.prepare(
-				`DELETE FROM login_attempts
-				 WHERE (scope = 'username' AND key_hash = ?) OR (scope = 'ip' AND key_hash = ?)`,
-			)
-			.bind(usernameKey, addressKey)
-			.run();
-	});
-}

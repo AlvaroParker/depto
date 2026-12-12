@@ -5,10 +5,18 @@ sesiones, y qué cambia al desplegar la migración `0026_account_access.sql`.
 
 ## Despliegue
 
-1. **Aplica la migración:** `pnpm db:migrate:remote`. Solo agrega columnas y tablas. La versión
-   anterior las ignora y sigue funcionando hasta que publiques la nueva.
-2. **Publica la aplicación:** `pnpm run deploy --secrets-file=.env.deploy`. La versión nueva no puede
-   funcionar sin la migración.
+1. Compila con `pnpm cf:build` y comprueba que `0026_account_access.sql` sea la única migración
+   pendiente con `pnpm exec wrangler d1 migrations list expenses-db --remote`.
+2. Anota la versión activa con `pnpm exec wrangler deployments status` y guarda el marcador de
+   recuperación de `pnpm exec wrangler d1 time-travel info expenses-db` antes de migrar.
+   Restaurarlo descartaría los movimientos posteriores. Resérvalo para una emergencia.
+3. Aplica la migración con `pnpm db:migrate:remote`. Solo agrega columnas y tablas.
+   La versión anterior las ignora y sigue funcionando hasta que publiques la nueva.
+4. Comprueba que no quedan migraciones pendientes y que
+   `pnpm exec wrangler d1 execute expenses-db --remote --command "PRAGMA foreign_key_check"`
+   no devuelve filas. Publica la compilación con `pnpm deploy:cf --secrets-file=.env.deploy`.
+5. Comprueba el ingreso, el resumen, las sesiones y el correo en Ajustes. Si tienes despliegue
+   automático, verifica esos mismos pasos en la ejecución y evita una segunda publicación.
 
 Al publicar:
 
@@ -18,7 +26,8 @@ Al publicar:
   correctas. Avisa que cada persona debe verificar el suyo en **Ajustes → Correo**. Mientras no lo
   haga, no podrá recuperar su cuenta si olvida la contraseña.
 
-Si debes volver a la versión anterior, conserva la base migrada. El Worker anterior rechaza las
+Si debes volver a la versión anterior, conserva la base migrada y usa
+`pnpm exec wrangler rollback <id-de-la-version-anterior>`. El Worker anterior rechaza las
 sesiones emitidas por la nueva versión porque no puede consultar las revocaciones por dispositivo.
 Quienes usaron la versión nueva tendrán que ingresar otra vez. Las cookies anteriores a esta
 actualización que aún no hayan vencido podrían volver a funcionar en la versión anterior. Para
@@ -35,7 +44,7 @@ Al ingresar, cada persona decide si marca **Recordar este dispositivo**.
 
 Puedes cambiar ambos plazos en `vars` de `wrangler.jsonc`. Escribe los valores entre comillas,
 por ejemplo `"SESSION_IDLE_HOURS": "4"` y `"SESSION_REMEMBERED_DAYS": "14"`. En desarrollo local,
-defínelos en `.env.local`.
+defínelos en `.env.development.local` para que la compilación de producción no los incorpore.
 
 | Variable                  | Predeterminado | Rango  |
 | ------------------------- | -------------- | ------ |

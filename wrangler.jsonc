@@ -65,6 +65,8 @@
 		// Keep this deployment private. Only household administrators may invite new accounts.
 		// Separate self-hosted installations can opt in as described in docs/household-registration.md.
 		"REGISTRATION_MODE": "private",
+		"SESSION_IDLE_HOURS": "8",
+		"SESSION_REMEMBERED_DAYS": "30",
 		"RESEND_FROM_EMAIL": "La cuenta <info@depto.parker.ci>",
 	},
 	"secrets": {

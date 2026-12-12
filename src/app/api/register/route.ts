@@ -40,6 +40,7 @@ export async function POST(request: Request): Promise<Response> {
 	}
 
 	const session = await auth();
+	if (session?.storageUnavailable) return databaseErrorResponse();
 	if (session?.user) {
 		return refusal(
 			409,

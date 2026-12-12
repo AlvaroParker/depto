@@ -30,6 +30,7 @@ type PageContext = { kind: "anonymous" } | SignedInContext;
 /** Resolves the signed-in account and its selected household once per server render. */
 export const getPageContext = cache(async (): Promise<PageContext> => {
 	const session = await auth();
+	if (session?.storageUnavailable) throw new Error("Could not load account session.");
 	if (!session?.user) return { kind: "anonymous" };
 	const account: SessionUser = {
 		displayName: session.user.displayName,

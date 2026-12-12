@@ -87,7 +87,8 @@ function ResetWithToken({ token }: { token: string }) {
 			<AuthCard focusTitle key="done" title="Tu contraseña cambió">
 				<AuthText>
 					Cerramos tus sesiones, desconectamos tus aplicaciones y anulamos tus invitaciones
-					pendientes. Ingresa con la contraseña nueva para continuar.
+					pendientes. Ingresa con la contraseña nueva para continuar. Si agotaste los intentos de
+					ingreso en esta conexión, espera hasta 15 minutos.
 				</AuthText>
 				{/* A full load, so nothing rendered for the closed session stays on screen. */}
 				<a className={authPrimaryLinkClassName} href="/login">

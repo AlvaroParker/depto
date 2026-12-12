@@ -9,7 +9,7 @@ import { DELETE as endSession } from "@/app/api/profile/sessions/[id]/route";
 import { DELETE as endOtherSessions } from "@/app/api/profile/sessions/route";
 import { auth } from "@/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
-import { accountSessionToken } from "@/lib/auth/session-token";
+import { accountSessionToken, accountSessionView } from "@/lib/auth/session-token";
 import { ACCOUNT_LINK_HOURLY_LIMIT, RECOVERY_IDENTIFIER_LIMIT } from "@/lib/const/auth";
 import {
 	issueEmailVerificationLink,
@@ -180,6 +180,41 @@ describe("account access", () => {
 			expect(resumed).toMatchObject({ remembered: true, sessionId: device.id });
 			// A legacy Worker treats an omitted version as zero, a valid account version.
 			expect(typeof (resumed!.sessionVersion ?? 0)).not.toBe("number");
+		});
+
+		it("keeps the device retryable but withholds the user during a failed session read", async () => {
+			const device = (await start("ana", new Date(), true))!;
+			const user = {
+				id: "ana",
+				displayName: "Ana",
+				username: "ana",
+				sessionId: device.id,
+				tokenExpiresAt: device.tokenExpiresAt.getTime(),
+			};
+			const session = {
+				expires: device.tokenExpiresAt.toISOString(),
+				user,
+				recoveryEmailVerified: true,
+				remembered: true,
+				sessionId: device.id,
+			};
+			const token = { ...user, sub: user.id };
+			state.database = undefined;
+			const unavailable = await accountSessionToken({ token });
+			state.database = database;
+			const view = accountSessionView({ token: unavailable!, session });
+			expect(Object.assign({ user: unavailable }, view)).toStrictEqual({
+				expires: session.expires,
+				storageUnavailable: true,
+				user: undefined,
+			});
+			const restored = await accountSessionToken({ token: unavailable! });
+			expect(accountSessionView({ token: restored!, session }).user?.id).toBe("ana");
+			actAs("ana", "another-device");
+			expect(
+				(await endSession(request(), { params: Promise.resolve({ id: device.id }) })).status,
+			).toBe(204);
+			expect(await accountSessionToken({ token: unavailable! })).toBeNull();
 		});
 
 		it("ends ordinary sessions when idle or after a day, and remembered ones on a fixed date", async () => {
@@ -495,8 +530,9 @@ describe("account access", () => {
 			const winner = responses[0].status === 204 ? NEW_PASSWORD : "otra-clave-de-prueba";
 
 			expect(await signIn("ana", PASSWORD)).toBeNull();
-			// The failed attempts that led to the reset do not block the new password.
-			expect(await signIn("ana", winner, "192.0.2.7")).toMatchObject({ id: "ana" });
+			// Recovery clears this account's lock, but cannot clear the connection-wide limit.
+			expect(await signIn("ana", winner, "192.0.2.7")).toBeNull();
+			expect(await signIn("ana", winner)).toMatchObject({ id: "ana" });
 			expect(await resume(session.id, "ana", new Date())).toBeNull();
 			expect(
 				await database.prepare("SELECT revoked_at FROM oauth_grants WHERE id = 'grant'").first(),
