@@ -148,6 +148,7 @@ export function ExpenseForm({
 	}
 
 	const [conflict, setConflict] = useState(false);
+	const [editUnconfirmed, setEditUnconfirmed] = useState(false);
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
 	const content = draftContentFromFields(fields);
 	const [initialContent] = useState(content);
@@ -251,8 +252,11 @@ export function ExpenseForm({
 			);
 			if (result.err) {
 				setErrors(result.val.errors ?? {});
-				if (result.val.code === "VERSION_CONFLICT") setConflict(true);
-				else setFormError(result.val.message);
+				if (result.val.code === "VERSION_CONFLICT") return setConflict(true);
+				// Only the answer is known to be missing. The edit may have been saved.
+				if (result.val.code === "NETWORK_ERROR" || (result.val.httpStatus ?? 0) >= 500)
+					setEditUnconfirmed(true);
+				setFormError(result.val.message);
 				return;
 			}
 			const href = `/expenses/${result.val.id}`;
@@ -261,9 +265,9 @@ export function ExpenseForm({
 				const upload = await uploadReceipt(result.val.id, receipt, setReceiptProgress);
 				setReceiptProgress(null);
 				if (upload.err) {
-					setSaved({ href, label: "Ir al gasto para subirlo" });
+					setSaved({ href, label: "Ir al gasto para revisarlo" });
 					setFormError(
-						"El gasto se guardó sin el comprobante. Abre el gasto para volver a subir el archivo.",
+						"El gasto se guardó, pero no pudimos confirmar que el comprobante se subiera. Abre el gasto para revisar el archivo.",
 					);
 					return;
 				}
@@ -406,10 +410,22 @@ export function ExpenseForm({
 						role="alert"
 					>
 						<p>
-							<strong className="block">El gasto cambió mientras lo editabas</strong>
-							No guardamos nada, para no borrar esos cambios. Los tuyos siguen aquí: compáralos con
-							la versión actual antes de cargarla.
+							<strong className="block">
+								{editUnconfirmed
+									? "El gasto guardado ya no es el que abriste"
+									: "El gasto cambió mientras lo editabas"}
+							</strong>
+							{editUnconfirmed
+								? "Un intento anterior quedó sin respuesta, así que tus cambios pueden estar ya guardados. También pudo cambiarlo otra persona. Este último intento no cambió nada."
+								: "Este intento no se guardó, para no borrar esos cambios."}{" "}
+							Lo que escribiste sigue aquí. Compáralo con la versión guardada antes de cargarla.
 						</p>
+						{receipt ? (
+							<p className="[overflow-wrap:anywhere]">
+								No subimos «{receipt.name}». Si la versión guardada ya tiene lo que necesitas, sube
+								el archivo desde la página del gasto.
+							</p>
+						) : null}
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
 							<a
 								className="border-line-strong bg-paper hover:bg-paper-strong focus-visible:outline-ink inline-flex min-h-11 items-center justify-center gap-2 rounded-full border px-5 font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -417,7 +433,7 @@ export function ExpenseForm({
 								rel="noreferrer"
 								target="_blank"
 							>
-								Ver versión actual <ExternalLink aria-hidden size={15} />
+								Ver versión guardada <ExternalLink aria-hidden size={15} />
 							</a>
 							<Button onClick={() => window.location.reload()} variant="ghost">
 								Descartar lo mío y cargarla

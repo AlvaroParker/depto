@@ -440,7 +440,8 @@ describe("expense form with receipt lines", () => {
 	};
 
 	function save() {
-		const request = vi.fn(() => new Promise<Response>(() => {}));
+		// An answer that never came would keep every later form in this file saving.
+		const request = vi.fn(() => Promise.reject(new TypeError("offline")));
 		vi.stubGlobal("fetch", request);
 		fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
 		const [call] = request.mock.calls as unknown as [string, RequestInit][];
@@ -489,6 +490,30 @@ describe("expense form with receipt lines", () => {
 			shareAllocations: [{ shareAmountMinor: 500 }, { shareAmountMinor: 501 }],
 		});
 		expect(renamed).not.toHaveProperty("itemization");
+	});
+
+	it("does not claim that nothing was saved when an earlier answer was lost", async () => {
+		const request = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockResolvedValueOnce(
+				Response.json({ code: "VERSION_CONFLICT", message: "" }, { status: 409 }),
+			);
+		vi.stubGlobal("fetch", request);
+		const user = userEvent.setup();
+		const { container } = renderForm(expense);
+		const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
+		await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
+		const submit = screen.getByRole("button", { name: "Guardar cambios" });
+		await user.click(submit);
+		await screen.findByText(/No pudimos conectarnos/);
+		await waitFor(() => expect(submit).toBeEnabled());
+		await user.click(submit);
+		const explanation = (await screen.findByText(/intento anterior quedó sin respuesta/)).closest(
+			'[role="alert"]',
+		);
+		expect(explanation).toHaveTextContent("pueden estar ya guardados");
+		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
 	});
 
 	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
