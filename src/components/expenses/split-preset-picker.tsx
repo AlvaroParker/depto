@@ -88,7 +88,11 @@ export function SplitPresetPicker({
 }: PickerProps) {
 	const [open, setOpen] = useState(false);
 	const [selectedId, setSelectedId] = useState("");
-	const [notice, setNotice] = useState<{ message: string; retry: boolean } | null>(null);
+	const [notice, setNotice] = useState<{
+		message: string;
+		retry?: boolean;
+		refresh?: boolean;
+	} | null>(null);
 	const [pending, setPending] = useState<"refresh" | "apply" | null>(null);
 	// What the server answered after someone changed a division. Newer page data replaces it.
 	const [refreshed, setRefreshed] = useState<{ from: PresetCatalog; catalog: PresetCatalog }>();
@@ -188,7 +192,7 @@ export function SplitPresetPicker({
 		});
 		if (!finish(controller)) return;
 		if (result.err) {
-			setNotice({ message: result.val.message, retry: false });
+			setNotice({ message: result.val.message, refresh: true });
 			return;
 		}
 		setNotice(null);
@@ -235,7 +239,7 @@ export function SplitPresetPicker({
 		close("shareAllocations");
 	}
 
-	const error = notice?.message ?? proposal?.error;
+	const error = notice?.refresh ? notice.message : (proposal?.error ?? notice?.message);
 	const { snapshot } = proposal ?? {};
 	// Every division gets the room of the largest, so comparing them never moves the selector.
 	const size = {
@@ -286,12 +290,13 @@ export function SplitPresetPicker({
 			</div>
 			<Dialog open={open} title="Vista previa" onClose={() => close()}>
 				<div
-					className="flex h-[min(calc(20rem+var(--people)*4.25rem),calc(100dvh-6rem))] min-h-80 min-w-0 flex-col gap-3 text-sm [overflow-wrap:anywhere] [overflow-anchor:none] sm:h-[min(calc(18rem+var(--people)*4.25rem),calc(100dvh-9.5rem))]"
+					className="flex h-[min(calc(20rem+var(--people)*4.25rem),calc(100dvh-6rem))] min-h-80 min-w-0 flex-col gap-3 text-sm [overflow-wrap:anywhere] [overflow-anchor:none] max-[300px]:h-[calc(100dvh-8rem)] sm:h-[min(calc(18rem+var(--people)*4.25rem),calc(100dvh-9.5rem))]"
 					style={size}
 				>
 					<SelectField
 						id="preset"
 						label="División guardada"
+						title={selected?.name}
 						disabled={!catalog.presets.length}
 						value={selected?.id ?? ""}
 						onChange={(event) => {
@@ -328,7 +333,7 @@ export function SplitPresetPicker({
 					</SelectField>
 					<div
 						aria-label="Reparto por persona"
-						className="border-line focus-visible:outline-accent min-h-16 flex-1 overflow-y-auto overscroll-contain border-y focus-visible:outline-2"
+						className="border-line focus-visible:outline-accent min-h-16 flex-1 overflow-y-auto overscroll-contain border-y focus-visible:outline-2 max-[300px]:min-h-24"
 						role="region"
 						tabIndex={0}
 					>
@@ -364,7 +369,7 @@ export function SplitPresetPicker({
 							</dl>
 						) : null}
 					</div>
-					{snapshot ? (
+					{selected && snapshot ? (
 						<>
 							<p className="flex flex-wrap justify-between gap-x-4 font-bold">
 								{/* On a short screen part of the list is below the fold. */}
@@ -377,8 +382,8 @@ export function SplitPresetPicker({
 							</p>
 							<p className="text-ink-muted leading-5 text-pretty">
 								{openAccount
-									? "La cuenta abierta pasará a montos específicos. Las demás personas ya no podrán ajustar su parte."
-									: "Reemplaza las personas y los montos del formulario."}
+									? `Con «${selected.name}», la cuenta abierta pasará a montos específicos. Las demás personas ya no podrán ajustar su parte.`
+									: `«${selected.name}» reemplazará las personas y los montos del formulario.`}
 								{clearPayments ? (
 									<strong className="text-ink"> Se desmarcarán los reembolsos iniciales.</strong>
 								) : null}
@@ -409,7 +414,7 @@ export function SplitPresetPicker({
 					<div className="flex flex-wrap justify-end gap-2">
 						<Button
 							aria-disabled={!!pending}
-							className="mr-auto px-2 aria-disabled:cursor-progress aria-disabled:opacity-55"
+							className="mr-auto min-w-[min(100%,7.5rem)] px-2 aria-disabled:cursor-progress aria-disabled:opacity-55"
 							variant="ghost"
 							onClick={refresh}
 						>

@@ -155,15 +155,15 @@ function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
 /** A reviewed split can include someone who regained access after the form opened.
  * Only Apply adds them. Never drop other people or their edits on a catalog refresh. */
 export function usePresetRoster(loaded: Participant[]) {
-	const [added, setAdded] = useState<Participant[]>([]);
-	const participants = useMemo(() => {
-		if (!added.length) return loaded;
-		const extra = added.filter((person) => !loaded.some((p) => p.id === person.id));
-		return [...loaded, ...extra].sort((a, b) => a.sortOrder - b.sortOrder);
-	}, [added, loaded]);
+	const [extended, setExtended] = useState<{ from: Participant[]; people: Participant[] }>();
+	const participants = extended?.from === loaded ? extended.people : loaded;
 	function include(people: Participant[]) {
 		const extra = people.filter((person) => !participants.some((p) => p.id === person.id));
-		if (extra.length) setAdded([...added, ...extra]);
+		if (extra.length)
+			setExtended({
+				from: loaded,
+				people: [...participants, ...extra].sort((a, b) => a.sortOrder - b.sortOrder),
+			});
 	}
 	return { participants, include };
 }
@@ -1168,12 +1168,19 @@ export function ExpenseFields({
 												aria-describedby={invalid ? messageId : undefined}
 												aria-invalid={invalid}
 												aria-label={`Monto de ${participant.name}`}
-												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 scroll-mt-12 scroll-mb-24 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
+												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 scroll-mt-12 scroll-mb-24 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60 max-[300px]:scroll-mb-40 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
 												disabled={financialFieldsLocked || isOpenPayer}
 												id={`share-${participant.id}`}
 												inputMode="numeric"
 												onChange={(event) =>
 													fields.changeShareAmount(participant.id, event.target.value)
+												}
+												// A browser can consider the field visible underneath the sticky total.
+												onFocus={(event) =>
+													event.currentTarget.scrollIntoView?.({
+														block: "nearest",
+														behavior: "instant",
+													})
 												}
 												value={
 													isOpenPayer
@@ -1196,7 +1203,7 @@ export function ExpenseFields({
 							    hidden behind it. */}
 							<div className="border-line-strong bg-paper sticky bottom-[var(--mobile-navigation-offset,0px)] z-10 -mx-4 -mb-4 grid min-w-0 gap-1 rounded-b-2xl border-t px-4 py-3 text-sm [overflow-wrap:anywhere] tabular-nums max-[330px]:-mx-1 max-[330px]:px-1 [@media(max-height:30rem)]:static">
 								<div
-									className="flex flex-wrap items-center justify-between gap-x-2"
+									className="flex flex-wrap items-center justify-between gap-x-2 max-[255px]:text-xs max-[255px]:tracking-tight"
 									aria-live="polite"
 								>
 									{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
