@@ -52,6 +52,10 @@ export function PersonalDebtOverview({
 
 	function showPaid(payment: BulkPaymentResponse) {
 		const summary = `${expenseCountLabel(payment.paidExpenseCount)} por ${formatMoney(payment.amountPaidMinor)} a ${payment.paidToParticipant.name}.`;
+		const unknown =
+			payment.evidence === "reconstructed_unverified"
+				? ` Solo conservamos el registro de ${formatMoney(payment.recordedMinor)}. No sabemos qué pasó con el resto.`
+				: "";
 		const since = payment.voidedAt
 			? " Después se anuló."
 			: payment.unappliedMinor
@@ -59,7 +63,7 @@ export function PersonalDebtOverview({
 				: "";
 		setSuccess(
 			payment.replayed
-				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${since} El reintento no modificó los comprobantes. Puedes revisarlos o cambiarlos en cada gasto.`
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since} El reintento no modificó los comprobantes. Puedes revisarlos o cambiarlos en cada gasto.`
 				: `Pago registrado: ${summary}`,
 		);
 		setSelectedDebt(null);

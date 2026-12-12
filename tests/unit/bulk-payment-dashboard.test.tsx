@@ -153,6 +153,34 @@ describe("bulk payment dashboard", () => {
 		expect(mocks.refresh).toHaveBeenCalledOnce();
 	});
 
+	it("says when part of an earlier payment is no longer on record", async () => {
+		mocks.payAllDebt.mockResolvedValue(
+			Ok({
+				amountPaidMinor: 100_000,
+				appliedMinor: 60_000,
+				evidence: "reconstructed_unverified",
+				heldMinor: 0,
+				paidAt: "2026-07-12T15:00:00.000Z",
+				paidExpenseCount: 6,
+				paidToParticipant: debt.participant,
+				proofAttached: false,
+				recordedMinor: 60_000,
+				replayed: true,
+				unappliedMinor: 0,
+				voidedAt: null,
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await user.click(await screen.findByRole("button", { name: "Registrar pago de $100.000" }));
+
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto.",
+		);
+	});
+
 	it("withdraws the reviewed total when the server detects a currency change", async () => {
 		mocks.payAllDebt.mockResolvedValue(
 			Err({ code: "UNSUPPORTED_CURRENCY", message: "Hay gastos en otra moneda." }),
