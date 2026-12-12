@@ -54,7 +54,7 @@ describe("buildReceiptBreakdown", () => {
 		expect(breakdown.people.map((p) => [p.name, p.itemCount, p.leftHousehold, p.isViewer])).toEqual(
 			[
 				["Caro", 2, false, false],
-				["Beto", 2, true, false],
+				["Beto (ya no está en la casa)", 2, true, false],
 				["Ana", 2, false, true],
 			],
 		);
@@ -120,7 +120,12 @@ describe("buildReceiptBreakdown", () => {
 		camila.participant.name = "Camila Eugenia de los Ángeles Montenegro";
 		neighbor.participant.name = other;
 
-		const { people } = buildReceiptBreakdown({ ...context, expense, itemization });
+		const { people } = buildReceiptBreakdown({
+			...context,
+			activeParticipants: expense.shares.map(({ participant }) => participant),
+			expense,
+			itemization,
+		});
 
 		expect(people[0]).toMatchObject({ name: camila.participant.name, shortName });
 		expect(people[2].shortName).toBe(ana.participant.name);
@@ -129,17 +134,30 @@ describe("buildReceiptBreakdown", () => {
 	it("distinguishes namesakes on a product and in the totals, including a payer outside the split", () => {
 		const { expense, itemization } = purchase();
 		expense.shares[0].participant.name = expense.shares[1].participant.name = "Camila";
-		expense.payer = { id: "p_camila", name: "Camila", slug: "camila", sortOrder: 4 };
+		expense.payer = { id: "p_camila", name: "Camila", slug: "camila", sortOrder: -1 };
+		const activeParticipants = expense.shares.map(({ participant }) => participant);
 		const { lines, payerName, people, reconciles } = buildReceiptBreakdown({
 			...context,
-			activeParticipants: [{ id: "other", name: "Camila", slug: "other", sortOrder: -1 }],
+			activeParticipants,
 			expense,
 			itemization,
 		});
-		expect(payerName).toBe("Camila (4)");
+		expect(payerName).toBe("Camila (ya no está en la casa)");
 		expect(reconciles).toBe(true);
-		expect(people.map((person) => person.name)).toEqual(["Camila (2)", "Camila (3)", "Ana"]);
+		expect(people.map((person) => person.name)).toEqual(["Camila (1)", "Camila (2)", "Ana"]);
 		expect(lines[0].shares.map(({ person }) => person.shortName)).toEqual([
+			"Camila (1)",
+			"Camila (2)",
+			"Ana",
+		]);
+		const rejoined = buildReceiptBreakdown({
+			...context,
+			activeParticipants: [...activeParticipants, expense.payer],
+			expense,
+			itemization,
+		});
+		expect(rejoined.payerName).toBe("Camila (1)");
+		expect(rejoined.people.map((person) => person.name)).toEqual([
 			"Camila (2)",
 			"Camila (3)",
 			"Ana",

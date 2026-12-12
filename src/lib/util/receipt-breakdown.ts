@@ -1,7 +1,11 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
-import { comparableName, participantNames } from "@/lib/util/participant-names";
+import {
+	comparableName,
+	participantNames,
+	withoutDepartureNote,
+} from "@/lib/util/participant-names";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 export interface ReceiptPerson {
@@ -68,6 +72,19 @@ function shortenName(name: string, otherNames: string[]): string {
 	return name;
 }
 
+/** Keep the payer, shares and lines in the same order as the household's current namesakes. */
+export function expenseParticipantNames(
+	expense: Pick<ExpenseDetail, "payer" | "shares">,
+	activeParticipants: readonly Participant[],
+) {
+	const people = [expense.payer, ...expense.shares.map(({ participant }) => participant)];
+	// Current records replace historical references. The payer may have no share at all.
+	return participantNames([
+		...people.map((person) => ({ ...person, active: false })),
+		...activeParticipants,
+	]);
+}
+
 /**
  * Arranges a stored itemization for display. Every amount comes from the persisted lines, and
  * totals are added up from them so that `reconciles` compares two independent records.
@@ -83,28 +100,27 @@ export function buildReceiptBreakdown({
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
 }): ReceiptBreakdown {
-	// Two members can have the same display name. Number namesakes in the same
-	// household order as the split so all parts of this receipt identify them alike.
-	const participants = expense.shares.map(({ participant }) => participant);
-	// Someone can advance the purchase without consuming any of it. Include them
-	// when distinguishing names, but only actual shares belong in the totals.
-	if (!participants.some(({ id }) => id === expense.payer.id)) participants.push(expense.payer);
 	const activeParticipantIds = new Set(activeParticipants.map(({ id }) => id));
-	const displayNames = participantNames([...activeParticipants, ...participants]);
-	const names = participants.map(({ id }) => displayNames.get(id)!);
-	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
-		chargeCount: 0,
-		id: participant.id,
-		isViewer: participant.id === viewerParticipantId,
-		itemCount: 0,
-		leftHousehold: !activeParticipantIds.has(participant.id),
-		name: names[index],
-		shortName: shortenName(
-			names[index],
-			[...displayNames].flatMap(([id, name]) => (id === participant.id ? [] : [name])),
-		),
-		totalMinor: 0,
-	}));
+	const displayNames = expenseParticipantNames(expense, activeParticipants);
+	const people = expense.shares.map(({ participant }): ReceiptPerson => {
+		const name = displayNames.get(participant.id)!;
+		const leftHousehold = !activeParticipantIds.has(participant.id);
+		return {
+			chargeCount: 0,
+			id: participant.id,
+			isViewer: participant.id === viewerParticipantId,
+			itemCount: 0,
+			leftHousehold,
+			name,
+			shortName: leftHousehold
+				? `${withoutDepartureNote(name)} (salió)`
+				: shortenName(
+						name,
+						[...displayNames].flatMap(([id, name]) => (id === participant.id ? [] : [name])),
+					),
+			totalMinor: 0,
+		};
+	});
 	const items = [
 		...itemization.items.filter((item) => item.type !== "charge"),
 		...itemization.items.filter((item) => item.type === "charge"),
@@ -149,7 +165,7 @@ export function buildReceiptBreakdown({
 		chargesMinor: sum(lines.filter((line) => line.isCharge).map((line) => line.beforeMinor)),
 		discountMinor,
 		lines,
-		payerName: names[participants.findIndex(({ id }) => id === expense.payer.id)],
+		payerName: displayNames.get(expense.payer.id)!,
 		people,
 		reconciles:
 			totalMinor === expense.amountMinor &&

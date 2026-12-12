@@ -12,7 +12,7 @@ import { findExpenseById, findExpenseForReview } from "@/lib/db/expenses";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
-import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
+import { buildReceiptBreakdown, expenseParticipantNames } from "@/lib/util/receipt-breakdown";
 
 interface ExpenseDetailPageProps {
 	params: Promise<{ id: string }>;
@@ -31,24 +31,27 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;
-	const bankTransferDetails = await findBankTransferDetails(actor.householdId, expense.payer.id);
+	const [bankTransferDetails, members] = await Promise.all([
+		findBankTransferDetails(actor.householdId, expense.payer.id),
+		findActiveParticipants(actor.householdId),
+	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
-	// Only itemized expenses name people line by line, so only they need the current roster.
-	const members = expense.itemization ? await findActiveParticipants(actor.householdId) : null;
-	if (members?.err) throw new Error("Could not load household members.");
-	const breakdown =
-		expense.itemization && members
-			? buildReceiptBreakdown({
-					activeParticipants: members.val,
-					expense,
-					itemization: expense.itemization,
-					viewerParticipantId: actor.participantId,
-				})
-			: null;
+	if (members.err) throw new Error("Could not load household members.");
+	const breakdown = expense.itemization
+		? buildReceiptBreakdown({
+				activeParticipants: members.val,
+				expense,
+				itemization: expense.itemization,
+				viewerParticipantId: actor.participantId,
+			})
+		: null;
+	const names = breakdown
+		? new Map(breakdown.people.map(({ id, name }) => [id, name]))
+		: expenseParticipantNames(expense, members.val);
 	const participantNames = Object.fromEntries(
-		breakdown?.people.map(({ id, name }) => [id, name]) ?? [],
+		expense.shares.map(({ participant }) => [participant.id, names.get(participant.id)!]),
 	);
-	const payerName = breakdown?.payerName ?? expense.payer.name;
+	const payerName = breakdown?.payerName ?? names.get(expense.payer.id)!;
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<div className="flex items-center justify-between gap-4">
