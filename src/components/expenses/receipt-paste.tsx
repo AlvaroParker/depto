@@ -27,6 +27,10 @@ export interface PastedReceipt {
 interface ReceiptPasteProps {
 	/** How many more lines fit in this receipt. */
 	capacity: number;
+	/** The total written so far, which a pasted one would replace. */
+	currentTotalMinor: number;
+	/** The person just opened it, instead of coming back to what they had left here. */
+	focusOnMount: boolean;
 	onAdd: (pasted: PastedReceipt) => void;
 	onClose: () => void;
 	onTextChange: (text: string) => void;
@@ -37,9 +41,17 @@ interface ReceiptPasteProps {
 function describe(
 	entry: Exclude<ReceiptTextEntry, { kind: "error" }>,
 	participants: Participant[],
+	currentTotalMinor: number,
 ) {
 	if (entry.kind === "total")
-		return { amount: formatMoney(entry.amountMinor), label: "Total de la boleta", note: "" };
+		return {
+			amount: formatMoney(entry.amountMinor),
+			label: "Total de la boleta",
+			note:
+				currentTotalMinor && currentTotalMinor !== entry.amountMinor
+					? `Reemplaza el total actual, ${formatMoney(currentTotalMinor)}`
+					: "",
+		};
 	if (entry.kind === "discount")
 		return {
 			amount: `−${formatMoney(entry.amountMinor)}`,
@@ -63,6 +75,8 @@ function describe(
 
 export function ReceiptPaste({
 	capacity,
+	currentTotalMinor,
+	focusOnMount,
 	onAdd,
 	onClose,
 	onTextChange,
@@ -77,7 +91,9 @@ export function ReceiptPaste({
 	const errorCount = entries.length - valid.length;
 	const tooMany = lines.length > capacity;
 
-	useEffect(() => textarea.current?.focus(), []);
+	useEffect(() => {
+		if (focusOnMount) textarea.current?.focus();
+	}, [focusOnMount]);
 
 	function add() {
 		if (valid.length === 0 || tooMany) return;
@@ -87,9 +103,7 @@ export function ReceiptPaste({
 				0,
 			),
 			items: lines,
-			totalMinor:
-				valid.flatMap((entry) => (entry.kind === "total" ? [entry.amountMinor] : [])).at(-1) ||
-				null,
+			totalMinor: valid.find((entry) => entry.kind === "total")?.amountMinor || null,
 		});
 		// What could not be read stays here to be corrected.
 		onTextChange(
@@ -110,7 +124,7 @@ export function ReceiptPaste({
 				</label>
 				<textarea
 					aria-describedby={`${id}-format`}
-					className="border-line-strong bg-paper text-ink placeholder:text-ink-faint focus:border-accent focus:ring-accent/15 min-h-40 w-full min-w-0 resize-y rounded-xl border px-3 py-2.5 font-mono! text-base leading-6 outline-none focus:ring-3 @xl:text-sm!"
+					className="border-line-strong bg-paper text-ink placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 min-h-40 w-full min-w-0 resize-y rounded-xl border px-3 py-2.5 font-mono! text-base leading-6 outline-none focus:ring-3 @xl:text-sm!"
 					data-paste-text
 					id={`${id}-text`}
 					onChange={(event) => onTextChange(event.target.value)}
@@ -151,7 +165,7 @@ export function ReceiptPaste({
 						const failed = entry.kind === "error";
 						const shown = failed
 							? { amount: "", label: entry.source, note: entry.error }
-							: describe(entry, participants);
+							: describe(entry, participants, currentTotalMinor);
 						const Icon = failed ? CircleAlert : CircleCheck;
 						return (
 							<li className="flex min-w-0 items-start gap-2.5 py-2" key={index}>

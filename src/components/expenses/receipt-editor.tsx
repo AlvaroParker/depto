@@ -15,8 +15,10 @@ import {
 } from "lucide-react";
 import {
 	type ClipboardEvent,
+	type Dispatch,
 	type KeyboardEvent,
 	type Ref,
+	type SetStateAction,
 	useCallback,
 	useEffect,
 	useImperativeHandle,
@@ -26,8 +28,12 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { PeoplePicker } from "@/components/expenses/people-picker";
-import { LINE_GRID, ReceiptLineRow } from "@/components/expenses/receipt-line-row";
-import { type ReceiptOriginal, ReceiptOriginalView } from "@/components/expenses/receipt-original";
+import { amountColumns, LINE_GRID, ReceiptLineRow } from "@/components/expenses/receipt-line-row";
+import {
+	type OriginalPlace,
+	type ReceiptOriginal,
+	ReceiptOriginalView,
+} from "@/components/expenses/receipt-original";
 import { type PastedReceipt, ReceiptPaste } from "@/components/expenses/receipt-paste";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -38,12 +44,17 @@ import type { Participant } from "@/lib/types/participant";
 import { cn } from "@/lib/util/cn";
 import { formatMoney } from "@/lib/util/format";
 import {
+	amountFieldId,
 	blankLine,
+	describeProblems,
 	isBlankLine,
 	isCharge,
 	lineProblems,
 	MAX_RECEIPT_LINES,
+	RECEIPT_DISCOUNT_ID,
 	type ReceiptTotals,
+	type UnreadableAmounts,
+	unreadableFields,
 } from "@/lib/util/receipt-lines";
 
 const WIDE = "(min-width: 80rem)";
@@ -60,24 +71,37 @@ function useWideScreen(): boolean {
 	);
 }
 
-/** "Ana", "Ana y Luis", "3 personas": enough to scan a column of lines. */
+/** "Ana", "Ana R." when there is another Ana, or "2 personas": short enough to never be cut. */
 function summarizePeople(ids: string[] | undefined, participants: Participant[]): string {
 	if (!ids) return "Todos";
 	const people = participants.filter((person) => ids.includes(person.id));
 	if (people.length === 0) return "Nadie";
-	if (people.length > 2) return `${people.length} personas`;
-	const firstName = ({ id, name }: Participant) => {
-		const [first] = name.split(" ");
-		const shared = participants.some(
-			(other) => other.id !== id && other.name.split(" ")[0] === first,
-		);
-		return shared ? name : first;
-	};
-	return people.map(firstName).join(" y ");
+	if (people.length > 1) return `${people.length} personas`;
+	const [{ id, name }] = people;
+	const others = participants.filter((other) => other.id !== id);
+	const words = name.split(/\s+/);
+	const [first] = words;
+	if (others.every((other) => other.name.split(/\s+/)[0] !== first)) return first;
+	const initial = (of: string[]) => (of.length > 1 ? `${of[0]} ${of.at(-1)![0]}.` : of[0]);
+	const short = initial(words);
+	return others.some((other) => initial(other.name.split(/\s+/)) === short) ? name : short;
 }
 
 function countLines(count: number): string {
 	return count === 1 ? "1 línea" : `${count} líneas`;
+}
+
+function hasUnreadable(lineId: string, unreadable: UnreadableAmounts): boolean {
+	return (["price", "discount"] as const).some(
+		(amount) => unreadable[amountFieldId(lineId, amount)] !== undefined,
+	);
+}
+
+/** The people are chosen above, with the rest of the expense. */
+function choosePeople() {
+	const group = document.getElementById("participantIds");
+	group?.querySelector<HTMLElement>("input:not(:disabled)")?.focus({ preventScroll: true });
+	group?.scrollIntoView({ block: "center" });
 }
 
 /** Moves to another line by its id once it is on the page. */
@@ -91,6 +115,11 @@ export interface ReceiptEditorHandle {
 	check: (options?: { allowUnfinished: boolean }) => boolean;
 }
 
+interface PendingPaste {
+	open: boolean;
+	text: string;
+}
+
 interface ReceiptEditorProps {
 	amountMinor: number;
 	error?: string;
@@ -98,13 +127,17 @@ interface ReceiptEditorProps {
 	onAmountChange: (amountMinor: number) => void;
 	onAttach: (file: File) => void;
 	onChange: (update: (current: DraftItemization) => DraftItemization) => void;
+	onPasteChange: Dispatch<SetStateAction<PendingPaste>>;
+	onUnreadable: (field: string, text: string | undefined) => void;
 	original: ReceiptOriginal | null;
 	participantIds: string[];
 	participants: Participant[];
+	paste: PendingPaste;
 	/** What each person owed before this edit. */
 	previousShares?: Record<string, number>;
 	ref?: Ref<ReceiptEditorHandle>;
 	totals: ReceiptTotals;
+	unreadable: UnreadableAmounts;
 }
 
 export function ReceiptEditor({
@@ -114,44 +147,68 @@ export function ReceiptEditor({
 	onAmountChange,
 	onAttach,
 	onChange,
+	onPasteChange: setPaste,
+	onUnreadable,
 	original,
 	participantIds,
 	participants,
+	paste,
 	previousShares,
 	ref,
 	totals,
+	unreadable,
 }: ReceiptEditorProps) {
 	const { discountMinor, items } = itemization;
 	const root = useRef<HTMLDivElement>(null);
-	const current = useRef(items);
+	const toolbar = useRef<HTMLDivElement>(null);
+	const summary = useRef<HTMLDivElement>(null);
+	const current = useRef({ items, unreadable });
 	const rangeStart = useRef<string | null>(null);
+	const [originalPlace, setOriginalPlace] = useState<OriginalPlace>();
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-	const [flagged, setFlagged] = useState<ReadonlySet<string>>(new Set());
+	// Amounts recovered from before are already known to be wrong.
+	const [flagged, setFlagged] = useState<ReadonlySet<string>>(
+		() => new Set(items.filter((item) => hasUnreadable(item.id!, unreadable)).map(({ id }) => id!)),
+	);
 	const [focus, setFocus] = useState<FocusRequest | null>(null);
 	const [removed, setRemoved] = useState<Array<{ index: number; item: DraftItem }>>([]);
 	const [picker, setPicker] = useState<{
 		anchor: HTMLElement;
 		bulk: boolean;
-		changed?: boolean;
 		ids: string[];
 	} | null>(null);
-	const [paste, setPaste] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
+	/** Where the keyboard continues once the picker closes. */
+	const afterPicker = useRef<HTMLElement | null>(null);
+	const [pasteOpened, setPasteOpened] = useState(false);
 	const [originalOpen, setOriginalOpen] = useState(false);
 	const [peopleOpen, setPeopleOpen] = useState(false);
 	const [announcement, setAnnouncement] = useState("");
 	const wide = useWideScreen();
 
 	useEffect(() => {
-		current.current = items;
-	}, [items]);
+		current.current = { items, unreadable };
+	}, [items, unreadable]);
 
 	const products = items.filter((item) => !isCharge(item));
 	const charges = items.filter(isCharge);
-	const written = items.filter((item) => !isBlankLine(item));
-	const unfinished = written.filter((item) => lineProblems(item).length > 0);
+	const written = items.filter((item) => !isBlankLine(item, unreadable));
+	const unfinished = written.filter((item) => lineProblems(item, unreadable).length > 0);
 	const chosen = items.filter((item) => selected.has(item.id!));
 	const difference = amountMinor - totals.sumMinor;
-	const balanced = written.length > 0 && amountMinor > 0 && difference === 0;
+	const unreadableDiscount = unreadable[RECEIPT_DISCOUNT_ID];
+	const [discountLeft, setDiscountLeft] = useState(unreadableDiscount !== undefined);
+	const unreadableAmount = unreadableFields(itemization, unreadable).length > 0;
+	const nobodyShares = written.length > 0 && participantIds.length === 0;
+	// Dividing without this discount would contradict the receipt.
+	const sharesUnknown = totals.discountExceedsProducts || unreadableDiscount !== undefined;
+	const discountMistaken = discountLeft && unreadableDiscount !== undefined;
+	const balanced =
+		written.length > 0 &&
+		amountMinor > 0 &&
+		difference === 0 &&
+		!unreadableAmount &&
+		!nobodyShares &&
+		!totals.discountExceedsProducts;
 	const status =
 		written.length === 0
 			? "Agrega la primera línea"
@@ -163,10 +220,16 @@ export function ReceiptEditor({
 						? `Faltan ${formatMoney(difference)} por anotar`
 						: difference < 0
 							? `Las líneas superan el total por ${formatMoney(-difference)}`
-							: "Cuadra con el total";
+							: unreadableAmount
+								? "Hay montos por corregir"
+								: nobodyShares
+									? "Falta elegir a las personas"
+									: "Cuadra con el total";
 
 	// Read out the result once the person pauses, not on every digit.
-	const spoken = `${status}. Las líneas suman ${formatMoney(totals.sumMinor)}.`;
+	const spoken = sharesUnknown
+		? `${status}.`
+		: `${status}. Las líneas suman ${formatMoney(totals.sumMinor)}.`;
 	const firstStatus = useRef(spoken);
 	useEffect(() => {
 		if (firstStatus.current === spoken) return;
@@ -187,15 +250,23 @@ export function ReceiptEditor({
 	}, [focus, goToLine]);
 
 	const showProblems = useCallback(() => {
-		const broken = current.current.filter(
-			(item) => !isBlankLine(item) && lineProblems(item).length > 0,
+		const { items: lines, unreadable: texts } = current.current;
+		const broken = lines.filter(
+			(item) => !isBlankLine(item, texts) && lineProblems(item, texts).length > 0,
 		);
 		setFlagged(new Set(broken.map((item) => item.id!)));
 		if (broken.length === 0) return false;
-		const [problem] = lineProblems(broken[0]);
+		const [problem] = lineProblems(broken[0], texts);
 		goToLine(broken[0].id!, problem);
 		return true;
 	}, [goToLine]);
+
+	const flagAmounts = useCallback((id: string) => {
+		if (hasUnreadable(id, current.current.unreadable))
+			setFlagged((before) => new Set(before).add(id));
+	}, []);
+	// The message makes the line taller. Waiting keeps a button below from moving while it is pressed.
+	const leaveAmount = useCallback((id: string) => setTimeout(flagAmounts, 250, id), [flagAmounts]);
 	const pendingPaste = paste.open && Boolean(paste.text.trim());
 	// What a blocked save reported. Any change to the receipt clears it.
 	const situation = JSON.stringify([amountMinor, discountMinor, items, pendingPaste]);
@@ -222,6 +293,10 @@ export function ReceiptEditor({
 			return block("Revisa el descuento de la boleta.", "#receipt-discount");
 		if (difference !== 0)
 			return block("Las líneas deben sumar el total de la boleta.", "[data-use-sum]");
+		if (nobodyShares) {
+			choosePeople();
+			return block("Elige entre quiénes se divide la boleta.");
+		}
 		return true;
 	}
 	useImperativeHandle(ref, () => ({ check }));
@@ -248,10 +323,10 @@ export function ReceiptEditor({
 	);
 
 	const selectLine = useCallback((id: string, checked: boolean, range: boolean) => {
-		const order = [
-			...current.current.filter((item) => !isCharge(item)),
-			...current.current.filter(isCharge),
-		].map((item) => item.id!);
+		const lines = current.current.items;
+		const order = [...lines.filter((item) => !isCharge(item)), ...lines.filter(isCharge)].map(
+			(item) => item.id!,
+		);
 		const from = range && rangeStart.current ? order.indexOf(rangeStart.current) : -1;
 		const to = order.indexOf(id);
 		const affected = from < 0 ? [id] : order.slice(Math.min(from, to), Math.max(from, to) + 1);
@@ -268,18 +343,20 @@ export function ReceiptEditor({
 
 	const removeLines = useCallback(
 		(ids: string[]) => {
-			const gone = current.current.flatMap((item, index) =>
+			const before = current.current.items;
+			const gone = before.flatMap((item, index) =>
 				ids.includes(item.id!) ? [{ index, item }] : [],
 			);
 			changeItems((lines) => lines.filter((line) => !ids.includes(line.id!)));
 			setSelected(new Set());
-			const worthUndoing = gone.filter(({ item }) => !isBlankLine(item));
+			const worthUndoing = gone.filter(
+				({ item }) => !isBlankLine(item, current.current.unreadable),
+			);
 			setRemoved(worthUndoing);
 			if (worthUndoing.length)
 				setAnnouncement(`Quitaste ${countLines(worthUndoing.length)}. Puedes deshacerlo.`);
 			// The button that had the focus is gone. The next one like it does not open a phone keyboard.
-			const next =
-				current.current[gone.at(-1)!.index + 1] ?? current.current[gone[0].index - 1] ?? null;
+			const next = before[gone.at(-1)!.index + 1] ?? before[gone[0].index - 1] ?? null;
 			if (ids.length === 1 && next) goToLine(next.id!, "remove");
 			else root.current?.querySelector<HTMLElement>("[data-select-all]")?.focus();
 		},
@@ -287,11 +364,58 @@ export function ReceiptEditor({
 	);
 	const removeLine = useCallback((id: string) => removeLines([id]), [removeLines]);
 
-	const openPicker = useCallback(
-		(id: string, anchor: HTMLElement) =>
-			setPicker((open) => (open?.anchor === anchor ? null : { anchor, bulk: false, ids: [id] })),
-		[],
+	const togglePicker = useCallback((anchor: HTMLElement, ids: string[], bulk: boolean) => {
+		afterPicker.current = anchor;
+		setPicker((open) => (open?.anchor === anchor ? null : { anchor, bulk, ids }));
+	}, []);
+	const openLinePicker = useCallback(
+		(id: string, anchor: HTMLElement) => togglePicker(anchor, [id], false),
+		[togglePicker],
 	);
+	const closePicker = useCallback(() => setPicker(null), []);
+
+	// Closing the picker leaves the focus nowhere, unless a click already took it somewhere else.
+	useEffect(() => {
+		if (picker) return;
+		if (document.activeElement === document.body)
+			afterPicker.current?.focus({ preventScroll: true });
+		afterPicker.current = null;
+	}, [picker]);
+
+	/** Between the bars that stay over the lines. The chosen-lines bar itself is always in sight. */
+	const visibleArea = useCallback(() => {
+		const { clientHeight } = document.documentElement;
+		if (!picker || toolbar.current?.contains(picker.anchor))
+			return { bottom: clientHeight, top: 0 };
+		return {
+			bottom: Math.min(
+				clientHeight,
+				summary.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
+			),
+			top: Math.max(0, toolbar.current?.getBoundingClientRect().bottom ?? 0),
+		};
+	}, [picker]);
+
+	// The totals float over the lines, so they step aside as soon as someone goes back to them.
+	useEffect(() => {
+		if (!peopleOpen) return;
+		const closeFromOutside = (event: Event) => {
+			if (!summary.current?.contains(event.target as Node)) setPeopleOpen(false);
+		};
+		const closeWithEscape = (event: globalThis.KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			setPeopleOpen(false);
+			summary.current?.querySelector<HTMLElement>("[data-people-toggle]")?.focus();
+		};
+		document.addEventListener("pointerdown", closeFromOutside);
+		document.addEventListener("focusin", closeFromOutside);
+		document.addEventListener("keydown", closeWithEscape);
+		return () => {
+			document.removeEventListener("pointerdown", closeFromOutside);
+			document.removeEventListener("focusin", closeFromOutside);
+			document.removeEventListener("keydown", closeWithEscape);
+		};
+	}, [peopleOpen]);
 
 	function undoRemoval() {
 		changeItems((lines) => {
@@ -309,7 +433,8 @@ export function ReceiptEditor({
 
 	function addLine(charge: boolean) {
 		const existing = items.findLast((item) => isCharge(item) === charge);
-		if (existing && isBlankLine(existing)) return setFocus({ cell: "label", id: existing.id! });
+		if (existing && isBlankLine(existing, unreadable))
+			return setFocus({ cell: "label", id: existing.id! });
 		if (items.length >= MAX_RECEIPT_LINES) return;
 		const line = blankLine(charge);
 		changeItems((lines) => [...lines, line]);
@@ -317,28 +442,20 @@ export function ReceiptEditor({
 		setFocus({ cell: "label", id: line.id! });
 	}
 
-	function changePeople(ids: string[], people: string[] | undefined) {
-		setPicker((open) => open && { ...open, changed: true });
+	function assignPeople(people: string[] | undefined) {
+		if (!picker) return;
+		const { anchor, bulk, ids } = picker;
 		changeItems((lines) =>
 			lines.map((line) => (ids.includes(line.id!) ? { ...line, participantIds: people } : line)),
 		);
+		setPicker(null);
+		if (!bulk) return;
+		setSelected(new Set());
+		setAnnouncement(`${countLines(ids.length)} con personas asignadas.`);
+		// The toolbar goes back to its first state, without the button that opened this.
+		if (toolbar.current?.contains(anchor))
+			afterPicker.current = toolbar.current.querySelector<HTMLElement>("[data-select-all]");
 	}
-
-	const closePicker = useCallback(
-		(returnFocus: boolean) => {
-			setPicker(null);
-			if (!picker) return;
-			if (!picker.bulk || !picker.changed) {
-				if (returnFocus) picker.anchor.focus();
-				return;
-			}
-			setSelected(new Set());
-			setAnnouncement(`${countLines(picker.ids.length)} con personas asignadas.`);
-			// The toolbar goes back to its first state, without the button that opened this.
-			if (returnFocus) root.current?.querySelector<HTMLElement>("[data-select-all]")?.focus();
-		},
-		[picker],
-	);
 
 	function moveToGroup() {
 		const toCharge = chosen.some((item) => !isCharge(item));
@@ -356,7 +473,7 @@ export function ReceiptEditor({
 	function addPasted({ discountMinor: discount, items: lines, totalMinor }: PastedReceipt) {
 		onChange((receipt) => ({
 			discountMinor: discount ? (receipt.discountMinor ?? 0) + discount : receipt.discountMinor,
-			items: [...receipt.items.filter((item) => !isBlankLine(item)), ...lines],
+			items: [...receipt.items.filter((item) => !isBlankLine(item, unreadable)), ...lines],
 		}));
 		if (totalMinor) onAmountChange(totalMinor);
 		setRemoved([]);
@@ -370,6 +487,7 @@ export function ReceiptEditor({
 		// A spreadsheet also puts a picture of the cells in the clipboard, so the text goes first.
 		if (/\S[^\n]*\n[^\n]*\S/.test(text) && target.dataset.cell === "label") {
 			event.preventDefault();
+			setPasteOpened(true);
 			setPaste((before) => ({ open: true, text: [before.text, text].filter(Boolean).join("\n") }));
 			return;
 		}
@@ -400,6 +518,22 @@ export function ReceiptEditor({
 			return;
 		}
 		if (event.key !== "Enter") return;
+		if (cell === "select") {
+			// The bar with the same action is at the top, far from a line at the end of the receipt.
+			if (selected.has(line.id!))
+				togglePicker(
+					target,
+					chosen.map((item) => item.id!),
+					true,
+				);
+			return;
+		}
+		// Moving on from an amount that cannot be read would leave the mistake behind.
+		if (unreadable[target.id] !== undefined) {
+			flagAmounts(line.id!);
+			setAnnouncement(describeProblems(line, unreadable));
+			return;
+		}
 		if (cell === "label") goToLine(line.id!, "price");
 		else if (group[index + 1]) goToLine(group[index + 1].id!, "label");
 		else addLine(isCharge(line));
@@ -411,10 +545,12 @@ export function ReceiptEditor({
 			item={item}
 			key={item.id}
 			number={index + 1}
+			onAmountLeft={leaveAmount}
 			onEdit={editLine}
-			onPeople={openPicker}
+			onPeople={openLinePicker}
 			onRemove={removeLine}
 			onSelect={selectLine}
+			onUnreadable={onUnreadable}
 			peopleNames={
 				item.participantIds
 					? participants
@@ -426,6 +562,9 @@ export function ReceiptEditor({
 			peopleSummary={summarizePeople(item.participantIds, participants)}
 			pickerOpen={picker?.bulk === false && picker.ids[0] === item.id}
 			selected={selected.has(item.id!)}
+			selectionHintId="receipt-selection-hint"
+			unreadableDiscount={unreadable[amountFieldId(item.id!, "discount")]}
+			unreadablePrice={unreadable[amountFieldId(item.id!, "price")]}
 		/>
 	);
 
@@ -449,6 +588,19 @@ export function ReceiptEditor({
 	);
 	const showInline = sharing.length <= 3;
 	const onlyCharges = chosen.length > 0 && chosen.every(isCharge);
+	// The first thing to fix, next to the status. Choosing it goes there.
+	const pendingFix = unfinished.length
+		? `${countLines(unfinished.length)} sin terminar`
+		: sharesUnknown
+			? "Revisar el descuento"
+			: nobodyShares
+				? "Elegir personas"
+				: null;
+	function goToFix() {
+		if (unfinished.length) showProblems();
+		else if (sharesUnknown) document.getElementById(RECEIPT_DISCOUNT_ID)?.focus();
+		else choosePeople();
+	}
 
 	return (
 		<div
@@ -459,10 +611,20 @@ export function ReceiptEditor({
 			ref={root}
 		>
 			<section
-				aria-label="Líneas de la boleta"
+				aria-labelledby="receipt-lines-title"
 				className="border-line bg-paper shadow-card @container min-w-0 overflow-clip rounded-[1.75rem] border"
+				style={amountColumns(items, unreadable)}
 			>
-				<div className="bg-paper border-line-strong sticky top-0 z-20 border-b px-2 pt-1.5 sm:px-4 [@media(max-height:30rem)]:static">
+				<h2 className="sr-only" id="receipt-lines-title">
+					Líneas de la boleta
+				</h2>
+				<p hidden id="receipt-selection-hint">
+					Presiona Enter para asignar personas a las líneas seleccionadas.
+				</p>
+				<div
+					className="bg-paper border-line-strong sticky top-0 z-20 border-b px-2 pt-1.5 sm:px-4 [@media(max-height:30rem)]:static"
+					ref={toolbar}
+				>
 					<div className="flex min-h-13 items-center gap-1">
 						<label className="grid size-11 shrink-0 cursor-pointer place-items-center @xl:w-9">
 							<input
@@ -502,12 +664,13 @@ export function ReceiptEditor({
 									aria-expanded={Boolean(picker?.bulk)}
 									aria-haspopup="dialog"
 									className="shrink-0 px-4"
-									onClick={(event) => {
-										const anchor = event.currentTarget;
-										setPicker((open) =>
-											open ? null : { anchor, bulk: true, ids: chosen.map((item) => item.id!) },
-										);
-									}}
+									onClick={(event) =>
+										togglePicker(
+											event.currentTarget,
+											chosen.map((item) => item.id!),
+											true,
+										)
+									}
 								>
 									<UsersRound aria-hidden size={16} />
 									<span className="@max-[16rem]:sr-only">
@@ -557,7 +720,10 @@ export function ReceiptEditor({
 								<Button
 									aria-expanded={paste.open}
 									className={cn("shrink-0 px-2 @sm:px-3", removed.length && "@max-md:hidden")}
-									onClick={() => setPaste((before) => ({ ...before, open: !before.open }))}
+									onClick={() => {
+										setPasteOpened(true);
+										setPaste((before) => ({ ...before, open: !before.open }));
+									}}
 									variant="ghost"
 								>
 									<ClipboardPaste aria-hidden size={17} />
@@ -583,6 +749,8 @@ export function ReceiptEditor({
 					{paste.open ? (
 						<ReceiptPaste
 							capacity={MAX_RECEIPT_LINES - written.length}
+							currentTotalMinor={amountMinor}
+							focusOnMount={pasteOpened}
 							onAdd={addPasted}
 							onClose={() => setPaste({ open: false, text: "" })}
 							onTextChange={(text) => setPaste((before) => ({ ...before, text }))}
@@ -641,34 +809,45 @@ export function ReceiptEditor({
 							<dt>
 								<label htmlFor="receipt-discount">Descuento de la boleta</label>
 							</dt>
-							<dd className="w-32">
+							<dd className="w-42">
 								<MoneyInput
 									aria-describedby="receipt-discount-hint"
-									aria-invalid={totals.discountExceedsProducts}
-									className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 scroll-mt-28 scroll-mb-40 rounded-xl border px-3 text-base outline-none focus:ring-3"
-									id="receipt-discount"
-									onValueChange={(value) =>
-										onChange((receipt) => ({ ...receipt, discountMinor: value }))
-									}
+									aria-invalid={totals.discountExceedsProducts || discountMistaken}
+									className="border-line-strong bg-paper placeholder:text-ink-muted focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 scroll-mt-28 scroll-mb-40 rounded-xl border pr-3 text-base outline-none focus:ring-3"
+									discount
+									id={RECEIPT_DISCOUNT_ID}
+									onBlur={() => setDiscountLeft(unreadableDiscount !== undefined)}
+									onValueChange={(value, text) => {
+										onUnreadable(RECEIPT_DISCOUNT_ID, text);
+										onChange((receipt) => ({ ...receipt, discountMinor: value }));
+									}}
 									placeholder="0"
-									prefix={discountMinor ? "−" : undefined}
+									unreadable={unreadableDiscount}
 									value={discountMinor || null}
 								/>
 							</dd>
 							<dd
 								className={cn(
 									"mt-1 w-full text-xs leading-5",
-									totals.discountExceedsProducts ? "text-danger" : "text-ink-muted",
+									totals.discountExceedsProducts || discountMistaken
+										? "text-danger"
+										: "text-ink-muted",
 								)}
 								id="receipt-discount-hint"
 							>
-								{totals.discountExceedsProducts
-									? "Supera lo que suman los productos. Revisa el monto."
-									: "Se reparte entre los productos según su precio."}
+								{discountMistaken
+									? "Escribe el descuento en pesos enteros, como 1.290."
+									: totals.discountExceedsProducts
+										? "Supera lo que suman los productos. Revisa el monto."
+										: "Se reparte entre los productos según su precio."}
 							</dd>
 						</div>
 						<Total label="Cargos" value={formatMoney(totals.chargesMinor)} />
-						<Total label="Suma de las líneas" strong value={formatMoney(totals.sumMinor)} />
+						<Total
+							label="Suma de las líneas"
+							strong
+							value={sharesUnknown ? "Por revisar" : formatMoney(totals.sumMinor)}
+						/>
 						<Total
 							label="Total de la boleta"
 							strong
@@ -676,7 +855,10 @@ export function ReceiptEditor({
 						/>
 					</dl>
 					<div className="mt-2 flex min-h-11 items-center justify-end px-2">
-						{totals.sumMinor > 0 && difference !== 0 ? (
+						{totals.sumMinor > 0 &&
+						difference !== 0 &&
+						!unreadableAmount &&
+						!totals.discountExceedsProducts ? (
 							<Button
 								className="px-4"
 								data-use-sum
@@ -692,9 +874,7 @@ export function ReceiptEditor({
 				{/* On a phone it rests on the navigation, and the part below hides the lines behind it. */}
 				<div
 					className="bg-paper border-line-strong after:bg-paper sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-20 border-t px-4 py-2 after:absolute after:inset-x-0 after:top-full after:h-40 lg:bottom-0 [@media(max-height:30rem)]:static"
-					onKeyDown={(event) => {
-						if (event.key === "Escape") setPeopleOpen(false);
-					}}
+					ref={summary}
 				>
 					{peopleOpen ? (
 						<div
@@ -710,7 +890,7 @@ export function ReceiptEditor({
 							<PeopleTotals
 								people={sharing}
 								previousShares={previousShares}
-								shares={totals.shares}
+								shares={sharesUnknown ? null : totals.shares}
 							/>
 						</div>
 					) : null}
@@ -736,14 +916,14 @@ export function ReceiptEditor({
 								) : null}
 								<span className="min-w-0">{status}</span>
 							</p>
-							{unfinished.length ? (
+							{pendingFix ? (
 								<button
 									className="text-pending-strong focus-visible:outline-accent inline-flex min-h-6 items-center gap-1.5 rounded text-left text-xs font-semibold underline underline-offset-2 focus-visible:outline-2"
-									onClick={showProblems}
+									onClick={goToFix}
 									type="button"
 								>
 									<CircleAlert aria-hidden className="shrink-0" size={14} />
-									{countLines(unfinished.length)} sin terminar
+									{pendingFix}
 								</button>
 							) : (
 								<p className="text-ink-muted min-h-6 truncate text-xs leading-6">
@@ -759,7 +939,7 @@ export function ReceiptEditor({
 									inline
 									people={sharing}
 									previousShares={previousShares}
-									shares={totals.shares}
+									shares={sharesUnknown ? null : totals.shares}
 								/>
 							</div>
 						) : null}
@@ -767,6 +947,7 @@ export function ReceiptEditor({
 							aria-controls={peopleOpen ? "receipt-people" : undefined}
 							aria-expanded={peopleOpen}
 							className={cn("shrink-0 px-3 @sm:px-4", showInline && "@xl:hidden")}
+							data-people-toggle
 							onClick={() => setPeopleOpen(!peopleOpen)}
 							variant="secondary"
 						>
@@ -800,7 +981,12 @@ export function ReceiptEditor({
 					open={originalOpen && !wide}
 					title="Boleta original"
 				>
-					<ReceiptOriginalView className="h-[70dvh]" original={original} />
+					<ReceiptOriginalView
+						className="h-[70dvh]"
+						onMove={setOriginalPlace}
+						original={original}
+						place={originalPlace}
+					/>
 				</Dialog>
 			) : null}
 
@@ -810,8 +996,8 @@ export function ReceiptEditor({
 					defaultNames={defaultNames}
 					key={picker.ids.join()}
 					mixed={peopleKeys.size > 1}
-					onChange={(people) => changePeople(picker.ids, people)}
-					onClose={closePicker}
+					onCancel={closePicker}
+					onConfirm={assignPeople}
 					participants={participants}
 					title={
 						picker.bulk
@@ -819,6 +1005,7 @@ export function ReceiptEditor({
 							: `${pickerLines[0].label || "Esta línea"} es para…`
 					}
 					value={pickerLines[0].participantIds}
+					visibleArea={visibleArea}
 				/>
 			) : null}
 		</div>
@@ -851,15 +1038,22 @@ function PeopleTotals({
 	inline?: boolean;
 	people: Participant[];
 	previousShares?: Record<string, number>;
-	shares: Record<string, number>;
+	/** `null` while the receipt cannot be divided. */
+	shares: Record<string, number> | null;
 }) {
+	if (people.length === 0)
+		return (
+			<p className="text-ink-muted text-sm leading-5">
+				Elige entre quiénes se divide para ver cada parte.
+			</p>
+		);
 	return (
 		<dl
 			aria-label="Lo que le toca a cada persona"
 			className={cn("grid text-sm", inline ? "auto-cols-fr grid-flow-col gap-5" : "gap-2.5")}
 		>
 			{people.map((person) => {
-				const amount = shares[person.id] ?? 0;
+				const amount = shares && (shares[person.id] ?? 0);
 				const before = previousShares?.[person.id] ?? 0;
 				return (
 					<div
@@ -873,7 +1067,7 @@ function PeopleTotals({
 							{person.name}
 						</dt>
 						<dd className={cn("font-semibold", !inline && "shrink-0 text-right")}>
-							{formatMoney(amount)}
+							{amount === null ? "Por revisar" : formatMoney(amount)}
 							{previousShares && before !== amount ? (
 								<span className="text-ink-muted block text-xs font-normal">
 									antes {formatMoney(before)}

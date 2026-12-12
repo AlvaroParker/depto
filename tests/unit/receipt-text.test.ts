@@ -59,6 +59,18 @@ describe("parseReceiptText", () => {
 		expect(read(text)).toEqual([expected]);
 	});
 
+	it("never chooses between two different totals", () => {
+		expect(read("Pan 1.000\nTotal 1.000\nTotal a pagar 1.000")).not.toContainEqual([
+			"error",
+			expect.anything(),
+		]);
+		expect(read("Pan 1.000\nTotal 1.000\nTotal 900")).toEqual([
+			["product", "Pan", 1_000],
+			["error", expect.stringMatching(/totales distintos/)],
+			["error", expect.stringMatching(/totales distintos/)],
+		]);
+	});
+
 	it.each([
 		["Pan", /Falta el precio/],
 		["Pan 1.290,50", /pesos enteros/],

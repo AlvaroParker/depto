@@ -369,6 +369,29 @@ describe("expense form with receipt lines", () => {
 		return call && JSON.parse(String(call[1].body));
 	}
 
+	it.each([
+		["Precio del producto 1", "12.50"],
+		["Precio del producto 1", "2x1.390"],
+		["Descuento del producto 1", "1.000,50"],
+		["Descuento de la boleta", "1.50"],
+	])("keeps an unreadable amount in «%s» as written and never saves it", (field, text) => {
+		renderForm(expense);
+		const input = screen.getByLabelText(field);
+		fireEvent.focus(input);
+		fireEvent.change(input, { target: { value: text } });
+		fireEvent.blur(input);
+		expect(input).toHaveValue(text);
+		expect(screen.queryByText("Cuadra con el total")).not.toBeInTheDocument();
+		expect(save()).toBeUndefined();
+		expect(input).toHaveFocus();
+		expect(input).toHaveValue(text);
+
+		// Grouped digits are whole pesos, with or without the sign.
+		fireEvent.change(input, { target: { value: "$1.390" } });
+		fireEvent.blur(input);
+		expect(input).toHaveValue("1.390");
+	});
+
 	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
 		renderForm(expense);
 		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });

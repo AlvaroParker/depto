@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Participant } from "@/lib/types/participant";
 import { cn } from "@/lib/util/cn";
@@ -15,29 +15,38 @@ interface PeoplePickerProps {
 	defaultNames: string;
 	/** The chosen lines do not share the same people yet. */
 	mixed: boolean;
+	/** Closes without changing anything. */
+	onCancel: () => void;
 	/** `undefined` goes back to the people the whole expense is divided between. */
-	onChange: (participantIds: string[] | undefined) => void;
-	/** `returnFocus` is false when the person is already working somewhere else on the page. */
-	onClose: (returnFocus: boolean) => void;
+	onConfirm: (participantIds: string[] | undefined) => void;
 	participants: Participant[];
 	title: string;
 	value: string[] | undefined;
+	/** The part of the window where the anchor can be seen, between whatever is fixed over the page. */
+	visibleArea: () => { bottom: number; top: number };
 }
 
-/** Floats over the page next to its button, so opening it never moves the receipt. */
+/**
+ * Floats over the page next to its button, so opening it never moves the receipt. Nothing changes
+ * until the choice is confirmed.
+ */
 export function PeoplePicker({
 	anchor,
 	defaultNames,
 	mixed,
-	onChange,
-	onClose,
+	onCancel,
+	onConfirm,
 	participants,
 	title,
 	value,
+	visibleArea,
 }: PeoplePickerProps) {
 	const id = useId();
 	const panel = useRef<HTMLDivElement>(null);
-	const everyone = !mixed && value === undefined;
+	const [choice, setChoice] = useState<{ people: string[] | undefined } | null>(null);
+	const undecided = mixed && !choice;
+	const people = choice ? choice.people : value;
+	const everyone = !undecided && people === undefined;
 
 	useLayoutEffect(() => {
 		const element = panel.current;
@@ -69,18 +78,34 @@ export function PeoplePicker({
 		const closeFromOutside = (event: PointerEvent) => {
 			const target = event.target as Node;
 			// The button that opened it closes it by itself.
-			if (!panel.current?.contains(target) && !anchor.contains(target)) onClose(false);
+			if (!panel.current?.contains(target) && !anchor.contains(target)) onCancel();
+		};
+		// Without its button in sight, nothing says which lines this is about.
+		const closeWhenHidden = (event: Event) => {
+			if (panel.current?.contains(event.target as Node)) return;
+			const { bottom, top } = anchor.getBoundingClientRect();
+			const area = visibleArea();
+			if (bottom <= area.top || top >= area.bottom) onCancel();
 		};
 		document.addEventListener("pointerdown", closeFromOutside);
-		return () => document.removeEventListener("pointerdown", closeFromOutside);
-	}, [anchor, onClose]);
+		window.addEventListener("scroll", closeWhenHidden, true);
+		return () => {
+			document.removeEventListener("pointerdown", closeFromOutside);
+			window.removeEventListener("scroll", closeWhenHidden, true);
+		};
+	}, [anchor, onCancel, visibleArea]);
 
 	function toggle(participantId: string, selected: boolean) {
-		const current = mixed ? [] : (value ?? []);
+		const current = undecided ? [] : (people ?? []);
 		const next = selected
 			? [...current, participantId]
 			: current.filter((chosen) => chosen !== participantId);
-		onChange(next.length > 0 ? next : undefined);
+		setChoice({ people: next.length > 0 ? next : undefined });
+	}
+
+	function confirm() {
+		if (choice) onConfirm(choice.people);
+		else onCancel();
 	}
 
 	const rowStyle =
@@ -105,14 +130,18 @@ export function PeoplePicker({
 				if (event.key === "Escape" || event.key === "Enter") {
 					event.preventDefault();
 					event.stopPropagation();
-					onClose(true);
+					if (event.key === "Enter") confirm();
+					else onCancel();
 				}
 				if (event.key !== "Tab") return;
+				// Leaving by accident would lose the choice, so Tab goes around.
 				const controls = panel.current?.querySelectorAll<HTMLElement>("input, button");
-				const edge = event.shiftKey ? controls?.[0] : controls?.[controls.length - 1];
-				if (document.activeElement !== edge) return;
+				if (!controls) return;
+				const first = controls[0];
+				const last = controls[controls.length - 1];
+				if (document.activeElement !== (event.shiftKey ? first : last)) return;
 				event.preventDefault();
-				onClose(true);
+				(event.shiftKey ? last : first).focus();
 			}}
 			popover="manual"
 			ref={panel}
@@ -129,7 +158,7 @@ export function PeoplePicker({
 					<input
 						checked={everyone}
 						className="absolute inset-0 cursor-pointer opacity-0"
-						onChange={() => onChange(undefined)}
+						onChange={() => setChoice({ people: undefined })}
 						type="radio"
 					/>
 					{mark(everyone, true)}
@@ -144,7 +173,7 @@ export function PeoplePicker({
 					{mixed ? "Ahora tienen personas distintas. Elige para todas:" : "O solo para:"}
 				</p>
 				{participants.map((participant) => {
-					const selected = !mixed && Boolean(value?.includes(participant.id));
+					const selected = !undecided && Boolean(people?.includes(participant.id));
 					return (
 						<label
 							className={cn(rowStyle, selected ? "bg-accent/8" : "hover:bg-ink/4")}
@@ -164,7 +193,7 @@ export function PeoplePicker({
 					);
 				})}
 			</div>
-			<Button className="mt-2 w-full" onClick={() => onClose(true)} variant="secondary">
+			<Button className="mt-2 w-full" onClick={confirm} variant="secondary">
 				Listo
 			</Button>
 		</div>

@@ -150,7 +150,8 @@ export function ExpenseForm({
 	const receiptLines = ({ amountMinor, itemization, participantIds }: typeof content) =>
 		JSON.stringify([amountMinor, itemization, participantIds]);
 	const linesChanged =
-		Boolean(fields.itemization) && receiptLines(content) !== receiptLines(initialContent);
+		Boolean(fields.itemization) &&
+		(fields.hasAmountErrors || receiptLines(content) !== receiptLines(initialContent));
 	const confirmLeaving = useUnsavedChanges(linesChanged && !saved);
 
 	function attachReceipt(file: File) {

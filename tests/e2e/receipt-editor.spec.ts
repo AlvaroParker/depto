@@ -44,7 +44,7 @@ async function expectPeople(page: Page, amounts: Record<string, string>) {
 async function choosePeople(page: Page, names: string[]) {
 	const picker = page.getByRole("dialog");
 	for (const name of names) await picker.getByRole("checkbox", { name }).press("Space");
-	await page.keyboard.press("Escape");
+	await page.keyboard.press("Enter");
 	await expect(picker).toHaveCount(0);
 }
 
@@ -74,10 +74,20 @@ test("turns a pasted supermarket receipt into exact shares, through a draft", as
 	await editor(page)
 		.getByRole("checkbox", { name: "Seleccionar producto 6: Producto 6" })
 		.click({ modifiers: ["Shift"] });
-	await editor(page)
-		.getByRole("button", { name: /Asignar/ })
-		.click();
+	const assign = editor(page).getByRole("button", { name: /Asignar/ });
+	// Leaving with Escape changes nothing and keeps the lines chosen.
+	await assign.click();
+	await page.getByRole("dialog").getByRole("checkbox", { name: "Trinidad" }).press("Space");
+	await page.keyboard.press("Escape");
+	await expect(assign).toBeFocused();
+	await expect(
+		editor(page).getByRole("button", { name: "Personas del producto 6: todos" }),
+	).toBeVisible();
+	// From a line far from the bar, Enter opens the same choice.
+	await editor(page).getByRole("checkbox", { name: "Seleccionar producto 6: Producto 6" }).focus();
+	await page.keyboard.press("Enter");
 	await choosePeople(page, ["Alvaro", "Camila"]);
+	await expect(editor(page).getByRole("checkbox", { name: /producto 6:/ })).toBeFocused();
 	await editor(page).getByRole("button", { name: "Personas del producto 38: todos" }).click();
 	await choosePeople(page, ["Trinidad"]);
 	await expect(

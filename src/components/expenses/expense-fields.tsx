@@ -24,7 +24,14 @@ import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import { equalShares, paidWithoutAmountError, type Shares } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
 import { cn } from "@/lib/util/cn";
-import { blankLine, isBlankLine, sumReceipt, withLineIds } from "@/lib/util/receipt-lines";
+import {
+	blankLine,
+	isBlankLine,
+	sumReceipt,
+	type UnreadableAmounts,
+	unreadableFields,
+	withLineIds,
+} from "@/lib/util/receipt-lines";
 
 /** `products` is not a stored split mode: the lines of the receipt decide each share. */
 type SplitChoice = ExpenseSplitMode | "products";
@@ -71,6 +78,7 @@ const paidErrorId = (participantId: string) => `paid-${participantId}-error`;
 export interface InvalidAmounts {
 	/** The last total that could be read, which is what the parts were split from. */
 	previousTotal?: number;
+	receipt?: UnreadableAmounts;
 	total?: string;
 	shares: Record<string, string>;
 }
@@ -133,6 +141,12 @@ export function useExpenseFields(
 	const [lines, setLines] = useState(initial.itemization ? withLineIds(initial.itemization) : null);
 	const [byProducts, setByProducts] = useState(Boolean(initial.itemization));
 	const itemization = byProducts ? lines : null;
+	// Receipt amounts that are not whole pesos, kept as they were written until someone fixes them.
+	const [unreadableAmounts, setUnreadableAmounts] = useState<UnreadableAmounts>(
+		initial.invalidAmounts?.receipt ?? {},
+	);
+	// Text pasted but not added yet. Like the lines, it waits here while another split is chosen.
+	const [pendingPaste, setPendingPaste] = useState({ open: false, text: "" });
 	const receiptTotals = useMemo(
 		() => (itemization ? sumReceipt(itemization, participantIds) : null),
 		[itemization, participantIds],
@@ -159,17 +173,26 @@ export function useExpenseFields(
 		}
 	}
 	const amountInvalid = parsedAmount === null;
-	const hasAmountErrors = amountInvalid || invalidShares.size > 0;
+	// A removed line can come back with its text, so only the lines on the receipt count.
+	const invalidReceiptFields = itemization ? unreadableFields(itemization, unreadableAmounts) : [];
+	const invalidFields = [
+		...(amountInvalid ? ["amountMinor"] : []),
+		...[...invalidShares].map((id) => `share-${id}`),
+		...invalidReceiptFields,
+	];
+	const hasAmountErrors = invalidFields.length > 0;
 	const invalidAmounts: InvalidAmounts | undefined = hasAmountErrors
 		? {
 				...(amountInvalid ? { previousTotal: readableTotal, total: amountValue } : {}),
+				receipt: Object.fromEntries(
+					invalidReceiptFields.map((field) => [field, unreadableAmounts[field]]),
+				),
 				shares: Object.fromEntries([...invalidShares].map((id) => [id, String(shareValues[id])])),
 			}
 		: undefined;
 	function focusAmountError() {
 		if (!hasAmountErrors) return false;
-		const id = amountInvalid ? "amountMinor" : `share-${invalidShares.values().next().value}`;
-		document.getElementById(id)?.focus();
+		document.getElementById(invalidFields[0])?.focus();
 		return true;
 	}
 	function focusPaidError() {
@@ -224,6 +247,14 @@ export function useExpenseFields(
 	const changeItemization = useCallback(
 		(update: (current: DraftItemization) => DraftItemization) =>
 			setLines((current) => current && update(current)),
+		[],
+	);
+
+	const changeUnreadable = useCallback(
+		(field: string, text: string | undefined) =>
+			setUnreadableAmounts((current) =>
+				current[field] === text ? current : { ...current, [field]: text },
+			),
 		[],
 	);
 
@@ -337,6 +368,7 @@ export function useExpenseFields(
 		changePayer,
 		changeShareAmount,
 		changeSplitChoice,
+		changeUnreadable,
 		description,
 		eligibleInitialPaidParticipants,
 		expenseDate,
@@ -355,6 +387,7 @@ export function useExpenseFields(
 		participantIds,
 		participants,
 		payerId,
+		pendingPaste,
 		receiptTotals,
 		resolvedShareAmounts,
 		selectedParticipants,
@@ -363,16 +396,18 @@ export function useExpenseFields(
 		setExpenseDate,
 		setKindId,
 		setName,
+		setPendingPaste,
 		setSendEmailNotifications,
 		shareAllocations,
 		shareValues,
 		splitMode,
 		togglePaid,
 		toggleParticipant,
+		unreadableAmounts,
 		/** Lines written before another split was chosen. Saving now leaves them out. */
 		unusedLineCount: itemization
 			? 0
-			: (lines?.items.filter((item) => !isBlankLine(item)).length ?? 0),
+			: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)).length ?? 0),
 	};
 }
 
@@ -396,7 +431,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 					itemization: {
 						discountMinor: fields.itemization.discountMinor || null,
 						items: fields.itemization.items
-							.filter((item) => !isBlankLine(item))
+							.filter((item) => !isBlankLine(item, fields.unreadableAmounts))
 							.map((item) => ({ ...item, label: item.label.trim() })),
 					},
 				}
@@ -471,6 +506,7 @@ export function ExpenseFields({
 		unusedLineCount,
 	} = fields;
 	const allocationDifference = amountMinor - allocatedTotal;
+	const sharesUnknown = fields.hasAmountErrors || Boolean(receiptTotals?.discountExceedsProducts);
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -697,6 +733,11 @@ export function ExpenseFields({
 									Si guardas con esta división, se descartan.
 								</p>
 							) : null}
+							{!itemization && fields.pendingPaste.text.trim() ? (
+								<p className="text-ink-muted text-xs leading-5">
+									El texto que pegaste sin agregar sigue en «Por productos». No se guarda.
+								</p>
+							) : null}
 							{openPayerUnavailable ? (
 								<p className="text-ink-muted text-xs leading-5">
 									Para usar una cuenta abierta, elige primero a una persona activa como pagadora.
@@ -719,12 +760,16 @@ export function ExpenseFields({
 						onAmountChange={(amount) => fields.changeAmount(String(amount))}
 						onAttach={onAttachReceipt}
 						onChange={fields.changeItemization}
+						onPasteChange={fields.setPendingPaste}
+						onUnreadable={fields.changeUnreadable}
+						paste={fields.pendingPaste}
 						original={receiptOriginal}
 						participantIds={participantIds}
 						participants={participants}
 						previousShares={previousShares}
 						ref={receiptEditorRef}
 						totals={receiptTotals}
+						unreadable={fields.unreadableAmounts}
 					/>
 				) : null}
 			</fieldset>
@@ -855,7 +900,7 @@ export function ExpenseFields({
 												checked={paid}
 												// Leaves room for the messages below when focus scrolls here.
 												className="accent-positive size-4 scroll-mb-28"
-												disabled={fields.hasAmountErrors || (shareAmount === 0 && !paid)}
+												disabled={sharesUnknown || (shareAmount === 0 && !paid)}
 												id={paidInputId(participant.id)}
 												onChange={(event) =>
 													fields.togglePaid(participant.id, event.target.checked)
@@ -865,7 +910,7 @@ export function ExpenseFields({
 											<span className="min-w-0">
 												<strong className="block text-sm">{participant.name}</strong>
 												<span className="text-ink-muted text-xs tabular-nums">
-													{fields.hasAmountErrors ? "Por revisar" : formatMoney(shareAmount)}
+													{sharesUnknown ? "Por revisar" : formatMoney(shareAmount)}
 												</span>
 											</span>
 										</label>

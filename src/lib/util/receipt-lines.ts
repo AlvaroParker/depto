@@ -80,36 +80,77 @@ export function withLineAmounts(
 	};
 }
 
+export const RECEIPT_DISCOUNT_ID = "receipt-discount";
+
+/** The field where an amount of the receipt is written, which also names its unreadable text. */
+export function amountFieldId(lineId: string, amount: "discount" | "price"): string {
+	return `${amount}-${lineId}`;
+}
+
+/**
+ * Amounts written in a way that is not whole pesos, such as `12.50`, by the id of their field. The
+ * receipt holds no amount for them, so they must be corrected before anything is saved.
+ */
+export type UnreadableAmounts = Readonly<Record<string, string | undefined>>;
+
+/** The unreadable amounts of these lines and the discount, in the order they appear. */
+export function unreadableFields(
+	{ items }: DraftItemization,
+	unreadable: UnreadableAmounts,
+): string[] {
+	const lines = [...items.filter((item) => !isCharge(item)), ...items.filter(isCharge)];
+	return [
+		...lines.flatMap(({ id }) => [amountFieldId(id!, "price"), amountFieldId(id!, "discount")]),
+		RECEIPT_DISCOUNT_ID,
+	].filter((field) => unreadable[field] !== undefined);
+}
+
 /** A line nobody has written on yet. It is never saved or counted. */
-export function isBlankLine(item: DraftItem): boolean {
-	return !item.label.trim() && linePrice(item) === null && item.lineDiscountMinor == null;
+export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {}): boolean {
+	return (
+		!item.label.trim() &&
+		linePrice(item) === null &&
+		item.lineDiscountMinor == null &&
+		unreadable[amountFieldId(item.id!, "price")] === undefined &&
+		unreadable[amountFieldId(item.id!, "discount")] === undefined
+	);
 }
 
 export type LineProblem = "discount" | "label" | "people" | "price";
 
-export const LINE_PROBLEM_MESSAGES: Record<LineProblem, string> = {
+const LINE_PROBLEM_MESSAGES: Record<LineProblem, string> = {
 	discount: "el descuento supera el precio",
 	label: "falta el nombre",
 	people: "elige al menos a una persona",
 	price: "falta el precio",
 };
 
-export function describeProblems(problems: LineProblem[]): string {
-	const text = problems.map((problem) => LINE_PROBLEM_MESSAGES[problem]).join(", ");
+const UNREADABLE_MESSAGES: Partial<Record<LineProblem, string>> = {
+	discount: "escribe el descuento en pesos enteros, como 1.290",
+	price: "escribe el precio en pesos enteros, como 1.290",
+};
+
+export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): string {
+	const text = lineProblems(item, unreadable)
+		.map((problem) =>
+			(problem === "price" || problem === "discount") &&
+			unreadable[amountFieldId(item.id!, problem)] !== undefined
+				? UNREADABLE_MESSAGES[problem]
+				: LINE_PROBLEM_MESSAGES[problem],
+		)
+		.join(", ");
 	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
-export function lineProblems(item: DraftItem): LineProblem[] {
+export function lineProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): LineProblem[] {
 	const price = linePrice(item);
+	const unreadableDiscount = unreadable[amountFieldId(item.id!, "discount")] !== undefined;
 	const overDiscounted =
 		price !== null && item.lineDiscountMinor != null && item.lineDiscountMinor > price;
 	return [
 		...(item.label.trim() ? [] : (["label"] as const)),
-		...(overDiscounted
-			? (["discount"] as const)
-			: item.netAmountMinor === null
-				? (["price"] as const)
-				: []),
+		...(item.netAmountMinor === null && !overDiscounted ? (["price"] as const) : []),
+		...(overDiscounted || unreadableDiscount ? (["discount"] as const) : []),
 		...(item.participantIds?.length === 0 ? (["people"] as const) : []),
 	];
 }
@@ -121,7 +162,7 @@ export function itemizationProblem({ items }: DraftItemization): string | null {
 	const unfinished = written.filter((item) => lineProblems(item).length > 0);
 	if (unfinished.length === 0) return null;
 	const [line] = unfinished;
-	const problem = describeProblems(lineProblems(line));
+	const problem = describeProblems(line);
 	if (unfinished.length > 1)
 		return `Hay ${unfinished.length} líneas de la boleta sin terminar. La primera: ${problem}`;
 	return `${line.label.trim() ? `«${line.label.trim()}»` : "Una línea sin nombre"}: ${problem}`;

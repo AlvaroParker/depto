@@ -157,5 +157,18 @@ export function parseReceiptText(text: string, participants: Participant[]): Rec
 			source,
 		});
 	}
-	return entries;
+	// Choosing one of several totals would be a guess, so each one waits for a person to decide.
+	const totals = new Set(
+		entries.flatMap((entry) => (entry.kind === "total" ? [entry.amountMinor] : [])),
+	);
+	if (totals.size < 2) return entries;
+	return entries.map((entry) =>
+		entry.kind === "total"
+			? {
+					error: "Hay totales distintos. Deja solo el de la boleta.",
+					kind: "error",
+					source: entry.source,
+				}
+			: entry,
+	);
 }

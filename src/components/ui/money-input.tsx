@@ -2,31 +2,42 @@
 
 import { type InputHTMLAttributes, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/util/cn";
+import { parseClpAmount } from "@/lib/util/clp-input";
 
 interface MoneyInputProps extends Omit<
 	InputHTMLAttributes<HTMLInputElement>,
 	"onChange" | "prefix" | "type" | "value"
 > {
-	onValueChange: (value: number | null) => void;
-	/** Shown inside the field, such as "$" or "−". */
-	prefix?: string;
+	/** Subtracts: a minus written before the amount only repeats what the field already says. */
+	discount?: boolean;
+	/** `unreadable` is what was written when it is not a whole amount in pesos. */
+	onValueChange: (value: number | null, unreadable?: string) => void;
+	/** Text kept from before that is not an amount. It is shown exactly as it was written. */
+	unreadable?: string;
 	value: number | null;
 }
 
 const thousands = new Intl.NumberFormat("es-CL");
 
-/** Whole pesos. Reads `$1.290` or `1290`, and groups the digits once the person leaves the field. */
+/**
+ * Whole pesos. Reads `$1.290` or `1290`, and groups the digits once the person leaves the field.
+ * Anything else stays as written, because dropping its punctuation would make up another amount.
+ */
 export function MoneyInput({
 	className,
+	discount = false,
 	onBlur,
 	onFocus,
 	onValueChange,
-	prefix,
+	unreadable,
 	value,
 	...props
 }: MoneyInputProps) {
 	const input = useRef<HTMLInputElement>(null);
-	const [editing, setEditing] = useState(false);
+	/** What is being typed. It stays verbatim until the person leaves the field. */
+	const [typed, setTyped] = useState<string | null>(null);
+	const editing = typed !== null;
+	const prefix = discount ? (value || unreadable ? "−" : null) : "$";
 
 	// Reaching the field by keyboard selects the amount, so typing replaces it.
 	useLayoutEffect(() => {
@@ -45,24 +56,27 @@ export function MoneyInput({
 			) : null}
 			<input
 				autoComplete="off"
-				className={cn("text-right", prefix && "pl-6", className)}
+				className={cn("pl-6 text-right tabular-nums", className)}
 				inputMode="numeric"
 				onBlur={(event) => {
-					setEditing(false);
+					setTyped(null);
 					onBlur?.(event);
 				}}
 				onChange={(event) => {
-					// Cents do not exist in CLP: whatever follows a decimal comma is dropped.
-					const digits = event.target.value.replace(/,.*$/, "").replaceAll(/\D/g, "").slice(0, 12);
-					onValueChange(digits ? Number(digits) : null);
+					const text = event.target.value;
+					setTyped(text);
+					if (!text.trim()) return onValueChange(null);
+					const amount = discount ? text.replace(/^\s*[-−–]/, "") : text;
+					const pesos = amount.trim() ? parseClpAmount(amount) : null;
+					onValueChange(pesos, pesos === null ? text : undefined);
 				}}
 				onFocus={(event) => {
-					setEditing(true);
+					setTyped(unreadable ?? (value === null ? "" : String(value)));
 					onFocus?.(event);
 				}}
 				ref={input}
 				type="text"
-				value={value === null ? "" : editing ? String(value) : thousands.format(value)}
+				value={typed ?? unreadable ?? (value === null ? "" : thousands.format(value))}
 				{...props}
 			/>
 		</span>

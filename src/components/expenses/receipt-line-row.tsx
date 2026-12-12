@@ -1,23 +1,49 @@
 "use client";
 
 import { ChevronDown, X } from "lucide-react";
-import { memo } from "react";
+import { type CSSProperties, memo } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import type { DraftItem } from "@/lib/types/expense-draft";
 import { cn } from "@/lib/util/cn";
+import { formatMoney } from "@/lib/util/format";
 import {
+	amountFieldId,
 	describeProblems,
 	lineProblems,
 	linePrice,
+	type UnreadableAmounts,
 	withLineAmounts,
 } from "@/lib/util/receipt-lines";
 
 /**
- * Two lines on a phone, three when it is very narrow or zoomed, one from 39rem of available width. The column headings in the editor use
- * the same tracks.
+ * Two lines on a phone, three when it is very narrow, zoomed, or the amounts are long, and one from
+ * 39rem of available width. The column headings in the editor use the same tracks.
  */
 export const LINE_GRID =
-	"grid grid-cols-[2.75rem_minmax(0,0.55fr)_minmax(0,1fr)_minmax(0,0.87fr)_2.75rem] items-center gap-x-1 gap-y-1.5 @max-[20rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] @[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_6.25rem_5.5rem_7.25rem_2.25rem] @[39rem]:gap-x-1";
+	"grid grid-cols-[2.75rem_minmax(0,0.5fr)_minmax(0,1fr)_minmax(0,0.76fr)_2.75rem] items-center gap-x-1 gap-y-1.5 @max-[20rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] @[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_var(--price)_var(--discount)_7.25rem_2.25rem]";
+
+/** How much of the field an amount takes up, with its sign and separators. */
+function written(amount: number | null | undefined, unreadable: string | undefined): number {
+	return (unreadable ?? (amount ? formatMoney(amount) : "")).length;
+}
+
+/** Beyond `$999.999` two amounts no longer fit beside the people on a phone. */
+const COMPACT_LENGTH = 8;
+
+/** On one line every amount column is as wide as its longest amount, so the digits still line up. */
+export function amountColumns(items: DraftItem[], unreadable: UnreadableAmounts): CSSProperties {
+	const column = (amount: "discount" | "price", minimum: number) => {
+		const longest = items.reduce((length, item) => {
+			const value = amount === "price" ? linePrice(item) : item.lineDiscountMinor;
+			return Math.max(length, written(value, unreadable[amountFieldId(item.id!, amount)]));
+		}, 0);
+		return `${Math.max(minimum, 1.75 + longest * 0.54)}rem`;
+	};
+	return {
+		"--discount": column("discount", 5.5),
+		"--price": column("price", 6.25),
+	} as CSSProperties;
+}
 
 // The base styles make every control inherit its font, so a smaller size needs the `!`.
 /** Keeps a focused control clear of the sticky bars above and below the lines. */
@@ -25,7 +51,7 @@ const CLEAR_OF_BARS = "scroll-mt-28 scroll-mb-40";
 
 const cell = cn(
 	CLEAR_OF_BARS,
-	"border-line bg-paper text-ink placeholder:text-ink-faint hover:border-line-strong focus:border-accent focus:ring-accent/15 aria-invalid:border-danger! min-h-11 w-full min-w-0 rounded-lg border px-2 text-base transition-colors outline-none focus:bg-paper focus:ring-3 @[39rem]:min-h-10 @[39rem]:border-transparent @[39rem]:bg-transparent @[39rem]:px-2 @[39rem]:text-sm! @[39rem]:placeholder-shown:border-line",
+	"border-line bg-paper text-ink placeholder:text-ink-muted hover:border-line-strong focus:border-accent focus:ring-accent/15 aria-invalid:border-danger! min-h-11 w-full min-w-0 rounded-lg border px-2 text-base transition-colors outline-none focus:bg-paper focus:ring-3 @[39rem]:min-h-10 @[39rem]:border-transparent @[39rem]:bg-transparent @[39rem]:px-2 @[39rem]:text-sm! @[39rem]:placeholder-shown:border-line",
 );
 
 interface ReceiptLineRowProps {
@@ -33,14 +59,21 @@ interface ReceiptLineRowProps {
 	flagged: boolean;
 	item: DraftItem;
 	number: number;
+	/** The person left one of its amounts. */
+	onAmountLeft: (id: string) => void;
 	onEdit: (id: string, change: (item: DraftItem) => DraftItem) => void;
 	onPeople: (id: string, button: HTMLElement) => void;
 	onRemove: (id: string) => void;
 	onSelect: (id: string, selected: boolean, range: boolean) => void;
+	onUnreadable: (field: string, text: string | undefined) => void;
 	peopleNames: string;
 	peopleSummary: string;
 	pickerOpen: boolean;
 	selected: boolean;
+	/** Describes what Enter does on a chosen line. */
+	selectionHintId: string;
+	unreadableDiscount?: string;
+	unreadablePrice?: string;
 }
 
 /** A long receipt has hundreds of controls, so only the line being changed renders again. */
@@ -48,21 +81,33 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	flagged,
 	item,
 	number,
+	onAmountLeft,
 	onEdit,
 	onPeople,
 	onRemove,
 	onSelect,
+	onUnreadable,
 	peopleNames,
 	peopleSummary,
 	pickerOpen,
 	selected,
+	selectionHintId,
+	unreadableDiscount,
+	unreadablePrice,
 }: ReceiptLineRowProps) {
 	const id = item.id!;
 	const name = `${item.type === "charge" ? "cargo" : "producto"} ${number}`;
-	const problems = lineProblems(item);
+	const priceId = amountFieldId(id, "price");
+	const discountId = amountFieldId(id, "discount");
+	const unreadable = { [discountId]: unreadableDiscount, [priceId]: unreadablePrice };
+	const problems = lineProblems(item, unreadable);
 	const problemId = `problema-${id}`;
 	const describedBy = flagged ? problemId : undefined;
+	const price = linePrice(item);
 	const discount = item.lineDiscountMinor ?? null;
+	const long =
+		Math.max(written(price, unreadablePrice), written(discount, unreadableDiscount)) >
+		COMPACT_LENGTH;
 	return (
 		<li
 			className={cn(
@@ -71,19 +116,39 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 			)}
 			data-line={id}
 		>
-			<div className={LINE_GRID}>
-				<label className="grid min-h-11 cursor-pointer place-items-center @[39rem]:min-h-10">
+			<div
+				className={cn(
+					LINE_GRID,
+					long && "@max-[39rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem]",
+				)}
+			>
+				<label className="relative grid min-h-11 cursor-pointer place-items-center @[39rem]:min-h-10">
 					<input
+						aria-describedby={selected ? selectionHintId : undefined}
 						aria-label={`Seleccionar ${name}${item.label ? `: ${item.label}` : ""}`}
 						checked={selected}
-						className={cn(CLEAR_OF_BARS, "accent-accent size-4.5 cursor-pointer")}
+						className={cn(CLEAR_OF_BARS, "peer accent-accent size-4.5 cursor-pointer")}
+						data-cell="select"
 						onChange={(event) =>
 							onSelect(id, event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)
 						}
 						type="checkbox"
 					/>
+					{selected ? (
+						<span
+							aria-hidden
+							className="bg-ink text-paper pointer-events-none absolute top-full left-1 z-10 hidden rounded-lg px-2.5 py-1 text-xs whitespace-nowrap peer-focus-visible:block"
+						>
+							Enter: asignar personas
+						</span>
+					) : null}
 				</label>
-				<div className="col-span-4 min-w-0 @max-[20rem]:col-span-3 @[39rem]:col-span-1">
+				<div
+					className={cn(
+						"col-span-3 min-w-0 @max-[20rem]:col-span-2 @[39rem]:col-span-1",
+						long && "@max-[39rem]:col-span-2",
+					)}
+				>
 					<input
 						aria-describedby={describedBy}
 						aria-invalid={flagged && problems.includes("label")}
@@ -104,32 +169,48 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						aria-describedby={describedBy}
 						aria-invalid={flagged && problems.includes("price")}
 						aria-label={`Precio del ${name}`}
-						className={cn(cell, "pl-5")}
+						className={cn(cell, "pl-5 @[39rem]:pl-5")}
 						data-cell="price"
 						enterKeyHint="next"
-						onValueChange={(price) => onEdit(id, (line) => withLineAmounts(line, price, discount))}
+						id={priceId}
+						onBlur={() => onAmountLeft(id)}
+						onValueChange={(next, text) => {
+							onUnreadable(priceId, text);
+							onEdit(id, (line) => withLineAmounts(line, next, line.lineDiscountMinor ?? null));
+						}}
 						placeholder="Precio"
-						prefix="$"
-						value={linePrice(item)}
+						unreadable={unreadablePrice}
+						value={price}
 					/>
 				</div>
-				<div className="min-w-0 @max-[20rem]:col-span-2 @max-[12rem]:col-span-4">
+				<div
+					className={cn(
+						"min-w-0 @max-[20rem]:col-span-2 @max-[12rem]:col-span-4",
+						long && "@max-[39rem]:col-span-2 @max-[12rem]:col-span-4",
+					)}
+				>
 					<MoneyInput
 						aria-describedby={describedBy}
-						aria-invalid={problems.includes("discount")}
+						aria-invalid={
+							problems.includes("discount") && (flagged || unreadableDiscount === undefined)
+						}
 						aria-label={`Descuento del ${name}`}
 						className={cn(
 							cell,
 							// Most lines have none, and the column heading names it. On one line it shows up when used.
-							"@[39rem]:hover:border-line-strong @[39rem]:focus:border-accent @[39rem]:hover:placeholder:text-ink-faint pl-5 @[39rem]:placeholder:text-transparent @[39rem]:placeholder-shown:border-transparent",
+							"@[39rem]:hover:border-line-strong @[39rem]:focus:border-accent @[39rem]:hover:placeholder:text-ink-muted @[39rem]:focus:placeholder:text-ink-muted pl-5 @[39rem]:pl-5 @[39rem]:placeholder:text-transparent @[39rem]:placeholder-shown:border-transparent",
 						)}
 						data-cell="discount"
+						discount
 						enterKeyHint="next"
-						onValueChange={(next) =>
-							onEdit(id, (line) => withLineAmounts(line, linePrice(line), next))
-						}
+						id={discountId}
+						onBlur={() => onAmountLeft(id)}
+						onValueChange={(next, text) => {
+							onUnreadable(discountId, text);
+							onEdit(id, (line) => withLineAmounts(line, linePrice(line), next));
+						}}
 						placeholder="Dcto."
-						prefix={discount ? "−" : undefined}
+						unreadable={unreadableDiscount}
 						value={discount}
 					/>
 				</div>
@@ -139,7 +220,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					aria-label={`Personas del ${name}: ${peopleNames}`}
 					className={cn(
 						CLEAR_OF_BARS,
-						"hover:bg-ink/6 focus-visible:outline-accent flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-left text-sm! transition-colors focus-visible:outline-2 @max-[20rem]:col-span-3 @[39rem]:min-h-10",
+						"hover:bg-ink/6 focus-visible:outline-accent col-span-2 flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-left text-sm! transition-colors focus-visible:outline-2 @max-[20rem]:col-span-4 @[39rem]:col-span-1 @[39rem]:min-h-10",
+						long && "@max-[39rem]:col-span-4",
 						item.participantIds ? "text-accent-strong font-semibold" : "text-ink-muted",
 						flagged && problems.includes("people") && "text-danger",
 					)}
@@ -155,7 +237,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					aria-label={`Quitar ${name}${item.label ? `: ${item.label}` : ""}`}
 					className={cn(
 						CLEAR_OF_BARS,
-						"text-ink-faint hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid min-h-11 place-items-center rounded-full transition-colors focus-visible:outline-2 @[39rem]:min-h-9",
+						"text-ink-faint hover:bg-ink/6 hover:text-ink focus-visible:outline-ink col-start-5 row-start-1 grid min-h-11 place-items-center rounded-full transition-colors focus-visible:outline-2 @max-[20rem]:col-start-4 @[39rem]:col-start-6 @[39rem]:min-h-9",
+						long && "@max-[39rem]:col-start-4",
 					)}
 					data-cell="remove"
 					onClick={() => onRemove(id)}
@@ -173,7 +256,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					)}
 					id={problemId}
 				>
-					{problems.length ? describeProblems(problems) : "Corregida."}
+					{problems.length ? describeProblems(item, unreadable) : "Corregida."}
 				</p>
 			) : null}
 		</li>
