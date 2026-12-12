@@ -29,7 +29,7 @@ function authorizationUrl(clientId: string, state: string, origin: string) {
 	}).toString()}`;
 }
 
-test("approves, denies, lists, and disconnects OAuth applications", async ({ page }) => {
+test("approves, denies, lists, and disconnects OAuth applications", async ({ context, page }) => {
 	await signIn(page, "alvaro");
 	const origin = new URL(page.url()).origin;
 	await page.setViewportSize({ height: 700, width: 200 });
@@ -74,8 +74,23 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	);
 	await disconnect.click();
 	await expect(disconnectDialog.getByRole("alert")).toContainText("Revisa tu conexión");
+
+	// The application is connected again in another tab before the person retries here.
+	const otherTab = await context.newPage();
+	await otherTab.goto(authorizationUrl(approved.client_id, "again-state", origin));
+	await otherTab.getByRole("button", { name: "Permitir conexión" }).click();
+	await expect(otherTab).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=again-state/);
+	await otherTab.close();
 	await disconnect.click();
 	const notice = page.getByRole("region", { name: "Aplicaciones conectadas" }).getByRole("status");
+	await expect(notice).toContainText(`${approvedName} con Casa E2E ya no estaba activa.`);
+	await expect(notice).toBeFocused();
+	await expectNoHorizontalOverflow(page, "inactive connection notice at 200x700");
+	// The new connection is still there, and only ends when the person confirms that one.
+	await page.reload();
+	await expect(application).toHaveCount(1);
+	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
+	await disconnect.click();
 	await expect(notice).toHaveText(`${approvedName} ya no tiene acceso a Casa E2E.`);
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();
