@@ -26,9 +26,10 @@ iniciales. Quien opera el sitio no necesita una cuenta en Depto y no obtiene acc
 
 ## Activar
 
-1. Aplica las migraciones antes de publicar: `pnpm db:migrate:remote`. La migración
-   `0026_household_creation_invitations.sql` solo agrega una tabla, así que la versión anterior del
-   Worker sigue funcionando.
+1. Sigue primero la [guía de actualización](../README.md#3-aplica-las-migraciones-y-publica) si
+   tu instalación aún usa la vinculación de Telegram. Aplica `pnpm db:migrate:remote` antes de
+   publicar. La migración `0025_household_creation_invitations.sql` solo agrega una tabla, así que
+   la versión anterior del Worker sigue funcionando.
 2. Cambia `vars.REGISTRATION_MODE` en [`wrangler.jsonc`](../wrangler.jsonc) y publica. En local,
    defínelo en `.dev.vars` y reinicia el servidor.
 
