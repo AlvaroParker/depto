@@ -60,7 +60,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	await expect(disconnectDialog).toContainText(approvedName);
 	await expectNoHorizontalOverflowWithin(disconnectDialog, "disconnect dialog at 200x700");
 	await disconnectDialog.getByRole("button", { name: "Desconectar aplicación" }).click();
-	const notice = page.getByRole("status");
+	const notice = page.getByRole("region", { name: "Aplicaciones conectadas" }).getByRole("status");
 	await expect(notice).toHaveText(`La aplicación ${approvedName} fue desconectada.`);
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();

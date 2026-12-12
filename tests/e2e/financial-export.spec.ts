@@ -32,6 +32,8 @@ test("keeps export controls above navigation and starts a fresh visit with perso
 	await expect(section).toBeFocused();
 	await expect(attachments).not.toBeChecked();
 	const personal = section.getByRole("button", { name: "Descargar ZIP personal" });
+	// Pressing Enter while returning to the shortcut must also move the viewport.
+	await expect.poll(() => personal.evaluate(reachable)).toBe(true);
 	const ready = page.waitForEvent("download");
 	await personal.click();
 	const file = await ready;
