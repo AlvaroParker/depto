@@ -329,8 +329,9 @@ export function DraftConflict({
 	const {
 		mine: onlyMine,
 		overlapping,
+		paymentChoices,
 		theirs: onlyTheirs,
-	} = compareRevisions(base, mine, latest, edit, reviewedPayments);
+	} = compareRevisions(base, mine, latest, edit, reviewedPayments, participants);
 	// A namesake added in the competing version must not take a number already
 	// shown in the form. Keep household order for remainder pesos in both splits.
 	const known = new Set(participants.map(({ id }) => id));
@@ -364,14 +365,7 @@ export function DraftConflict({
 		const kept = overlapping.filter((group) => choices[group.label] === "mine");
 		// Choosing the saved payment is a decision too. It won't appear in the
 		// patch, but a newer version can still contradict it before that save.
-		const payments = overlapping.some((group) => group.fields.includes("initialPaidParticipantIds"))
-			? [...mine.initialPaidParticipantIds, ...theirs.initialPaidParticipantIds].filter(
-					(id) =>
-						mine.initialPaidParticipantIds.includes(id) !==
-						theirs.initialPaidParticipantIds.includes(id),
-				)
-			: [];
-		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]), payments);
+		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]), paymentChoices);
 	}
 
 	const theirChanges = [

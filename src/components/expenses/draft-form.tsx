@@ -201,6 +201,7 @@ function DraftForm({
 			latestExtras.current,
 			latestContent.current,
 			next.content ?? storedContent(next.base),
+			[...people, ...next.base.participants],
 		);
 		if (extras && !next.conflict && !next.unanswered) extras.reviewedPayments = [];
 		reload({ extras, ...next, roster: rosterAfterMerge(next.base) });
@@ -318,6 +319,7 @@ function DraftForm({
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
 	const latestExtras = useRef<FormExtras>(fields.extras);
+	const { reviewedPayments } = fields.extras;
 	const snapshot = JSON.stringify({
 		content,
 		extras: fields.extras,
@@ -343,6 +345,9 @@ function DraftForm({
 			extras: FormExtras;
 			invalidAmounts?: InvalidAmounts;
 		};
+		// Preserve the decision's identity across Back. A later edit creates a new
+		// array even when the same people are confirmed a second time.
+		current.extras.reviewedPayments = reviewedPayments;
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
 		latestExtras.current = current.extras;
@@ -366,6 +371,7 @@ function DraftForm({
 		roster,
 		rosterAfterMerge,
 		merging,
+		reviewedPayments,
 		snapshot,
 		unanswered,
 	]);
@@ -407,12 +413,13 @@ function DraftForm({
 		from: ExpenseDraft,
 		sent: ExpenseDraftContent,
 		previous: DraftEdit | undefined,
+		decisions = reviewedPayments,
 	): DraftEdit {
 		const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
 		const edit = {
 			id: previous?.from.version === from.version ? previous.id : createId(),
 			from,
-			reviewedPayments: fields.extras.reviewedPayments,
+			reviewedPayments: decisions,
 			fields: [...new Set([...(previous?.fields ?? []), ...changed])],
 		};
 		setUnanswered(edit);
@@ -450,7 +457,7 @@ function DraftForm({
 			setUnanswered(undefined);
 			return Ok(current);
 		}
-		const next = startEdit(current, sent, edit);
+		const next = startEdit(current, sent, edit, edit.reviewedPayments);
 		// Even a rejected follow-up must compare against the version we just confirmed.
 		return store(sent, next, { ...next, fields: previous?.fields ?? edit.fields });
 	}
@@ -467,6 +474,7 @@ function DraftForm({
 			error.draft,
 			unresolved,
 			latestExtras.current.reviewedPayments,
+			people,
 		);
 		const asks =
 			mine.length > 0 ||
@@ -591,9 +599,15 @@ function DraftForm({
 		// advanced to our own next revision while the panel still shows the original choice.
 		const attempt =
 			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
-		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
+		// Even a choice matching the stored payment needs a version check. The
+		// payment may have changed again while the comparison was open.
+		if (
+			!attempt &&
+			(discard || !choice.payments.length) &&
+			Object.keys(changedFields(merged, storedContent(latest))).length === 0
+		)
 			return load(latest, keepUnsent);
-		const extras = carryExtras(fields.extras, content, merged);
+		const extras = carryExtras(fields.extras, content, merged, [...people, ...latest.participants]);
 		if (!discard && extras) {
 			extras.reviewedPayments = [...new Set([...extras.reviewedPayments, ...choice.payments])];
 		}
@@ -601,7 +615,7 @@ function DraftForm({
 		const selected = { base: latest, content: merged, extras };
 		begin(selected);
 		const from = attempt?.from ?? latest;
-		const edit = startEdit(from, merged, attempt);
+		const edit = startEdit(from, merged, attempt, extras?.reviewedPayments);
 		startTransition(async () => {
 			const result = await store(merged, edit, attempt);
 			if (result.err) {

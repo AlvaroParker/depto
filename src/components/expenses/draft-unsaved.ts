@@ -90,7 +90,10 @@ export function forgetUnsaved(draftId: string): void {
 }
 
 /** Nothing to ask: what was written here is either untouched by the newer version or already in it. */
-function withoutOverlap({ base, content, extras, unanswered }: UnsavedDraft, stored: ExpenseDraft) {
+function withoutOverlap(
+	{ base, content, extras, unanswered, roster }: UnsavedDraft,
+	stored: ExpenseDraft,
+) {
 	const theirs = storedContent(stored);
 	const { mine, overlapping } = compareRevisions(
 		base,
@@ -98,8 +101,16 @@ function withoutOverlap({ base, content, extras, unanswered }: UnsavedDraft, sto
 		stored,
 		unanswered,
 		extras?.reviewedPayments,
+		roster?.people,
 	);
 	return overlapping.length === 0 ? mergeDrafts(content, theirs, mine) : null;
+}
+
+/** An acknowledgement settles only the choices that went with that request. */
+function acknowledgedExtras({ extras, unanswered }: UnsavedDraft) {
+	return extras && extras.reviewedPayments === unanswered?.reviewedPayments
+		? { ...extras, reviewedPayments: [] }
+		: extras;
 }
 
 /** How to open the form for a stored draft, with any edits left behind on it. */
@@ -123,7 +134,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		return {
 			base: stored,
 			content: unsaved.content,
-			extras: unsaved.extras,
+			extras: acknowledgedExtras(unsaved),
 			roster: unsaved.roster,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
@@ -140,7 +151,10 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	// Another receipt would take the place of the lines waiting here, so the person decides.
 	if (!content || losesUnusedReceipt(unsaved.extras, content, storedContent(confirmed)))
 		return { ...unsaved, conflict: stored, recovered: true };
-	const extras = carryExtras(unsaved.extras, unsaved.content, content);
+	const extras = carryExtras(unsaved.extras, unsaved.content, content, [
+		...(unsaved.roster?.people ?? unsaved.base.participants),
+		...stored.participants,
+	]);
 	const pending =
 		hasUnsentReceipt(extras) ||
 		Object.keys(changedFields(content, storedContent(stored))).length > 0;
@@ -160,7 +174,10 @@ export function settleUnsaved(
 	const unsaved = readUnsaved(stored.id);
 	if (unsaved?.editor !== editor) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
-	const carried = carryExtras(unsaved.extras, unsaved.content, content);
+	const carried = carryExtras(acknowledgedExtras(unsaved), unsaved.content, content, [
+		...(unsaved.roster?.people ?? unsaved.base.participants),
+		...stored.participants,
+	]);
 	const extras =
 		carried && isLeftOut(carried, leftOut) ? { ...carried, unusedReceipt: undefined } : carried;
 	if (

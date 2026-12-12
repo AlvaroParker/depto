@@ -107,7 +107,10 @@ If a retry confirms an earlier save, further comparisons and attachment changes 
 confirmed revision, even if the next request is interrupted. This keeps a collaborator's
 later reversal visible, including when they restored the value the editor started with.
 If a merge or discard is interrupted, the form shows the submitted choice. Editing, retrying and
-returning through Back all start from that choice. An editor that has already closed can receive a
+returning through Back all start from that choice. A payment choice includes who paid whom and
+how much. Choosing the stored payment still checks the draft version, even if the content patch is
+empty. A later change to the payment requires another choice. A product rename alone keeps the
+decision when the amount and payer are unchanged. An editor that has already closed can receive a
 response but cannot send a follow-up write over the returning editor's decision.
 Discard restores the saved version shown in the editor. If a fresh read has already confirmed
 an earlier save, that confirmed version is the one the user can return to.

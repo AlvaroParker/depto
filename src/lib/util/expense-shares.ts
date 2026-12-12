@@ -109,6 +109,17 @@ export function unsettledMarks(
 	order: string[],
 ): UnsettledMark[] {
 	if (!current.itemization && !next.itemization) return [];
+	return changedObligations(current, next, current.initialPaidParticipantIds, order);
+}
+
+/** A reviewed payment belongs to an amount and a creditor, even on a plain split. */
+export function changedObligations(
+	current: Debt,
+	next: Debt,
+	participantIds: string[],
+	order: string[],
+): UnsettledMark[] {
+	if (!participantIds.length) return [];
 	const payerChanged = current.paidByParticipantId !== next.paidByParticipantId;
 	const [previousAmount, nextAmount] = [current, next].map((content) => {
 		const shares = draftShares(content, order);
@@ -130,7 +141,7 @@ export function unsettledMarks(
 			participantIds,
 		});
 	const sameLines = key(current) === key(next);
-	return current.initialPaidParticipantIds.flatMap((participantId) => {
+	return participantIds.flatMap((participantId) => {
 		const previousAmountMinor = previousAmount(participantId);
 		const nextAmountMinor = nextAmount(participantId);
 		// Parts that cannot be calculated are the same only when what decides them is.

@@ -4,8 +4,14 @@ import type {
 	UnusedReceipt,
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import type { Participant } from "@/lib/types/participant";
 import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
-import { DEBT_FIELDS, manualAmounts, unsettledMarks } from "@/lib/util/expense-shares";
+import {
+	changedObligations,
+	DEBT_FIELDS,
+	manualAmounts,
+	unsettledMarks,
+} from "@/lib/util/expense-shares";
 import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
@@ -241,6 +247,37 @@ function fieldGroups(
 	];
 }
 
+function householdOrder(...groups: Participant[][]) {
+	return [
+		...new Set(
+			groups
+				.flat()
+				.sort((a, b) => a.sortOrder - b.sortOrder)
+				.map(({ id }) => id),
+		),
+	];
+}
+
+/** Identical checkboxes can refer to different payments. Compare the amount,
+ * creditor and paid status for each decision, ignoring unrelated edits. */
+function paymentChanges(
+	left: ExpenseDraftContent,
+	right: ExpenseDraftContent,
+	ids: string[],
+	order: string[],
+) {
+	const changed = new Set(
+		changedObligations(left, right, ids, order).map(({ participantId }) => participantId),
+	);
+	for (const id of ids) {
+		if (
+			left.initialPaidParticipantIds.includes(id) !== right.initialPaidParticipantIds.includes(id)
+		)
+			changed.add(id);
+	}
+	return changed;
+}
+
 /** The open form, conflict choices and Back must agree about which edits need a decision. */
 export function compareRevisions(
 	opened: ExpenseDraft,
@@ -248,7 +285,8 @@ export function compareRevisions(
 	latest: ExpenseDraft,
 	edit?: DraftEdit,
 	reviewedPayments: string[] = [],
-): DraftComparison {
+	people: Participant[] = [],
+): DraftComparison & { paymentChoices: string[] } {
 	const original = storedContent(opened);
 	const base = edit && edit.from.version !== opened.version ? storedContent(edit.from) : original;
 	const theirs = storedContent(latest);
@@ -261,18 +299,21 @@ export function compareRevisions(
 				!sameField(field, original, base) ||
 				!sameField(field, base, theirs),
 		) ?? [];
-	if (!sameField("initialPaidParticipantIds", mine, theirs)) {
+	const order = householdOrder(
+		people,
+		opened.participants,
+		edit?.from.participants ?? [],
+		latest.participants,
+	);
+	const payments = paymentChanges(
+		mine,
+		theirs,
+		[...new Set([...mine.initialPaidParticipantIds, ...theirs.initialPaidParticipantIds])],
+		order,
+	);
+	if (payments.size) {
 		const sameDivision = DEBT_FIELDS.every((field) => sameField(field, mine, theirs));
-		const people = [
-			...opened.participants,
-			...(edit?.from.participants ?? []),
-			...latest.participants,
-		];
-		const order = [
-			...new Set(people.sort((a, b) => a.sortOrder - b.sortOrder).map(({ id }) => id)),
-		];
-		const differs = (id: string) =>
-			mine.initialPaidParticipantIds.includes(id) !== theirs.initialPaidParticipantIds.includes(id);
+		const differs = (id: string) => payments.has(id);
 		const contested = (base === original ? [base] : [base, original]).some((before) => {
 			// Restoring the original choice is an edit too, even if another person
 			// also changed a product or the answer to our save was still on the way.
@@ -294,7 +335,11 @@ export function compareRevisions(
 		});
 		if (contested) disputed.push("initialPaidParticipantIds");
 	}
-	return compareDrafts(base, mine, theirs, disputed);
+	const comparison = compareDrafts(base, mine, theirs, disputed);
+	const chosePayments = comparison.overlapping.some((group) =>
+		group.fields.includes("initialPaidParticipantIds"),
+	);
+	return { ...comparison, paymentChoices: chosePayments ? [...payments] : [] };
 }
 
 /** One number per line in all these versions, so a line has the same name wherever it appears. */
@@ -430,18 +475,19 @@ export function carryExtras(
 	extras: FormExtras | undefined,
 	mine: ExpenseDraftContent,
 	next: ExpenseDraftContent,
+	people: Participant[],
 ): FormExtras | undefined {
+	if (!extras) return;
 	const sameDivision = ([...DEBT_FIELDS, "initialPaidParticipantIds"] as const).every((field) =>
 		sameField(field, mine, next),
 	);
-	return (
-		extras && {
-			...extras,
-			reopenedMarks: sameDivision ? extras.reopenedMarks : [],
-			reviewedPayments: sameDivision ? extras.reviewedPayments : [],
-			unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
-		}
-	);
+	const changed = paymentChanges(mine, next, extras.reviewedPayments, householdOrder(people));
+	return {
+		...extras,
+		reopenedMarks: sameDivision ? extras.reopenedMarks : [],
+		reviewedPayments: extras.reviewedPayments.filter((id) => !changed.has(id)),
+		unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
+	};
 }
 
 /**
