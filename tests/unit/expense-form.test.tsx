@@ -315,3 +315,88 @@ describe("expense form payer and share recipients", () => {
 		expect(within(recipients).getByRole("checkbox", { name: "Camila" })).toBeChecked();
 	});
 });
+
+describe("expense form with receipt lines", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	/** Recorded before the current rounding: dividing these lines again would move a peso. */
+	const expense: ExpenseDetail = {
+		amountMinor: 1_001,
+		createdAt: "2026-08-31T12:00:00.000Z",
+		createdByUserId: "user_admin",
+		currency: "CLP",
+		description: null,
+		expenseDate: "2026-08-31",
+		hasReceipt: false,
+		id: "expense-itemized",
+		itemization: {
+			defaultParticipantIds: ["participant_alvaro", "participant_camila"],
+			discountMinor: 0,
+			items: [
+				{
+					discountMinor: 0,
+					finalAmountMinor: 1_001,
+					id: "pan",
+					label: "Pan",
+					netAmountMinor: 1_001,
+					shareAllocations: [
+						{ participantId: "participant_alvaro", shareAmountMinor: 500 },
+						{ participantId: "participant_camila", shareAmountMinor: 501 },
+					],
+				},
+			],
+		},
+		kind: expenseKinds[0],
+		name: "Feria",
+		payer: participants[0],
+		receiptContentType: null,
+		receiptFilename: null,
+		receiptSizeBytes: null,
+		shares: [share(participants[0], 500), share(participants[1], 501)],
+		splitMode: "custom",
+		updatedAt: "2026-08-31T12:00:00.000Z",
+		version: 4,
+	};
+
+	function save() {
+		const request = vi.fn(() => new Promise<Response>(() => {}));
+		vi.stubGlobal("fetch", request);
+		fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+		const [call] = request.mock.calls as unknown as [string, RequestInit][];
+		return call && JSON.parse(String(call[1].body));
+	}
+
+	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
+		renderForm(expense);
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
+		const renamed = save();
+		expect(renamed).toMatchObject({
+			expectedVersion: 4,
+			shareAllocations: [
+				{ participantId: "participant_alvaro", shareAmountMinor: 500 },
+				{ participantId: "participant_camila", shareAmountMinor: 501 },
+			],
+		});
+		expect(renamed).not.toHaveProperty("itemization");
+		cleanup();
+
+		renderForm(expense);
+		fireEvent.change(screen.getByLabelText("Descuento del producto 1"), { target: { value: "1" } });
+		expect(save()).toBeUndefined();
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Las líneas deben sumar el total de la boleta.",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Usar $1.000 como total" }));
+		expect(save()).toMatchObject({
+			amountMinor: 1_000,
+			itemization: {
+				items: [
+					{ id: "pan", lineDiscountMinor: 1, netAmountMinor: 1_000, originalAmountMinor: 1_001 },
+				],
+			},
+		});
+	});
+});

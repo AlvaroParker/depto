@@ -127,7 +127,7 @@ export function ReceiptPaste({
 					wrap="off"
 				/>
 				<dl
-					className="text-ink-muted grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 text-xs leading-5"
+					className="text-ink-muted grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 text-xs leading-5 @max-[20rem]:grid-cols-1"
 					id={`${id}-format`}
 				>
 					{formatGuide.map(([example, meaning]) => (

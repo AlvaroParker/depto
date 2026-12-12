@@ -510,7 +510,9 @@ export function ReceiptEditor({
 									}}
 								>
 									<UsersRound aria-hidden size={16} />
-									Asignar<span className="-ml-1 @max-xl:sr-only">personas</span>
+									<span className="@max-[16rem]:sr-only">
+										Asignar<span className="@max-xl:sr-only"> personas</span>
+									</span>
 								</Button>
 								<Button
 									className="@max-lg:size-11 @max-lg:shrink-0 @max-lg:p-0 @lg:px-3"
@@ -546,7 +548,10 @@ export function ReceiptEditor({
 										onClick={() => setOriginalOpen(true)}
 										variant="ghost"
 									>
-										<ScanEye aria-hidden size={17} /> Original
+										<ScanEye aria-hidden size={17} />
+										<span className={removed.length ? "@max-md:sr-only" : "@max-[20rem]:sr-only"}>
+											Original
+										</span>
 									</Button>
 								) : null}
 								<Button
@@ -555,15 +560,17 @@ export function ReceiptEditor({
 									onClick={() => setPaste((before) => ({ ...before, open: !before.open }))}
 									variant="ghost"
 								>
-									<ClipboardPaste aria-hidden size={17} /> Pegar
-									<span className="-ml-1 @max-md:sr-only">líneas</span>
+									<ClipboardPaste aria-hidden size={17} />
+									<span className="@max-[14rem]:sr-only">
+										Pegar<span className="@max-md:sr-only"> líneas</span>
+									</span>
 								</Button>
 							</>
 						)}
 					</div>
 					<div
 						aria-hidden
-						className={cn(LINE_GRID, "text-ink-muted hidden pb-1.5 text-xs @xl:grid")}
+						className={cn(LINE_GRID, "text-ink-muted hidden pb-1.5 text-xs @[39rem]:grid")}
 					>
 						<span className="col-start-2 px-2">Nombre</span>
 						<span className="px-2 text-right">Precio</span>
@@ -630,11 +637,11 @@ export function ReceiptEditor({
 								value={`−${formatMoney(totals.lineDiscountsMinor)}`}
 							/>
 						) : null}
-						<div className="grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-4">
+						<div className="flex flex-wrap items-center justify-between gap-x-4">
 							<dt>
 								<label htmlFor="receipt-discount">Descuento de la boleta</label>
 							</dt>
-							<dd>
+							<dd className="w-32">
 								<MoneyInput
 									aria-describedby="receipt-discount-hint"
 									aria-invalid={totals.discountExceedsProducts}
@@ -650,7 +657,7 @@ export function ReceiptEditor({
 							</dd>
 							<dd
 								className={cn(
-									"col-span-2 mt-1 text-xs leading-5",
+									"mt-1 w-full text-xs leading-5",
 									totals.discountExceedsProducts ? "text-danger" : "text-ink-muted",
 								)}
 								id="receipt-discount-hint"
@@ -709,14 +716,14 @@ export function ReceiptEditor({
 							{shownError}
 						</p>
 					) : null}
-					<div className="flex min-h-12 items-center gap-3">
-						<div className="min-w-0 flex-1 text-sm">
+					<div className="flex min-h-12 items-center gap-3 @max-[14rem]:flex-wrap">
+						<div className="min-w-0 flex-1 text-sm @max-[14rem]:basis-full">
 							<p
 								className={cn(
 									"flex min-w-0 items-start gap-1.5 font-semibold",
 									balanced && unfinished.length === 0
 										? "text-positive-strong"
-										: totals.discountExceedsProducts || difference < 0
+										: totals.discountExceedsProducts || (amountMinor > 0 && difference < 0)
 											? "text-danger"
 											: "text-ink",
 								)}
@@ -728,7 +735,7 @@ export function ReceiptEditor({
 							</p>
 							{unfinished.length ? (
 								<button
-									className="text-danger focus-visible:outline-danger inline-flex min-h-6 items-center gap-1.5 rounded text-left text-xs font-semibold underline underline-offset-2 focus-visible:outline-2"
+									className="text-pending-strong focus-visible:outline-accent inline-flex min-h-6 items-center gap-1.5 rounded text-left text-xs font-semibold underline underline-offset-2 focus-visible:outline-2"
 									onClick={showProblems}
 									type="button"
 								>

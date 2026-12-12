@@ -13,11 +13,11 @@ import {
 } from "@/lib/util/receipt-lines";
 
 /**
- * Two lines on a phone, one from 36rem of available width. The column headings in the editor use
+ * Two lines on a phone, three when it is very narrow or zoomed, one from 39rem of available width. The column headings in the editor use
  * the same tracks.
  */
 export const LINE_GRID =
-	"grid grid-cols-[2.75rem_minmax(0,0.65fr)_minmax(0,1fr)_minmax(0,1.1fr)_2.75rem] items-center gap-x-1.5 gap-y-1.5 @xl:grid-cols-[2.25rem_minmax(0,1fr)_6.25rem_5.5rem_7.25rem_2.25rem] @xl:gap-x-1";
+	"grid grid-cols-[2.75rem_minmax(0,0.55fr)_minmax(0,1fr)_minmax(0,0.87fr)_2.75rem] items-center gap-x-1 gap-y-1.5 @max-[20rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] @[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_6.25rem_5.5rem_7.25rem_2.25rem] @[39rem]:gap-x-1";
 
 // The base styles make every control inherit its font, so a smaller size needs the `!`.
 /** Keeps a focused control clear of the sticky bars above and below the lines. */
@@ -25,7 +25,7 @@ const CLEAR_OF_BARS = "scroll-mt-28 scroll-mb-40";
 
 const cell = cn(
 	CLEAR_OF_BARS,
-	"border-line bg-paper text-ink placeholder:text-ink-faint hover:border-line-strong focus:border-accent focus:ring-accent/15 aria-invalid:border-danger! min-h-11 w-full min-w-0 rounded-lg border px-2.5 text-base transition-colors outline-none focus:bg-paper focus:ring-3 @xl:min-h-10 @xl:border-transparent @xl:bg-transparent @xl:px-2 @xl:text-sm! @xl:placeholder-shown:border-line",
+	"border-line bg-paper text-ink placeholder:text-ink-faint hover:border-line-strong focus:border-accent focus:ring-accent/15 aria-invalid:border-danger! min-h-11 w-full min-w-0 rounded-lg border px-2 text-base transition-colors outline-none focus:bg-paper focus:ring-3 @[39rem]:min-h-10 @[39rem]:border-transparent @[39rem]:bg-transparent @[39rem]:px-2 @[39rem]:text-sm! @[39rem]:placeholder-shown:border-line",
 );
 
 interface ReceiptLineRowProps {
@@ -66,13 +66,13 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	return (
 		<li
 			className={cn(
-				"border-line border-t py-1.5 transition-colors first:border-t-0 @xl:py-0.5",
+				"border-line border-t py-1.5 transition-colors first:border-t-0 @[39rem]:py-0.5",
 				selected && "bg-accent/8",
 			)}
 			data-line={id}
 		>
 			<div className={LINE_GRID}>
-				<label className="grid min-h-11 cursor-pointer place-items-center @xl:min-h-10">
+				<label className="grid min-h-11 cursor-pointer place-items-center @[39rem]:min-h-10">
 					<input
 						aria-label={`Seleccionar ${name}${item.label ? `: ${item.label}` : ""}`}
 						checked={selected}
@@ -83,7 +83,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						type="checkbox"
 					/>
 				</label>
-				<div className="col-span-4 min-w-0 @xl:col-span-1">
+				<div className="col-span-4 min-w-0 @max-[20rem]:col-span-3 @[39rem]:col-span-1">
 					<input
 						aria-describedby={describedBy}
 						aria-invalid={flagged && problems.includes("label")}
@@ -99,12 +99,12 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						value={item.label}
 					/>
 				</div>
-				<div className="col-span-2 min-w-0 @xl:col-span-1">
+				<div className="col-span-2 min-w-0 @max-[12rem]:col-span-4 @[39rem]:col-span-1">
 					<MoneyInput
 						aria-describedby={describedBy}
 						aria-invalid={flagged && problems.includes("price")}
 						aria-label={`Precio del ${name}`}
-						className={cn(cell, "pl-6 @xl:pl-5")}
+						className={cn(cell, "pl-5")}
 						data-cell="price"
 						enterKeyHint="next"
 						onValueChange={(price) => onEdit(id, (line) => withLineAmounts(line, price, discount))}
@@ -113,31 +113,33 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						value={linePrice(item)}
 					/>
 				</div>
-				<MoneyInput
-					aria-describedby={describedBy}
-					aria-invalid={problems.includes("discount")}
-					aria-label={`Descuento del ${name}`}
-					className={cn(
-						cell,
-						// Most lines have none, and the column heading names it. On one line it shows up when used.
-						"@xl:hover:border-line-strong @xl:focus:border-accent @xl:hover:placeholder:text-ink-faint pl-5 @xl:placeholder:text-transparent @xl:placeholder-shown:border-transparent",
-					)}
-					data-cell="discount"
-					enterKeyHint="next"
-					onValueChange={(next) =>
-						onEdit(id, (line) => withLineAmounts(line, linePrice(line), next))
-					}
-					placeholder="Dcto."
-					prefix={discount ? "−" : undefined}
-					value={discount}
-				/>
+				<div className="min-w-0 @max-[20rem]:col-span-2 @max-[12rem]:col-span-4">
+					<MoneyInput
+						aria-describedby={describedBy}
+						aria-invalid={problems.includes("discount")}
+						aria-label={`Descuento del ${name}`}
+						className={cn(
+							cell,
+							// Most lines have none, and the column heading names it. On one line it shows up when used.
+							"@[39rem]:hover:border-line-strong @[39rem]:focus:border-accent @[39rem]:hover:placeholder:text-ink-faint pl-5 @[39rem]:placeholder:text-transparent @[39rem]:placeholder-shown:border-transparent",
+						)}
+						data-cell="discount"
+						enterKeyHint="next"
+						onValueChange={(next) =>
+							onEdit(id, (line) => withLineAmounts(line, linePrice(line), next))
+						}
+						placeholder="Dcto."
+						prefix={discount ? "−" : undefined}
+						value={discount}
+					/>
+				</div>
 				<button
 					aria-expanded={pickerOpen}
 					aria-haspopup="dialog"
 					aria-label={`Personas del ${name}: ${peopleNames}`}
 					className={cn(
 						CLEAR_OF_BARS,
-						"hover:bg-ink/6 focus-visible:outline-accent flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-left text-sm! transition-colors focus-visible:outline-2 @xl:min-h-10",
+						"hover:bg-ink/6 focus-visible:outline-accent flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-left text-sm! transition-colors focus-visible:outline-2 @max-[20rem]:col-span-3 @[39rem]:min-h-10",
 						item.participantIds ? "text-accent-strong font-semibold" : "text-ink-muted",
 						flagged && problems.includes("people") && "text-danger",
 					)}
@@ -153,7 +155,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					aria-label={`Quitar ${name}${item.label ? `: ${item.label}` : ""}`}
 					className={cn(
 						CLEAR_OF_BARS,
-						"text-ink-faint hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid min-h-11 place-items-center rounded-full transition-colors focus-visible:outline-2 @xl:min-h-9",
+						"text-ink-faint hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid min-h-11 place-items-center rounded-full transition-colors focus-visible:outline-2 @[39rem]:min-h-9",
 					)}
 					data-cell="remove"
 					onClick={() => onRemove(id)}
@@ -166,7 +168,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 			{flagged ? (
 				<p
 					className={cn(
-						"px-2 pb-1.5 text-xs leading-5 @xl:pl-12",
+						"px-2 pb-1.5 text-xs leading-5 @[39rem]:pl-12",
 						problems.length ? "text-danger" : "text-positive-strong",
 					)}
 					id={problemId}
