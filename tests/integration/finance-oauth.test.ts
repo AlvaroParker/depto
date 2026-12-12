@@ -25,7 +25,10 @@ import { GET as dashboard } from "@/app/api/dashboard/route";
 import { POST as createExpenseRoute } from "@/app/api/expenses/route";
 import { PUT as uploadReceipt } from "@/app/api/expenses/[id]/receipt/route";
 import { PNG_BYTES } from "../fixtures/files";
-import { POST as payAllRoute } from "@/app/api/reimbursements/pay-all/[paidToParticipantId]/route";
+import {
+	GET as previewPayAllRoute,
+	POST as payAllRoute,
+} from "@/app/api/reimbursements/pay-all/[paidToParticipantId]/route";
 import {
 	createGrantAndAuthorizationCode,
 	createOAuthClient,
@@ -219,14 +222,49 @@ describe("finance API OAuth scope integration", () => {
 				)
 			).status,
 		).toBe(403);
-		const paid = await payAllRoute(
-			bearerRequest("/api/reimbursements/pay-all/participant_camila", reimbursementToken, {
-				method: "POST",
-			}),
-			context,
-		);
-		expect(paid.status).toBe(200);
-		expect(await paid.json()).toMatchObject({ amountPaidMinor: 3000, paidExpenseCount: 1 });
+		const readToken = "e".repeat(43);
+		const readAndPayToken = "g".repeat(43);
+		await issue(readToken, ["expenses:read"]);
+		await issue(readAndPayToken, ["expenses:read", "reimbursements:write"]);
+		const path = "/api/reimbursements/pay-all/participant_camila";
+		const pay = (token: string, confirmation?: string) =>
+			payAllRoute(
+				bearerRequest(path, token, {
+					headers: confirmation ? { "x-payment-confirmation": confirmation } : {},
+					method: "POST",
+				}),
+				context,
+			);
+
+		// The review lists expenses, so paying rights alone do not reveal it, even when it changed.
+		expect(
+			(await previewPayAllRoute(bearerRequest(path, reimbursementToken), context)).status,
+		).toBe(403);
+		const preview = await previewPayAllRoute(bearerRequest(path, readToken), context);
+		expect(preview.status).toBe(200);
+		const { confirmationToken } = (await preview.json()) as { confirmationToken: string };
+		const unconfirmed = await pay(reimbursementToken);
+		expect(unconfirmed.status).toBe(400);
+		expect(await unconfirmed.json()).toMatchObject({ code: "CONFIRMATION_REQUIRED" });
+		const hidden = await pay(reimbursementToken, "outdated");
+		expect(hidden.status).toBe(409);
+		expect(await hidden.json()).not.toHaveProperty("preview");
+		const changed = await pay(readAndPayToken, "outdated");
+		expect(changed.status).toBe(409);
+		expect(await changed.json()).toMatchObject({
+			code: "BULK_PAYMENT_CHANGED",
+			preview: { confirmationToken, totalAmountMinor: 3000 },
+		});
+
+		for (const replayed of [false, true]) {
+			const paid = await pay(reimbursementToken, confirmationToken);
+			expect(paid.status).toBe(200);
+			expect(await paid.json()).toMatchObject({
+				amountPaidMinor: 3000,
+				paidExpenseCount: 1,
+				replayed,
+			});
+		}
 	});
 	it("rejects forged image bytes and oversized streams without storing a receipt", async () => {
 		const token = "f".repeat(43);

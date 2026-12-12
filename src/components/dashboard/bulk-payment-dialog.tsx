@@ -1,0 +1,244 @@
+"use client";
+
+import { LoaderCircle, TriangleAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { BulkPaymentReview } from "@/components/dashboard/bulk-payment-review";
+import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
+import { AttachmentInput } from "@/components/ui/attachment-input";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { fetchBulkPaymentPreview, payAllDebt } from "@/lib/api/bulk-payments";
+import {
+	MAX_PAYMENT_PROOF_SIZE_BYTES,
+	PAYMENT_PROOF_CONTENT_TYPES,
+} from "@/lib/const/payment-proofs";
+import type { BankTransferDetails } from "@/lib/types/bank-account";
+import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
+import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
+import { expenseCountLabel, formatMoney } from "@/lib/util/format";
+
+interface BulkPaymentDialogProps {
+	bankTransferDetails: BankTransferDetails | null;
+	debt: PersonalDebtByParticipant;
+	onClose: () => void;
+	onPaid: (payment: BulkPaymentResponse, proofRequested: boolean) => void;
+}
+
+/** A payment rejected because the debt changed, with what the person had reviewed before. */
+interface RejectedReview {
+	message: string;
+	previous: BulkPaymentPreview;
+}
+
+function validateFile(candidate: File): string | null {
+	if (!PAYMENT_PROOF_CONTENT_TYPES.includes(candidate.type as never)) {
+		return "Usa un archivo JPG, PNG o WebP.";
+	}
+	if (candidate.size > MAX_PAYMENT_PROOF_SIZE_BYTES) {
+		return "El comprobante no puede superar 10 MB.";
+	}
+	if (candidate.size < 1) return "El comprobante está vacío.";
+	return null;
+}
+
+export function BulkPaymentDialog({
+	bankTransferDetails,
+	debt,
+	onClose,
+	onPaid,
+}: BulkPaymentDialogProps) {
+	const router = useRouter();
+	const { id: recipientId, name: recipientName } = debt.participant;
+	const [preview, setPreview] = useState<BulkPaymentPreview | null>(null);
+	const [loadError, setLoadError] = useState("");
+	const [attempt, setAttempt] = useState(0);
+	const [rejected, setRejected] = useState<RejectedReview | null>(null);
+	const [changesReviewed, setChangesReviewed] = useState(false);
+	const [file, setFile] = useState<File | null>(null);
+	const [progress, setProgress] = useState<number | null>(null);
+	const [error, setError] = useState("");
+	const [pending, startTransition] = useTransition();
+	const noticeRef = useRef<HTMLDivElement>(null);
+	const noticeId = useId();
+
+	useEffect(() => {
+		let ignored = false;
+		void fetchBulkPaymentPreview(recipientId).then((result) => {
+			if (ignored) return;
+			if (result.err) setLoadError(result.val.message);
+			else setPreview(result.val);
+		});
+		return () => {
+			ignored = true;
+		};
+	}, [attempt, recipientId]);
+
+	useEffect(() => {
+		if (rejected) noticeRef.current?.focus();
+	}, [rejected]);
+
+	// The dashboard's figures hold the dialog's place until the review loads.
+	const totalAmountMinor = preview?.totalAmountMinor ?? debt.amountOwedMinor;
+	const expenseCount = preview?.expenseCount ?? debt.amountOwedExpenseCount;
+	const nothingPending = preview !== null && preview.confirmationToken === null;
+	const total = formatMoney(totalAmountMinor);
+	const summary = `Marcarás como pagados ${expenseCountLabel(expenseCount)} por un total de ${total}.`;
+	const nothingPendingMessage = rejected
+		? undefined // The notice already says so.
+		: `Ya no tienes gastos pendientes con ${recipientName}.`;
+
+	function retryLoading() {
+		setLoadError("");
+		setAttempt((current) => current + 1);
+	}
+
+	function close() {
+		if (pending) return;
+		if (
+			preview &&
+			(preview.totalAmountMinor !== debt.amountOwedMinor ||
+				preview.expenseCount !== debt.amountOwedExpenseCount)
+		) {
+			router.refresh();
+		}
+		onClose();
+	}
+
+	function submitPayment() {
+		if (!preview?.confirmationToken) return;
+		const { confirmationToken } = preview;
+		const validationError = file ? validateFile(file) : null;
+		setError(validationError ?? "");
+		if (validationError) return;
+		startTransition(async () => {
+			const result = await payAllDebt(recipientId, confirmationToken, file, setProgress);
+			setProgress(null);
+			if (result.ok) {
+				onPaid(result.val, file !== null);
+				return;
+			}
+			if (!result.val.preview) {
+				setError(result.val.message);
+				return;
+			}
+			setRejected({ message: result.val.message, previous: preview });
+			setChangesReviewed(false);
+			setPreview(result.val.preview);
+		});
+	}
+
+	return (
+		<Dialog
+			description={nothingPending ? nothingPendingMessage : summary}
+			onClose={close}
+			open
+			title={`Pagar deuda a ${recipientName}`}
+		>
+			<div className="grid gap-5">
+				{rejected ? (
+					<div
+						aria-labelledby={noticeId}
+						className="border-warning/25 bg-warning/8 focus-visible:outline-warning-strong grid grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm leading-5 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2"
+						ref={noticeRef}
+						role="alert"
+						tabIndex={-1}
+					>
+						<TriangleAlert aria-hidden className="text-warning-strong mt-0.5" size={16} />
+						<div id={noticeId}>
+							<p>{rejected.message}</p>
+							{nothingPending ? null : (
+								<p className="mt-1 font-semibold">
+									{rejected.previous.totalAmountMinor === totalAmountMinor
+										? `El total sigue siendo ${total}.`
+										: `El total pasó de ${formatMoney(rejected.previous.totalAmountMinor)} a ${total}.`}
+								</p>
+							)}
+						</div>
+					</div>
+				) : null}
+				{nothingPending ? null : (
+					<>
+						<BulkPaymentReview
+							error={loadError}
+							expectedCount={debt.amountOwedExpenseCount}
+							// A new review starts at the top of the list, where its changes are.
+							key={preview?.confirmationToken}
+							obligations={preview?.obligations ?? null}
+							onRetry={retryLoading}
+							previous={rejected?.previous.obligations ?? null}
+						/>
+						<BankAccountCopyAction details={bankTransferDetails} />
+						{debt.amountDueToMeMinor ? (
+							<p className="border-line bg-paper-strong text-ink-muted rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere]">
+								{recipientName} todavía te deberá{" "}
+								<strong className="text-ink">{formatMoney(debt.amountDueToMeMinor)}</strong>; este
+								pago no compensa esa deuda.
+							</p>
+						) : null}
+						<AttachmentInput
+							accept={PAYMENT_PROOF_CONTENT_TYPES}
+							disabled={pending}
+							file={file}
+							hint="JPG, PNG o WebP · máximo 10 MB · privado"
+							id="bulk-payment-proof"
+							label="Comprobante de pago (opcional)"
+							onChange={(selected) => {
+								setError("");
+								setFile(selected);
+							}}
+							onClear={() => {
+								setError("");
+								setFile(null);
+							}}
+						/>
+					</>
+				)}
+				{progress !== null ? (
+					<p className="text-ink-muted text-sm" role="status">
+						Subiendo comprobante {progress}%
+					</p>
+				) : null}
+				{error ? (
+					<p className="text-danger text-sm" role="alert">
+						{error}
+					</p>
+				) : null}
+				{rejected && !nothingPending ? (
+					<label className="border-warning/25 bg-warning/8 grid cursor-pointer grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
+						<input
+							checked={changesReviewed}
+							className="accent-accent mt-0.5 size-4"
+							disabled={pending}
+							onChange={(event) => setChangesReviewed(event.target.checked)}
+							type="checkbox"
+						/>
+						<span className="leading-5">
+							Revisé los cambios y quiero registrar el pago de{" "}
+							<strong className="text-ink">{total}</strong>.
+						</span>
+					</label>
+				) : null}
+				<div className="flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+					<Button
+						disabled={pending}
+						onClick={close}
+						variant={nothingPending ? "secondary" : "ghost"}
+					>
+						{nothingPending ? "Cerrar" : "Cancelar"}
+					</Button>
+					{nothingPending ? null : (
+						<Button
+							className="max-w-full min-w-0 text-center [overflow-wrap:anywhere]"
+							disabled={pending || !preview || (rejected !== null && !changesReviewed)}
+							onClick={submitPayment}
+						>
+							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
+							{file ? `Pagar ${total} y subir comprobante` : `Pagar ${total}`}
+						</Button>
+					)}
+				</div>
+			</div>
+		</Dialog>
+	);
+}

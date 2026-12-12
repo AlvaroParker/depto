@@ -6,7 +6,12 @@ import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { PNG_BASE64 } from "../fixtures/files";
-import { ExpenseSchema, ReportSchema, DebtSchema } from "@/lib/mcp/schemas";
+import {
+	BulkPaymentPreviewSchema,
+	ExpenseSchema,
+	ReportSchema,
+	DebtSchema,
+} from "@/lib/mcp/schemas";
 import {
 	ExpenseComparisonSchema,
 	ExpenseTrendsSchema,
@@ -126,6 +131,13 @@ describe("Authenticated MCP SDK workflows", () => {
 		const result = await client.callTool({ name, arguments: args });
 		expect(result.isError, JSON.stringify(result)).not.toBe(true);
 		return result;
+	}
+	async function previewPayAll(client: Client) {
+		const reviewed = await call(client, "preview_pay_all_my_debt", {
+			paidToParticipantId: "participant_camila",
+		});
+		return z.object({ preview: BulkPaymentPreviewSchema }).parse(reviewed.structuredContent)
+			.preview;
 	}
 	it("previews, persists and corrects discounted itemized receipts", async () => {
 		const client = await connect();
@@ -522,10 +534,16 @@ describe("Authenticated MCP SDK workflows", () => {
 			arguments: { ...args, amountMinor: 649 },
 		});
 		expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+		const reviewed = await previewPayAll(client);
+		expect(reviewed).toMatchObject({ expenseCount: 2, totalAmountMinor: 800 });
 		expect(
-			(await call(client, "pay_all_my_debt", { paidToParticipantId: "participant_camila" }))
-				.structuredContent,
-		).toMatchObject({ payment: { amountPaidMinor: 800 } });
+			(
+				await call(client, "pay_all_my_debt", {
+					confirmationToken: reviewed.confirmationToken,
+					paidToParticipantId: "participant_camila",
+				})
+			).structuredContent,
+		).toMatchObject({ payment: { amountPaidMinor: 800 }, replayed: false });
 		await call(client, "set_my_payment_status", { expenseId: first.id, status: "pending" });
 		const reopened = await call(client, "get_expense", { expenseId: first.id });
 		expect(reopened.structuredContent).toMatchObject({
@@ -754,7 +772,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(28);
+		expect((await client.listTools()).tools).toHaveLength(29);
 		await call(client, "get_expense_reference_data");
 		const input = {
 			...expenseInput(),
@@ -819,10 +837,33 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 		await call(client, "get_expense_trends", range);
 		await call(client, "get_my_spending_report", range);
-		await call(client, "pay_all_my_debt", {
-			paidToParticipantId: "participant_camila",
-			proofInline,
+		const outdated = await previewPayAll(client);
+		await call(client, "update_expense", { expenseId, description: "Corregido tras la revisión" });
+		const rejected = await client.callTool({
+			name: "pay_all_my_debt",
+			arguments: {
+				confirmationToken: outdated.confirmationToken,
+				paidToParticipantId: "participant_camila",
+				proofInline,
+			},
 		});
+		const refreshed = await previewPayAll(client);
+		expect(rejected.isError).toBe(true);
+		expect(rejected.structuredContent).toMatchObject({
+			code: "BULK_PAYMENT_CHANGED",
+			preview: refreshed,
+		});
+		for (const replayed of [false, true]) {
+			const confirmed = await call(client, "pay_all_my_debt", {
+				confirmationToken: refreshed.confirmationToken,
+				paidToParticipantId: "participant_camila",
+				proofInline,
+			});
+			expect(confirmed.structuredContent).toMatchObject({
+				payment: { amountPaidMinor: 1200, proofAttached: true },
+				replayed,
+			});
+		}
 		const paid = await call(client, "get_expense", { expenseId });
 		expect(
 			z
@@ -947,7 +988,10 @@ describe("Authenticated MCP SDK workflows", () => {
 			["set_my_payment_status", { expenseId: "missing", status: "paid" }],
 			["mark_my_payment_paid_with_proof", { expenseId: "missing", proofInline }],
 			["update_my_open_share_amount", { expenseId: "missing", amountMinor: 10 }],
-			["pay_all_my_debt", { paidToParticipantId: "participant_camila" }],
+			[
+				"pay_all_my_debt",
+				{ confirmationToken: "reviewed", paidToParticipantId: "participant_camila" },
+			],
 		] as const) {
 			const result = await client.callTool({ name, arguments: args });
 			expect(result.isError, name).toBe(true);

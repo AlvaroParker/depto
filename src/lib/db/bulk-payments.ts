@@ -4,35 +4,41 @@ import { expenseActorBatch } from "./expense-history";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
-import type { Participant } from "@/lib/types/participant";
+import type { MemberActor } from "@/lib/types/actor";
+import type {
+	BulkPaymentObligation,
+	BulkPaymentPreview,
+	BulkPaymentResponse,
+} from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+import {
+	createBulkPaymentConfirmation,
+	parseBulkPaymentConfirmation,
+} from "@/lib/util/bulk-payments";
 
-interface BulkPaymentTargetRow {
-	amount_paid_minor: number;
+interface ParticipantRow {
 	id: string;
 	name: string;
-	paid_expense_count: number;
 	slug: string;
 	sort_order: number;
 }
 
-export interface BulkPaymentPreview {
-	amountPaidMinor: number;
-	paidExpenseCount: number;
-	paidToParticipant: Participant;
+interface RecordedPaymentRow extends ParticipantRow {
+	paid_at: string;
+	proof_attached: number;
 }
 
-export type BulkPaymentMutation =
-	| { kind: "updated"; payment: BulkPaymentResponse }
-	| { kind: "not_found" }
-	| { kind: "self_target" }
-	| { kind: "no_debt" };
+/** A preview with something to pay. Its confirmation identifies the exact reviewed set. */
+export type PayableBulkPaymentPreview = BulkPaymentPreview & { confirmationToken: string };
 
-function mapParticipant(row: BulkPaymentTargetRow): Participant {
-	return { id: row.id, name: row.name, slug: row.slug, sortOrder: row.sort_order };
-}
+/** The shares one person owes another. Expects ?1 household, ?2 debtor, and ?3 creditor. */
+const PENDING_OBLIGATIONS = `FROM expense_shares s
+	JOIN expenses e ON e.id = s.expense_id
+	WHERE e.household_id = ?1 AND e.deleted_at IS NULL
+	  AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
+	  AND s.status = 'pending' AND s.share_amount_minor > 0`;
 
 export async function previewBulkPayment(
 	householdId: string,
@@ -41,82 +47,145 @@ export async function previewBulkPayment(
 	database: D1Database = getDatabase(),
 ): Promise<Result<BulkPaymentPreview | null, DbError>> {
 	return safeDbCall(async () => {
-		const row = await database
-			.prepare(
-				`SELECT p.id, p.name, p.slug, p.sort_order,
-				        COUNT(s.id) AS paid_expense_count,
-				        COALESCE(SUM(s.remaining_minor), 0) AS amount_paid_minor
-				 FROM participants p
-				 LEFT JOIN expense_shares s
-				   ON s.paid_to_participant_id = p.id
-				  AND s.participant_id = ?1
-				  AND s.status = 'pending'
-				  AND s.share_amount_minor > 0
-				  AND EXISTS (
-				    SELECT 1 FROM expenses e
-				    WHERE e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?3
-				  )
-				 WHERE p.id = ?2 AND p.household_id = ?3
-				 GROUP BY p.id, p.name, p.slug, p.sort_order`,
-			)
-			.bind(participantId, paidToParticipantId, householdId)
-			.first<BulkPaymentTargetRow>();
-		if (!row) return null;
+		const [targets, pending] = await database.batch([
+			database
+				.prepare(
+					"SELECT id, name, slug, sort_order FROM participants WHERE id = ? AND household_id = ?",
+				)
+				.bind(paidToParticipantId, householdId),
+			database
+				.prepare(
+					`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
+					        e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor
+					 ${PENDING_OBLIGATIONS}
+					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC`,
+				)
+				.bind(householdId, participantId, paidToParticipantId),
+		]);
+		const target = targets.results[0] as unknown as ParticipantRow | undefined;
+		if (!target) return null;
+		const obligations = pending.results as unknown as BulkPaymentObligation[];
 		return {
-			amountPaidMinor: row.amount_paid_minor,
-			paidExpenseCount: row.paid_expense_count,
-			paidToParticipant: mapParticipant(row),
+			confirmationToken: obligations.length
+				? await createBulkPaymentConfirmation({
+						creditorId: paidToParticipantId,
+						debtorId: participantId,
+						householdId,
+						obligations,
+					})
+				: null,
+			expenseCount: obligations.length,
+			obligations,
+			paidToParticipant: {
+				id: target.id,
+				name: target.name,
+				slug: target.slug,
+				sortOrder: target.sort_order,
+			},
+			totalAmountMinor: obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0),
 		};
 	});
 }
 
-export async function payAllPendingShares(
-	householdId: string,
-	participantId: string,
+/**
+ * Finds the payment this confirmation already recorded for this actor. Shares reopened or
+ * recalculated later no longer carry it, so once none are left the confirmation is simply stale.
+ */
+export async function findRecordedBulkPayment(
+	actor: MemberActor,
 	paidToParticipantId: string,
-	actorUserId: string,
-	operationId: string,
+	confirmationToken: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<BulkPaymentResponse | null, DbError>> {
+	return safeDbCall(async () => {
+		const confirmed = parseBulkPaymentConfirmation(confirmationToken);
+		if (!confirmed) return null;
+		const row = await database
+			.prepare(
+				`SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at) AS paid_at,
+				        COUNT(proof.share_id) > 0 AS proof_attached
+				 FROM expense_shares s
+				 JOIN expenses e ON e.id = s.expense_id
+				 JOIN participants p ON p.id = s.paid_to_participant_id
+				 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
+				 WHERE s.bulk_payment_id = ?1 AND s.status = 'paid'
+				   AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
+				   AND e.household_id = ?4
+				   AND s.participant_id = (${activeParticipantIdSql("?4", "?5")})
+				 GROUP BY p.id, p.name, p.slug, p.sort_order`,
+			)
+			.bind(
+				confirmationToken,
+				actor.participantId,
+				paidToParticipantId,
+				actor.householdId,
+				actor.userId,
+			)
+			.first<RecordedPaymentRow>();
+		if (!row) return null;
+		return {
+			amountPaidMinor: confirmed.amountMinor,
+			paidAt: row.paid_at,
+			paidExpenseCount: confirmed.expenseCount,
+			paidToParticipant: {
+				id: row.id,
+				name: row.name,
+				slug: row.slug,
+				sortOrder: row.sort_order,
+			},
+			proofAttached: Boolean(row.proof_attached),
+			replayed: true,
+		};
+	});
+}
+
+/**
+ * Pays the reviewed obligations only if they are still exactly what the actor owes. The check and
+ * the writes share one D1 transaction. Returns null, with nothing written, when anything changed.
+ */
+export async function payReviewedObligations(
+	actor: MemberActor,
+	reviewed: PayableBulkPaymentPreview,
 	proof: PaymentProofStorageMetadata | null,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<BulkPaymentMutation, DbError>> {
+): Promise<Result<BulkPaymentResponse | null, DbError>> {
 	return safeDbCall(async () => {
-		if (participantId === paidToParticipantId) return { kind: "self_target" };
-		const target = await database
-			.prepare("SELECT id FROM participants WHERE id = ? AND household_id = ?")
-			.bind(paidToParticipantId, householdId)
-			.first<{ id: string }>();
-		if (!target) return { kind: "not_found" };
-
 		const paidAt = now.toISOString();
-		const statements: D1PreparedStatement[] = [
+		const statements = [
+			// Shares have update triggers, so SQLite finishes choosing rows before it changes any.
+			// The version bumps made while paying therefore cannot disturb the comparison.
 			database
 				.prepare(
-					`UPDATE expense_shares
-					 SET status = 'paid', paid_at = ?, marked_by_user_id = ?, updated_at = ?,
-					     bulk_paid_minor = remaining_minor, bulk_payment_id = ?
-					 WHERE participant_id = ?
-					   AND paid_to_participant_id = ?
-					   AND status = 'pending'
-					   AND share_amount_minor > 0
-					   AND EXISTS (
-					     SELECT 1 FROM expenses e
-					     WHERE e.id = expense_shares.expense_id AND e.deleted_at IS NULL
-					       AND e.household_id = ?
-					   )`,
+					`WITH reviewed (share_id, expense_id, version, remaining_minor) AS (
+					   SELECT json_extract(value, '$.shareId'), json_extract(value, '$.expenseId'),
+					          json_extract(value, '$.expenseVersion'), json_extract(value, '$.remainingMinor')
+					   FROM json_each(?4)
+					 ), live (share_id, expense_id, version, remaining_minor) AS (
+					   SELECT s.id, s.expense_id, e.version, s.remaining_minor ${PENDING_OBLIGATIONS}
+					 )
+					 UPDATE expense_shares
+					 SET status = 'paid', paid_at = ?5, marked_by_user_id = ?6, updated_at = ?5,
+					     bulk_paid_minor = remaining_minor, bulk_payment_id = ?7
+					 WHERE id IN (SELECT share_id FROM reviewed)
+					   AND (SELECT COUNT(*) FROM live) = (SELECT COUNT(*) FROM reviewed)
+					   AND NOT EXISTS (SELECT * FROM live EXCEPT SELECT * FROM reviewed)
+					 RETURNING id`,
 				)
 				.bind(
+					actor.householdId,
+					actor.participantId,
+					reviewed.paidToParticipant.id,
+					JSON.stringify(reviewed.obligations),
 					paidAt,
-					actorUserId,
-					paidAt,
-					operationId,
-					participantId,
-					paidToParticipantId,
-					householdId,
+					actor.userId,
+					reviewed.confirmationToken,
 				),
 		];
 		if (proof) {
 			statements.push(
+				// A repeated confirmation pays nothing above, so changes() also keeps it from
+				// attaching its own upload to the payment that won.
 				database
 					.prepare(
 						`INSERT INTO expense_share_payment_proofs
@@ -124,51 +193,34 @@ export async function payAllPendingShares(
 						  uploaded_by_user_id, uploaded_at)
 						 SELECT s.id, ?, ?, ?, ?, ?, ?
 						 FROM expense_shares s
-						 WHERE s.bulk_payment_id = ? AND s.status = 'paid'`,
+						 WHERE changes() > 0 AND s.bulk_payment_id = ? AND s.status = 'paid'`,
 					)
 					.bind(
 						proof.objectKey,
 						proof.filename,
 						proof.contentType,
 						proof.sizeBytes,
-						actorUserId,
+						actor.userId,
 						paidAt,
-						operationId,
+						reviewed.confirmationToken,
 					),
 			);
 		}
-		statements.push(
-			database
-				.prepare(
-					`SELECT p.id, p.name, p.slug, p.sort_order,
-					        COUNT(s.id) AS paid_expense_count,
-					        COALESCE(SUM(s.bulk_paid_minor), 0) AS amount_paid_minor
-					 FROM expense_shares s
-					 JOIN participants p ON p.id = s.paid_to_participant_id
-					 WHERE s.bulk_payment_id = ? AND s.status = 'paid'
-					 GROUP BY p.id, p.name, p.slug, p.sort_order`,
-				)
-				.bind(operationId),
-		);
-
-		const results = await expenseActorBatch<BulkPaymentTargetRow>(
+		const [paid] = await expenseActorBatch(
 			database,
-			householdId,
-			actorUserId,
+			actor.householdId,
+			actor.userId,
 			paidAt,
 			statements,
 		);
-		const summary = results.at(-1)?.results[0];
-		if (!summary || summary.paid_expense_count === 0) return { kind: "no_debt" };
+		if (paid.results.length === 0) return null;
 		return {
-			kind: "updated",
-			payment: {
-				amountPaidMinor: summary.amount_paid_minor,
-				paidAt,
-				paidExpenseCount: summary.paid_expense_count,
-				paidToParticipant: mapParticipant(summary),
-				proofAttached: Boolean(proof),
-			},
+			amountPaidMinor: reviewed.totalAmountMinor,
+			paidAt,
+			paidExpenseCount: reviewed.expenseCount,
+			paidToParticipant: reviewed.paidToParticipant,
+			proofAttached: Boolean(proof),
+			replayed: false,
 		};
 	});
 }

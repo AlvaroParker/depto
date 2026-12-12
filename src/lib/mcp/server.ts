@@ -33,6 +33,7 @@ import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
 import {
 	BalanceSchema,
+	BulkPaymentPreviewSchema,
 	DebtInputSchema,
 	DebtSchema,
 	ExpenseSchema,
@@ -48,7 +49,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "1.3.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "1.4.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -62,6 +63,8 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			destructive?: boolean;
 			idempotent?: boolean;
 			fileParams?: string[];
+			/** Extra fields a business error may carry beyond code, message, and issues. */
+			errorDetails?: z.ZodRawShape;
 		} = {},
 	) {
 		const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
@@ -83,6 +86,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				code: z.string(),
 				message: z.string(),
 				issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+				...options.errorDetails,
 			}),
 		]);
 		server.registerTool<typeof outputSchema, typeof inputSchema>(
@@ -373,15 +377,37 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		(input) => handlers.recordReimbursementTool(input, input.proof ?? input.proofInline, actor),
 		{ ...write, fileParams: ["proof"] },
 	);
+	const paidToParticipantId = z
+		.string()
+		.min(1)
+		.describe("ID de la persona que recibe el pago; consulta primero los datos de referencia.");
+	register(
+		"preview_pay_all_my_debt",
+		"expenses:read",
+		"Muestra, sin cambiar nada, todos los gastos que el usuario conectado pagaría a una persona con pay_all_my_debt: monto pendiente y versión de cada uno, total y confirmationToken. Presenta el destinatario, el total y los gastos al usuario antes de confirmar. confirmationToken es null si no debe nada.",
+		{ paidToParticipantId },
+		{ preview: BulkPaymentPreviewSchema },
+		(input) => handlers.previewPayAllMyDebtTool(input.paidToParticipantId, actor),
+	);
 	register(
 		"pay_all_my_debt",
 		"reimbursements:write",
-		"Marca todos los reembolsos pendientes propios hacia una persona como pagados. No transfiere dinero. Confirma el destinatario y el total consultando get_my_debt_breakdown. Comprobante de imagen opcional.",
-		{ paidToParticipantId: z.string().min(1), ...proofInput },
-		{ payment: PaymentSchema.nullable(), alreadyPaid: z.boolean() },
-		(input) =>
-			handlers.payAllMyDebtTool(input.paidToParticipantId, input.proof ?? input.proofInline, actor),
-		{ ...write, idempotent: false, fileParams: ["proof"] },
+		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si algo cambió, no paga nada y devuelve BULK_PAYMENT_CHANGED con una previsualización nueva: muéstrala y pide confirmar otra vez antes de usar su confirmationToken. Reintenta con el mismo confirmationToken; el pago no se duplica. Comprobante de imagen opcional.",
+		{
+			paidToParticipantId,
+			confirmationToken: z
+				.string()
+				.min(1)
+				.describe("confirmationToken de la previsualización que el usuario aprobó."),
+			...proofInput,
+		},
+		{ payment: PaymentSchema, replayed: z.boolean() },
+		(input) => handlers.payAllMyDebtTool(input, input.proof ?? input.proofInline, actor),
+		{
+			...write,
+			errorDetails: { preview: BulkPaymentPreviewSchema.optional() },
+			fileParams: ["proof"],
+		},
 	);
 	register(
 		"get_my_debt_breakdown",

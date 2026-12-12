@@ -2,15 +2,17 @@ import "server-only";
 
 import { Err, Ok, type Result } from "ts-results";
 import {
-	payAllPendingShares,
+	findRecordedBulkPayment,
+	payReviewedObligations,
 	previewBulkPayment,
-	type BulkPaymentMutation,
+	type PayableBulkPaymentPreview,
 } from "@/lib/db/bulk-payments";
 import { getBindings } from "@/lib/db/bindings";
 import type { MemberActor } from "@/lib/types/actor";
+import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
+import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
-import { createId } from "@/lib/util/ids";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 
 export interface BulkPaymentProofFile {
@@ -19,21 +21,29 @@ export interface BulkPaymentProofFile {
 	filename: string;
 }
 
-export type BulkPaymentServiceError = { kind: "database_error" } | { kind: "storage_error" };
-
-async function removeUploadedObject(objectKey: string): Promise<void> {
-	try {
-		await deletePaymentProofObjectIfUnreferenced(objectKey);
-	} catch {
-		// Compensating cleanup is best effort after an uncommitted financial mutation.
-	}
+interface DatabaseError {
+	kind: "database_error";
 }
 
-export async function payAllActorDebt(
+export type BulkPaymentServiceError =
+	DatabaseError | { kind: "invalid_proof" } | { kind: "storage_error" };
+
+type InvalidTarget = { kind: "not_found" } | { kind: "self_target" };
+
+export type BulkPaymentOutcome =
+	| InvalidTarget
+	| { kind: "changed"; preview: BulkPaymentPreview }
+	| { kind: "paid"; payment: BulkPaymentResponse };
+
+type ReviewedBulkPayment =
+	BulkPaymentOutcome | { kind: "current"; preview: PayableBulkPaymentPreview };
+
+export async function previewActorBulkPayment(
 	paidToParticipantId: string,
-	proofFile: BulkPaymentProofFile | null,
 	actor: MemberActor,
-): Promise<Result<BulkPaymentMutation, BulkPaymentServiceError>> {
+): Promise<
+	Result<InvalidTarget | { kind: "preview"; preview: BulkPaymentPreview }, DatabaseError>
+> {
 	if (actor.participantId === paidToParticipantId) return Ok({ kind: "self_target" });
 	const preview = await previewBulkPayment(
 		actor.householdId,
@@ -41,41 +51,81 @@ export async function payAllActorDebt(
 		paidToParticipantId,
 	);
 	if (preview.err) return Err({ kind: "database_error" });
-	if (!preview.val) return Ok({ kind: "not_found" });
-	if (preview.val.paidExpenseCount === 0) return Ok({ kind: "no_debt" });
+	return Ok(preview.val ? { kind: "preview", preview: preview.val } : { kind: "not_found" });
+}
 
-	let objectKey: string | null = null;
-	if (proofFile) {
-		objectKey = createBulkPaymentProofObjectKey(proofFile.contentType);
+/** Compares a confirmation with the debt right now, or finds the payment it already made. */
+async function reviewConfirmation(
+	paidToParticipantId: string,
+	confirmationToken: string,
+	actor: MemberActor,
+): Promise<Result<ReviewedBulkPayment, DatabaseError>> {
+	const current = await previewActorBulkPayment(paidToParticipantId, actor);
+	if (current.err) return current;
+	if (current.val.kind !== "preview") return Ok(current.val);
+	const { preview } = current.val;
+	if (preview.confirmationToken !== null && preview.confirmationToken === confirmationToken) {
+		return Ok({
+			kind: "current",
+			preview: { ...preview, confirmationToken: preview.confirmationToken },
+		});
+	}
+	const recorded = await findRecordedBulkPayment(actor, paidToParticipantId, confirmationToken);
+	if (recorded.err) return Err({ kind: "database_error" });
+	return Ok(recorded.val ? { kind: "paid", payment: recorded.val } : { kind: "changed", preview });
+}
+
+/**
+ * Pays exactly what the actor reviewed. `loadProof` runs only once the confirmation is known to be
+ * current, so a retry of a recorded payment succeeds even if its temporary file link has expired.
+ */
+export async function payAllActorDebt(
+	paidToParticipantId: string,
+	confirmationToken: string,
+	loadProof: (() => Promise<BulkPaymentProofFile>) | null,
+	actor: MemberActor,
+): Promise<Result<BulkPaymentOutcome, BulkPaymentServiceError>> {
+	const reviewed = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
+	if (reviewed.err) return reviewed;
+	if (reviewed.val.kind !== "current") return Ok(reviewed.val);
+
+	let proof: PaymentProofStorageMetadata | null = null;
+	if (loadProof) {
+		let file: BulkPaymentProofFile;
 		try {
-			await getBindings().RECEIPTS.put(objectKey, proofFile.bytes, {
-				httpMetadata: { contentType: proofFile.contentType },
+			file = await loadProof();
+		} catch {
+			return Err({ kind: "invalid_proof" });
+		}
+		proof = {
+			contentType: file.contentType,
+			filename: file.filename,
+			objectKey: createBulkPaymentProofObjectKey(file.contentType),
+			sizeBytes: file.bytes.byteLength,
+		};
+		try {
+			await getBindings().RECEIPTS.put(proof.objectKey, file.bytes, {
+				httpMetadata: { contentType: file.contentType },
 			});
 		} catch {
-			await removeUploadedObject(objectKey);
+			await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 			return Err({ kind: "storage_error" });
 		}
 	}
 
-	const result = await payAllPendingShares(
-		actor.householdId,
-		actor.participantId,
-		paidToParticipantId,
-		actor.userId,
-		createId(),
-		proofFile && objectKey
-			? {
-					contentType: proofFile.contentType,
-					filename: proofFile.filename,
-					objectKey,
-					sizeBytes: proofFile.bytes.byteLength,
-				}
-			: null,
+	const paid = await payReviewedObligations(actor, reviewed.val.preview, proof);
+	if (paid.ok && paid.val) return Ok({ kind: "paid", payment: paid.val });
+
+	// Either the debt changed first, an identical confirmation won, or the database answer was lost.
+	// Read the committed state before reporting, and keep the upload only if a payment uses it.
+	if (proof) await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	const settled = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
+	if (settled.err) return settled;
+	if (settled.val.kind === "paid") return Ok(settled.val);
+	if (paid.err) return Err({ kind: "database_error" });
+	return Ok(
+		settled.val.kind === "current"
+			? { kind: "changed", preview: settled.val.preview }
+			: settled.val,
 	);
-	if (result.err) {
-		if (objectKey) await removeUploadedObject(objectKey);
-		return Err({ kind: "database_error" });
-	}
-	if (result.val.kind !== "updated" && objectKey) await removeUploadedObject(objectKey);
-	return Ok(result.val);
 }

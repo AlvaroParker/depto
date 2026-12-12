@@ -1,24 +1,71 @@
 import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
 import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/api/server";
-import { payAllActorDebt, type BulkPaymentProofFile } from "@/lib/services/bulk-payments";
+import {
+	BULK_PAYMENT_CHANGED_CODE,
+	BULK_PAYMENT_CONFIRMATION_HEADER,
+	BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+} from "@/lib/const/bulk-payments";
+import {
+	payAllActorDebt,
+	previewActorBulkPayment,
+	type BulkPaymentProofFile,
+} from "@/lib/services/bulk-payments";
 import type { ApiError } from "@/lib/types/api";
-import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
+import type {
+	BulkPaymentError,
+	BulkPaymentPreview,
+	BulkPaymentResponse,
+} from "@/lib/types/bulk-payment";
+import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 
 interface BulkPaymentRouteContext {
 	params: Promise<{ paidToParticipantId: string }>;
 }
 
+function invalidTargetResponse(kind: "not_found" | "self_target"): NextResponse<ApiError> {
+	return kind === "not_found"
+		? NextResponse.json({ message: "No encontramos a esa persona." }, { status: 404 })
+		: NextResponse.json({ message: "No puedes pagarte a ti mismo." }, { status: 400 });
+}
+
+export async function GET(
+	request: Request,
+	{ params }: BulkPaymentRouteContext,
+): Promise<NextResponse<ApiError> | NextResponse<BulkPaymentPreview>> {
+	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
+	if (authenticated.kind !== "authenticated") {
+		return actorAuthenticationErrorResponse(authenticated, request);
+	}
+	const result = await previewActorBulkPayment(
+		(await params).paidToParticipantId,
+		authenticated.actor,
+	);
+	if (result.err) return databaseErrorResponse();
+	if (result.val.kind !== "preview") return invalidTargetResponse(result.val.kind);
+	return NextResponse.json(result.val.preview, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(
 	request: Request,
 	{ params }: BulkPaymentRouteContext,
-): Promise<NextResponse<ApiError> | NextResponse<BulkPaymentResponse>> {
+): Promise<NextResponse<BulkPaymentError> | NextResponse<BulkPaymentResponse>> {
 	const authenticated = await authenticateRequestActor(request, {
 		requiredScope: "reimbursements:write",
 	});
 	if (authenticated.kind !== "authenticated") {
 		return actorAuthenticationErrorResponse(authenticated, request);
+	}
+	const confirmationToken = request.headers.get(BULK_PAYMENT_CONFIRMATION_HEADER);
+	if (!confirmationToken) {
+		return NextResponse.json(
+			{
+				code: BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+				message: "Actualiza la página y revisa los gastos antes de confirmar el pago.",
+			},
+			{ status: 400 },
+		);
 	}
 	let proofFile: BulkPaymentProofFile | null = null;
 	const declaredFilename = request.headers.get("x-receipt-filename");
@@ -54,9 +101,11 @@ export async function POST(
 		proofFile = { bytes, contentType: metadata.contentType, filename: metadata.filename };
 	}
 
+	const proof = proofFile;
 	const result = await payAllActorDebt(
 		(await params).paidToParticipantId,
-		proofFile,
+		confirmationToken,
+		proof ? async () => proof : null,
 		authenticated.actor,
 	);
 	if (result.err) {
@@ -66,17 +115,20 @@ export async function POST(
 			{ status: 503 },
 		);
 	}
-	if (result.val.kind === "not_found") {
-		return NextResponse.json({ message: "No encontramos a esa persona." }, { status: 404 });
-	}
-	if (result.val.kind === "self_target") {
-		return NextResponse.json({ message: "No puedes pagarte a ti mismo." }, { status: 400 });
-	}
-	if (result.val.kind === "no_debt") {
+	if (result.val.kind === "changed") {
+		const { preview } = result.val;
+		const { actor } = authenticated;
+		const canReadExpenses = actor.source === "session" || actor.scopes.has("expenses:read");
 		return NextResponse.json(
-			{ message: "Ya no tienes pagos pendientes con esa persona." },
+			{
+				code: BULK_PAYMENT_CHANGED_CODE,
+				message: bulkPaymentChangedMessage(preview),
+				// The refreshed review lists expenses, which a write-only connection may not read.
+				...(canReadExpenses ? { preview } : {}),
+			},
 			{ status: 409 },
 		);
 	}
+	if (result.val.kind !== "paid") return invalidTargetResponse(result.val.kind);
 	return NextResponse.json(result.val.payment);
 }
