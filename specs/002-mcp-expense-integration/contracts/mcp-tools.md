@@ -303,7 +303,9 @@ la fecha de creación hasta que se registren nuevos cambios.
 gastos activos y cada deuda pendiente que se reincorpora al saldo. `inactiveParticipantIds` lista
 al pagador o deudores desactivados cuyas deudas vuelven a contar. Un segundo intento sobre un
 gasto activo tiene impacto cero. Los pagos, comprobantes, líneas e historial permanecen en el gasto.
-`state` solo existe en MCP. La lista web y la API REST muestran únicamente gastos activos.
+`state` solo existe en MCP. La API REST y la lista principal de la web muestran únicamente gastos
+activos. La web lista los eliminados en **Gastos eliminados** y, a diferencia de `restore_expense`,
+exige la versión revisada: si el gasto cambió desde la revisión, no lo restaura.
 
 `configure_expense_expectation` crea o reemplaza una regla con un ID estable, nombre, mes inicial
 y uno o más criterios de coincidencia. `intervalMonths` indica cada cuántos meses se espera.

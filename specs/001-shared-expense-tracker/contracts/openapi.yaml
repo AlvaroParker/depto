@@ -972,6 +972,59 @@ paths:
             longer fits it, with the stored facts in `before` and their `version`. Otherwise, the
             receipt lines must change to change its shares.
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /expenses/{expenseId}/restore:
+    parameters:
+      - { in: path, name: expenseId, required: true, schema: { type: string } }
+    post:
+      operationId: restoreExpense
+      summary: Restore a soft-deleted expense at the version the member reviewed
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Expense restored, or already active and left unchanged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [debts, status]
+                properties:
+                  status: { type: string, enum: [already_active, restored] }
+                  debts:
+                    type: array
+                    description: Debts this expense counts towards, after the restoration
+                    items:
+                      type: object
+                      required: [addedMinor, from, resultingMinor, to]
+                      properties:
+                        addedMinor: { type: integer }
+                        resultingMinor: { type: integer }
+                        from:
+                          type: object
+                          required: [id, name]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                        to:
+                          type: object
+                          required: [id, name]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+        "400": { description: Validation failed }
+        "401": { description: Unauthenticated }
+        "403": { description: Not an active member of the household }
+        "404": { description: Expense not found in the active household }
+        "409": { description: The expense changed after it was reviewed (VERSION_CONFLICT) }
   /expenses/{expenseId}/receipt:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }

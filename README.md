@@ -117,6 +117,10 @@ Al agregar un gasto o publicar un borrador, Depto avisa si se parece a uno ya re
 por qué. Puedes registrarlo igual si la compra se repitió a propósito.
 [Detalles técnicos](docs/expense-review.md)
 
+Cada gasto tiene un **Historial** con quién lo cambió, cuándo y los valores anteriores y nuevos. En
+**Gastos eliminados**, cualquier integrante puede revisar un gasto borrado, ver cómo cambiarían las
+deudas y restaurarlo con sus pagos y comprobantes.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
