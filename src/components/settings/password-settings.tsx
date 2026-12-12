@@ -20,7 +20,7 @@ interface PasswordSettingsProps {
 export function PasswordSettings({ remembered, username }: PasswordSettingsProps) {
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
-	const [signInRequired, setSignInRequired] = useState(false);
+	const [signInRequired, setSignInRequired] = useState<"changed" | "uncertain" | null>(null);
 	const [pending, startTransition] = useTransition();
 	const formRef = useInvalidFieldFocus(pending, errors);
 	const router = useRouter();
@@ -37,6 +37,10 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 				method: "PUT",
 			});
 			if (result.err) {
+				if (result.val.code === "NETWORK_ERROR") {
+					setSignInRequired("uncertain");
+					return;
+				}
 				setErrors(result.val.errors ?? { form: [result.val.message] });
 				return;
 			}
@@ -47,7 +51,7 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 				remembered,
 			);
 			if (renewed !== "signed_in") {
-				setSignInRequired(true);
+				setSignInRequired("changed");
 				return;
 			}
 			form.reset();
@@ -60,8 +64,15 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 
 	if (signInRequired) {
 		return (
-			<div className="mt-8 text-sm leading-6" role="status">
-				Tu contraseña fue actualizada. Ingresa con la nueva para continuar.
+			<div
+				className="mt-8 text-sm leading-6 outline-none"
+				ref={(notice) => notice?.focus()}
+				role={signInRequired === "uncertain" ? "alert" : "status"}
+				tabIndex={-1}
+			>
+				{signInRequired === "uncertain"
+					? "Se interrumpió la conexión. Es posible que tu contraseña haya cambiado. Intenta ingresar con la nueva. Si no funciona, prueba con la anterior."
+					: "Tu contraseña fue actualizada. Ingresa con la nueva para continuar."}
 				<a
 					className="text-accent-strong ml-2 inline-flex min-h-11 items-center font-semibold underline"
 					href="/login"

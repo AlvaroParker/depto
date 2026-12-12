@@ -2,7 +2,7 @@
 
 import { LoaderCircle, LogOut, Monitor, MonitorSmartphone, Smartphone } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -14,11 +14,6 @@ import { formatCount } from "@/lib/util/format";
 
 /** Enough to spot something odd at a glance; the rest are one press away. */
 const COLLAPSED_COUNT = 5;
-
-/** The pressed button is gone, so focus moves to the outcome instead of the page start. */
-function focusNotice(notice: HTMLParagraphElement | null) {
-	notice?.focus();
-}
 
 interface SessionSettingsProps {
 	policy: SessionPolicy;
@@ -35,6 +30,10 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState<ReactNode>(null);
 	const [pending, startTransition] = useTransition();
+	const noticeRef = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		if (notice) noticeRef.current?.focus();
+	}, [notice]);
 
 	const open = (sessions ?? []).filter(({ id }) => !endedIds.has(id));
 	const others = open.filter(({ current }) => !current);
@@ -116,7 +115,7 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 						{notice ? (
 							<p
 								className="text-positive-strong text-sm outline-none"
-								ref={focusNotice}
+								ref={noticeRef}
 								role="status"
 								tabIndex={-1}
 							>
@@ -223,6 +222,7 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 
 			<Dialog
 				description="Este dispositivo y tus aplicaciones conectadas no cambian."
+				fallbackFocus={noticeRef}
 				onClose={closeDialog}
 				open={confirmingAll}
 				title="Cerrar las demás sesiones"

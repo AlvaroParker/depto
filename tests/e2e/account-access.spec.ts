@@ -162,6 +162,37 @@ test("reconciles a saved email when the reply was lost", async ({ browser, page 
 	expect(mailTo(address, VERIFY_SUBJECT)).toHaveLength(1);
 });
 
+test("can return to sign in when the password changed but its response was lost", async ({
+	browser,
+	page,
+}) => {
+	const username = await createAccount(browser, "cambio");
+	const nextPassword = `${password()}-nueva`;
+	await signIn(page, username);
+	await page.goto("/settings");
+	await page.getByLabel("Contraseña actual").fill(password());
+	await page.getByLabel("Contraseña nueva", { exact: true }).fill(nextPassword);
+	await page.getByLabel("Repetir contraseña nueva").fill(nextPassword);
+	await page.route(
+		"**/api/profile/password",
+		async (route) => {
+			expect((await route.fetch()).status()).toBe(204);
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+	const warning = page
+		.getByRole("alert")
+		.filter({ hasText: "Es posible que tu contraseña haya cambiado" });
+	await expect(warning).toBeFocused();
+	await warning.getByRole("link", { name: "Ingresar" }).click();
+	await page.getByLabel("Usuario").fill(username);
+	await page.getByLabel("Contraseña").fill(nextPassword);
+	await page.getByRole("button", { name: "Ingresar" }).click();
+	await page.waitForURL("/");
+});
+
 test("lists open sessions and ends them from another device", async ({ browser, page }) => {
 	const username = await createAccount(browser, "sesiones");
 	const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext()));
@@ -200,6 +231,7 @@ test("lists open sessions and ends them from another device", async ({ browser, 
 		.getByRole("button", { name: "Cerrar las demás sesiones" })
 		.click();
 	await expect(rows).toHaveCount(1);
+	await expect(section.getByRole("status")).toBeFocused();
 	for (const device of devices.slice(0, 2)) {
 		await device.reload();
 		await expect(device).toHaveURL(/\/login/);

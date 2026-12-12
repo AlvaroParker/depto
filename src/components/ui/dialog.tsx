@@ -1,7 +1,15 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 
 const focusableSelector = [
@@ -35,10 +43,19 @@ interface DialogProps {
 	description?: string;
 	onClose: () => void;
 	open: boolean;
+	/** Preferred destination when the action removes the button that opened this dialog. */
+	fallbackFocus?: RefObject<HTMLElement | null>;
 	title: string;
 }
 
-export function Dialog({ children, description, onClose, open, title }: DialogProps) {
+export function Dialog({
+	children,
+	description,
+	fallbackFocus,
+	onClose,
+	open,
+	title,
+}: DialogProps) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const headingRef = useRef<HTMLDivElement>(null);
 	const [pinHeading, setPinHeading] = useState(false);
@@ -103,9 +120,10 @@ export function Dialog({ children, description, onClose, open, title }: DialogPr
 			}
 			document.body.style.overflow = previousBodyOverflow;
 			if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
+			else if (fallbackFocus?.current?.isConnected) fallbackFocus.current.focus();
 			else focusFallback();
 		};
-	}, [open]);
+	}, [fallbackFocus, open]);
 
 	return (
 		<dialog
