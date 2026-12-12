@@ -942,7 +942,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(29);
+		expect((await client.listTools()).tools).toHaveLength(36);
 		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
 			capabilities: {
 				canReadExpenses: true,

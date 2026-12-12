@@ -1,0 +1,366 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { z } from "zod";
+import { type DraftRefusal, findExpenseDraft, listExpenseDrafts } from "@/lib/db/expense-drafts";
+import { readPresetCatalog } from "@/lib/db/split-presets";
+import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
+import { getOAuthOrigin } from "@/lib/oauth/metadata";
+import {
+	attachDraftReceipt,
+	createDraftForActor,
+	discardDraftForActor,
+	findDraftDuplicates,
+	publishDraftForActor,
+	removeDraftReceipt,
+	reviewExpenseDraft,
+	saveDraftForActor,
+} from "@/lib/services/expense-drafts";
+import { allocateSplitPreset, suggestSplitPreset, unavailableMembers } from "@/lib/split-presets";
+import type { OAuthActor } from "@/lib/types/actor";
+import {
+	type DraftErrors,
+	type ExpenseDraft,
+	type ExpenseDraftContent,
+	expenseDraftReviewUrl,
+	type ExpenseDraftVisibility,
+} from "@/lib/types/expense-draft";
+import type { PossibleDuplicate } from "@/lib/types/expense-review";
+import {
+	acquireFile,
+	connectedHousehold,
+	receiptTypes,
+	requireScope,
+	requireScopes,
+} from "./context";
+import { type PresetQuerySchema, toDraftDto } from "./draft-schemas";
+import { type McpFileInput } from "./files";
+import { mcpBusinessError, mcpSuccess } from "./results";
+
+type DraftContentPatch = Partial<ExpenseDraftContent>;
+
+function draftDto(draft: ExpenseDraft, actor: OAuthActor) {
+	return toDraftDto(draft, expenseDraftReviewUrl(getOAuthOrigin(), actor.householdId, draft.id));
+}
+
+const toIssues = (errors: DraftErrors) =>
+	Object.entries(errors).flatMap(([path, messages]) =>
+		messages.map((message) => ({ message, path })),
+	);
+
+const storageError = () =>
+	mcpBusinessError(
+		"No pudimos completar la operación. Reintenta con los mismos datos; no se duplicará nada.",
+		"TEMPORARILY_UNAVAILABLE",
+	);
+
+function alreadyPublished(expenseId: string) {
+	return mcpBusinessError("Este borrador ya se publicó como gasto.", "DRAFT_ALREADY_PUBLISHED", {
+		expenseId,
+	});
+}
+
+/** Maps each way a draft operation can fail to the same code the web API uses. */
+function draftFailure(
+	failure: DraftRefusal | { errors: DraftErrors; kind: "invalid" } | { kind: "storage_error" },
+	actor: OAuthActor,
+): CallToolResult {
+	switch (failure.kind) {
+		case "storage_error":
+			return storageError();
+		case "forbidden":
+			return mcpBusinessError(
+				"Solo quien creó el borrador puede cambiar quién lo ve. Un borrador compartido lo descartan su autor o un administrador.",
+				"FORBIDDEN",
+			);
+		case "not_found":
+			return mcpBusinessError("No encontramos ese borrador.", "DRAFT_NOT_FOUND");
+		case "closed":
+			return failure.draft.publishedExpenseId
+				? alreadyPublished(failure.draft.publishedExpenseId)
+				: mcpBusinessError("Este borrador se descartó.", "DRAFT_DISCARDED");
+		case "version_conflict":
+			return mcpBusinessError(
+				"El borrador cambió y no se aplicó nada. Revisa la versión actual con el usuario y repite el cambio sobre ella.",
+				"DRAFT_VERSION_CONFLICT",
+				{ draft: draftDto(failure.draft, actor) },
+			);
+		case "invalid":
+			return mcpBusinessError("Revisa los datos del borrador.", "VALIDATION_ERROR", {
+				issues: toIssues(failure.errors),
+			});
+	}
+}
+
+/** The draft with what publishing it would record. Similar expenses need their own permission. */
+async function draftResult(
+	text: string,
+	draft: ExpenseDraft,
+	actor: OAuthActor,
+	extra: Record<string, unknown> = {},
+): Promise<CallToolResult> {
+	const base = { draft: draftDto(draft, actor), household: connectedHousehold(actor), ...extra };
+	if (draft.status !== "open") return mcpSuccess(text, { ...base, review: null });
+	const review = await reviewExpenseDraft(draft, actor.householdId);
+	if ("kind" in review) return storageError();
+	if (!review.ready)
+		return mcpSuccess(text, {
+			...base,
+			review: { issues: toIssues(review.errors), ready: false, shares: [] },
+		});
+	const duplicates = actor.scopes.has("expenses:read")
+		? await findDraftDuplicates(draft, actor.householdId)
+		: undefined;
+	if (duplicates === null) return storageError();
+	return mcpSuccess(text, {
+		...base,
+		...(duplicates ? { possibleDuplicates: duplicates } : {}),
+		review: { issues: [], ready: true, shares: review.shares },
+	});
+}
+
+const INVALID_RECEIPT = "No pudimos leer el recibo. Adjunta JPG, PNG, WebP o PDF de hasta 10 MB.";
+
+export async function createExpenseDraftTool(
+	input: { content: DraftContentPatch; idempotencyKey: string; receipt?: McpFileInput },
+	actor: OAuthActor,
+) {
+	const denied = requireScopes(actor, DRAFT_WRITE_SCOPES);
+	if (denied) return denied;
+	const created = await createDraftForActor(actor, input.content, input.idempotencyKey);
+	if (created.kind === "conflict")
+		return mcpBusinessError(
+			"Esta clave ya creó un borrador con otros datos. Edita ese borrador o usa una clave nueva.",
+			"IDEMPOTENCY_CONFLICT",
+			{ draft: draftDto(created.draft, actor) },
+		);
+	if (created.kind === "forbidden")
+		return mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
+	if (created.kind !== "created" && created.kind !== "replayed")
+		return draftFailure(created, actor);
+
+	let { draft } = created;
+	let warning: string | undefined;
+	// A retry finishes a failed upload, but never adds a file to a draft someone has changed since.
+	if (input.receipt && draft.status === "open" && draft.version === 1) {
+		warning = `${INVALID_RECEIPT} El borrador se guardó sin recibo. Reintenta con la misma clave o usa update_expense_draft.`;
+		try {
+			const file = await acquireFile(input.receipt, receiptTypes);
+			const attached = await attachDraftReceipt(actor, draft.id, draft.version, file);
+			if (attached.kind === "updated") {
+				({ draft } = attached);
+				warning = undefined;
+			}
+		} catch {
+			// The draft exists either way. The warning says how to attach the file.
+		}
+	}
+	const replayed = created.kind === "replayed";
+	return draftResult(
+		replayed
+			? "Esta clave ya había creado este borrador. Revisa su estado actual."
+			: "Borrador privado guardado. No cambia saldos hasta publicarlo.",
+		draft,
+		actor,
+		{ replayed, ...(warning ? { warning } : {}) },
+	);
+}
+
+export async function getExpenseDraftTool(draftId: string, actor: OAuthActor) {
+	const denied = requireScopes(actor, DRAFT_READ_SCOPES);
+	if (denied) return denied;
+	const found = await findExpenseDraft(actor, draftId);
+	if (found.err) return storageError();
+	if (!found.val) return draftFailure({ kind: "not_found" }, actor);
+	return draftResult("Borrador y vista previa de lo que registraría.", found.val.draft, actor);
+}
+
+export async function listExpenseDraftsTool(
+	{ page, pageSize }: { page: number; pageSize: number },
+	actor: OAuthActor,
+) {
+	const denied = requireScopes(actor, DRAFT_READ_SCOPES);
+	if (denied) return denied;
+	const found = await listExpenseDrafts(actor);
+	if (found.err) return storageError();
+	const origin = getOAuthOrigin();
+	return mcpSuccess(`Borradores abiertos en ${actor.householdName}: ${found.val.length}.`, {
+		drafts: found.val.slice((page - 1) * pageSize, page * pageSize).map((draft) => ({
+			...draft,
+			reviewUrl: expenseDraftReviewUrl(origin, actor.householdId, draft.id),
+		})),
+		household: connectedHousehold(actor),
+		page,
+		pageSize,
+		total: found.val.length,
+	});
+}
+
+export async function updateExpenseDraftTool(
+	input: {
+		content?: DraftContentPatch;
+		draftId: string;
+		receipt?: McpFileInput;
+		removeReceipt?: boolean;
+		version: number;
+		visibility?: ExpenseDraftVisibility;
+	},
+	actor: OAuthActor,
+) {
+	const denied = requireScopes(actor, DRAFT_WRITE_SCOPES);
+	if (denied) return denied;
+	const { content = {}, draftId, receipt, removeReceipt, version, visibility } = input;
+	const changesContent = Object.keys(content).length > 0 || visibility !== undefined;
+	// The file and the fields are separate writes, and each one needs the version it was based on.
+	if ([changesContent, receipt, removeReceipt].filter(Boolean).length !== 1)
+		return mcpBusinessError(
+			"Envía un solo tipo de cambio por llamada: content y visibility, un recibo, o removeReceipt=true.",
+			"VALIDATION_ERROR",
+		);
+	if (receipt) {
+		// Nobody downloads a file for a draft that this version cannot change.
+		const found = await findExpenseDraft(actor, draftId);
+		if (found.err) return storageError();
+		if (!found.val) return draftFailure({ kind: "not_found" }, actor);
+		const { draft } = found.val;
+		if (draft.status !== "open") return draftFailure({ draft, kind: "closed" }, actor);
+		if (draft.version !== version) return draftFailure({ draft, kind: "version_conflict" }, actor);
+	}
+	let file: Awaited<ReturnType<typeof acquireFile>> | undefined;
+	try {
+		file = receipt && (await acquireFile(receipt, receiptTypes));
+	} catch {
+		return mcpBusinessError(INVALID_RECEIPT, "INVALID_FILE");
+	}
+	const saved = file
+		? await attachDraftReceipt(actor, draftId, version, file)
+		: removeReceipt
+			? await removeDraftReceipt(actor, draftId, version)
+			: await saveDraftForActor(actor, draftId, content, version, undefined, visibility);
+	if (saved.kind !== "updated") return draftFailure(saved, actor);
+	return draftResult(
+		saved.draft.visibility === "household"
+			? "Borrador actualizado. Lo ven todas las personas de la casa."
+			: "Borrador actualizado. Solo lo ves tú.",
+		saved.draft,
+		actor,
+	);
+}
+
+export async function discardExpenseDraftTool(
+	{ draftId, version }: { draftId: string; version: number },
+	actor: OAuthActor,
+) {
+	const denied = requireScopes(actor, DRAFT_WRITE_SCOPES);
+	if (denied) return denied;
+	const discarded = await discardDraftForActor(actor, draftId, version);
+	return discarded.kind === "discarded"
+		? mcpSuccess("Borrador descartado con su contenido y su recibo.", { discarded: true, draftId })
+		: draftFailure(discarded, actor);
+}
+
+function possibleDuplicates(
+	duplicates: PossibleDuplicate[],
+	draftId: string,
+	actor: OAuthActor,
+): CallToolResult {
+	const message = "Este gasto se parece a otros ya registrados, así que no se publicó.";
+	const reviewUrl = expenseDraftReviewUrl(getOAuthOrigin(), actor.householdId, draftId);
+	// The matches are other expenses, which draft permissions do not cover.
+	const denied = requireScopes(actor, ["expenses:read"]);
+	if (denied)
+		return {
+			...mcpBusinessError(
+				`${message} Autoriza expenses:read para revisarlos, o revísalos en Depto con reviewUrl.`,
+				"POSSIBLE_DUPLICATE",
+				{ reviewUrl },
+			),
+			_meta: denied._meta,
+		};
+	return mcpBusinessError(
+		`${message} Muestra las coincidencias al usuario. Solo si confirma que es otra compra, publica de nuevo con sus expenseId en acknowledgedDuplicateIds.`,
+		"POSSIBLE_DUPLICATE",
+		{ duplicates, reviewUrl },
+	);
+}
+
+export async function publishExpenseDraftTool(
+	input: { acknowledgedDuplicateIds: string[]; draftId: string; version: number },
+	actor: OAuthActor,
+) {
+	const denied = requireScopes(actor, DRAFT_PUBLISH_SCOPES);
+	if (denied) return denied;
+	const { acknowledgedDuplicateIds, draftId, version } = input;
+	const result = await publishDraftForActor(
+		actor,
+		draftId,
+		version,
+		undefined,
+		acknowledgedDuplicateIds,
+	);
+	if (result.kind === "possible_duplicate")
+		return possibleDuplicates(result.duplicates, draftId, actor);
+	if (result.kind === "already_published") return alreadyPublished(result.expenseId);
+	if (result.kind !== "published") return draftFailure(result, actor);
+	const { expense, expenseId, notification, replayed } = result;
+	return mcpSuccess(
+		replayed ? "Este borrador ya estaba publicado." : "Borrador publicado como gasto.",
+		{
+			// Others may have corrected the expense since, so reading it needs its own permission.
+			...(actor.scopes.has("expenses:read") ? { expense } : {}),
+			expenseId,
+			household: connectedHousehold(actor),
+			...(notification ? { notification } : {}),
+			replayed,
+		},
+	);
+}
+
+export async function listSplitPresetsTool(
+	query: z.output<typeof PresetQuerySchema>,
+	actor: OAuthActor,
+) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const found = await readPresetCatalog(actor);
+	if (found.err) return storageError();
+	const { people, presets } = found.val;
+	const { amountMinor, ...context } = query;
+	const suggested = suggestSplitPreset(found.val, {
+		// Absent facts match nothing, so a partial query only drops suggestions.
+		expenseDate: "",
+		kindId: "",
+		name: "",
+		paidByParticipantId: "",
+		...context,
+	});
+	const allocate = (preset: (typeof presets)[number]) => {
+		if (!amountMinor) return {};
+		try {
+			return { allocation: allocateSplitPreset(preset, amountMinor, people) };
+		} catch (cause) {
+			return { allocationError: cause instanceof Error ? cause.message : "Revisa la división." };
+		}
+	};
+	return mcpSuccess(
+		presets.length
+			? "Divisiones guardadas de la casa. Muestra las partes antes de copiarlas."
+			: "La casa no tiene divisiones guardadas.",
+		{
+			household: connectedHousehold(actor),
+			presets: presets.map((preset) => ({
+				...preset,
+				...allocate(preset),
+				available: unavailableMembers(preset, people).length === 0,
+				members: preset.members.map(({ participantId, value }) => {
+					const person = people.find((candidate) => candidate.id === participantId);
+					return {
+						active: person?.active ?? false,
+						name: person?.name ?? "Persona no encontrada",
+						participantId,
+						value,
+					};
+				}),
+			})),
+			suggestion: suggested && { presetId: suggested.preset.id, reason: suggested.reason },
+		},
+	);
+}

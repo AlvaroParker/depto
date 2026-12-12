@@ -370,7 +370,7 @@ describe("expense drafts", () => {
 		const elsewhere = await getDraft(call("GET", undefined, { household: CABIN }), at(draft.id));
 		expect(elsewhere.status).toBe(404);
 
-		// Connected applications have no access to drafts, whatever their token grants.
+		// Connected applications reach drafts only through MCP, never through the web routes.
 		const bearer = call("GET");
 		bearer.headers.set("authorization", `Bearer ${"a".repeat(43)}`);
 		expect((await getDraft(bearer, at(draft.id))).status).toBe(401);

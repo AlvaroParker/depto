@@ -1,0 +1,597 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { z } from "zod";
+import { auth } from "@/auth";
+import { GET as openHousehold } from "@/app/households/open/route";
+import { DELETE, GET, POST } from "@/app/mcp/route";
+import { endHouseholdMembership } from "@/lib/db/households";
+import {
+	createGrantAndAuthorizationCode,
+	createOAuthClient,
+	insertAccessAndRefreshTokens,
+} from "@/lib/db/oauth";
+import { changeSplitPreset } from "@/lib/db/split-presets";
+import { DraftReviewSchema, DraftSchema, PresetSchema } from "@/lib/mcp/draft-schemas";
+import { ExpenseSchema } from "@/lib/mcp/schemas";
+import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
+import type { OAuthScope } from "@/lib/types/oauth";
+import { TEST_HOUSEHOLD_ID as HOME } from "../fixtures/constants";
+import { PNG_BASE64 } from "../fixtures/files";
+import {
+	insertTestHousehold,
+	prepareTestAccount,
+	prepareTestMembership,
+} from "../fixtures/households";
+import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+
+const state = vi.hoisted(() => ({
+	database: undefined as D1Database | undefined,
+	receipts: undefined as R2Bucket | undefined,
+}));
+vi.mock("@/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/db/bindings", () => ({
+	getDatabase: () => state.database,
+	getBindings: () => ({
+		APP_BASE_URL: "https://expenses.example",
+		DB: state.database,
+		RECEIPTS: state.receipts,
+		RESEND_API_KEY: "",
+		RESEND_FROM_EMAIL: "",
+	}),
+}));
+
+const origin = "https://expenses.example";
+const CABIN = "household_cabin";
+const ALVARO = "participant_alvaro";
+const CAMILA = "participant_camila";
+const TRINIDAD = "participant_trinidad";
+const DRAFTS: OAuthScope[] = ["drafts:read", "drafts:write"];
+const ALL: OAuthScope[] = [...DRAFTS, "expenses:read", "expenses:write"];
+
+const COMPLETE = {
+	amountMinor: 10_000,
+	expenseDate: "2026-07-09",
+	kindId: "kind-other",
+	name: "Feria",
+	paidByParticipantId: ALVARO,
+	participantIds: [ALVARO, CAMILA, TRINIDAD],
+};
+const receiptInline = { base64: PNG_BASE64, filename: "boleta.png", mimeType: "image/png" };
+const DraftResult = z.object({
+	draft: DraftSchema,
+	review: DraftReviewSchema.nullable(),
+	warning: z.string().optional(),
+});
+
+describe("MCP expense drafts and split presets", () => {
+	let bindings: TestBindings;
+	const clients: Client[] = [];
+
+	beforeEach(async () => {
+		bindings = await createTestBindings();
+		state.database = bindings.database;
+		state.receipts = bindings.receipts;
+		await insertTestHousehold(bindings.database, CABIN, "Cabaña", "cabin-");
+		await bindings.database.batch([
+			...["alvaro", "camila", "trinidad"].map((id) =>
+				prepareTestAccount(bindings.database, { id }),
+			),
+			prepareTestMembership(bindings.database, {
+				participantId: ALVARO,
+				role: "admin",
+				userId: "alvaro",
+			}),
+			prepareTestMembership(bindings.database, { participantId: CAMILA, userId: "camila" }),
+			prepareTestMembership(bindings.database, { participantId: TRINIDAD, userId: "trinidad" }),
+			prepareTestMembership(bindings.database, {
+				householdId: CABIN,
+				participantId: "cabin_camila",
+				role: "admin",
+				userId: "camila",
+			}),
+		]);
+	});
+	afterEach(async () => {
+		await Promise.all(clients.splice(0).map((client) => client.close()));
+		await bindings.dispose();
+	});
+
+	async function connect(userId: string, scopes: OAuthScope[] = ALL, householdId = HOME) {
+		const registered = (
+			await createOAuthClient({
+				clientSecretHash: null,
+				grantTypes: ["authorization_code"],
+				name: "SDK",
+				redirectUris: ["https://client.example/callback"],
+				responseTypes: ["code"],
+				tokenEndpointAuthMethod: "none",
+			})
+		).unwrap();
+		const grant = (
+			await createGrantAndAuthorizationCode({
+				clientId: registered.id,
+				codeChallenge: "a".repeat(43),
+				codeHash: await sha256Base64Url(crypto.randomUUID()),
+				householdId,
+				redirectUri: registered.redirectUris[0],
+				resource: origin,
+				scopes,
+				userId,
+			})
+		).unwrap()!;
+		const token = createOAuthCredential();
+		(
+			await insertAccessAndRefreshTokens({
+				accessTokenHash: await sha256Base64Url(token),
+				clientId: registered.id,
+				grantId: grant.grantId,
+				resource: origin,
+				scopes,
+				userId,
+			})
+		).unwrap();
+		const client = new Client({ name: "drafts-sdk", version: "1" });
+		clients.push(client);
+		await client.connect(
+			new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+				fetch: async (input, init) => {
+					const request = new Request(input, init);
+					request.headers.set("host", "expenses.example");
+					if (request.method === "POST") return POST(request);
+					return request.method === "GET" ? GET() : DELETE();
+				},
+				requestInit: { headers: { authorization: `Bearer ${token}` } },
+			}),
+		);
+		await client.listTools(); // Enables SDK output-schema validation on subsequent calls.
+		return client;
+	}
+
+	async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
+		const result = await client.callTool({ arguments: args, name });
+		expect(result.isError, JSON.stringify(result)).not.toBe(true);
+		return result.structuredContent as Record<string, unknown>;
+	}
+
+	async function fail(client: Client, name: string, args: Record<string, unknown> = {}) {
+		const result = await client.callTool({ arguments: args, name });
+		expect(result.isError, JSON.stringify(result)).toBe(true);
+		return result.structuredContent as Record<string, unknown> & { code: string };
+	}
+
+	async function create(client: Client, content: Record<string, unknown> = COMPLETE) {
+		const created = await call(client, "create_expense_draft", {
+			content,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		return DraftResult.parse(created).draft;
+	}
+
+	const countExpenses = () =>
+		bindings.database.prepare("SELECT COUNT(*) AS total FROM expenses").first<number>("total");
+
+	it("publishes the previewed offers, charges, people, and file exactly once", async () => {
+		const camila = await connect("camila");
+		const created = DraftResult.parse(
+			await call(camila, "create_expense_draft", {
+				content: { name: "Supermercado", sendEmailNotifications: false },
+				idempotencyKey: "supermercado",
+				receiptInline,
+			}),
+		);
+		expect(created.warning).toBeUndefined();
+		expect(created.draft).toMatchObject({
+			receipt: { filename: "boleta.png" },
+			status: "open",
+			visibility: "private",
+		});
+		expect(created.review).toMatchObject({ ready: false, shares: [] });
+		expect(created.review!.issues.map(({ path }) => path)).toEqual(
+			expect.arrayContaining(["amountMinor", "kindId", "paidByParticipantId", "participantIds"]),
+		);
+
+		const updated = DraftResult.parse(
+			await call(camila, "update_expense_draft", {
+				content: {
+					...COMPLETE,
+					amountMinor: 6_700,
+					initialPaidParticipantIds: [TRINIDAD],
+					itemization: {
+						discountMinor: 300,
+						items: [
+							{
+								label: "Café",
+								lineDiscountMinor: 500,
+								netAmountMinor: 2_000,
+								originalAmountMinor: 2_500,
+							},
+							{ label: "Queso", netAmountMinor: 4_000, participantIds: [CAMILA] },
+							{ label: "Despacho", netAmountMinor: 1_000, type: "charge" },
+						],
+					},
+					name: "Supermercado",
+				},
+				draftId: created.draft.id,
+				version: created.draft.version,
+			}),
+		);
+		expect(updated.review).toMatchObject({ issues: [], ready: true });
+		expect(updated.review!.shares.reduce((sum, share) => sum + share.shareAmountMinor, 0)).toBe(
+			6_700,
+		);
+		expect(await countExpenses()).toBe(0);
+
+		// Two connections publish the reviewed version at the same time.
+		const shared = DraftResult.parse(
+			await call(camila, "update_expense_draft", {
+				draftId: created.draft.id,
+				version: updated.draft.version,
+				visibility: "household",
+			}),
+		).draft;
+		const trinidad = await connect("trinidad");
+		const reviewed = { draftId: shared.id, version: shared.version };
+		const results = await Promise.all(
+			[camila, trinidad].map((client) => call(client, "publish_expense_draft", reviewed)),
+		);
+		expect(results.map(({ replayed }) => replayed).sort()).toEqual([false, true]);
+		expect(results[0].expenseId).toBe(results[1].expenseId);
+		expect(results.find(({ replayed }) => !replayed)).toMatchObject({ notification: "skipped" });
+
+		const retried = await call(camila, "publish_expense_draft", reviewed);
+		expect(retried).toMatchObject({ expenseId: results[0].expenseId, replayed: true });
+		expect(await countExpenses()).toBe(1);
+		const expense = ExpenseSchema.parse(retried.expense);
+		expect(expense).toMatchObject({
+			hasReceipt: true,
+			itemization: {
+				discountMinor: 300,
+				items: [
+					{ label: "Café", lineDiscountMinor: 500, originalAmountMinor: 2_500 },
+					{ label: "Queso", participantIds: [CAMILA] },
+					{ discountMinor: 0, label: "Despacho", type: "charge" },
+				],
+			},
+		});
+		expect(
+			expense.shares.map(({ participant, shareAmountMinor, status }) => ({
+				participant,
+				shareAmountMinor,
+				status,
+			})),
+		).toEqual(updated.review!.shares);
+
+		const other = { ...reviewed, version: shared.version + 3 };
+		expect(await fail(camila, "publish_expense_draft", other)).toMatchObject({
+			code: "DRAFT_ALREADY_PUBLISHED",
+			expenseId: expense.id,
+		});
+		expect(await call(camila, "get_expense_draft", { draftId: shared.id })).toMatchObject({
+			draft: { publishedExpenseId: expense.id, status: "published" },
+			review: null,
+		});
+		expect(await call(camila, "list_expense_drafts")).toMatchObject({ drafts: [], total: 0 });
+	});
+
+	it("keeps drafts private until shared, inside the granted household, and while a member", async () => {
+		const camila = await connect("camila");
+		const [alvaro, trinidad, cabin] = await Promise.all([
+			connect("alvaro"),
+			connect("trinidad"),
+			connect("camila", ALL, CABIN),
+		]);
+		const draft = await create(camila);
+		const target = { draftId: draft.id, version: draft.version };
+		// Not the household's admin, nor the author's own connection to another household.
+		for (const client of [alvaro, cabin]) {
+			expect(await call(client, "list_expense_drafts")).toMatchObject({ drafts: [], total: 0 });
+			for (const [name, args] of [
+				["get_expense_draft", { draftId: draft.id }],
+				["update_expense_draft", { ...target, content: { name: "Ajeno" } }],
+				["update_expense_draft", { ...target, receiptInline }],
+				["update_expense_draft", { ...target, visibility: "household" }],
+				["discard_expense_draft", target],
+				["publish_expense_draft", target],
+			] as const) {
+				const refused = await fail(client, name, args);
+				expect(Object.keys(refused).sort(), name).toEqual(["code", "message"]);
+				expect(refused.code, name).toBe("DRAFT_NOT_FOUND");
+			}
+		}
+		// References cannot cross households either.
+		expect(
+			await fail(cabin, "create_expense_draft", { content: COMPLETE, idempotencyKey: "cruce" }),
+		).toMatchObject({
+			code: "VALIDATION_ERROR",
+			issues: expect.arrayContaining([
+				expect.objectContaining({ path: "participantIds" }),
+				expect.objectContaining({ path: "kindId" }),
+			]),
+		});
+
+		// Sharing and editing at once takes one version.
+		const shared = DraftResult.parse(
+			await call(camila, "update_expense_draft", {
+				...target,
+				content: { name: "Feria del sábado" },
+				visibility: "household",
+			}),
+		).draft;
+		expect(shared).toMatchObject({ version: draft.version + 1, visibility: "household" });
+		expect(await call(cabin, "list_expense_drafts")).toMatchObject({ total: 0 });
+		expect(await call(trinidad, "list_expense_drafts")).toMatchObject({
+			drafts: [{ id: draft.id, isCreator: false, name: "Feria del sábado" }],
+			household: { id: HOME },
+		});
+		const current = { draftId: draft.id, version: shared.version };
+		// A member can edit a shared draft, but not decide who sees it or discard it.
+		for (const [name, args] of [
+			["update_expense_draft", { ...current, content: { name: "No" }, visibility: "private" }],
+			["discard_expense_draft", current],
+		] as const)
+			expect((await fail(trinidad, name, args)).code, name).toBe("FORBIDDEN");
+		expect(await call(trinidad, "get_expense_draft", { draftId: draft.id })).toMatchObject({
+			draft: { canDiscard: false, content: { name: "Feria del sábado" }, version: shared.version },
+		});
+
+		// Leaving the household ends this connection. The one to the other household continues.
+		(await endHouseholdMembership(HOME, "camila")).unwrap();
+		await expect(
+			camila.callTool({ arguments: { draftId: draft.id }, name: "get_expense_draft" }),
+		).rejects.toThrow();
+		expect(await call(cabin, "list_expense_drafts")).toMatchObject({ household: { id: CABIN } });
+		const blocked = DraftResult.parse(
+			await call(alvaro, "get_expense_draft", { draftId: draft.id }),
+		);
+		expect(blocked.review).toMatchObject({
+			issues: [{ message: expect.stringContaining("Camila"), path: "participantIds" }],
+			ready: false,
+		});
+		expect((await fail(alvaro, "publish_expense_draft", current)).code).toBe("VALIDATION_ERROR");
+		expect(await call(alvaro, "discard_expense_draft", current)).toEqual({
+			discarded: true,
+			draftId: draft.id,
+		});
+		expect(await call(alvaro, "discard_expense_draft", current)).toMatchObject({ discarded: true });
+		expect(await countExpenses()).toBe(0);
+	});
+
+	it("gives earlier connections nothing new and keeps each permission separate", async () => {
+		const author = await connect("camila");
+		const draft = await create(author);
+		const target = { draftId: draft.id, version: draft.version };
+		const requests = {
+			create_expense_draft: { content: {}, idempotencyKey: "sin-permiso" },
+			discard_expense_draft: target,
+			get_expense_draft: { draftId: draft.id },
+			list_expense_drafts: {},
+			publish_expense_draft: target,
+			update_expense_draft: { ...target, content: { name: "No" } },
+		};
+		const challenge = async (client: Client, name: keyof typeof requests) => {
+			const result = await client.callTool({ arguments: requests[name], name });
+			expect(result.structuredContent, name).toEqual({
+				code: "INSUFFICIENT_SCOPE",
+				message: expect.any(String),
+			});
+			return String((result._meta?.["mcp/www_authenticate"] as string[])[0]);
+		};
+
+		// Every scope that existed before this version, as a connection approved back then holds.
+		const earlier = await connect("camila", [
+			"expenses:read",
+			"expenses:write",
+			"offline_access",
+			"reimbursements:write",
+		]);
+		for (const name of Object.keys(requests) as (keyof typeof requests)[])
+			expect(await challenge(earlier, name), name).toContain('error="insufficient_scope"');
+		// Following the challenge keeps what the connection could already do.
+		expect(await challenge(earlier, "publish_expense_draft")).toContain(
+			'scope="drafts:read drafts:write expenses:read expenses:write offline_access reimbursements:write"',
+		);
+		expect(await call(earlier, "get_expense_reference_data")).toMatchObject({
+			capabilities: { canPublishDrafts: false, canReadDrafts: false, canWriteDrafts: false },
+		});
+
+		const reader = await connect("camila", ["drafts:read"]);
+		expect(await call(reader, "list_expense_drafts")).toMatchObject({ total: 1 });
+		for (const name of [
+			"create_expense_draft",
+			"discard_expense_draft",
+			"publish_expense_draft",
+			"update_expense_draft",
+		] as const)
+			await challenge(reader, name);
+
+		const writer = await connect("camila", DRAFTS);
+		await call(writer, "update_expense_draft", requests.update_expense_draft);
+		expect(await challenge(writer, "publish_expense_draft")).toContain("expenses:write");
+		expect((await fail(writer, "get_expense_reference_data")).code).toBe("INSUFFICIENT_SCOPE");
+		expect((await fail(writer, "list_split_presets")).code).toBe("INSUFFICIENT_SCOPE");
+		expect(await countExpenses()).toBe(0);
+	});
+
+	it("stops similar purchases until the user confirms them, without leaking them", async () => {
+		const camila = await connect("camila");
+		const publish = async (client: Client, acknowledgedDuplicateIds?: string[]) => {
+			const { id, version } = await create(client);
+			return { acknowledgedDuplicateIds, draftId: id, version };
+		};
+		const first = await call(camila, "publish_expense_draft", await publish(camila));
+
+		const repeated = await publish(camila);
+		const match = { confidence: "medium", expenseId: first.expenseId, name: "Feria" };
+		expect(await call(camila, "get_expense_draft", { draftId: repeated.draftId })).toMatchObject({
+			possibleDuplicates: [match],
+			review: { ready: true },
+		});
+		expect(await fail(camila, "publish_expense_draft", repeated)).toMatchObject({
+			code: "POSSIBLE_DUPLICATE",
+			duplicates: [match],
+		});
+		expect(await countExpenses()).toBe(1);
+
+		// Drafts and expense creation do not include reading other expenses.
+		const blind = await connect("camila", [...DRAFTS, "expenses:write"]);
+		const detail = await call(blind, "get_expense_draft", { draftId: repeated.draftId });
+		expect(detail).not.toHaveProperty("possibleDuplicates");
+		const hidden = await blind.callTool({ arguments: repeated, name: "publish_expense_draft" });
+		expect(hidden.structuredContent).toEqual({
+			code: "POSSIBLE_DUPLICATE",
+			message: expect.any(String),
+			reviewUrl: expect.stringContaining(repeated.draftId),
+		});
+		expect(JSON.stringify(hidden)).not.toContain(String(first.expenseId));
+
+		const confirmed = { ...repeated, acknowledgedDuplicateIds: [first.expenseId] };
+		const second = await call(blind, "publish_expense_draft", confirmed);
+		expect(second).toMatchObject({ replayed: false });
+		expect(second).not.toHaveProperty("expense");
+		// A retry gets its own expense back instead of finding it as a duplicate.
+		expect(await call(camila, "publish_expense_draft", repeated)).toMatchObject({
+			expenseId: second.expenseId,
+			replayed: true,
+		});
+
+		// Confirming one match says nothing about another recorded since.
+		const third = await publish(camila, [String(first.expenseId)]);
+		expect(await fail(camila, "publish_expense_draft", third)).toMatchObject({
+			code: "POSSIBLE_DUPLICATE",
+			duplicates: [{ expenseId: second.expenseId }],
+		});
+		expect(await countExpenses()).toBe(2);
+	});
+
+	it("recovers retries and reports stale edits with the current draft", async () => {
+		const camila = await connect("camila");
+		const request = { content: { name: "Feria" }, idempotencyKey: "feria" };
+		const failed = DraftResult.parse(
+			await call(camila, "create_expense_draft", {
+				...request,
+				receiptInline: { ...receiptInline, base64: btoa("no es una imagen") },
+			}),
+		);
+		expect(failed.warning).toBeDefined();
+		expect(failed.draft.receipt).toBeNull();
+		const recovered = await call(camila, "create_expense_draft", { ...request, receiptInline });
+		expect(recovered).toMatchObject({
+			draft: { id: failed.draft.id, receipt: { filename: "boleta.png" }, version: 2 },
+			replayed: true,
+		});
+		expect(
+			await fail(camila, "create_expense_draft", { ...request, content: { name: "Otra" } }),
+		).toMatchObject({ code: "IDEMPOTENCY_CONFLICT", draft: { id: failed.draft.id } });
+
+		const target = { draftId: failed.draft.id, version: 2 };
+		// Lines without an ID still make the same request when the answer was lost.
+		const edit = {
+			...target,
+			content: { itemization: { items: [{ label: "Pan", netAmountMinor: 1_000 }] } },
+		};
+		const saved = DraftResult.parse(await call(camila, "update_expense_draft", edit)).draft;
+		expect(DraftResult.parse(await call(camila, "update_expense_draft", edit)).draft).toEqual(
+			saved,
+		);
+		for (const stale of [
+			await fail(camila, "publish_expense_draft", target),
+			await fail(camila, "update_expense_draft", { ...target, content: { name: "Tarde" } }),
+			await fail(camila, "update_expense_draft", { ...target, receiptInline }),
+			await fail(camila, "update_expense_draft", { ...target, removeReceipt: true }),
+			await fail(camila, "discard_expense_draft", target),
+		])
+			expect(stale).toMatchObject({
+				code: "DRAFT_VERSION_CONFLICT",
+				draft: { content: { name: "Feria" }, version: saved.version },
+			});
+
+		const latest = { ...target, version: saved.version };
+		for (const args of [
+			latest,
+			{ ...latest, content: { name: "Mixto" }, receiptInline },
+			{ ...latest, receiptInline, removeReceipt: true },
+		])
+			expect((await fail(camila, "update_expense_draft", args)).code).toBe("VALIDATION_ERROR");
+		const unreadable = { ...receiptInline, base64: btoa("no es una imagen") };
+		expect(
+			(await fail(camila, "update_expense_draft", { ...latest, receiptInline: unreadable })).code,
+		).toBe("INVALID_FILE");
+		expect(
+			await call(camila, "update_expense_draft", { ...latest, removeReceipt: true }),
+		).toMatchObject({ draft: { receipt: null, version: saved.version + 1 } });
+		expect((await state.receipts!.list()).objects).toEqual([]);
+	});
+
+	it("suggests a household's presets and calculates shares that a draft can copy", async () => {
+		const admin = { householdId: HOME, participantId: ALVARO, userId: "alvaro" };
+		const preset = (
+			await changeSplitPreset(admin, {
+				action: "create",
+				input: {
+					defaults: { kindId: "kind-water" },
+					members: [
+						{ participantId: ALVARO, value: 2 },
+						{ participantId: TRINIDAD, value: 1 },
+					],
+					method: "weight",
+					name: "Agua",
+				},
+			})
+		).unwrap()!;
+		const camila = await connect("camila");
+		const query = { amountMinor: 1_000, kindId: "kind-water" };
+		const listed = await call(camila, "list_split_presets", query);
+		expect(listed).toMatchObject({
+			household: { id: HOME },
+			presets: [
+				{
+					available: true,
+					id: preset.id,
+					members: [
+						{ name: "Alvaro", value: 2 },
+						{ name: "Trinidad", value: 1 },
+					],
+					version: 1,
+				},
+			],
+			suggestion: { presetId: preset.id, reason: "Categoría" },
+		});
+		const { allocation } = z.object({ presets: z.array(PresetSchema) }).parse(listed).presets[0];
+		const content = { ...COMPLETE, ...allocation, amountMinor: 1_000, kindId: "kind-water" };
+		const draft = await create(camila, content);
+		const { review } = DraftResult.parse(
+			await call(camila, "get_expense_draft", { draftId: draft.id }),
+		);
+		expect(review!.shares.map((share) => share.shareAmountMinor)).toEqual([667, 333]);
+
+		expect(await call(camila, "list_split_presets")).toMatchObject({ suggestion: null });
+		const cabin = await connect("camila", ALL, CABIN);
+		expect(await call(cabin, "list_split_presets", query)).toMatchObject({
+			household: { id: CABIN },
+			presets: [],
+			suggestion: null,
+		});
+		(await endHouseholdMembership(HOME, "trinidad")).unwrap();
+		const former = await call(camila, "list_split_presets", query);
+		expect(former).toMatchObject({
+			presets: [{ allocationError: expect.stringContaining("Trinidad"), available: false }],
+		});
+		expect(former).not.toHaveProperty("presets.0.allocation");
+	});
+
+	it("returns review links that open the draft's household after signing in", async () => {
+		const draft = await create(await connect("camila"));
+		const open = (cookie: string) =>
+			openHousehold(new Request(draft.reviewUrl, { headers: { cookie } }));
+		(auth as unknown as Mock).mockResolvedValue(null);
+		const login = new URL((await open("")).headers.get("location")!);
+		expect(login.pathname).toBe("/login");
+		expect(login.searchParams.get("callbackUrl")).toContain(encodeURIComponent(draft.id));
+
+		(auth as unknown as Mock).mockResolvedValue({ user: { id: "camila" } });
+		const opened = await open(`depto-household=${CABIN}`);
+		expect(opened.headers.get("location")).toBe(`${origin}/expenses/drafts/${draft.id}`);
+		expect(opened.headers.get("set-cookie")).toContain(`depto-household=${HOME}`);
+	});
+});

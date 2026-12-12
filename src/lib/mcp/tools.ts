@@ -38,9 +38,9 @@ import {
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
-import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { DebtInputSchema, ReportInputSchema } from "./schemas";
 import { findActiveParticipants, findHouseholdParticipant } from "@/lib/db/participants";
+import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import {
 	createIdempotentExpenseForActor,
@@ -55,9 +55,16 @@ import {
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
 import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
-import type { OAuthScope } from "@/lib/types/oauth";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
-import { acquireMcpFile, McpFileInputSchema, type McpFileInput } from "./files";
+import {
+	acquireFile,
+	connectedHousehold,
+	hasScopes,
+	proofTypes,
+	receiptTypes,
+	requireScope,
+} from "./context";
+import { McpFileInputSchema } from "./files";
 
 import { allocateReceipt, ItemizationInputSchema } from "@/lib/types/itemization";
 
@@ -85,36 +92,6 @@ import {
 	configureExpectation,
 	listExpectedExpenses,
 } from "@/lib/db/expected-expenses";
-
-const receiptTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
-const proofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-
-function requireScope(actor: OAuthActor, scope: OAuthScope) {
-	if (actor.scopes.has(scope)) return null;
-	return {
-		...mcpBusinessError(
-			`Falta el permiso ${scope}. Autoriza este permiso desde tu aplicación conectada.`,
-			"INSUFFICIENT_SCOPE",
-		),
-		_meta: {
-			"mcp/www_authenticate": [
-				`Bearer resource_metadata="${getOAuthOrigin()}/.well-known/oauth-protected-resource", error="insufficient_scope", error_description="Additional permission required", scope="${scope}"`,
-			],
-		},
-	};
-}
-
-function acquireFile(input: McpFileInput, types: ReadonlySet<string>) {
-	const configured = getBindings().MCP_FILE_ALLOWED_HOSTS;
-	return acquireMcpFile(input, types, {
-		allowedHosts: configured
-			? configured
-					.split(",")
-					.map((host) => host.trim().toLowerCase())
-					.filter(Boolean)
-			: undefined,
-	});
-}
 
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
@@ -169,10 +146,6 @@ export async function listExpectedExpensesTool(input: unknown, actor: OAuthActor
 			);
 }
 
-function connectedHousehold(actor: OAuthActor) {
-	return { id: actor.householdId, name: actor.householdName };
-}
-
 export async function getExpenseReferenceData(actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
@@ -190,6 +163,9 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 			canWriteExpenses,
 			canWriteReimbursements: actor.scopes.has("reimbursements:write"),
 			canRecalculateOpenSplits: canWriteExpenses && canChangeOpenSplitFinancials(actor),
+			canReadDrafts: hasScopes(actor, DRAFT_READ_SCOPES),
+			canWriteDrafts: hasScopes(actor, DRAFT_WRITE_SCOPES),
+			canPublishDrafts: hasScopes(actor, DRAFT_PUBLISH_SCOPES),
 		},
 		categories: categories.val,
 		household: connectedHousehold(actor),

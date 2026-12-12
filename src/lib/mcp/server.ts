@@ -29,6 +29,19 @@ import {
 	ExpectedExpenseQuery,
 	ExpectedExpenseSchema,
 } from "@/lib/db/expected-expenses";
+import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
+import { DraftVersionSchema, ExpenseDraftVisibilitySchema } from "@/lib/types/expense-draft";
+import { AcknowledgedDuplicateIdsSchema } from "@/lib/types/expense-review";
+import {
+	DraftContentInputSchema,
+	DraftDuplicateSchema,
+	DraftReviewSchema,
+	DraftSchema,
+	DraftSummarySchema,
+	PresetQuerySchema,
+	PresetSchema,
+} from "./draft-schemas";
+import * as drafts from "./draft-tools";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError } from "./results";
@@ -50,11 +63,12 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.1.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.2.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
-		scope: OAuthScope,
+		/** One scope, or a list when the tool requires all of them. */
+		scope: OAuthScope | readonly OAuthScope[],
 		description: string,
 		input: S,
 		output: z.ZodRawShape,
@@ -68,7 +82,9 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			errorDetails?: z.ZodRawShape;
 		} = {},
 	) {
-		const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
+		const securitySchemes = [
+			{ type: "oauth2", scopes: typeof scope === "string" ? [scope] : [...scope] },
+		];
 		const annotations = {
 			readOnlyHint: !options.mutation,
 			destructiveHint: options.destructive ?? false,
@@ -145,6 +161,9 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				canWriteExpenses: z.boolean(),
 				canWriteReimbursements: z.boolean(),
 				canRecalculateOpenSplits: z.boolean(),
+				canReadDrafts: z.boolean(),
+				canWriteDrafts: z.boolean(),
+				canPublishDrafts: z.boolean(),
 			}),
 			categories: z.array(KindSchema),
 			household,
@@ -461,6 +480,139 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		MySpendingInputSchema.shape,
 		{ report: MySpendingSchema, household },
 		(input) => handlers.getMySpendingReportTool(input, actor),
+	);
+	const draftId = z.string().min(1).describe("ID obtenido al listar o crear borradores.");
+	const version = DraftVersionSchema.describe(
+		"Versión del borrador que el usuario revisó. Si ya no es la actual, no se aplica nada.",
+	);
+	const currentDraft = { draft: DraftSchema.optional() };
+	const publishedElsewhere = { expenseId: z.string().optional() };
+	const draftOutput = {
+		draft: DraftSchema,
+		household,
+		possibleDuplicates: z
+			.array(DraftDuplicateSchema)
+			.optional()
+			.describe(
+				"Gastos parecidos que harían detener la publicación. Solo con expenses:read y el borrador listo.",
+			),
+		review: DraftReviewSchema.nullable().describe(
+			"Partes exactas que registraría esta versión, o lo que falta. null si el borrador está cerrado.",
+		),
+	};
+	register(
+		"list_split_presets",
+		"expenses:read",
+		"Lista las divisiones guardadas de la casa. Con amountMinor calcula las partes exactas en pesos, listas para copiar en un borrador o gasto. Con categoría, comercio, fecha, nombre y pagador indica cuál se sugiere y por qué. Solo lee: nada se aplica hasta que envías las partes.",
+		PresetQuerySchema.shape,
+		{
+			household,
+			presets: z.array(PresetSchema),
+			suggestion: z.object({ presetId: z.string(), reason: z.string() }).nullable(),
+		},
+		(input) => drafts.listSplitPresetsTool(input, actor),
+	);
+	register(
+		"list_expense_drafts",
+		DRAFT_READ_SCOPES,
+		"Lista los borradores abiertos del usuario y los que otras personas compartieron en la casa, del más reciente al más antiguo. Los borradores no cambian saldos ni informes. Usa get_expense_draft para obtener el contenido y la versión.",
+		{
+			page: z.number().int().min(1).max(1_000_000).default(1),
+			pageSize: z.number().int().min(1).max(100).default(25),
+		},
+		{
+			drafts: z.array(DraftSummarySchema),
+			household,
+			page: z.number().int(),
+			pageSize: z.number().int(),
+			total: z.number().int(),
+		},
+		(input) => drafts.listExpenseDraftsTool(input, actor),
+	);
+	register(
+		"get_expense_draft",
+		DRAFT_READ_SCOPES,
+		"Obtiene un borrador, su versión, las partes exactas que registraría al publicarse o lo que falta, los gastos parecidos y un enlace para revisarlo en Depto.",
+		{ draftId },
+		draftOutput,
+		(input) => drafts.getExpenseDraftTool(input.draftId, actor),
+	);
+	register(
+		"create_expense_draft",
+		DRAFT_WRITE_SCOPES,
+		"Guarda un gasto incompleto o por revisar como borrador privado del usuario, sin cambiar saldos ni enviar correos. Usa una clave nueva por borrador y reutiliza la misma en reintentos. Presenta reviewUrl y las partes antes de publicar.",
+		{
+			content: DraftContentInputSchema,
+			idempotencyKey: z.string().trim().min(1).max(128),
+			...fileInput,
+		},
+		{ ...draftOutput, replayed: z.boolean(), warning: z.string().optional() },
+		({ receipt, receiptInline, ...input }) =>
+			drafts.createExpenseDraftTool({ ...input, receipt: receipt ?? receiptInline }, actor),
+		{ ...write, errorDetails: currentDraft, fileParams: ["receipt"] },
+	);
+	register(
+		"update_expense_draft",
+		DRAFT_WRITE_SCOPES,
+		"Cambia un borrador abierto. Envía un solo tipo de cambio por llamada: content y visibility, un recibo nuevo, o removeReceipt=true. Si devuelve DRAFT_VERSION_CONFLICT, trae el borrador actual: combina los cambios con el usuario en vez de sobrescribirlos.",
+		{
+			draftId,
+			version,
+			content: DraftContentInputSchema.optional(),
+			visibility: ExpenseDraftVisibilitySchema.optional().describe(
+				"household deja que toda la casa vea, edite y publique el borrador; private lo oculta. Solo su autor puede cambiarla. Compártelo únicamente si el usuario lo pide.",
+			),
+			removeReceipt: z.boolean().optional(),
+			...fileInput,
+		},
+		draftOutput,
+		({ receipt, receiptInline, ...input }) =>
+			drafts.updateExpenseDraftTool({ ...input, receipt: receipt ?? receiptInline }, actor),
+		{
+			...destructive,
+			errorDetails: { ...currentDraft, ...publishedElsewhere },
+			fileParams: ["receipt"],
+		},
+	);
+	register(
+		"discard_expense_draft",
+		DRAFT_WRITE_SCOPES,
+		"Descarta un borrador y borra su contenido y su recibo. No se puede deshacer: confirma antes con el usuario. Puede hacerlo su autor, o un administrador si está compartido.",
+		{ draftId, version },
+		{ discarded: z.boolean(), draftId: z.string() },
+		(input) => drafts.discardExpenseDraftTool(input, actor),
+		{ ...destructive, errorDetails: { ...currentDraft, ...publishedElsewhere } },
+	);
+	register(
+		"publish_expense_draft",
+		DRAFT_PUBLISH_SCOPES,
+		"Registra como gasto exactamente la versión que el usuario revisó, una sola vez. Actualiza saldos y envía avisos por correo salvo que el borrador los desactive. Confirma antes con el usuario las partes y la casa. Reintentar con la misma versión devuelve el mismo gasto. Si devuelve POSSIBLE_DUPLICATE, no se publicó nada: muestra las coincidencias y pregunta si es otra compra.",
+		{
+			draftId,
+			version,
+			acknowledgedDuplicateIds: AcknowledgedDuplicateIdsSchema.default([]).describe(
+				"expenseId de los gastos parecidos que el usuario revisó y confirmó como otras compras. Nunca los agregues sin preguntar.",
+			),
+		},
+		{
+			expense: ExpenseSchema.nullable()
+				.optional()
+				.describe("Solo con expenses:read. null si el gasto se eliminó después."),
+			expenseId: z.string(),
+			household,
+			notification: z.enum(["sent", "skipped", "failed"]).optional(),
+			replayed: z.boolean(),
+		},
+		(input) => drafts.publishExpenseDraftTool(input, actor),
+		{
+			...write,
+			errorDetails: {
+				...currentDraft,
+				...publishedElsewhere,
+				duplicates: z.array(DraftDuplicateSchema).optional(),
+				reviewUrl: z.string().optional(),
+			},
+		},
 	);
 	server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: definitions }));
 	return server;
