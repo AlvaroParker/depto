@@ -96,8 +96,9 @@ OAuth errors use `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_
 
 ## Connected applications
 
-- `GET /api/oauth/grants`: Auth.js session only; regular user only. Lists unrevoked grants with client name, scopes, `createdAt`, `lastUsedAt`, `accessExpiresAt`, `refreshExpiresAt`, `refreshReuseDetected`, and `status` (`active`, `refreshable`, `awaiting_exchange`, `expired`).
-- `DELETE /api/oauth/grants/{id}`: Auth.js session only; owner only. Revokes grant, codes, and all access/refresh tokens and returns `204`.
+The signed-in user can list their unrevoked connections with `GET /api/oauth/grants`. Each entry includes the grant ID, household, client name, public registration ID (`clientId`), scopes, `createdAt`, `lastUsedAt`, `accessExpiresAt`, `refreshExpiresAt`, `refreshReuseDetected` and `status` (`active`, `refreshable`, `awaiting_exchange` or `expired`). Use the same public registration ID on the consent and disconnect screens to distinguish applications with the same name.
+
+Only the owner may call `DELETE /api/oauth/grants/{id}`. It revokes that grant, its codes and all its access and refresh tokens, then returns `204`. Both endpoints require a website session. Reload the connection list after success, a missing grant or an uncertain response. A new connection to the same application has its own grant ID and requires a separate decision.
 
 ## Bearer challenge
 
