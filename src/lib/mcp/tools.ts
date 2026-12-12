@@ -82,7 +82,11 @@ import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
-import { ExpenseHistoryQuery, getExpenseHistory } from "@/lib/db/expense-history";
+import {
+	ExpenseHistoryQuery,
+	getExpenseHistory,
+	isExpenseActorForbidden,
+} from "@/lib/db/expense-history";
 
 import { restoreExpense } from "@/lib/db/restore-expense";
 
@@ -688,22 +692,26 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 			return mcpBusinessError("No pudimos guardar el comprobante.", "INVALID_FILE");
 		}
 	}
-	try {
-		const result = await recordReimbursement(data, actor, hash, metadata);
-		if (result.kind === "unsupported_currency") return reimbursementError(result.kind);
-		if (result.kind === "conflict") return conflict();
-		if (result.kind === "insufficient_balance")
-			return mcpBusinessError(
-				"El monto supera la deuda pendiente o la selección contiene gastos que no puedes pagar.",
-				"INSUFFICIENT_BALANCE",
-			);
-		return mcpSuccess("Reembolso registrado.", {
-			payment: result.payment,
-			replayed: result.replayed,
-		});
-	} finally {
-		if (metadata) await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
-	}
+	const result = await recordReimbursement(data, actor, hash, metadata).catch(async (cause) => {
+		if (metadata && isExpenseActorForbidden(cause))
+			await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
+		throw cause;
+	});
+	// If the call throws, the batch may still commit with this proof. Only clean up
+	// after an answered refusal or a replay, checking for the winning payment first.
+	if (metadata && (result.kind !== "recorded" || result.replayed))
+		await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
+	if (result.kind === "unsupported_currency") return reimbursementError(result.kind);
+	if (result.kind === "conflict") return conflict();
+	if (result.kind === "insufficient_balance")
+		return mcpBusinessError(
+			"El monto supera la deuda pendiente o la selección contiene gastos que no puedes pagar.",
+			"INSUFFICIENT_BALANCE",
+		);
+	return mcpSuccess("Reembolso registrado.", {
+		payment: result.payment,
+		replayed: result.replayed,
+	});
 }
 
 const invalidPaymentTarget = () =>

@@ -542,14 +542,16 @@ describe("bulk payments", () => {
 		expect(await storedObjectKeys()).toHaveLength(1);
 	});
 
-	it("removes the proof when the payment fails and accepts the same confirmation again", async () => {
+	it("keeps a proof for an unanswered write and accepts the same confirmation again", async () => {
 		await sharedWithCamila("Internet", 6_000);
 		const token = await reviewedToken();
+		let finishPayment!: () => Promise<D1Result[]>;
 		const failed = await payAllActorDebt(
 			"participant_camila",
 			token,
 			async () => {
-				state.database = interceptNextBatch(bindings.database, async () => {
+				state.database = interceptNextBatch(bindings.database, async (commit) => {
+					finishPayment = commit;
 					throw new Error("D1 unavailable");
 				});
 				return PROOF;
@@ -557,7 +559,7 @@ describe("bulk payments", () => {
 			ALVARO_ACTOR,
 		);
 		expect(failed.err && failed.val.kind).toBe("database_error");
-		expect(await storedObjectKeys()).toEqual([]);
+		expect(await storedObjectKeys()).toHaveLength(1);
 		expect(await paidShareCount()).toBe(0);
 
 		const { receipts } = bindings;
@@ -572,10 +574,16 @@ describe("bulk payments", () => {
 		expect(await paidShareCount()).toBe(0);
 
 		state.receipts = receipts;
+		await finishPayment();
+		const key = await bindings.database
+			.prepare("SELECT object_key FROM expense_share_payment_proofs")
+			.first<string>("object_key");
+		expect(key).toBeTruthy();
+		expect(await storedObjectKeys()).toEqual([key]);
 		const retried = await payAllActorDebt("participant_camila", token, loadProof, ALVARO_ACTOR);
 		expect(retried.ok && retried.val).toMatchObject({
 			kind: "paid",
-			payment: { proofAttached: true, replayed: false },
+			payment: { proofAttached: true, replayed: true },
 		});
 	});
 

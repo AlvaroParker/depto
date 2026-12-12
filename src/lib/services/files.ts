@@ -13,6 +13,7 @@ import {
 } from "@/lib/db/expense-shares";
 import { getBindings, getDatabase } from "@/lib/db/bindings";
 import { isReceiptObjectReferenced } from "@/lib/db/expense-drafts";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseById } from "@/lib/db/expenses";
 import type { DbError } from "@/lib/db/safe-db-call";
 import type { AcquiredMcpFile } from "@/lib/mcp/files";
@@ -97,35 +98,30 @@ export async function attachReceiptStreamIfMissing(
 		await dependencies.receipts.put(objectKey, bytes, {
 			httpMetadata: { contentType: metadata.contentType },
 		});
-		const result = await attachExpenseReceiptIfMissing(
-			actor,
-			expenseId,
-			{ ...metadata, objectKey },
-			dependencies.database,
-		);
-		if (result.err) {
-			const reconciled = await findExpenseReceipt(householdId, expenseId, dependencies.database);
-			if (reconciled.err) return { kind: "failed" };
-			if (reconciled.val?.objectKey === objectKey) {
-				return { kind: "attached" };
-			}
-			await dependencies.receipts.delete(objectKey);
-			return reconciled.val ? { kind: "already_attached" } : { kind: "failed" };
-		}
-		if (result.val.kind === "not_found") {
-			await dependencies.receipts.delete(objectKey);
-			return { kind: "not_found" };
-		}
-		if (result.val.kind === "already_attached") {
-			await dependencies.receipts.delete(objectKey);
-			return { kind: "already_attached" };
-		}
-		return { kind: "attached" };
 	} catch {
 		await (stream as ReadableStream | undefined)?.cancel?.().catch(() => undefined);
 		await dependencies.receipts.delete(objectKey).catch(() => undefined);
 		return { kind: "failed" };
 	}
+	// Once the write has started, a missing reference can still turn up after the read.
+	// Only an answered refusal makes it safe to discard the upload.
+	const result = await attachExpenseReceiptIfMissing(
+		actor,
+		expenseId,
+		{ ...metadata, objectKey },
+		dependencies.database,
+	);
+	if (result.err) {
+		const reconciled = await findExpenseReceipt(householdId, expenseId, dependencies.database);
+		if (reconciled.err) return { kind: "failed" };
+		if (reconciled.val?.objectKey === objectKey) {
+			return { kind: "attached" };
+		}
+		return reconciled.val ? { kind: "already_attached" } : { kind: "failed" };
+	}
+	if (result.val.kind !== "attached")
+		await dependencies.receipts.delete(objectKey).catch(() => undefined);
+	return { kind: result.val.kind };
 }
 
 export async function attachMcpReceipt(
@@ -158,31 +154,28 @@ export async function attachMcpReceipt(
 		await bindings.RECEIPTS.put(objectKey, file.bytes, {
 			httpMetadata: { contentType: file.contentType },
 		});
-		const result = await attachExpenseReceipt(actor, expenseId, {
-			contentType,
-			filename: metadata.filename,
-			objectKey,
-			sizeBytes: file.bytes.byteLength,
-		});
-		if (result.err) {
-			// An unavailable response may follow a committed write. Never delete its referenced object.
-			const stored = await findExpenseReceipt(actor.householdId, expenseId);
-			if (stored.err) return false;
-			if (stored.val?.objectKey === objectKey) return true;
-			await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
-			return false;
-		}
-		if (!result.val.attached) {
-			await bindings.RECEIPTS.delete(objectKey);
-			return false;
-		}
-		if (result.val.previousObjectKey)
-			await bindings.RECEIPTS.delete(result.val.previousObjectKey).catch(() => undefined);
-		return true;
 	} catch {
 		await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
 		return false;
 	}
+	const result = await attachExpenseReceipt(actor, expenseId, {
+		contentType,
+		filename: metadata.filename,
+		objectKey,
+		sizeBytes: file.bytes.byteLength,
+	});
+	if (result.err) {
+		// D1 may commit before or after this check. Keep both objects if we cannot confirm.
+		const stored = await findExpenseReceipt(actor.householdId, expenseId);
+		return stored.ok && stored.val?.objectKey === objectKey;
+	}
+	if (!result.val.attached) {
+		await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
+		return false;
+	}
+	if (result.val.previousObjectKey)
+		await bindings.RECEIPTS.delete(result.val.previousObjectKey).catch(() => undefined);
+	return true;
 }
 
 /** What a person may see of the stored file, with an identity that does not reveal its key. */
@@ -320,27 +313,32 @@ export async function attachPaymentProofToShare(
 		await bindings.RECEIPTS.put(objectKey, file.bytes, {
 			httpMetadata: { contentType: file.contentType },
 		});
-		const result = await attachSharePaymentProof(
-			actor.householdId,
-			shareId,
-			{
-				contentType,
-				filename: metadata.filename,
-				objectKey,
-				sizeBytes: file.bytes.byteLength,
-			},
-			{ id: actor.userId, participantId: actor.participantId },
-		);
-		if (result.err || result.val.kind !== "updated") {
-			await deletePaymentProofObjectIfUnreferenced(objectKey);
-			return result.ok && result.val.kind === "unsupported_currency" ? result.val : null;
-		}
-		if (result.val.previousObjectKey) {
-			await deletePaymentProofObjectIfUnreferenced(result.val.previousObjectKey);
-		}
-		return result.val.share;
 	} catch {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
 		return null;
 	}
+	const result = await attachSharePaymentProof(
+		actor.householdId,
+		shareId,
+		{
+			contentType,
+			filename: metadata.filename,
+			objectKey,
+			sizeBytes: file.bytes.byteLength,
+		},
+		{ id: actor.userId, participantId: actor.participantId },
+	);
+	if (result.err) {
+		if (isExpenseActorForbidden(result.val.cause))
+			await deletePaymentProofObjectIfUnreferenced(objectKey);
+		return null;
+	}
+	if (result.val.kind !== "updated") {
+		await deletePaymentProofObjectIfUnreferenced(objectKey);
+		return result.val.kind === "unsupported_currency" ? result.val : null;
+	}
+	if (result.val.previousObjectKey) {
+		await deletePaymentProofObjectIfUnreferenced(result.val.previousObjectKey);
+	}
+	return result.val.share;
 }
