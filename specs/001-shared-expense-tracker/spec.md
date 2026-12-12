@@ -114,6 +114,11 @@ the detail plus all dashboard totals after each transition.
     **Then** the proof is visible from every affected expense share while the bytes are stored once.
 12. **Given** two participants owe each other through different expenses, **When** one uses
     “Pagar todo,” **Then** only their outgoing shares are paid and the opposite debt is unchanged.
+13. **Given** a participant is reviewing a bulk payment, **When** any reviewed expense is edited, paid,
+    or deleted or a new one is added before they confirm, **Then** nothing is paid, the refreshed
+    review points out what changed, and they must confirm it explicitly, even if the total is equal.
+14. **Given** a bulk payment was recorded but its response was lost, **When** the participant retries
+    the same confirmation, **Then** the original payment is returned and no later debt is paid.
 
 ---
 
@@ -453,8 +458,12 @@ then archive it and verify it no longer appears in normal reads.
 - **FR-040**: A participant-linked actor MUST be able to atomically mark every positive pending
   share they owe to one selected participant as paid, without netting or mutating debts in the
   opposite direction, already-paid shares, zero shares, settled shares, or deleted expenses.
-- **FR-041**: The personal dashboard MUST expose “Pagar todo” only for outgoing debt, identify the
-  affected expense count and total before confirmation, and explain any simultaneous opposite debt.
+  The payment MUST cover exactly the people, shares, remaining amounts, and expense versions the
+  actor reviewed, checked in the same transaction that records it. Any difference MUST reject the
+  whole payment and return a refreshed review. Repeating a confirmation MUST NOT pay twice.
+- **FR-041**: The personal dashboard MUST expose “Pagar todo” only for outgoing debt, list the
+  affected expenses with their count and total before confirmation, and explain any simultaneous
+  opposite debt. After a rejected payment it MUST show what changed and require a new confirmation.
 - **FR-042**: A bulk payment MAY include one valid payment proof. The system MUST associate that
   proof with every affected share, store its private bytes once, and retain the object until its final
   proof association is replaced or removed.
