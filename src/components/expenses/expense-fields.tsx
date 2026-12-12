@@ -151,7 +151,6 @@ function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
 	);
 }
 
-
 /** A reviewed split can include someone who regained access after the form opened.
  * Only Apply adds them. Never drop other people or their edits on a catalog refresh. */
 export function usePresetRoster(loaded: Participant[]) {
