@@ -114,9 +114,9 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 								{item.label || "Línea sin nombre"}
 							</span>
 							<span className="text-ink-muted text-xs [overflow-wrap:anywhere]">
-								{item.participantIds
-									? item.participantIds.map((id) => names.get(id)).join(", ") || "Nadie asignado"
-									: "Entre todas las personas del gasto"}
+								{(item.participantIds ?? draft.content.participantIds)
+									.map((id) => names.get(id) ?? "Persona no disponible")
+									.join(", ") || "Nadie asignado"}
 							</span>
 						</span>
 						<span className="shrink-0 tabular-nums">

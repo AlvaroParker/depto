@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftEditor } from "@/components/expenses/draft-form";
+import { DraftSummary } from "@/components/expenses/draft-summary";
 import { forgetUnsaved, keepUnsaved } from "@/components/expenses/draft-unsaved";
 import {
 	EMPTY_DRAFT_CONTENT,
@@ -59,7 +60,7 @@ function serve(
 					{
 						code: "DRAFT_VERSION_CONFLICT",
 						draft: answer.ours
-							? { ...answer.conflict, lastEditId: saves[0].editId }
+							? { ...answer.conflict, lastEditId: saves.at(-2)?.editId }
 							: answer.conflict,
 						message: "",
 					},
@@ -146,20 +147,120 @@ describe("editing a stored draft", () => {
 		expect(mark).not.toBeChecked();
 	});
 
-	it("does not mistake a matching payment by another editor for its lost save", async () => {
-		const paid = { initialPaidParticipantIds: [CAMILA] };
-		const other = { ...draftWith(3, paid), visibility: "household" as const };
-		const saves = serve(null, { conflict: other });
-		const user = edit({ ...draftWith(2), visibility: "household" });
-		const mark = screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
-		await user.click(mark);
-		await user.click(save());
-		await screen.findByRole("alert");
-		await user.click(mark);
-		await user.type(description(), "Con fruta");
-		await user.click(save());
-		await screen.findByRole("region", { name: /guardó cambios/ });
-		expect(saves).toHaveLength(2);
+	it.each(["retry", "return"])(
+		"asks about a reversed payment after another revision on %s",
+		async (action) => {
+			const paid = { initialPaidParticipantIds: [CAMILA] };
+			const other: ExpenseDraft = {
+				...draftWith(action === "retry" ? 3 : 4, paid),
+				visibility: "household",
+				receipt:
+					action === "return"
+						? { filename: "boleta.pdf", sizeBytes: 100, contentType: "application/pdf" }
+						: null,
+			};
+			const saved = { ...other, version: other.version + 1, content: draftWith(1).content };
+			const saves =
+				action === "retry" ? serve(null, { conflict: other }, saved) : serve(null, saved);
+			const user = edit({ ...draftWith(2), visibility: "household" });
+			const mark = screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+			await user.click(mark);
+			await user.click(save());
+			await screen.findByRole("alert");
+			await user.click(mark);
+			if (action === "retry") await user.click(save());
+			else {
+				cleanup();
+				edit(other);
+			}
+			const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
+			await user.click(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ }));
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			await waitFor(() =>
+				expect(saves.at(-1)).toMatchObject({
+					content: { initialPaidParticipantIds: [] },
+					version: other.version,
+				}),
+			);
+		},
+	);
+
+	it.each(["latest", "superseded"])(
+		"checks a lost merge before discarding it when %s",
+		async (revision) => {
+			const other = draftWith(2, { description: "Con fruta" });
+			const merged = draftWith(3, { ...other.content, initialPaidParticipantIds: [CAMILA] });
+			const saves = serve(
+				{ conflict: other },
+				null,
+				revision === "latest"
+					? { conflict: merged, ours: true }
+					: { conflict: draftWith(4, merged.content) },
+				draftWith(revision === "latest" ? 4 : 5, other.content),
+			);
+			const user = edit(draftWith(1));
+			await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
+			await user.click(save());
+			await user.click(await screen.findByRole("button", { name: /Guardar mis cambios/ }));
+			await screen.findByRole("alert");
+			await user.click(screen.getByRole("button", { name: /Descartar mis cambios/ }));
+			if (revision === "superseded") {
+				const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
+				await user.click(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ }));
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+				await screen.findByText(/Borrador guardado\. También/);
+			} else {
+				await screen.findByText("Estás viendo la última versión guardada.");
+			}
+			expect(saves.at(-1)).toMatchObject({
+				content: { initialPaidParticipantIds: [] },
+				version: revision === "latest" ? 3 : 4,
+			});
+			expect(description()).toHaveValue("Con fruta");
+			expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).not.toBeChecked();
+		},
+	);
+
+	it("keeps a stored open share fixed even when it originally matched an equal split", async () => {
+		const user = edit(
+			draftWith(1, {
+				splitMode: "open",
+				shareAllocations: participants.map(({ id }) => ({
+					participantId: id,
+					shareAmountMinor: 10_000,
+				})),
+				initialPaidParticipantIds: [CAMILA],
+			}),
+		);
+		await user.clear(total());
+		await user.type(total(), "30.000");
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("10000");
+		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
+	});
+
+	it("distinguishes default recipients from people named only on other lines in review", () => {
+		const draft = draftWith(1, {
+			participantIds: [ALVARO],
+			itemization: {
+				discountMinor: null,
+				items: [
+					{ label: "Peras", netAmountMinor: 12_000 },
+					{ label: "Uvas", netAmountMinor: 8_000, participantIds: [CAMILA] },
+				],
+			},
+		});
+		render(
+			<DraftSummary
+				draft={draft}
+				review={{ ready: false, errors: { kindId: ["Elige una categoría."] } }}
+			/>,
+		);
+		const lines = within(screen.getByRole("region", { name: "Líneas de la boleta" })).getAllByRole(
+			"listitem",
+		);
+		expect(lines[0]).toHaveTextContent(/Peras.*Alvaro/);
+		expect(lines[0]).not.toHaveTextContent("Camila");
+		expect(lines[1]).toHaveTextContent(/Uvas.*Camila/);
 	});
 
 	it("shows the new audience before saving private edits to a shared version", async () => {
@@ -187,6 +288,10 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves[0].content).toEqual({ paidByParticipantId: CAMILA });
+		await user.click(screen.getByRole("button", { name: "Quitar líneas" }));
+		await user.click(screen.getByRole("button", { name: "Quitar todas las líneas" }));
+		const people = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
+		expect(within(people).getByRole("checkbox", { name: /Camila/ })).toBeChecked();
 	});
 
 	it("asks before a paid mark settles another amount or pays someone else", async () => {

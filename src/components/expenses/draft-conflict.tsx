@@ -137,6 +137,7 @@ function ChangeList({ changes, title }: { changes: Change[]; title: string }) {
 export const DRAFT_CONFLICT_ID = "draft-conflict";
 
 interface DraftConflictProps {
+	attempted?: DraftField[];
 	/** The version the edits started from. */
 	base: ExpenseDraft;
 	expenseKinds: ExpenseKind[];
@@ -158,6 +159,7 @@ interface DraftConflictProps {
  * both changed the same thing, saving waits for a choice, because either answer drops a real edit.
  */
 export function DraftConflict({
+	attempted,
 	base,
 	expenseKinds,
 	focusOnMount,
@@ -176,7 +178,11 @@ export function DraftConflict({
 	const [unanswered, setUnanswered] = useState(false);
 	const stored = storedContent(base);
 	const theirs = storedContent(latest);
-	const { mine: onlyMine, overlapping, theirs: onlyTheirs } = compareDrafts(stored, mine, theirs);
+	const {
+		mine: onlyMine,
+		overlapping,
+		theirs: onlyTheirs,
+	} = compareDrafts(stored, mine, theirs, attempted);
 	const describe = describer(
 		expenseKinds,
 		// Leftover pesos of an equal split follow this order.

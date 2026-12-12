@@ -109,7 +109,14 @@ export function useExpenseFields(
 		initial.invalidAmounts?.previousTotal ?? initial.amountMinor ?? 0,
 	);
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
-	const [sharesEdited, setSharesEdited] = useState(false);
+	// A stored manual amount can coincide with an equal split. Only rebalance amounts
+	// this form generated itself, never a payment someone may already have recorded.
+	const [sharesEdited, setSharesEdited] = useState(
+		() =>
+			initial.splitMode !== "equal" &&
+			(Object.values(initial.shareAmounts).some((amount) => amount > 0) ||
+				Object.keys(initial.invalidAmounts?.shares ?? {}).length > 0),
+	);
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
 	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
 		...initial.shareAmounts,
@@ -279,6 +286,8 @@ export function useExpenseFields(
 
 	function removeLines() {
 		setItemization(null);
+		if (splitMode === "open" && payerId && !participantIds.includes(payerId))
+			setParticipantIds([...participantIds, payerId]);
 		setInitialPaidParticipantIds((current) => current.filter((id) => participantIds.includes(id)));
 	}
 

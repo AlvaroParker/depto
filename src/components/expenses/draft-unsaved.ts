@@ -66,9 +66,14 @@ export function forgetUnsaved(draftId: string): void {
 }
 
 /** Nothing to ask: what was written here is either untouched by the newer version or already in it. */
-function withoutOverlap({ base, content }: UnsavedDraft, stored: ExpenseDraft) {
+function withoutOverlap({ base, content, unanswered }: UnsavedDraft, stored: ExpenseDraft) {
 	const theirs = storedContent(stored);
-	const { mine, overlapping } = compareDrafts(storedContent(base), content, theirs);
+	const { mine, overlapping } = compareDrafts(
+		storedContent(base),
+		content,
+		theirs,
+		unanswered?.fields,
+	);
 	return overlapping.length === 0 ? mergeDrafts(content, theirs, mine) : null;
 }
 
@@ -83,8 +88,16 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 } {
 	const unsaved = readUnsaved(stored.id);
 	if (!unsaved) return { base: stored };
+	// A cached page can predate the version used for a merge. Keep its unresolved
+	// choice available, including the ability to undo a write that may still land.
+	const merging = unsaved.unanswered?.from;
+	if (merging && merging.version > unsaved.base.version && stored.version <= merging.version)
+		return { ...unsaved, conflict: merging, recovered: true };
 	// An edit reversed after a lost response still needs saving against its committed version.
-	if (unsaved.base.version === unsaved.unanswered?.version && holdsEdit(stored, unsaved.unanswered))
+	if (
+		unsaved.base.version === unsaved.unanswered?.from.version &&
+		holdsEdit(stored, unsaved.unanswered)
+	)
 		return {
 			base: stored,
 			content: unsaved.content,

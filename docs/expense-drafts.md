@@ -36,7 +36,8 @@ a normal expense exactly once.
   What only one person changed is kept. Where both changed the same thing, the person chooses.
   `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
   one total and one group of people, so the total, the people, and the split are chosen together. In
-  an open account, who paid is part of that choice too.
+  an open account, who paid is part of that choice too. On reopening a draft, positive manual
+  shares stay fixed even if they happen to match an equal split.
 - **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
   expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
   all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
@@ -64,7 +65,10 @@ account that wrote the current version can see its `lastEditId`. A retry can con
 version only when that ID matches. Equal values alone could reflect a decision made in another tab.
 Sharing or changing a receipt clears the ID. If the user reverted everything, the editor sends an
 empty versioned patch. That either supersedes an outstanding request or lets the editor reconcile
-the version already saved. Other clients can omit the ID and handle every conflict explicitly.
+the version already saved. Discarding edits in the form follows the same rule. If a later revision
+has replaced the ID, the editor asks about conflicting changes to any field in the unanswered save,
+including changes undone locally. The same comparison applies when returning to the form.
+Other clients can omit the ID and handle every conflict explicitly.
 
 **The first save.** The web form keeps one key until it leaves the page, and its fields stay closed
 while the draft and its file are being saved. A retry attaches the chosen file only to a draft nobody

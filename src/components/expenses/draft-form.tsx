@@ -11,6 +11,7 @@ import {
 	changedFields,
 	compareDrafts,
 	type DraftEdit,
+	type DraftField,
 	fieldValues,
 	holdsEdit,
 	sameReceipt,
@@ -173,8 +174,9 @@ function DraftForm({
 	// The review page links to the field that needs attention.
 	useEffect(() => {
 		if (reloaded) {
-			const typing = loaded.focusId ? document.getElementById(loaded.focusId) : null;
-			(typing ?? statusRef.current)?.focus({ preventScroll: Boolean(typing) });
+			const focusId = loaded.conflict ? DRAFT_CONFLICT_ID : loaded.focusId;
+			const typing = focusId ? document.getElementById(focusId) : null;
+			(typing ?? statusRef.current)?.focus({ preventScroll: Boolean(loaded.focusId) });
 			return;
 		}
 		const target = document.getElementById(window.location.hash.slice(1));
@@ -182,7 +184,7 @@ function DraftForm({
 		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
-	}, [loaded.focusId, reloaded]);
+	}, [loaded.conflict, loaded.focusId, reloaded]);
 
 	// Saving disables the button that started it, which would leave a keyboard user nowhere.
 	useEffect(() => {
@@ -199,9 +201,14 @@ function DraftForm({
 	}
 
 	/** Keep the edit in the tab even if Back takes the form away before the response arrives. */
-	function startEdit(from: ExpenseDraft): DraftEdit {
-		const edit =
-			unanswered?.version === from.version ? unanswered : { id: createId(), version: from.version };
+	function startEdit(from: ExpenseDraft, sent: ExpenseDraftContent): DraftEdit {
+		const retry = unanswered?.from.version === from.version ? unanswered : undefined;
+		const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
+		const edit = {
+			id: retry?.id ?? createId(),
+			from,
+			fields: [...new Set([...(retry?.fields ?? []), ...changed])],
+		};
 		setUnanswered(edit);
 		return edit;
 	}
@@ -224,14 +231,18 @@ function DraftForm({
 		}
 		const error = result.val;
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
-			if ((error.errors || isClosed(error)) && edit !== unanswered) setUnanswered(undefined);
+			if (error.errors || isClosed(error)) setUnanswered(unanswered);
+			return Err({ error, from });
+		}
+		const current = error.draft;
+		if (!holdsEdit(current, edit)) {
+			// This request lost the race. A previous one might have landed before another edit.
+			setUnanswered(unanswered);
 			return Err({ error, from });
 		}
 		setUnanswered(undefined);
-		const current = error.draft;
-		if (!holdsEdit(current, edit)) return Err({ error, from });
 		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) return Ok(current);
-		return store(current, sent, startEdit(current));
+		return store(current, sent, startEdit(current, sent));
 	}
 
 	function fail(error: ExpenseDraftApiError, from: ExpenseDraft) {
@@ -244,6 +255,7 @@ function DraftForm({
 			storedContent(from),
 			latestContent.current,
 			storedContent(error.draft),
+			unanswered?.fields,
 		);
 		if (!latestInvalid.current && mine.length === 0 && overlapping.length === 0) {
 			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
@@ -257,7 +269,7 @@ function DraftForm({
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
 		begin(next);
-		const edit = dirty ? startEdit(base) : undefined;
+		const edit = dirty ? startEdit(base, content) : undefined;
 		startTransition(async () => {
 			if (edit) {
 				const result = await store(base, content, edit);
@@ -314,25 +326,35 @@ function DraftForm({
 		router.refresh();
 	}
 
-	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft) {
-		if (fields.focusAmountError()) return;
-		// Every choice went to the stored version, so there is nothing left to save.
-		if (
-			unanswered?.version !== latest.version &&
-			Object.keys(changedFields(merged, storedContent(latest))).length === 0
-		)
+	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft, discard = false) {
+		if (!discard && fields.focusAmountError()) return;
+		// Discarding must also resolve a lost merge response. A retry can already have
+		// advanced to our own next revision while the panel still shows the original choice.
+		const attempt =
+			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
+		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
 			return load(latest);
 		begin("merge");
-		const edit = startEdit(latest);
+		const from = attempt?.from ?? latest;
+		const edit = startEdit(from, merged);
 		startTransition(async () => {
-			const result = await store(latest, merged, edit);
-			// The fields still hold the edits from before the choice, so they keep their own base.
-			if (result.err) return fail(result.val.error, base);
+			const result = await store(from, merged, edit);
+			if (result.err) {
+				const { error } = result.val;
+				if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
+					// Reconcile the person's latest choice, including a discard, rather
+					// than the form values from before they made that choice.
+					onReload({ base: latest, content: merged, conflict: error.draft, unanswered: attempt });
+					return;
+				}
+				return fail(error, base);
+			}
 			if (!mounted.current) {
 				settleUnsaved(base, content, result.val);
 				router.refresh();
 				return;
 			}
+			if (discard) return load(result.val);
 			// The draft now also holds someone else's changes, so the form starts from it.
 			resume(
 				result.val,
@@ -412,7 +434,7 @@ function DraftForm({
 						<Button
 							className={`shrink-0 ${dirty ? "" : "invisible"}`}
 							disabled={locked}
-							onClick={() => load(base)}
+							onClick={() => saveMerged(storedContent(base), base, true)}
 							variant="secondary"
 						>
 							Descartar cambios
@@ -453,6 +475,7 @@ function DraftForm({
 				</Button>
 			) : conflict ? (
 				<DraftConflict
+					attempted={unanswered?.fields}
 					base={base}
 					expenseKinds={expenseKinds}
 					focusOnMount={conflict !== loaded.conflict}
@@ -460,7 +483,7 @@ function DraftForm({
 					latest={conflict}
 					mine={content}
 					note={conflictNote}
-					onDiscard={() => load(conflict)}
+					onDiscard={() => saveMerged(storedContent(conflict), conflict, true)}
 					onSave={(merged) => saveMerged(merged, conflict)}
 					participants={[...base.participants, ...conflict.participants, ...people]}
 					pending={locked}

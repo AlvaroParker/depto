@@ -119,11 +119,13 @@ export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 /** Only one PATCH can win on a version. Retrying from that version keeps the same edit ID. */
 export interface DraftEdit {
 	id: string;
-	version: number;
+	from: ExpenseDraft;
+	/** A field restored to its original value can be an intentional reversal of an uncertain write. */
+	fields: DraftField[];
 }
 
 export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
-	return Boolean(edit && draft.version === edit.version + 1 && draft.lastEditId === edit.id);
+	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
 }
 
 /**
@@ -183,6 +185,7 @@ export function compareDrafts(
 	base: ExpenseDraftContent,
 	mine: ExpenseDraftContent,
 	theirs: ExpenseDraftContent,
+	attempted: DraftField[] = [],
 ): DraftComparison {
 	const comparison: DraftComparison = { mine: [], overlapping: [], theirs: [] };
 	for (const group of fieldGroups(mine, theirs)) {
@@ -190,7 +193,8 @@ export function compareDrafts(
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
 		if (!differs(base, theirs)) comparison.mine.push(group);
-		else if (!differs(base, mine)) comparison.theirs.push(group);
+		else if (!differs(base, mine) && !group.fields.some((field) => attempted.includes(field)))
+			comparison.theirs.push(group);
 		else comparison.overlapping.push(group);
 	}
 	return comparison;
