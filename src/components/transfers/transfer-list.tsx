@@ -58,10 +58,13 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 									: `Registrada el ${formatExpenseDate(santiagoDate(recordedAt))}`}
 								{voided ? null : ` · ${expensesLabel(transfer)}`}
 								{transfer.hasProof ? (
-									<span className="inline-flex items-center gap-1">
-										<span aria-hidden>&nbsp;·</span>
-										<Paperclip aria-hidden size={12} /> Con comprobante
-									</span>
+									<>
+										{" · "}
+										<span className="whitespace-nowrap">
+											<Paperclip aria-hidden className="inline align-[-1px]" size={12} /> Con
+											comprobante
+										</span>
+									</>
 								) : null}
 							</span>
 							{voided || transfer.unappliedMinor || heldMinor || !counterparty.member ? (

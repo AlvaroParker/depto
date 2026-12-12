@@ -146,6 +146,10 @@ coincide, resuélvanlo antes de restaurar el gasto. Después, solo quien pagó s
 sigue en la casa puede marcarla como pendiente. Un pago parcial o de alguien que ya salió de la casa
 podría no tener corrección en Depto.
 
+Si transferiste un monto que no cubre toda la deuda, usa **Registrar otro monto** en el resumen.
+Indica cuánto y qué día transferiste, y Depto te muestra qué gastos paga antes de guardar. En
+**Transferencias** ves lo que enviaste y recibiste, y puedes corregir lo que registraste.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.

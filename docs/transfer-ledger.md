@@ -52,6 +52,27 @@ En MCP, `read_expense_file` requiere el permiso `expenses:read` para la casa aut
 transferencia visible, busca el último de esa transferencia adjunto al gasto solicitado. Si no
 encuentra ninguno, devuelve `NOT_FOUND`.
 
+
+## En la aplicación
+
+Las pantallas están en `/transfers`. Solo quien hizo una transferencia y quien la recibió pueden
+abrirla ahí. Ser administrador no da acceso.
+
+1. **Registrar otro monto**, en el resumen, abre el formulario para esa persona. Pide el monto y el
+   día en que se transfirió. Paga primero los gastos más antiguos, o los que elijas y en tu orden.
+2. La revisión muestra cuánto paga de cada gasto y cuánto sigue pendiente. Si la deuda cambia antes
+   de confirmar, Depto no guarda nada y muestra la revisión nueva.
+3. Si se corta la conexión, vuelve a intentarlo desde el mismo formulario. No se registra dos veces.
+4. En el detalle puedes agregar un comprobante, dejar de aplicar dinero a un gasto, aplicar el que
+   quedó libre o anular una transferencia que nunca se hizo.
+
+Si ya transferiste dinero que no paga ningún gasto, Depto lo avisa en todas las formas de pagar. En
+**Registrar otro monto** y **Registrar pago total** pide confirmar que se trata de otra transferencia.
+También avisa si ya registraste el mismo monto a la misma persona para el mismo día.
+
+Para usar dinero retenido en un gasto eliminado, primero hay que restaurar el gasto. Esta versión
+solo permite hacerlo con la herramienta MCP `restore_expense`.
+
 ## Actualizar una instalación
 
 ### Antes de migrar
@@ -157,8 +178,20 @@ pnpm exec wrangler d1 execute expenses-db --remote --command \
 
 ## Para quien construya sobre el registro
 
-`src/lib/db/transfers.ts` reúne las operaciones que comparten la web y MCP. Todavía no hay pantallas
-ni herramientas que las usen.
+`src/lib/services/transfers.ts` revisa y registra transferencias, y valida y guarda sus comprobantes.
+`src/lib/db/transfer-history.ts` consulta el historial de una persona, y `src/lib/db/transfers.ts`
+reúne las correcciones. La web usa las tres capas a través de `/api/transfers`, que exige una sesión
+y no acepta tokens. El contrato está en
+[`openapi.yaml`](../specs/001-shared-expense-tracker/contracts/openapi.yaml).
+
+| Servicio                   | Uso                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `reviewActorTransfer`      | Revisar un monto. Incluye transferencias parecidas y dinero sin aplicar.        |
+| `recordActorTransfer`      | Registrar lo revisado, con o sin comprobante. Repetir la misma clave es seguro. |
+| `attachActorTransferProof` | Agregar un comprobante. Repetir el mismo archivo no lo duplica.                 |
+| `listTransfers`            | Transferencias enviadas, recibidas o por resolver.                              |
+| `findTransferDetail`       | Una transferencia con los nombres y los saldos actuales de los gastos que paga. |
+| `findUnappliedMoney`       | Dinero enviado que no paga ningún gasto, agrupado por quien lo recibió.         |
 
 | Operación                                     | Uso                                                                        |
 | --------------------------------------------- | -------------------------------------------------------------------------- |
@@ -173,6 +206,38 @@ ni herramientas que las usen.
   nuevos y pide otra confirmación.
 - `held` significa que un gasto eliminado retiene el dinero. Hay que restaurarlo primero.
 - Repetir una operación confirmada devuelve `replayed` y no la aplica dos veces.
+
+### Una herramienta MCP `preview_reimbursement`
+
+- Llama a `reviewActorTransfer` con el actor del token y entrega la revisión completa. El
+  `confirmationToken` identifica esas personas, gastos, versiones y montos.
+- Registra con `recordActorTransfer` y la misma entrada. Si responde `changed`, muestra
+  `current.review` y pide otra confirmación. No vuelvas a confirmar por tu cuenta.
+- Antes de registrar, muestra `similar` y `unapplied`. Si hay dinero sin aplicar, ofrece aplicarlo en
+  vez de registrar otra transferencia.
+- `paidOn` es opcional en el servicio, pero obligatorio en la web. Envíalo solo si la persona dijo
+  la fecha.
+- `record_reimbursement` identifica el comprobante por su `file_id`, y el servicio, por su contenido.
+  Si la herramienta pasa a usar el servicio, conserva la huella anterior: de lo contrario, un
+  reintento pendiente con comprobante se rechazaría como conflicto.
+
+### Pantallas nuevas
+
+- `HeldMoneyNotice` es el único lugar que explica cómo recuperar dinero retenido. Cuando exista una
+  pantalla para restaurar gastos, enlázala ahí y en esta guía.
+- Toda forma nueva de registrar un pago debe mostrar `UnappliedMoneyNotice`. **Marcar pagado** solo
+  reutiliza una transferencia si la parte se reabrió y debe el mismo monto. **Registrar pago total**
+  nunca reutiliza dinero: siempre crea otra transferencia.
+
+## Para un estado de cuenta
+
+- Ordena y agrupa las transferencias por `paid_on`. Si es nula, usa el día de `created_at` en
+  `America/Santiago` e indica que es la fecha de registro.
+- Muestra las transferencias aparte de los gastos. La fecha del gasto es la de la compra.
+- Un pago parcial aparece una vez, por el monto completo, con el detalle de lo que pagó. Sumar sus
+  asignaciones omitiría el dinero sin aplicar.
+- Incluye las anuladas solo como antecedente, con monto cero en los totales.
+- Muestra a quienes dejaron la casa por su nombre. `findTransferDetail` indica si siguen en ella.
 
 ## Para quien exporte los datos
 
