@@ -1,0 +1,137 @@
+import "server-only";
+
+import { getDatabase } from "@/lib/db/bindings";
+import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
+
+export type ExportScope = "personal" | "household";
+export type ExportRow = Record<string, number | string | null>;
+
+// Keep the projection explicit. Account details, bank accounts, storage keys, invitation
+// tokens and idempotency records never belong in a portable financial dataset.
+const tables = {
+	casa: `SELECT h.id, h.name AS nombre, h.created_at AS creada, a.id AS participante_id,
+		strftime('%Y-%m-%dT%H:%M:%fZ','now') AS generado
+		FROM actor a JOIN households h ON h.id = a.household_id`,
+	participantes: `SELECT p.id, p.name AS nombre, p.role AS rol, p.active AS activo,
+		p.joined_at AS ingreso, p.left_at AS salida
+		FROM actor a JOIN participants p ON p.household_id = a.household_id ORDER BY p.sort_order`,
+	// These are the generated residuals used by the dashboard. Transfer allocations are
+	// supporting detail and must never be added to the same paid amounts a second time.
+	resumen: `SELECT p.id AS participante_id, p.name AS nombre,
+		COALESCE(SUM(m.consumo), 0) AS consumo_clp, COALESCE(SUM(m.anticipo), 0) AS pagado_clp,
+		COALESCE(SUM(m.enviado), 0) AS enviado_clp, COALESCE(SUM(m.recibido), 0) AS recibido_clp,
+		COALESCE(SUM(m.debe), 0) AS por_pagar_clp, COALESCE(SUM(m.cobra), 0) AS por_cobrar_clp
+		FROM actor a JOIN participants p ON p.household_id = a.household_id
+		LEFT JOIN (
+			SELECT paid_by_participant_id AS id, 0 AS consumo, amount_minor AS anticipo,
+				0 AS enviado, 0 AS recibido, 0 AS debe, 0 AS cobra
+			FROM selected_expenses WHERE deleted_at IS NULL
+			UNION ALL
+			SELECT s.participant_id, s.share_amount_minor, 0, s.reimbursed_minor, 0, s.remaining_minor, 0
+			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id WHERE e.deleted_at IS NULL
+			UNION ALL
+			SELECT s.paid_to_participant_id, 0, 0, 0, s.reimbursed_minor, 0, s.remaining_minor
+			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id WHERE e.deleted_at IS NULL
+		) m ON m.id = p.id
+		WHERE ?4 OR p.id = a.id GROUP BY p.id ORDER BY p.sort_order`,
+	categorias: `SELECT k.id, k.name AS nombre, k.icon_key AS icono
+		FROM actor a JOIN expense_kinds k ON k.household_id = a.household_id ORDER BY k.sort_order`,
+	gastos: `SELECT id, name AS nombre, description AS descripcion, amount_minor AS monto_clp,
+		expense_date AS fecha, paid_by_participant_id AS pagado_por, kind_id AS categoria_id,
+		split_mode AS reparto, merchant_name AS comercio, merchant_rut AS rut,
+		receipt_type AS tipo_documento, receipt_folio AS folio, itemization AS detalle,
+		created_at AS creado, updated_at AS actualizado, deleted_at AS eliminado
+		FROM selected_expenses ORDER BY expense_date, id`,
+	cuotas: `SELECT s.id, s.expense_id AS gasto_id, s.participant_id AS participante_id,
+		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
+		s.status AS estado, s.paid_at AS pagado, s.reimbursed_minor AS reembolsado_clp,
+		s.remaining_minor AS pendiente_clp, s.bulk_payment_id AS pago_grupal_id,
+		s.bulk_paid_minor AS pago_grupal_clp
+		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
+		ORDER BY e.id, s.id`,
+	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
+		amount_minor AS monto_clp, created_at AS fecha
+		FROM selected_transfers ORDER BY created_at, id`,
+	aplicaciones: `SELECT r.id AS transferencia_id, t.expense_id AS gasto_id, t.share_id AS cuota_id,
+		t.amount_minor AS monto_clp, t.remaining_minor AS saldo_posterior_clp,
+		t.reversed_at AS revertida, p.id AS revertida_por
+		FROM selected_transfers r JOIN reimbursement_allocations t ON t.reimbursement_id = r.id
+		JOIN expenses e ON e.id = t.expense_id AND e.household_id = r.household_id
+		LEFT JOIN participants p ON p.user_id = t.reversed_by_user_id AND p.household_id = e.household_id
+		ORDER BY r.created_at, r.id, t.rowid`,
+	historial: `SELECT h.id, h.expense_id AS gasto_id, p.id AS autor_id, h.occurred_at AS fecha,
+		h.action AS accion, h.before_json AS antes, h.after_json AS despues
+		FROM selected_expenses e JOIN expense_history h ON h.expense_id = e.id
+		LEFT JOIN participants p ON p.user_id = h.actor_user_id AND p.household_id = e.household_id
+		ORDER BY h.id`,
+	reglas: `SELECT r.rule_key AS id, r.label AS nombre, r.start_month AS desde,
+		r.end_month AS hasta, r.interval_months AS cada_meses, r.due_day AS dia_vencimiento,
+		r.expected_amount_minor AS monto_estimado_clp, r.kind_id AS categoria_id,
+		r.merchant_name AS comercio, r.expense_name AS gasto, r.payer_id AS pagador_id,
+		r.enabled AS activa
+		FROM actor a JOIN expense_expectations r ON r.household_id = a.household_id
+		WHERE ?4 OR r.payer_id IS NULL OR r.payer_id = a.id ORDER BY r.rule_key`,
+	servicios: `SELECT i.id, i.title AS nombre, i.provider_name AS proveedor,
+		i.customer_reference AS cliente, i.payment_url AS enlace_pago, i.notes AS notas,
+		i.archived_at AS archivado
+		FROM actor a JOIN household_information_items i ON i.household_id = a.household_id
+		WHERE ?4 ORDER BY i.sort_order`,
+	datos_servicios: `SELECT f.item_id AS servicio_id, f.label AS nombre, f.value AS valor
+		FROM actor a JOIN household_information_items i ON i.household_id = a.household_id
+		JOIN household_information_fields f ON f.item_id = i.id
+		WHERE ?4 ORDER BY i.sort_order, f.sort_order`,
+};
+
+// The same proof may settle many shares. Keep every reference, then stream each object once.
+const attachments = `SELECT 'boleta' AS tipo, id AS referencia_id, receipt_filename AS nombre,
+	receipt_content_type AS formato, receipt_size_bytes AS bytes, receipt_object_key AS object_key
+	FROM selected_expenses WHERE receipt_object_key IS NOT NULL AND (?4 OR deleted_at IS NULL)
+	UNION ALL
+	SELECT 'cuota', s.id, f.filename, f.content_type, f.size_bytes, f.object_key
+	FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
+	JOIN expense_share_payment_proofs f ON f.share_id = s.id
+	WHERE ?4 OR (e.deleted_at IS NULL AND ?3 IN (s.participant_id, s.paid_to_participant_id))
+	UNION ALL
+	SELECT 'transferencia', id, proof_filename, proof_type, proof_size, proof_key
+	FROM selected_transfers WHERE proof_key IS NOT NULL
+	ORDER BY tipo, referencia_id`;
+
+/** D1 runs the batch in one transaction, including the live role and membership check. */
+export function readFinancialExport(actor: MemberActor, scope: ExportScope, db = getDatabase()) {
+	return safeDbCall(async () => {
+		const household = scope === "household";
+		const context = `WITH actor AS (
+			SELECT id, household_id FROM participants
+			WHERE id = ?3 AND id = (${activeParticipantIdSql("?1", "?2", household)})
+		), selected_expenses AS (
+			SELECT e.* FROM actor a JOIN expenses e ON e.household_id = a.household_id
+			WHERE ?4 OR e.paid_by_participant_id = a.id
+				OR EXISTS (SELECT 1 FROM expense_shares s WHERE s.expense_id = e.id AND s.participant_id = a.id)
+		), selected_transfers AS (
+			SELECT r.* FROM actor a JOIN reimbursements r ON r.household_id = a.household_id
+			WHERE ?4 OR a.id IN (r.debtor_id, r.creditor_id)
+		)`;
+		const statements = [attachments, ...Object.values(tables)].map((query) =>
+			db
+				.prepare(`${context} ${query}`)
+				.bind(actor.householdId, actor.userId, actor.participantId, Number(household)),
+		);
+		const [files, ...results] = await db.batch<ExportRow>(statements);
+		const data = Object.fromEntries(
+			Object.keys(tables).map((name, i) => [name, results[i].results]),
+		);
+		if (!data.casa.length) return null;
+		for (const row of data.resumen) {
+			if (
+				Object.values(row).some(
+					(value) => typeof value === "number" && !Number.isSafeInteger(value),
+				)
+			) {
+				throw new Error("Export totals exceed the safe integer range.");
+			}
+		}
+		return { data, files: files.results, scope };
+	});
+}
