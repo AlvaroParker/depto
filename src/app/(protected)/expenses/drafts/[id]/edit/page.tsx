@@ -34,24 +34,7 @@ export default async function EditExpenseDraftPage({
 			>
 				← Volver al borrador
 			</Link>
-			<header className="mt-6 mb-8">
-				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
-					{draft.visibility === "household" ? "Borrador compartido" : "Borrador privado"}
-				</p>
-				<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em]">
-					Editar borrador
-				</h1>
-				<p className="text-ink-muted mt-3">
-					Guarda aunque falten datos. Antes de publicarlo podrás revisar cómo queda dividido.
-				</p>
-			</header>
-			<section className="border-line bg-paper shadow-card min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
-				<DraftEditor
-					draft={draft}
-					expenseKinds={expenseKinds.val}
-					participants={participants.val}
-				/>
-			</section>
+			<DraftEditor draft={draft} expenseKinds={expenseKinds.val} participants={participants.val} />
 		</main>
 	);
 }

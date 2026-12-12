@@ -10,8 +10,9 @@ import {
 	carryLaterEdits,
 	changedFields,
 	compareDrafts,
+	type DraftEdit,
 	fieldValues,
-	holdsAttempt,
+	holdsEdit,
 	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
@@ -40,6 +41,7 @@ import {
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { createId } from "@/lib/util/ids";
 
 interface DraftEditorProps {
 	draft: ExpenseDraft;
@@ -58,6 +60,7 @@ interface LoadedDraft {
 	/** The field someone was typing in when the form started again. */
 	focusId?: string;
 	invalidAmounts?: InvalidAmounts;
+	unanswered?: DraftEdit;
 	recovered?: boolean;
 	status?: string;
 }
@@ -124,7 +127,11 @@ function DraftForm({
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? stored.kindId,
 	} as ExpenseDraftContent;
-	const dirty = fields.hasAmountErrors || Object.keys(changedFields(content, stored)).length > 0;
+	const [unanswered, setUnanswered] = useState(loaded.unanswered);
+	const dirty =
+		Boolean(unanswered) ||
+		fields.hasAmountErrors ||
+		Object.keys(changedFields(content, stored)).length > 0;
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
@@ -139,8 +146,6 @@ function DraftForm({
 
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const mounted = useRef(true);
-	/** Saves that failed without saying whether they landed. */
-	const unanswered = useRef<ExpenseDraftContent[]>([]);
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
 	const snapshot = JSON.stringify({ content, invalidAmounts: fields.invalidAmounts });
@@ -161,9 +166,9 @@ function DraftForm({
 		};
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
-		if (dirty) keepUnsaved({ base, ...current });
+		if (dirty) keepUnsaved({ base, ...current, unanswered });
 		else forgetUnsaved(base.id);
-	}, [base, dirty, snapshot]);
+	}, [base, dirty, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -193,31 +198,40 @@ function DraftForm({
 		setLaterEdits(false);
 	}
 
+	/** Keep the edit in the tab even if Back takes the form away before the response arrives. */
+	function startEdit(from: ExpenseDraft): DraftEdit {
+		const edit =
+			unanswered?.version === from.version ? unanswered : { id: createId(), version: from.version };
+		setUnanswered(edit);
+		return edit;
+	}
+
 	/**
-	 * Saves `sent` on top of `from`. A version conflict is our own doing when the draft holds exactly
-	 * what an attempt from here wrote: then only its answer was lost, and whatever is still missing is
-	 * saved on top of it. Any other newer version is returned as a conflict.
+	 * Only a write from this editor can authorize continuing on the next version. Equal values
+	 * could be a collaborator's independent decision, including a payment mark we just undid.
 	 */
 	async function store(
 		from: ExpenseDraft,
 		sent: ExpenseDraftContent,
+		edit: DraftEdit,
 	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; from: ExpenseDraft }>> {
 		const patch = changedFields(sent, storedContent(from));
-		if (Object.keys(patch).length === 0) return Ok(from);
-		const result = await saveDraft(from.id, patch, from.version);
+		// A conditional empty patch resolves a reversal even if the original request is still in flight.
+		const result = await saveDraft(from.id, patch, from.version, edit.id);
 		if (result.ok) {
-			unanswered.current = [];
+			setUnanswered(undefined);
 			return Ok(result.val.draft);
 		}
 		const error = result.val;
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
-			if (!error.errors) unanswered.current.push(sent);
+			if ((error.errors || isClosed(error)) && edit !== unanswered) setUnanswered(undefined);
 			return Err({ error, from });
 		}
+		setUnanswered(undefined);
 		const current = error.draft;
-		return [sent, ...unanswered.current].some((attempt) => holdsAttempt(from, attempt, current))
-			? store(current, sent)
-			: Err({ error, from });
+		if (!holdsEdit(current, edit)) return Err({ error, from });
+		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) return Ok(current);
+		return store(current, sent, startEdit(current));
 	}
 
 	function fail(error: ExpenseDraftApiError, from: ExpenseDraft) {
@@ -243,9 +257,10 @@ function DraftForm({
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
 		begin(next);
+		const edit = dirty ? startEdit(base) : undefined;
 		startTransition(async () => {
-			if (dirty) {
-				const result = await store(base, content);
+			if (edit) {
+				const result = await store(base, content, edit);
 				if (result.err) {
 					const { error, from } = result.val;
 					// An earlier attempt may have landed before this one failed.
@@ -302,10 +317,15 @@ function DraftForm({
 	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft) {
 		if (fields.focusAmountError()) return;
 		// Every choice went to the stored version, so there is nothing left to save.
-		if (Object.keys(changedFields(merged, storedContent(latest))).length === 0) return load(latest);
+		if (
+			unanswered?.version !== latest.version &&
+			Object.keys(changedFields(merged, storedContent(latest))).length === 0
+		)
+			return load(latest);
 		begin("merge");
+		const edit = startEdit(latest);
 		startTransition(async () => {
-			const result = await store(latest, merged);
+			const result = await store(latest, merged, edit);
 			// The fields still hold the edits from before the choice, so they keep their own base.
 			if (result.err) return fail(result.val.error, base);
 			if (!mounted.current) {
@@ -329,6 +349,7 @@ function DraftForm({
 			: await removeDraftReceipt(base.id, base.version);
 		setReceiptPending(false);
 		if (result.ok) {
+			setUnanswered(undefined);
 			setBase(result.val.draft);
 			if (!mounted.current) settleUnsaved(base, stored, result.val.draft);
 			router.refresh();
@@ -336,6 +357,12 @@ function DraftForm({
 		}
 		const error = result.val;
 		if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
+			if (holdsEdit(error.draft, unanswered)) {
+				setBase(error.draft);
+				setUnanswered(undefined);
+				router.refresh();
+				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
+			}
 			setConflict(error.draft);
 			// It may be this same change, from an attempt that landed without an answer. A name and a
 			// size cannot prove it, so the person looks at the stored file before deciding.
@@ -343,17 +370,18 @@ function DraftForm({
 				setConflictNote("El comprobante guardado es otro. Revísalo antes de volver a cambiarlo.");
 				return "El comprobante guardado ya había cambiado.";
 			}
-			setConflictNote("El comprobante no cambió. Cuando sigas, vuelve a intentarlo.");
-			return "El comprobante no cambió.";
+			setConflictNote("Revisa el comprobante guardado antes de volver a intentarlo.");
+			return "No pudimos confirmar el cambio de comprobante.";
 		}
 		if (isClosed(error)) setFailure(error);
 		return error.errors?.receipt?.[0] ?? error.message;
 	}
 
-	const shared = base.visibility === "household";
-	return (
+	const current = conflict ?? base;
+	const shared = current.visibility === "household";
+	const form = (
 		<form
-			className="grid max-w-full min-w-0 gap-7"
+			className="border-line bg-paper shadow-card grid max-w-full min-w-0 gap-7 rounded-[1.75rem] border p-5 sm:p-8"
 			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -411,7 +439,7 @@ function DraftForm({
 							disabled={locked || conflict !== null}
 							draftId={base.id}
 							onChange={changeReceipt}
-							receipt={base.receipt}
+							receipt={current.receipt}
 							shared={shared}
 							unsavedFields={dirty}
 						/>
@@ -505,5 +533,21 @@ function DraftForm({
 				</div>
 			</div>
 		</form>
+	);
+	return (
+		<>
+			<header className="mt-6 mb-8">
+				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
+					{shared ? "Borrador compartido" : "Borrador privado"}
+				</p>
+				<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em]">
+					Editar borrador
+				</h1>
+				<p className="text-ink-muted mt-3">
+					Guarda aunque falten datos. Antes de publicarlo podrás revisar cómo queda dividido.
+				</p>
+			</header>
+			{form}
+		</>
 	);
 }

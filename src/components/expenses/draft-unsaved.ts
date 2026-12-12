@@ -5,6 +5,8 @@ import {
 	carryLaterEdits,
 	changedFields,
 	compareDrafts,
+	type DraftEdit,
+	holdsEdit,
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
@@ -17,6 +19,7 @@ interface UnsavedDraft {
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
 	invalidAmounts?: InvalidAmounts;
+	unanswered?: DraftEdit;
 }
 
 /**
@@ -75,10 +78,22 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
 	invalidAmounts?: InvalidAmounts;
+	unanswered?: DraftEdit;
 	recovered?: boolean;
 } {
 	const unsaved = readUnsaved(stored.id);
 	if (!unsaved) return { base: stored };
+	// An edit reversed after a lost response still needs saving against its committed version.
+	if (unsaved.base.version === unsaved.unanswered?.version && holdsEdit(stored, unsaved.unanswered))
+		return {
+			base: stored,
+			content: unsaved.content,
+			invalidAmounts: unsaved.invalidAmounts,
+			recovered: true,
+		};
+	// A private edit must not silently move to a shared audience on Back or Forward.
+	if (stored.version > unsaved.base.version && stored.visibility !== unsaved.base.visibility)
+		return { ...unsaved, conflict: stored, recovered: true };
 	// Going forward can show an older copy of the page than the one these edits were written on.
 	// Unreadable amounts must be corrected before comparing versions. The next save
 	// still carries the original version, so a concurrent edit will require review.

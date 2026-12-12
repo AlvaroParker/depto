@@ -236,7 +236,7 @@ export function useExpenseFields(
 	}
 
 	function changePayer(nextPayerId: string) {
-		if (splitMode === "open") {
+		if (!itemization && splitMode === "open") {
 			if (nextPayerId && !participantIds.includes(nextPayerId)) {
 				setParticipantIds((current) => [...current, nextPayerId]);
 			}

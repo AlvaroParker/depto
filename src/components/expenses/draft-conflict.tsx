@@ -297,6 +297,11 @@ export function DraftConflict({
 			/>
 			<ChangeList changes={theirChanges} title={`Se mantendrá lo que cambió ${other}:`} />
 
+			{edited && latest.visibility === "household" && base.visibility === "private" ? (
+				<p className="font-semibold">
+					El borrador ahora es compartido. Si guardas, toda la casa podrá ver tus cambios.
+				</p>
+			) : null}
 			<div className="flex flex-col gap-3 sm:flex-row">
 				{edited ? (
 					<Button disabled={pending} onClick={save}>

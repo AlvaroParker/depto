@@ -58,11 +58,13 @@ An answer can be lost after the server did the work. What is safe to repeat depe
 Each successful change answers with the version it wrote, read in the same transaction, so a later
 change by someone else never appears in it.
 
-The server does not guess whether a stale save is a retry. Equal values in the fields that were sent
-may also come from another tab that changed more than that. A client that lost an answer compares the
-**whole** draft in the conflict, as `holdsAttempt` does: exactly one version later, with the same
-visibility and file, and every field equal to what it tried to save. Then its save landed, and it
-continues from that version. Anything else is a conflict to resolve.
+The web editor sends a random `editId` (UUID) for each version it edits. After a lost response it
+keeps that ID until the save is resolved, even if someone undoes the edit in the form. Only the
+account that wrote the current version can see its `lastEditId`. A retry can continue on the next
+version only when that ID matches. Equal values alone could reflect a decision made in another tab.
+Sharing or changing a receipt clears the ID. If the user reverted everything, the editor sends an
+empty versioned patch. That either supersedes an outstanding request or lets the editor reconcile
+the version already saved. Other clients can omit the ID and handle every conflict explicitly.
 
 **The first save.** The web form keeps one key until it leaves the page, and its fields stay closed
 while the draft and its file are being saved. A retry attaches the chosen file only to a draft nobody
@@ -80,7 +82,7 @@ These routes require a browser session. Bearer tokens are refused.
 | `GET /api/expense-drafts`                                          | `{ drafts }`, open drafts the person can resume        |
 | `POST /api/expense-drafts` `{ content, idempotencyKey? }`          | `201 { draft }`, or `200` when repeated                |
 | `GET /api/expense-drafts/:id`                                      | `{ draft, review }`; a closed draft has no review      |
-| `PATCH /api/expense-drafts/:id` `{ content, version }`             | `{ draft }`                                            |
+| `PATCH /api/expense-drafts/:id` `{ content, version, editId? }`    | `{ draft }`                                            |
 | `DELETE /api/expense-drafts/:id?version=`                          | `204`                                                  |
 | `PUT /api/expense-drafts/:id/visibility` `{ version, visibility }` | `{ draft }`; visibility is `private` or `household`    |
 | `POST /api/expense-drafts/:id/publish` `{ version }`               | `201 { expense, expenseId, replayed }`, `200` repeated |

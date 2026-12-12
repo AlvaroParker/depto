@@ -120,6 +120,7 @@ export function ExpenseForm({
 	const [saved, setSaved] = useState<SavedRecord | null>(null);
 	const [leaving, setLeaving] = useState(false);
 	const draftKey = useRef("");
+	const [draftUnconfirmed, setDraftUnconfirmed] = useState(false);
 	const [saving, setSaving] = useState<"draft" | "expense">("expense");
 	const [pending, startTransition] = useTransition();
 	// What is sent is fixed when saving starts. Nothing written later would reach the saved record.
@@ -221,9 +222,15 @@ export function ExpenseForm({
 			const result = await createDraft(draftContentFromFields(fields), draftKey.current);
 			if (result.err) {
 				setErrors(result.val.errors ?? {});
+				if (result.val.code === "NETWORK_ERROR") {
+					setDraftUnconfirmed(true);
+					setFormError("Se interrumpió la conexión.");
+					return;
+				}
 				setFormError(result.val.message);
 				return;
 			}
+			setDraftUnconfirmed(false);
 			const { draft, untouched } = result.val;
 			if (!untouched) {
 				const { message, record } = changedDraft(result.val, receipt);
@@ -316,7 +323,15 @@ export function ExpenseForm({
 				</p>
 			) : null}
 
-			{!expense && !saved ? (
+			{draftUnconfirmed ? (
+				<p className="text-sm leading-6">
+					Es posible que tu borrador ya esté guardado. Vuelve a guardar el borrador o revisa la
+					lista antes de registrar el gasto para evitar duplicarlo.{" "}
+					<Link className="font-semibold underline" href="/expenses/drafts">
+						Revisar borradores
+					</Link>
+				</p>
+			) : !expense && !saved ? (
 				<p className="text-ink-muted text-sm leading-6">
 					El borrador es privado y puedes guardarlo incompleto. No modifica saldos ni envía correos
 					hasta que lo publiques.

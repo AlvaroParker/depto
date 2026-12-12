@@ -43,10 +43,12 @@ function draftWith(version: number, content: Partial<ExpenseDraftContent> = {}):
 	} as ExpenseDraft;
 }
 
-type Save = { content: ExpenseDraftPatch; version: number };
+type Save = { content: ExpenseDraftPatch; version: number; editId?: string };
 
 /** Answers each save in turn. `null` drops the connection after the request was sent. */
-function serve(...answers: Array<ExpenseDraft | { conflict: ExpenseDraft } | null>): Save[] {
+function serve(
+	...answers: Array<ExpenseDraft | { conflict: ExpenseDraft; ours?: boolean } | null>
+): Save[] {
 	const saves: Save[] = [];
 	vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
 		saves.push(JSON.parse(String(init.body)) as Save);
@@ -54,7 +56,13 @@ function serve(...answers: Array<ExpenseDraft | { conflict: ExpenseDraft } | nul
 		if (!answer) throw new TypeError("offline");
 		return "conflict" in answer
 			? Response.json(
-					{ code: "DRAFT_VERSION_CONFLICT", draft: answer.conflict, message: "" },
+					{
+						code: "DRAFT_VERSION_CONFLICT",
+						draft: answer.ours
+							? { ...answer.conflict, lastEditId: saves[0].editId }
+							: answer.conflict,
+						message: "",
+					},
 					{ status: 409 },
 				)
 			: Response.json({ draft: answer });
@@ -94,7 +102,7 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		// The amount this tab started with is never sent back.
-		expect(saves).toEqual([
+		expect(saves).toMatchObject([
 			{ content: { name: "Feria libre" }, version: 1 },
 			{ content: { description: "Con frutas" }, version: 2 },
 		]);
@@ -103,7 +111,7 @@ describe("editing a stored draft", () => {
 	it("continues after a save that landed without an answer, keeping what came later", async () => {
 		const saves = serve(
 			null,
-			{ conflict: draftWith(2, { description: "Clavos" }) },
+			{ conflict: draftWith(2, { description: "Clavos" }), ours: true },
 			draftWith(3, { description: "Clavos y pintura" }),
 		);
 		const user = edit(draftWith(1));
@@ -116,7 +124,69 @@ describe("editing a stored draft", () => {
 		await screen.findByText("Borrador guardado.");
 		expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
 		expect(description()).toHaveValue("Clavos y pintura");
-		expect(saves.at(-1)).toEqual({ content: { description: "Clavos y pintura" }, version: 2 });
+		expect(saves.at(-1)).toMatchObject({
+			content: { description: "Clavos y pintura" },
+			version: 2,
+		});
+	});
+
+	it("can undo an unconfirmed payment even though the form matches its starting values", async () => {
+		const paid = { initialPaidParticipantIds: [CAMILA] };
+		const saves = serve(null, { conflict: draftWith(2, paid), ours: true }, draftWith(3));
+		const user = edit(draftWith(1));
+		const mark = screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+		await user.click(mark);
+		await user.click(save());
+		await screen.findByRole("alert");
+		await user.click(mark);
+		expect(save()).toBeEnabled();
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves.at(-1)).toMatchObject({ content: { initialPaidParticipantIds: [] }, version: 2 });
+		expect(mark).not.toBeChecked();
+	});
+
+	it("does not mistake a matching payment by another editor for its lost save", async () => {
+		const paid = { initialPaidParticipantIds: [CAMILA] };
+		const other = { ...draftWith(3, paid), visibility: "household" as const };
+		const saves = serve(null, { conflict: other });
+		const user = edit({ ...draftWith(2), visibility: "household" });
+		const mark = screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+		await user.click(mark);
+		await user.click(save());
+		await screen.findByRole("alert");
+		await user.click(mark);
+		await user.type(description(), "Con fruta");
+		await user.click(save());
+		await screen.findByRole("region", { name: /guardó cambios/ });
+		expect(saves).toHaveLength(2);
+	});
+
+	it("shows the new audience before saving private edits to a shared version", async () => {
+		const shared = { ...draftWith(2), visibility: "household" as const };
+		serve({ conflict: shared });
+		const user = edit(draftWith(1));
+		await user.type(description(), "Con fruta");
+		await user.click(save());
+		const panel = await screen.findByRole("region", { name: /guardó cambios/ });
+		expect(within(panel).getByText(/toda la casa podrá ver/i)).toBeVisible();
+		expect(screen.getByText("Borrador compartido")).toBeVisible();
+		expect(screen.queryByText(/Solo tú verás/)).not.toBeInTheDocument();
+	});
+
+	it("keeps the recipients when an itemized draft with an earlier open split changes payer", async () => {
+		const draft = draftWith(1, {
+			itemization: { discountMinor: null, items: [{ label: "Peras", netAmountMinor: 20_000 }] },
+			participantIds: [ALVARO],
+			splitMode: "open",
+		});
+		const saved = draftWith(2, { ...draft.content, paidByParticipantId: CAMILA });
+		const saves = serve(saved);
+		const user = edit(draft);
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), CAMILA);
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves[0].content).toEqual({ paidByParticipantId: CAMILA });
 	});
 
 	it("asks before a paid mark settles another amount or pays someone else", async () => {
@@ -136,7 +206,7 @@ describe("editing a stored draft", () => {
 		await user.click(mine);
 		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
 		await waitFor(() => expect(saves).toHaveLength(2));
-		expect(saves[1]).toEqual({ content: { amountMinor: 20_000, ...marked }, version: 2 });
+		expect(saves[1]).toMatchObject({ content: { amountMinor: 20_000, ...marked }, version: 2 });
 	});
 
 	it.each([

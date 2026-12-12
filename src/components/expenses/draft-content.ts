@@ -116,22 +116,14 @@ export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 	);
 }
 
-/**
- * Whether `attempt`, a save written on `base`, is exactly what `current` holds. Then that save
- * landed and only its answer was lost. Everything in the draft must match: equal values in just the
- * fields that were sent could also come from another tab that changed more than that.
- */
-export function holdsAttempt(
-	base: ExpenseDraft,
-	attempt: ExpenseDraftContent,
-	current: ExpenseDraft,
-): boolean {
-	return (
-		current.version === base.version + 1 &&
-		current.visibility === base.visibility &&
-		sameReceipt(current, base) &&
-		Object.keys(changedFields(attempt, storedContent(current))).length === 0
-	);
+/** Only one PATCH can win on a version. Retrying from that version keeps the same edit ID. */
+export interface DraftEdit {
+	id: string;
+	version: number;
+}
+
+export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
+	return Boolean(edit && draft.version === edit.version + 1 && draft.lastEditId === edit.id);
 }
 
 /**
