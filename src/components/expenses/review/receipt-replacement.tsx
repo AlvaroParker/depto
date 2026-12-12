@@ -177,10 +177,10 @@ export function ReceiptReplacementDialog({
 		<Dialog
 			description={
 				attaching
-					? "Ahora el gasto no tiene comprobante. Decide si quieres adjuntar tu archivo."
+					? "Cuando revisamos el gasto, no tenía comprobante. Decide si quieres adjuntar tu archivo."
 					: question?.changed
-						? "El gasto tiene un archivo distinto del que viste. Todavía no lo reemplazamos."
-						: "Este gasto ya tiene un archivo."
+						? "Cuando revisamos el gasto, tenía un archivo distinto del que viste."
+						: "Cuando revisamos el gasto, ya tenía un archivo."
 			}
 			onClose={() => {
 				if (!pending) onClose();

@@ -92,6 +92,7 @@ describe("ReceiptField", () => {
 		const file = new File(["%PDF-1.4"], "mia.pdf", { type: "application/pdf" });
 		mocks.uploadReceipt
 			.mockResolvedValueOnce(Err({ code: "RECEIPT_CHANGED", message: "Cambió.", receipt: newer }))
+			.mockResolvedValueOnce(Err({ code: "NETWORK_ERROR", message: "Sin respuesta." }))
 			.mockResolvedValueOnce(Err({ code: "RECEIPT_NOT_SAVED", message: "No se guardó." }));
 		const user = userEvent.setup();
 		const { container } = render(<ReceiptField expenseId="expense-1" receipt={receipt} />);
@@ -111,6 +112,11 @@ describe("ReceiptField", () => {
 			newer,
 			expect.any(Function),
 		);
+		await screen.findByText(/No pudimos confirmar si el comprobante se subió/);
+		confirm().focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("dialog")).not.toHaveTextContent("Todavía no lo reemplazamos");
+		expect(screen.getByRole("alert")).toHaveTextContent("No pudimos confirmar");
 	});
 
 	it("announces invalid file errors without starting an upload", () => {
