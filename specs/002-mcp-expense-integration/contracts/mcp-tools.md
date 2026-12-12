@@ -1,11 +1,11 @@
 # MCP Streamable HTTP and Tool Contract
 
-## Upgrade to 1.4.0
+## Upgrade to 2.0.0
 
-Version 1.4.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
+Version 2.0.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
 new `preview_pay_all_my_debt`, and its output replaces `alreadyPaid` with `replayed`. Refresh the
 connector after deployment: calls from a cached 1.3.0 definition fail validation and pay nothing.
-The `initialize` response reports `serverInfo.version` as `1.4.0`, and `tools/list` returns 29
+The `initialize` response reports `serverInfo.version` as `2.0.0`, and `tools/list` returns 29
 tools.
 
 ## Upgrade to 1.3.0

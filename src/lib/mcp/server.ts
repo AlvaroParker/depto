@@ -49,7 +49,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "1.4.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.0.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
