@@ -13,8 +13,9 @@ const SHORTEN_FROM_LENGTH = 16;
 
 const listFormatter = new Intl.ListFormat("es-CL", { type: "conjunction" });
 
+// Below 300px, such as a phone at 200% zoom, the amount moves under the product.
 const lineGrid =
-	"grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,auto)] gap-x-3 md:grid-cols-[1rem_minmax(0,1fr)_7rem_7rem_7rem]";
+	"grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,auto)] gap-x-3 max-[299px]:grid-cols-[1rem_minmax(0,1fr)] md:grid-cols-[1rem_minmax(0,1fr)_7rem_7rem_7rem]";
 
 interface ItemizedReceiptProps {
 	breakdown: ReceiptBreakdown;
@@ -79,7 +80,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 			{hasOwnView ? (
 				<div
 					aria-label="Qué parte del detalle ver"
-					className="border-line bg-paper-strong/60 mt-5 grid grid-cols-2 gap-1 rounded-2xl border p-1 md:max-w-md"
+					className="border-line bg-paper-strong/60 mt-5 grid grid-cols-2 gap-1 rounded-2xl border p-1 max-[299px]:grid-cols-1 md:max-w-md"
 					onKeyDown={moveBetweenTabs}
 					ref={tabsRef}
 					role="tablist"
@@ -167,8 +168,10 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 	return (
 		<>
 			{lines.length > 1 && breakdown.people.length > 1 ? (
-				<div className="mt-4 flex min-h-11 items-center justify-between gap-3">
-					<p className="text-ink-muted text-sm">Abre un producto para ver cada parte.</p>
+				<div className="mt-4 flex min-h-11 flex-wrap items-center justify-between gap-x-3">
+					<p className="text-ink-muted min-w-0 flex-1 basis-32 text-sm">
+						Abre un producto para ver cada parte.
+					</p>
 					<Button
 						className="-mr-3 shrink-0 px-3"
 						onClick={() => setOpenIds(allOpen ? new Set() : new Set(lines.map((line) => line.id)))}
@@ -300,7 +303,7 @@ function LineDetails({
 						</span>
 					</>
 				) : null}
-				<span className="text-right font-semibold [overflow-wrap:anywhere] md:col-start-5">
+				<span className="text-right font-semibold [overflow-wrap:anywhere] max-[299px]:col-start-2 max-[299px]:mt-1 max-[299px]:text-left md:col-start-5">
 					{hasDiscount ? <span className="sr-only">Final </span> : null}
 					{formatMoney(line.finalMinor, currency)}
 					{hasDiscount ? (
@@ -310,20 +313,22 @@ function LineDetails({
 					) : null}
 				</span>
 			</summary>
-			<dl className="grid gap-2 pt-1 pb-4 pl-7 text-sm md:ml-auto md:w-[calc(50%-1.5rem)] md:pl-0">
+			<div className="pt-1 pb-4 pl-7 text-sm md:ml-auto md:w-[calc(50%-1.5rem)] md:pl-0">
 				{hasDiscount ? (
-					<div className="border-line mb-1 grid gap-2 border-b pb-3 md:hidden">
+					<dl className="border-line mb-3 grid gap-2 border-b pb-3 md:hidden">
 						<AmountRow label="Antes">{before}</AmountRow>
 						<AmountRow label="Descuento global">{discount}</AmountRow>
 						<AmountRow label="Final">{formatMoney(line.finalMinor, currency)}</AmountRow>
-					</div>
+					</dl>
 				) : null}
-				{line.shares.map(({ amountMinor, person }) => (
-					<AmountRow key={person.id} label={personLabel(person)}>
-						{formatMoney(amountMinor, currency)}
-					</AmountRow>
-				))}
-			</dl>
+				<dl className="grid gap-2">
+					{line.shares.map(({ amountMinor, person }) => (
+						<AmountRow key={person.id} label={personLabel(person)}>
+							{formatMoney(amountMinor, currency)}
+						</AmountRow>
+					))}
+				</dl>
+			</div>
 		</details>
 	);
 }
@@ -350,7 +355,7 @@ function OwnShare({
 			</p>
 			<ShortenedList lines={lines}>
 				{(line) => (
-					<div className="grid min-h-14 grid-cols-[minmax(0,1fr)_minmax(0,auto)] items-start gap-x-4 py-3 text-sm">
+					<div className="grid min-h-14 grid-cols-[minmax(0,1fr)_minmax(0,auto)] items-start gap-x-4 py-3 text-sm max-[299px]:grid-cols-1">
 						<div className="min-w-0">
 							<p className="font-semibold [overflow-wrap:anywhere]">{line.label}</p>
 							<p className="text-ink-muted mt-0.5 text-xs [overflow-wrap:anywhere]">
@@ -359,7 +364,7 @@ function OwnShare({
 									: `${formatMoney(line.finalMinor, currency)} entre ${line.shares.length} personas`}
 							</p>
 						</div>
-						<p className="text-right font-semibold [overflow-wrap:anywhere]">
+						<p className="text-right font-semibold [overflow-wrap:anywhere] max-[299px]:mt-1 max-[299px]:text-left">
 							{formatMoney(
 								line.shares.find((share) => share.person.isViewer)?.amountMinor ?? 0,
 								currency,
