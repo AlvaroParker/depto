@@ -213,11 +213,13 @@ export function BulkPaymentDialog({
 							onReadingChange={setReadingProof}
 							label="Comprobante de pago (opcional)"
 							onChange={(selected) => {
+								gesture.reset();
 								setError("");
 								setChangesReviewed(false);
 								setFile(selected);
 							}}
 							onClear={() => {
+								gesture.reset();
 								setError("");
 								setChangesReviewed(false);
 								setFile(null);

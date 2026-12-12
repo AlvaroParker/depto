@@ -400,6 +400,7 @@ export function ReimbursementList({
 						inputMode="numeric"
 						label="Monto que pagará"
 						onChange={(event) => {
+							gesture.reset();
 							setError("");
 							setAmountValue(event.target.value);
 						}}
@@ -449,10 +450,12 @@ export function ReimbursementList({
 						onReadingChange={setReadingProof}
 						label="Comprobante de pago (opcional)"
 						onChange={(file) => {
+							gesture.reset();
 							setError("");
 							setFile(file);
 						}}
 						onClear={() => {
+							gesture.reset();
 							setError("");
 							setFile(null);
 						}}
