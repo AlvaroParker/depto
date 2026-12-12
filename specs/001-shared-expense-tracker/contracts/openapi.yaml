@@ -32,6 +32,8 @@ components:
             expenses:write: Create or mutate expenses and receipts.
             reimbursements:write: Mutate reimbursement status, proof, and open-share amounts.
             offline_access: Receive a rotating refresh token.
+            drafts:read: Read the person's drafts and those shared in the household. MCP only.
+            drafts:write: Create, edit, share, and discard those drafts. MCP only.
   responses:
     UnsupportedPaymentCurrency:
       description: >-

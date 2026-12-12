@@ -114,7 +114,9 @@ it, links to it, and can save what is written as a separate draft.
 
 ## HTTP API
 
-These routes require a browser session. Bearer tokens are refused.
+These routes require a browser session. Bearer tokens are refused. Connected assistants use the
+[MCP draft tools](../specs/002-mcp-expense-integration/contracts/mcp-tools.md#expense-drafts), which
+need their own permissions.
 
 | Request                                                            | Result                                                 |
 | ------------------------------------------------------------------ | ------------------------------------------------------ |
@@ -188,13 +190,17 @@ has to write it in the same key order as the schema, or the expense history show
 
 Update `sameLineContent` in `src/lib/util/draft-lines.ts` too, so retries compare every part of the line.
 
-**Other entry points**, such as MCP tools, should call the functions in
-`src/lib/services/expense-drafts.ts` with an authenticated actor. They check membership themselves,
-but the caller must check its own scopes:
+**Other entry points** call the functions in `src/lib/services/expense-drafts.ts` with an
+authenticated actor, as the MCP tools in `src/lib/mcp/draft-tools.ts` do. They check membership
+themselves, but the caller must check its own scopes:
 
-- `createDraftForActor`, `saveDraftForActor`, `discardDraftForActor`
+- `createDraftForActor`, `saveDraftForActor`, `discardDraftForActor`. A save can also change who sees
+  the draft, in the same version.
 - `attachDraftReceipt`, `removeDraftReceipt`
-- `reviewExpenseDraft`, `publishDraftForActor`
+- `reviewExpenseDraft`, `findDraftDuplicates`, `publishDraftForActor`. `findDraftDuplicates` returns
+  other expenses, so the caller needs permission to read them.
+
+A line sent without an `id` gets the same one when the same save is repeated.
 
 `findExpenseDraft`, `listExpenseDrafts`, and `setExpenseDraftVisibility` are in
 `src/lib/db/expense-drafts.ts`.

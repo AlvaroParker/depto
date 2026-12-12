@@ -113,7 +113,7 @@ As a connected AI client, I can attach receipts and payment proofs through bound
 - **FR-006**: The system MUST issue opaque one-hour access tokens and optional rotating refresh tokens with a 90-day sliding lifetime, storing only hashes of all credentials and secrets.
 - **FR-007**: Reuse of a rotated refresh token MUST revoke its entire family; disabling a user or disconnecting a grant MUST invalidate every related credential immediately.
 - **FR-008**: The system MUST expose token exchange, refresh, and revocation endpoints and MUST validate the canonical application-origin resource throughout authorization and authentication.
-- **FR-009**: The scopes MUST be `expenses:read`, `expenses:write`, `reimbursements:write`, and `offline_access`, with consent limited to registered and supported scopes.
+- **FR-009**: The scopes MUST be `expenses:read`, `expenses:write`, `reimbursements:write`, `offline_access`, `drafts:read`, and `drafts:write`, with consent limited to registered and supported scopes. Draft scopes MUST require a new consent and MUST NOT be added to existing grants. A client registered for the first four scopes MAY request them.
 - **FR-010**: A shared authenticated actor MUST accept existing sessions and OAuth bearer tokens on non-admin finance routes, with Authorization-header precedence and per-operation scope checks.
 - **FR-011**: Bootstrap, sign-in, connected-application management, and administrator routes MUST remain session-only.
 - **FR-012**: Regular users MUST be able to list and disconnect their grants from a Spanish settings interface without seeing credentials.

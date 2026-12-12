@@ -35,6 +35,32 @@ Returns `201` with a generated `client_id`, normalized metadata, and a one-time 
 
 An unauthenticated browser is redirected through Auth.js sign-in and returns to the original request. A participant-linked regular user sees Spanish consent. Approval posts server-controlled request fields and a CSRF token, creates/replaces the grant, issues a five-minute code, and redirects with `code` and the original `state`. Denial redirects with `error=access_denied` and `state`. Invalid redirect/client requests are rendered locally and never redirected.
 
+## Scopes
+
+| Scope                  | Allows                                                                 |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `expenses:read`        | Read expenses, balances, reports, saved splits and their private files |
+| `expenses:write`       | Create, edit and delete expenses                                       |
+| `reimbursements:write` | Record the person's own payments                                       |
+| `offline_access`       | Receive a rotating refresh token                                       |
+| `drafts:read`          | Read the person's own drafts and those shared in the household         |
+| `drafts:write`         | Create, edit, share and discard those drafts                           |
+
+### Draft permissions
+
+A private draft is visible only to its author, so no earlier consent covers it.
+
+- Existing grants, access tokens and refresh tokens keep exactly their scopes. A refresh never adds
+  `drafts:read` or `drafts:write`.
+- Only a new consent grants them. The consent screen names them and says that private drafts are
+  included. As before, that consent replaces the earlier one for the same application, person and
+  household. The client must request every scope it still needs.
+- A client registered for all four earlier scopes may request the draft scopes without registering
+  again. Those registrations mean "everything Depto supports", and the person still decides. A client
+  registered for a narrower set sees the local "invalid request" page and must register again.
+- Publishing also needs `expenses:write`. Draft permissions alone cannot change a balance.
+- The REST draft routes accept browser sessions only. Bearer tokens reach drafts through MCP.
+
 ## Token endpoint
 
 `POST /oauth/token` consumes `application/x-www-form-urlencoded`.

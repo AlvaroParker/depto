@@ -161,6 +161,11 @@ Añade `https://gastos.example.com/mcp` con el dominio de tu instalación en un 
 con Streamable HTTP y OAuth. Inicia sesión, elige la casa a la que tendrá acceso y concede los
 permisos solicitados. La conexión queda ligada a esa casa aunque después cambies de casa en el
 navegador. Puedes revocarla en **Ajustes → Aplicaciones conectadas**.
+
+El asistente también puede preparar borradores para que los revises en Depto antes de publicarlos.
+Como incluye tus borradores privados, requiere un permiso aparte. Si ya tenías una conexión, vuelve a
+conectar la aplicación y acéptalo.
+
 [Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
 
 ## Contribuciones y licencia

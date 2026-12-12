@@ -1,5 +1,25 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.2.0
+
+Version 2.2.0 adds seven tools for [expense drafts and saved splits](#expense-drafts) and the scopes
+`drafts:read` and `drafts:write`. It adds no migration of its own. The drafts and split presets
+migrations must already be applied. `initialize` reports `serverInfo.version` as `2.2.0`, and
+`tools/list` returns 36 tools. The 29 earlier tools keep their inputs and scopes.
+
+- **Refresh the connector** after deployment. `get_expense_reference_data.capabilities` gains
+  `canReadDrafts`, `canWriteDrafts` and `canPublishDrafts`, which a client validating against a cached
+  2.1.0 schema may reject.
+- **Existing connections cannot see drafts.** They keep the scopes their owner accepted. To use
+  drafts, the person connects again and accepts the new permissions. `list_split_presets` works
+  at once with `expenses:read`.
+- **Registration.** A client registered for all four earlier scopes can request the draft scopes
+  without registering again. A client registered for fewer must register again. See
+  [draft permissions](oauth.md#draft-permissions).
+- **Rollback.** Earlier versions do not recognize the draft scopes. If the Worker is rolled back,
+  connections that already accepted them stop working until it is rolled forward or the person
+  connects again. Other connections are unaffected.
+
 ## Upgrade to 2.1.0
 
 Refresh the connector's tool definitions after deployment. Clients validating against cached
@@ -48,6 +68,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
   `splitModes`, `fileLimits`, and `capabilities`.
 - `capabilities.canReadExpenses`, `canWriteExpenses`, and `canWriteReimbursements` reflect the
   access token's `expenses:read`, `expenses:write`, and `reimbursements:write` scopes, respectively.
+  `canReadDrafts`, `canWriteDrafts` and `canPublishDrafts` reflect the
+  [draft scope combinations](#expense-drafts).
   The flags describe connection permissions. Each tool still checks its expense, share, and payment
   rules. `canRecalculateOpenSplits` is `false` for MCP because financially recalculating an existing
   open split requires an administrator signed in to the web app. A connected participant with
@@ -231,6 +253,142 @@ Example: «¿Cuánto me correspondió pagar en septiembre y cuánto sigo debiend
 ```json
 { "dateFrom": "2026-09-01", "dateTo": "2026-09-30" }
 ```
+
+## Expense drafts
+
+A [draft](../../../docs/expense-drafts.md) is an unfinished expense. It never changes balances or
+reports. These tools call the same services as the web app, so access, versions, allocation,
+duplicate checks and publication behave the same. The household always comes from the connection, and
+no tool accepts one.
+
+| Tool                    | Scopes                                          | Input                                                                                        |
+| ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `list_split_presets`    | `expenses:read`                                 | Optional `amountMinor`, `kindId`, `merchantName`, `expenseDate`, `name`, payer and `ruleKey` |
+| `list_expense_drafts`   | `drafts:read`                                   | `page?`, `pageSize?`                                                                         |
+| `get_expense_draft`     | `drafts:read`                                   | `draftId`                                                                                    |
+| `create_expense_draft`  | `drafts:read`, `drafts:write`                   | `content`, `idempotencyKey`, optional `receipt` or `receiptInline`                           |
+| `update_expense_draft`  | `drafts:read`, `drafts:write`                   | `draftId`, `version` and one kind of change                                                  |
+| `discard_expense_draft` | `drafts:read`, `drafts:write`                   | `draftId`, `version`                                                                         |
+| `publish_expense_draft` | `drafts:read`, `drafts:write`, `expenses:write` | `draftId`, `version`, `acknowledgedDuplicateIds?`                                            |
+
+A tool requires every scope listed. Writing needs `drafts:read` because each write returns the draft.
+When one is missing, the challenge names the scopes already granted plus the missing ones. A new
+consent replaces the previous one, so requesting that whole list keeps the current permissions.
+
+### Content and result
+
+`content` holds the [draft fields](../../../docs/expense-drafts.md#content). It may be incomplete, and
+only the fields sent are replaced. `itemization` replaces the whole list of lines, so keep the `id` of
+each existing line. A line can carry its own discount (`originalAmountMinor`, `lineDiscountMinor`), be
+a charge (`type: "charge"`), or name its own `participantIds`.
+
+Creating, reading and updating return:
+
+- `household` and `draft`, with its `version`, `content`, people, receipt metadata and `reviewUrl`.
+- `review`: the exact shares that publishing would record, or the `issues` that prevent it. It is
+  `null` for a closed draft.
+- `possibleDuplicates`: similar expenses, when the draft is ready and the connection has
+  `expenses:read`. Reading them here does not acknowledge them.
+
+`reviewUrl` opens the draft in Depto. The link asks the person to sign in, selects the draft's
+household, and grants no access by itself. After publication it opens the expense.
+
+### Creating and changing
+
+- A new draft is always private. Repeat an uncertain creation with the same `idempotencyKey` and
+  `content` to get the same draft with `replayed: true`. The same key with other content returns
+  `IDEMPOTENCY_CONFLICT` with the existing draft.
+- If the receipt cannot be stored, the draft is kept and `warning` explains it. Repeating the same
+  call attaches the file only while nobody has changed the draft.
+- `update_expense_draft` accepts one kind of change per call: `content` and/or `visibility`, a new
+  receipt, or `removeReceipt: true`.
+- Only the creator can change `visibility`. `household` lets every member see, edit and publish the
+  draft. Share it only when the user asks.
+- Only the creator can discard a draft, or also an admin once it is shared. This erases its content
+  and its receipt.
+- Every change names the `version` the user was looking at. If it is no longer current, nothing
+  changes and `DRAFT_VERSION_CONFLICT` returns the current `draft`.
+
+### Publishing
+
+Publication records exactly the reviewed version, once. Concurrent calls and retries with the same
+version return the same `expenseId`, with `replayed: true` for all but the first. `expense` is included
+only with `expenses:read`. Emails follow the draft's `sendEmailNotifications`, which defaults to true.
+
+A draft that looks like an expense already recorded returns `POSSIBLE_DUPLICATE` and stays open. With
+`expenses:read` the answer lists the `duplicates`. Show them to the user. If it is another purchase,
+publish again with each `expenseId` in `acknowledgedDuplicateIds`. A match that was not in that list
+stops the publication again. Without `expenses:read` the answer gives no details of the other expenses,
+only `reviewUrl` and a challenge for that scope.
+
+### Errors
+
+| Code                      | Extra field                | Meaning                                                     |
+| ------------------------- | -------------------------- | ----------------------------------------------------------- |
+| `DRAFT_NOT_FOUND`         |                            | Missing, private to someone else, or from another household |
+| `DRAFT_VERSION_CONFLICT`  | `draft`                    | Someone changed it. Review the attached draft first         |
+| `DRAFT_ALREADY_PUBLISHED` | `expenseId`                | Already recorded from another version                       |
+| `DRAFT_DISCARDED`         |                            | Discarded                                                   |
+| `IDEMPOTENCY_CONFLICT`    | `draft`                    | The key already created a draft with other content          |
+| `POSSIBLE_DUPLICATE`      | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                        |
+| `FORBIDDEN`               |                            | Only the creator, or an admin for a shared draft, can do it |
+| `VALIDATION_ERROR`        | `issues`                   | Invalid content, or not ready to publish                    |
+| `INVALID_FILE`            |                            | The receipt is not a readable JPG, PNG, WebP or PDF         |
+| `TEMPORARILY_UNAVAILABLE` |                            | Storage failed. Repeat the same call                        |
+
+### `list_split_presets`
+
+Returns the household's [saved splits](../../../docs/split-presets.md). With `amountMinor`, each one
+includes an `allocation` with exact peso shares, or an `allocationError`. `available: false` marks a
+split that names someone who left. `suggestion` gives the split that fits the purchase and the reason,
+or `null`. Nothing is applied until the shares are sent. Copy the `allocation` fields into a draft's
+`content`.
+
+### Example
+
+«Guarda esta boleta como borrador y divídela entre todos»
+
+```json
+{
+	"idempotencyKey": "boleta-18442",
+	"content": {
+		"name": "Compra semanal",
+		"amountMinor": 11500,
+		"expenseDate": "2026-09-12",
+		"kindId": "kind-supermarket",
+		"paidByParticipantId": "participant-ana",
+		"participantIds": ["participant-ana", "participant-bruno"],
+		"itemization": {
+			"discountMinor": 500,
+			"items": [
+				{
+					"label": "Café en oferta",
+					"originalAmountMinor": 6000,
+					"lineDiscountMinor": 1000,
+					"netAmountMinor": 5000
+				},
+				{
+					"label": "Té",
+					"netAmountMinor": 4000,
+					"participantIds": ["participant-bruno"]
+				},
+				{ "label": "Despacho", "netAmountMinor": 3000, "type": "charge" }
+			]
+		}
+	}
+}
+```
+
+Category and people IDs come from `get_expense_reference_data`. Show `review.shares`,
+`possibleDuplicates` and `reviewUrl`. Once the user approves, call
+`publish_expense_draft` with the `version` they saw.
+
+### Limits
+
+- The tools return receipt metadata, not the file. Open a draft's receipt through `reviewUrl`. After
+  publication, `read_expense_file` returns it.
+- `POSSIBLE_DUPLICATE` tells a connection without `expenses:read` that a similar expense exists, but
+  nothing else about it.
 
 ## Files
 

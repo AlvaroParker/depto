@@ -20,7 +20,7 @@ Two receipts with different folios, or two expenses that name different merchant
 Totals are compared in CLP. The same number in another currency is not the same total, but an exact
 fiscal match is reported in any currency. Each match says its `currency`.
 
-- **Where it runs.** Publishing a draft always checks. `POST /api/expenses` checks when the request
+- **Where it runs.** Publishing a draft always checks, in the app and through MCP. `POST /api/expenses` checks when the request
   carries `idempotencyKey` or `acknowledgedDuplicates`, as the browser form does. Clients that send
   neither keep the earlier behavior. `create_expense` in MCP does not change.
 - **Deliberate repeats.** The answer is `409 POSSIBLE_DUPLICATE` with the matches. The client repeats
