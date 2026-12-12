@@ -6,7 +6,7 @@ import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
-import { draftReceiptUrl } from "@/lib/api/expense-drafts";
+import { DRAFT_RECEIPT_UNCONFIRMED, draftReceiptUrl } from "@/lib/api/expense-drafts";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import type { ExpenseDraft } from "@/lib/types/expense-draft";
 import { receiptFileError } from "@/lib/util/receipt-file";
@@ -66,10 +66,15 @@ export function DraftReceipt({
 		hadFocus.current = true;
 		setConfirming(null);
 		setSaving({ file, percent: 0 });
-		const failure = await onChange(file, (percent) => setSaving({ file, percent }));
-		setSaving(null);
-		if (failure) setError(failure);
-		else setDone(file ? `Guardamos «${file.name}».` : `Quitamos «${previous}».`);
+		try {
+			const failure = await onChange(file, (percent) => setSaving({ file, percent }));
+			if (failure) setError(failure);
+			else setDone(file ? `Guardamos «${file.name}».` : `Quitamos «${previous}».`);
+		} catch {
+			setError(DRAFT_RECEIPT_UNCONFIRMED);
+		} finally {
+			setSaving(null);
+		}
 	}
 
 	function start(file: File | null) {

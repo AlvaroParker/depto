@@ -623,6 +623,16 @@ describe("MCP expense drafts and split presets", () => {
 				expect.objectContaining({ text: expect.stringContaining("compartido") }),
 			);
 			const edited = DraftResult.parse(result.structuredContent);
+			expect(result.content).toContainEqual(
+				expect.objectContaining({
+					text: expect.stringContaining(edited.draft.reviewUrl),
+				}),
+			);
+			expect(result.content).toContainEqual(
+				expect.objectContaining({
+					text: expect.stringContaining(edited.warning!),
+				}),
+			);
 			expect(edited).toMatchObject({
 				draft: {
 					content: { name: "Feria del sábado" },

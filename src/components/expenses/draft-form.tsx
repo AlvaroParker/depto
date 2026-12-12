@@ -616,10 +616,14 @@ function DraftForm({
 	async function changeReceipt(file: File | null, onProgress: (percent: number) => void) {
 		setReceiptPending(true);
 		setFailure(null);
-		const result = file
-			? await uploadDraftReceipt(confirmed.id, file, confirmed.version, onProgress)
-			: await removeDraftReceipt(confirmed.id, confirmed.version);
-		setReceiptPending(false);
+		let result;
+		try {
+			result = file
+				? await uploadDraftReceipt(confirmed.id, file, confirmed.version, onProgress)
+				: await removeDraftReceipt(confirmed.id, confirmed.version);
+		} finally {
+			setReceiptPending(false);
+		}
 		if (result.ok) {
 			setUnanswered(undefined);
 			setBase(result.val.draft);

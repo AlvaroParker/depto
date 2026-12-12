@@ -116,12 +116,14 @@ function draftFailure(
 
 /** The draft with what publishing it would record. Similar expenses need their own permission. */
 async function draftResult(
-	text: string,
+	description: string,
 	draft: ExpenseDraft,
 	actor: OAuthActor,
 	extra: Record<string, unknown> = {},
 ): Promise<CallToolResult> {
 	const base = { draft: draftDto(draft, actor), household: connectedHousehold(actor), ...extra };
+	// Text-only clients need the same next step as clients reading structuredContent.
+	const text = [description, extra.warning, base.draft.reviewUrl].filter(Boolean).join("\n");
 	if (draft.status !== "open") return mcpSuccess(text, { ...base, review: null });
 	const review = await reviewExpenseDraft(draft, actor.householdId);
 	if ("kind" in review) return storageError();

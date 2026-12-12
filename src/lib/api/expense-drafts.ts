@@ -110,15 +110,57 @@ export function discardDraft(id: string, version: number): DraftResult<null> {
 	return apiRequest(draftUrl(id, `?version=${version}`), { method: "DELETE" });
 }
 
+export const DRAFT_RECEIPT_UNCONFIRMED =
+	"No pudimos confirmar el cambio. Revisa el comprobante en el borrador guardado antes de cambiarlo o publicar.";
+
+/** Only the reviewed draft's next version can confirm this file change. */
+async function checkedReceipt(
+	request: DraftResult<ExpenseDraftResponse>,
+	id: string,
+	version: number,
+	upload: boolean,
+): DraftResult<ExpenseDraftResponse> {
+	const result = await request;
+	if (result.err && result.val.httpStatus && result.val.httpStatus < 500) return result;
+	if (result.ok) {
+		const draft = result.val?.draft;
+		if (
+			draft?.id === id &&
+			draft.version === version + 1 &&
+			draft.content &&
+			Array.isArray(draft.participants) &&
+			(upload ? Boolean(draft.receipt?.filename) : draft.receipt === null)
+		)
+			return result;
+	}
+	return Err({ code: "RECEIPT_UNCONFIRMED", message: DRAFT_RECEIPT_UNCONFIRMED });
+}
+
 export function uploadDraftReceipt(
 	id: string,
 	file: File,
 	version: number,
 	onProgress?: (percent: number) => void,
 ): DraftResult<ExpenseDraftResponse> {
-	return putReceiptFile(`${draftReceiptUrl(id)}?version=${version}`, file, onProgress);
+	return checkedReceipt(
+		putReceiptFile<ExpenseDraftResponse>(
+			`${draftReceiptUrl(id)}?version=${version}`,
+			file,
+			onProgress,
+		),
+		id,
+		version,
+		true,
+	);
 }
 
 export function removeDraftReceipt(id: string, version: number): DraftResult<ExpenseDraftResponse> {
-	return apiRequest(`${draftReceiptUrl(id)}?version=${version}`, { method: "DELETE" });
+	return checkedReceipt(
+		apiRequest<ExpenseDraftResponse>(`${draftReceiptUrl(id)}?version=${version}`, {
+			method: "DELETE",
+		}),
+		id,
+		version,
+		false,
+	);
 }

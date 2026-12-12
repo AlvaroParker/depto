@@ -10,6 +10,11 @@ import {
 	type StoredReceipt,
 } from "@/lib/types/receipt";
 
+const unconfirmed = {
+	code: "RECEIPT_UNCONFIRMED",
+	message: "No pudimos confirmar si el comprobante quedó guardado.",
+};
+
 /** Sends a receipt file with progress, which fetch cannot report. */
 export function putReceiptFile<T>(
 	path: string,
@@ -36,8 +41,9 @@ export function putReceiptFile<T>(
 			} catch {
 				payload = null;
 			}
-			if (request.status >= 200 && request.status < 300) resolve(Ok(payload as T));
-			else
+			if (request.status >= 200 && request.status < 300) {
+				resolve(payload && typeof payload === "object" ? Ok(payload as T) : Err(unconfirmed));
+			} else
 				resolve(
 					Err({
 						...(isApiError(payload) ? payload : { message: "No pudimos subir el comprobante." }),
@@ -45,10 +51,13 @@ export function putReceiptFile<T>(
 					}),
 				);
 		});
-		request.addEventListener("error", () =>
-			resolve(Err({ code: "NETWORK_ERROR", message: "Se perdió la conexión durante la carga." })),
-		);
-		request.send(file);
+		for (const event of ["error", "abort", "timeout"])
+			request.addEventListener(event, () => resolve(Err(unconfirmed)));
+		try {
+			request.send(file);
+		} catch {
+			resolve(Err(unconfirmed));
+		}
 	});
 }
 
@@ -57,13 +66,21 @@ export function putReceiptFile<T>(
  * attaches a first one when it is null. Any other file stays and the request fails with
  * `RECEIPT_CHANGED`.
  */
-export function uploadReceipt(
+export async function uploadReceipt(
 	expenseId: string,
 	file: File,
 	replaces: StoredReceipt | null,
 	onProgress?: (percent: number) => void,
 ): Promise<Result<ExpenseDetail, ReceiptApiError>> {
-	return putReceiptFile(`/api/expenses/${expenseId}/receipt`, file, onProgress, {
-		[REPLACES_RECEIPT_HEADER]: replaces?.id ?? REPLACES_NO_RECEIPT,
-	});
+	const result = await putReceiptFile<ExpenseDetail>(
+		`/api/expenses/${expenseId}/receipt`,
+		file,
+		onProgress,
+		{
+			[REPLACES_RECEIPT_HEADER]: replaces?.id ?? REPLACES_NO_RECEIPT,
+		},
+	);
+	return result.ok && (result.val?.id !== expenseId || !result.val.receiptFilename)
+		? Err(unconfirmed)
+		: result;
 }

@@ -211,6 +211,13 @@ describe("saving a new draft", () => {
 		} as ExpenseDraft;
 	}
 
+	const uploadedDraft = () =>
+		storedDraft({
+			participants: [],
+			receipt: { filename: file.name, contentType: file.type, sizeBytes: file.size },
+			version: 2,
+		});
+
 	async function writeDraft() {
 		const user = userEvent.setup();
 		const { container } = renderForm();
@@ -224,7 +231,7 @@ describe("saving a new draft", () => {
 	beforeEach(() => {
 		vi.mocked(putReceiptFile)
 			.mockReset()
-			.mockResolvedValue(Ok({ draft: storedDraft() }));
+			.mockResolvedValue(Ok({ draft: uploadedDraft() }));
 		navigate.mockReset();
 	});
 	afterEach(() => {
@@ -237,7 +244,7 @@ describe("saving a new draft", () => {
 		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answerCreation = resolve)));
 		let finishUpload = () => {};
 		vi.mocked(putReceiptFile).mockReturnValue(
-			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: storedDraft() })))),
+			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: uploadedDraft() })))),
 		);
 		const user = await writeDraft();
 		const name = screen.getByLabelText("Nombre del gasto");
@@ -322,6 +329,9 @@ describe("saving a new draft", () => {
 			return;
 		}
 		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
+		vi.mocked(putReceiptFile).mockResolvedValueOnce(
+			Ok({ draft: { ...uploadedDraft(), id: "draft-2" } }),
+		);
 		await user.click(button);
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-2"));
 		const [first, second] = fetcher.mock.calls.map(
