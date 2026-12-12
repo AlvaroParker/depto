@@ -2,14 +2,16 @@
 
 import { LoaderCircle, Mail, Save, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useState, useTransition } from "react";
+import { type FormEvent, useId, useState, useSyncExternalStore, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { focusLinkedSection } from "@/components/settings/focus-linked-section";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { changeEmail, sendEmailVerification } from "@/lib/api/account-access";
-import type { EmailVerificationOutcome } from "@/lib/types/account-email";
+import type { EmailChangeResponse } from "@/lib/types/account-email";
+
+const subscribe = () => () => undefined;
 
 interface EmailSettingsProps {
 	email: string | null;
@@ -18,12 +20,14 @@ interface EmailSettingsProps {
 	verified: boolean;
 }
 
-function savedNotice(email: string, verification: EmailVerificationOutcome): string {
+function savedNotice({ email, verification }: EmailChangeResponse): string {
 	switch (verification) {
+		case "unchanged":
+			return `Tu correo ${email} ya estaba guardado.`;
 		case "sent":
 			return `Guardamos tu correo y enviamos un enlace a ${email}. Ábrelo y pulsa «Verificar correo».`;
 		case "limited":
-			return "Guardamos tu correo. Ya enviamos varios enlaces; espera una hora para pedir otro.";
+			return "Guardamos tu correo. Alcanzaste el límite de solicitudes. Espera hasta una hora para pedir otro enlace.";
 		case "mail_unavailable":
 			return "Guardamos tu correo. Quedará sin verificar mientras la instalación no pueda enviar correos.";
 		default:
@@ -41,6 +45,13 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 	const [pendingAction, setPendingAction] = useState<"change" | "send" | null>(null);
 	const [pending, startTransition] = useTransition();
 	const formRef = useInvalidFieldFocus(pending, errors);
+	// Without a saved address the password form is visible before hydration.
+	const hydrated = useSyncExternalStore(
+		subscribe,
+		() => true,
+		() => false,
+	);
+	const disabled = !hydrated || pending;
 
 	function clearFeedback() {
 		setErrors({});
@@ -74,10 +85,12 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 			});
 			if (result.err) {
 				setErrors(result.val.errors ?? { form: [result.val.message] });
+				// The server may have saved the change before the connection was lost.
+				if (!result.val.errors) router.refresh();
 				return;
 			}
 			setEditing(false);
-			setNotice(savedNotice(result.val.email, result.val.verification));
+			setNotice(savedNotice(result.val));
 			router.refresh();
 		});
 	}
@@ -169,6 +182,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 			<form
 				className={editing ? "mt-5 grid gap-5" : "hidden"}
 				id={formId}
+				method="post"
 				noValidate
 				onSubmit={submit}
 				ref={formRef}
@@ -179,12 +193,14 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 							<Field
 								autoCapitalize="none"
 								autoComplete="email"
-								disabled={pending}
+								disabled={disabled}
 								error={errors.email?.[0]}
 								hint={
-									verified
-										? "Para verificar el correo nuevo, abre el enlace que te enviaremos y pulsa «Verificar correo»."
-										: undefined
+									!mailAvailable
+										? "El correo nuevo quedará sin verificar hasta que se pueda enviar el enlace."
+										: verified
+											? "Para verificar el correo nuevo, abre el enlace que te enviaremos y pulsa «Verificar correo»."
+											: undefined
 								}
 								id="email-settings-email"
 								label={email ? "Correo nuevo" : "Tu correo"}
@@ -194,7 +210,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 							/>
 							<Field
 								autoComplete="current-password"
-								disabled={pending}
+								disabled={disabled}
 								error={errors.currentPassword?.[0]}
 								hint="Confirma que eres tú."
 								id="email-settings-password"
@@ -205,7 +221,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 							/>
 						</div>
 						<div className="flex justify-end">
-							<Button className="w-full sm:w-auto" disabled={pending} type="submit">
+							<Button className="w-full sm:w-auto" disabled={disabled} type="submit">
 								{pending ? (
 									<LoaderCircle aria-hidden className="animate-spin" size={16} />
 								) : (

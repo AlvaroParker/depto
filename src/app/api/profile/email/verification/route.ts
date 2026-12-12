@@ -9,7 +9,7 @@ const FAILURES = {
 		status: 409,
 	},
 	limited: {
-		message: "Ya enviamos varios enlaces. Revisa tu correo o espera una hora para pedir otro.",
+		message: "Alcanzaste el límite de solicitudes. Espera hasta una hora para pedir otro enlace.",
 		status: 429,
 	},
 	mail_failed: {

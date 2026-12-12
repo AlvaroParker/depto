@@ -135,6 +135,33 @@ test("verifies an email and recovers the account with it", async ({ browser, pag
 	await visitorContext.close();
 });
 
+test("reconciles a saved email when the reply was lost", async ({ browser, page }) => {
+	const username = await createAccount(browser, "correo");
+	const address = `nuevo-${username}@example.com`;
+	await signIn(page, username);
+	await page.goto("/settings");
+	const section = page.getByRole("region", { name: "Correo" });
+	await section.getByRole("button", { name: "Cambiar correo" }).click();
+	await section.getByLabel("Correo nuevo").fill(address);
+	await section.getByLabel("Tu contraseña").fill(password());
+	await page.route(
+		"**/api/profile/email",
+		async (route) => {
+			const saved = await route.fetch();
+			expect(saved.ok()).toBe(true);
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	const save = section.getByRole("button", { name: "Guardar correo" });
+	await save.click();
+	await expect(section.getByText(address, { exact: true })).toBeVisible();
+	await save.click();
+	await expect(section.getByRole("status")).toContainText("ya estaba guardado");
+	await expect(section.getByText("Sin verificar", { exact: true })).toBeVisible();
+	expect(mailTo(address, VERIFY_SUBJECT)).toHaveLength(1);
+});
+
 test("lists open sessions and ends them from another device", async ({ browser, page }) => {
 	const username = await createAccount(browser, "sesiones");
 	const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext()));

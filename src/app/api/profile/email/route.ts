@@ -20,13 +20,10 @@ export async function PUT(request: Request): Promise<Response> {
 	);
 	if ("response" in confirmed) return confirmed.response;
 	if (confirmed.outcome === "email_taken") return accountConflictResponse("email_taken");
-	if (confirmed.outcome === "unchanged") {
-		const message = "Ese ya es tu correo.";
-		return NextResponse.json({ errors: { email: [message] }, message }, { status: 400 });
-	}
-	// The new address is saved even if its verification email could not be sent.
+	// A retry after a lost response confirms the saved address without sending another link.
 	return NextResponse.json<EmailChangeResponse>({
 		email: normalizeEmail(parsed.data.email),
-		verification: await sendEmailVerification(account.id),
+		verification:
+			confirmed.outcome === "unchanged" ? "unchanged" : await sendEmailVerification(account.id),
 	});
 }

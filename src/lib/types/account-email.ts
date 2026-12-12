@@ -3,5 +3,5 @@ export type EmailVerificationOutcome =
 
 export interface EmailChangeResponse {
 	email: string;
-	verification: EmailVerificationOutcome;
+	verification: EmailVerificationOutcome | "unchanged";
 }

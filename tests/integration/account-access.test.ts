@@ -153,6 +153,16 @@ describe("account access", () => {
 		return issued.link.token;
 	};
 
+	it("requires a browser session for changes to email and devices", async () => {
+		actAs("ana");
+		const appRequest = () => request(undefined, undefined, { authorization: "Bearer fixture" });
+		expect((await changeEmail(appRequest())).status).toBe(401);
+		expect((await sendVerification(appRequest())).status).toBe(401);
+		expect((await endOtherSessions(appRequest())).status).toBe(401);
+		const params = Promise.resolve({ id: "device" });
+		expect((await endSession(appRequest(), { params })).status).toBe(401);
+	});
+
 	describe("sessions", () => {
 		it("requires a device record at upgrade and rejects its session on a legacy Worker", async () => {
 			const legacy = { displayName: "Ana", sub: "ana", username: "ana" };
@@ -305,6 +315,12 @@ describe("account access", () => {
 				email: "nuevo@example.com",
 				verification: "sent",
 			});
+			// The first request committed but its response may not have reached the browser.
+			expect(await (await change("nuevo@example.com")).json()).toEqual({
+				email: "nuevo@example.com",
+				verification: "unchanged",
+			});
+			expect(outbox).toHaveLength(1);
 			expect((await verifyEmail(request({ token: forOldAddress }))).status).toBe(410);
 			// Returning to the first address does not bring its old link back.
 			await change("bruno@example.com");
