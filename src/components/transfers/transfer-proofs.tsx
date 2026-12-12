@@ -116,7 +116,7 @@ export function TransferProofs({
 							hint={
 								proofs.length
 									? "JPG, PNG o WebP · máximo 10 MB · los anteriores se conservan"
-									: "JPG, PNG o WebP · máximo 10 MB · privado del hogar"
+									: "JPG, PNG o WebP · máximo 10 MB. Solo quienes enviaron y recibieron esta transferencia pueden verlo."
 							}
 							id="transfer-new-proof"
 							label="Nuevo comprobante"

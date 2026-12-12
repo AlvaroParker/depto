@@ -52,7 +52,6 @@ En MCP, `read_expense_file` requiere el permiso `expenses:read` para la casa aut
 transferencia visible, busca el último de esa transferencia adjunto al gasto solicitado. Si no
 encuentra ninguno, devuelve `NOT_FOUND`.
 
-
 ## En la aplicación
 
 Las pantallas están en `/transfers`. Solo quien hizo una transferencia y quien la recibió pueden
@@ -70,8 +69,9 @@ Si ya transferiste dinero que no paga ningún gasto, Depto lo avisa en todas las
 **Registrar otro monto** y **Registrar pago total** pide confirmar que se trata de otra transferencia.
 También avisa si ya registraste el mismo monto a la misma persona para el mismo día.
 
-Para usar dinero retenido en un gasto eliminado, primero hay que restaurar el gasto. Esta versión
-solo permite hacerlo con la herramienta MCP `restore_expense`.
+Para usar dinero retenido en un gasto eliminado, abre **Gastos → Gastos eliminados** y revisa
+qué deudas volverían a contar antes de restaurarlo. También puedes usar la herramienta MCP
+`restore_expense`.
 
 ## Actualizar una instalación
 

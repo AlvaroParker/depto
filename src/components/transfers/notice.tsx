@@ -34,10 +34,7 @@ export function Notice({
 	);
 }
 
-/**
- * Explains money kept by deleted expenses. It is the only place that says how to restore one, so it
- * can link to a screen for that as soon as there is one.
- */
+/** Restoring the expense also restores the original application of this transfer. */
 export function HeldMoneyNotice({
 	amountMinor,
 	expenseNames,
@@ -57,9 +54,12 @@ export function HeldMoneyNotice({
 			</p>
 			<p className="mt-2">
 				{sent ? "No transfieras de nuevo por esto. " : ""}
-				Para recuperarlo, pide a tu asistente conectado a Depto que restaure{" "}
-				{one ? "el gasto" : "los gastos"}. Después {sent ? "podrás" : "quien transfirió podrá"}{" "}
-				dejarlo aplicado o usarlo en otro gasto.
+				Para recuperarlo, revisa y restaura {one ? "el gasto" : "los gastos"} en{" "}
+				<Link className="font-semibold underline underline-offset-4" href="/expenses/deleted">
+					Gastos eliminados
+				</Link>
+				. Después {sent ? "podrás" : "quien transfirió podrá"} dejarlo aplicado o usarlo en otro
+				gasto.
 			</p>
 		</Notice>
 	);

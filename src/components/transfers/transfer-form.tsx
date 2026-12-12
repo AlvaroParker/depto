@@ -28,7 +28,7 @@ import type {
 import type { PayableExpense } from "@/lib/util/allocate-transfer";
 import { paymentProofFileError } from "@/lib/util/attachment-file";
 import { addDays, santiagoDate } from "@/lib/util/calendar";
-import { parseClpAmount } from "@/lib/util/clp-amount";
+import { parseClpAmount } from "@/lib/util/clp-input";
 import { expenseCountLabel, formatMoney } from "@/lib/util/format";
 
 interface TransferFormProps {
@@ -91,7 +91,7 @@ export function TransferForm({
 	const heading = useRef<HTMLHeadingElement>(null);
 	const moveFocus = useRef<"heading" | keyof FieldErrors | null>(null);
 
-	const amountMinor = parseClpAmount(amount);
+	const amountMinor = parseClpAmount(amount) || null;
 	const owed = new Map(expenses.map((expense) => [expense.expenseId, expense]));
 	const chosen = choice.order.flatMap((id) => owed.get(id) ?? []);
 	const selectedIds =
@@ -128,7 +128,8 @@ export function TransferForm({
 		const next: FieldErrors = {};
 		if (!amount.trim()) next.amount = "Ingresa el monto que transferiste.";
 		else if (amountMinor === null)
-			next.amount = "Escribe el monto en pesos, sin decimales. Por ejemplo, 25.000.";
+			next.amount =
+				"Escribe un monto mayor que cero, en pesos y sin decimales. Por ejemplo, 25.000.";
 		else if (choice.mode === "oldest" && amountMinor > payable)
 			next.amount = `No puede superar lo que le debes: ${formatMoney(payable)}.`;
 		if (!paidOn) next.paidOn = "Indica qué día hiciste la transferencia.";
@@ -386,7 +387,7 @@ export function TransferForm({
 					accept={PAYMENT_PROOF_CONTENT_TYPES}
 					disabled={pending}
 					file={file}
-					hint="JPG, PNG o WebP · máximo 10 MB · privado del hogar"
+					hint="JPG, PNG o WebP · máximo 10 MB. Solo tú y quien recibe la transferencia pueden verlo."
 					id="transfer-proof"
 					label="Comprobante (opcional)"
 					onChange={(selected) => edit(() => setFile(selected), "proof")}

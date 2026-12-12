@@ -104,6 +104,9 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	await openForm(page);
 	await page.getByRole("button", { name: "Revisar transferencia" }).click();
 	await expect(page.getByLabel("Monto transferido")).toBeFocused();
+	await page.getByLabel("Monto transferido").fill("0");
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	await expect(page.getByText(/monto mayor que cero/)).toBeVisible();
 	await page.getByLabel("Monto transferido").fill("7.000");
 	await page.getByRole("button", { name: "Ayer" }).click();
 	await page.getByLabel("Comprobante (opcional)").setInputFiles({
