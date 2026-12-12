@@ -54,6 +54,9 @@ const splitModeOptions: Array<{
 	},
 ];
 
+/** An option that cannot be changed, either by its own rule or because the form is being saved. */
+const CLOSED_OPTION = "has-disabled:cursor-not-allowed has-disabled:opacity-60";
+
 const paidInputId = (participantId: string) => `paid-${participantId}`;
 const paidErrorId = (participantId: string) => `paid-${participantId}-error`;
 
@@ -409,6 +412,7 @@ export function ExpenseFields({
 				<div className="min-w-0 sm:col-span-2">
 					<Field
 						autoFocus={autoFocusName}
+						className="disabled:opacity-60"
 						error={errors.name?.[0]}
 						id="name"
 						label="Nombre del gasto"
@@ -436,7 +440,7 @@ export function ExpenseFields({
 							</span>
 							<select
 								aria-invalid={Boolean(errors.kindId)}
-								className="border-line-strong bg-paper text-ink focus:border-accent focus:ring-accent/15 min-h-12 w-full max-w-full min-w-0 rounded-xl border px-4 text-base outline-none focus:ring-3"
+								className="border-line-strong bg-paper text-ink focus:border-accent focus:ring-accent/15 min-h-12 w-full max-w-full min-w-0 rounded-xl border px-4 text-base outline-none focus:ring-3 disabled:opacity-60"
 								id="kindId"
 								name="kindId"
 								onChange={(event) => fields.setKindId(event.target.value)}
@@ -469,6 +473,7 @@ export function ExpenseFields({
 					) : null}
 				</div>
 				<Field
+					className="disabled:opacity-60"
 					disabled={financialFieldsLocked}
 					error={fields.amountInvalid ? CLP_INPUT_ERROR : errors.amountMinor?.[0]}
 					hint="Monto entero en pesos chilenos"
@@ -532,7 +537,7 @@ export function ExpenseFields({
 										selected
 											? "border-accent/45 bg-accent/8 text-ink"
 											: "border-line bg-paper text-ink-muted"
-									} ${selectionLocked ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+									} cursor-pointer ${CLOSED_OPTION}`}
 									key={participant.id}
 								>
 									<input
@@ -625,7 +630,7 @@ export function ExpenseFields({
 									<label
 										className={`focus-within:outline-accent relative grid min-w-0 grid-cols-[auto_1fr] items-start gap-x-3 gap-y-1 rounded-xl border p-3 transition-colors focus-within:outline-2 focus-within:outline-offset-2 sm:grid-cols-1 sm:gap-2 sm:p-4 ${
 											selected ? "border-accent/50 bg-accent/8" : "border-line bg-paper"
-										} ${optionDisabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong cursor-pointer"}`}
+										} not-has-disabled:hover:border-line-strong cursor-pointer ${CLOSED_OPTION}`}
 										key={option.value}
 									>
 										<input
@@ -773,14 +778,15 @@ export function ExpenseFields({
 									<label
 										className={`flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 ${
 											paid ? "border-positive/40 bg-positive/10" : "border-line bg-paper"
-										} ${shareAmount === 0 && !paid ? "cursor-not-allowed opacity-55" : "cursor-pointer"}`}
+										} cursor-pointer ${CLOSED_OPTION}`}
 										key={participant.id}
 									>
 										<input
 											aria-describedby={withoutAmount ? paidErrorId(participant.id) : undefined}
 											aria-invalid={withoutAmount}
 											checked={paid}
-											className="accent-positive size-4"
+											// Leaves room for the messages below when focus scrolls here.
+											className="accent-positive size-4 scroll-mb-28"
 											disabled={fields.hasAmountErrors || (shareAmount === 0 && !paid)}
 											id={paidInputId(participant.id)}
 											onChange={(event) => fields.togglePaid(participant.id, event.target.checked)}
@@ -813,6 +819,7 @@ export function ExpenseFields({
 
 				<div className="min-w-0">
 					<Field
+						className="disabled:opacity-60"
 						error={errors.expenseDate?.[0]}
 						id="expenseDate"
 						label="Fecha"
@@ -825,6 +832,7 @@ export function ExpenseFields({
 				</div>
 				<div className="min-w-0 sm:col-span-2">
 					<TextareaField
+						className="disabled:opacity-60"
 						error={errors.description?.[0]}
 						id="description"
 						label="Descripción (opcional)"
@@ -836,7 +844,9 @@ export function ExpenseFields({
 					/>
 				</div>
 				{isNew ? (
-					<label className="border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 sm:col-span-2">
+					<label
+						className={`border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 sm:col-span-2 ${CLOSED_OPTION}`}
+					>
 						<span className="flex min-w-0 items-start gap-3">
 							<span className="bg-accent/10 text-accent-strong mt-0.5 grid size-9 shrink-0 place-items-center rounded-full">
 								<Mail aria-hidden size={17} />
