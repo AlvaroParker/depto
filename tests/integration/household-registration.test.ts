@@ -118,16 +118,15 @@ describe("household registration without an account", () => {
 		used: 1,
 	};
 
-	it.each([undefined, "", "private", "PUBLIC", "invite-only"])(
-		"keeps registration closed when the mode is %j, even with a valid link",
-		async (mode) => {
+	it("keeps private, absent and invalid modes closed even with a valid link", async () => {
+		const token = await issueLink();
+		for (const mode of [undefined, "", "private", "PUBLIC", "invite-only"]) {
 			state.mode = mode;
-			const token = await issueLink();
 			expect((await post({ ...person("berta"), token })).status).toBe(403);
 			expect((await post(person("berta"))).status).toBe(403);
-			expect(await totals()).toEqual(ONE_HOUSEHOLD);
-		},
-	);
+		}
+		expect(await totals()).toEqual(ONE_HOUSEHOLD);
+	});
 
 	it("turns one link into a participating admin with their own household and categories", async () => {
 		expect((await post(person("berta"))).status).toBe(403);

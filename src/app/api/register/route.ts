@@ -59,7 +59,7 @@ export async function POST(request: Request): Promise<Response> {
 		const response = refusal(
 			429,
 			"TOO_MANY_ATTEMPTS",
-			"Hubo demasiados intentos desde tu conexión. Espera una hora e inténtalo nuevamente.",
+			"Hubo demasiados intentos desde tu conexión. El bloqueo dura hasta una hora.",
 		);
 		response.headers.set("Retry-After", String(RATE_LIMIT.blockMs / 1000));
 		return response;

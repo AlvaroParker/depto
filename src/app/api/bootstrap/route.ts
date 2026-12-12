@@ -7,7 +7,11 @@ import { NewHouseholdInputSchema, type BootstrapStatus } from "@/lib/types/user"
 
 function alreadyCompletedResponse() {
 	return NextResponse.json(
-		{ message: "La configuración inicial ya fue completada." },
+		{
+			code: "SETUP_COMPLETED",
+			message:
+				"Esta instalación ya está configurada. Si creaste tu cuenta, ingresa con los datos que elegiste.",
+		},
 		{ status: 409 },
 	);
 }

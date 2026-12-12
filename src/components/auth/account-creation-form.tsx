@@ -37,6 +37,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 	const [created, setCreated] = useState(false);
 	const fieldErrors = formError?.errors ?? {};
 	const expired = formError?.code === "INVITATION_INVALID";
+	const closed = expired || formError?.code === "SETUP_COMPLETED";
 	const [pending, startTransition] = useTransition();
 
 	// The first rejected field may be off screen on a phone, far above the submit button.
@@ -171,7 +172,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 					type="password"
 				/>
 			</div>
-			<Button className="mt-1 w-full" disabled={pending || expired} type="submit">
+			<Button className="mt-1 w-full" disabled={pending || closed} type="submit">
 				{joining ? <UserPlus aria-hidden size={18} /> : <House aria-hidden size={18} />}
 				{joining
 					? pending
@@ -190,7 +191,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 					tabIndex={-1}
 				>
 					{formError.message}
-					{expired ? (
+					{closed ? (
 						<div className="text-accent-strong mt-1 flex flex-wrap gap-x-4 font-semibold underline underline-offset-4">
 							<Link className="inline-flex min-h-11 items-center" href="/login">
 								Ingresar

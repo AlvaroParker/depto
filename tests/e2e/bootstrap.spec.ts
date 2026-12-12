@@ -3,6 +3,7 @@ import { expectHouseholdAdmin } from "./helpers";
 import { expectNoAccessibilityViolations } from "./ui-quality";
 
 test("creates the first household and its participating admin on a first deployment", async ({
+	browser,
 	page,
 }) => {
 	if (!process.env.E2E_BOOTSTRAP) {
@@ -18,6 +19,16 @@ test("creates the first household and its participating admin on a first deploym
 	await expect(page.getByRole("heading", { name: "Crea tu casa" })).toBeVisible();
 	await expectNoAccessibilityViolations(page, "/setup on a fresh deployment");
 
+	// Keep another copy of setup open. It must offer sign-in if setup completes in the meantime.
+	const other = await browser.newPage();
+	await other.goto("/setup");
+	await other.getByLabel("Nombre de la casa").fill("Otra casa");
+	await other.getByLabel("Tu nombre").fill("Otra persona");
+	await other.getByLabel("Usuario", { exact: true }).fill("otra");
+	await other.getByLabel("Correo").fill("otra@example.com");
+	await other.getByLabel("Contraseña", { exact: true }).fill(password);
+	await other.getByLabel("Repetir contraseña").fill(password);
+
 	await page.getByLabel("Nombre de la casa").fill("Casa nueva");
 	await page.getByLabel("Tu nombre").fill("Primera persona");
 	await page.getByLabel("Usuario", { exact: true }).fill("primera");
@@ -30,21 +41,13 @@ test("creates the first household and its participating admin on a first deploym
 	await page.waitForURL("/");
 	await expect(page.getByText("Tu resumen", { exact: true })).toBeVisible();
 	await expectHouseholdAdmin(page, true);
-	const secondBootstrapStatus = await page.evaluate(async (firstPassword) => {
-		return (
-			await fetch("/api/bootstrap", {
-				body: JSON.stringify({
-					displayName: "Otra persona",
-					email: "otra@example.com",
-					householdName: "Otra casa",
-					password: firstPassword,
-					passwordConfirmation: firstPassword,
-					username: "otra",
-				}),
-				headers: { "content-type": "application/json" },
-				method: "POST",
-			})
-		).status;
-	}, password);
-	expect(secondBootstrapStatus).toBe(409);
+	const retry = other.waitForResponse("**/api/bootstrap");
+	const submit = other.getByRole("button", { name: "Crear la casa" });
+	await submit.click();
+	expect((await retry).status()).toBe(409);
+	const notice = other.getByRole("alert").filter({ hasText: "ya está configurada" });
+	await expect(notice).toBeFocused();
+	await expect(notice.getByRole("link", { name: "Ingresar" })).toHaveAttribute("href", "/login");
+	await expect(submit).toBeDisabled();
+	await other.close();
 });
