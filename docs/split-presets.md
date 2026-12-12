@@ -6,7 +6,7 @@ una sugerencia por categoría, una por comercio, una por regla recurrente y una 
 Cada criterio funciona por separado. Para reasignar un criterio, quítalo primero de la división
 anterior. Dos divisiones de la misma casa no pueden reservar el mismo criterio ni el mismo nombre.
 
-En **Agregar gasto** o **Editar gasto**, abre **Ver divisiones**. Revisa los montos y elige
+Al agregar o editar un gasto o retomar un borrador, abre **Ver divisiones**. Revisa los montos y elige
 **Aplicar división** para copiar las partes al formulario. Puedes corregirlas antes de guardar.
 Si cambias el total, ajusta las partes o vuelve a aplicar la división. Al reemplazar el reparto,
 vuelve a marcar los reembolsos iniciales que correspondan. Se conservan las confirmaciones
@@ -15,7 +15,7 @@ abiertas que el usuario no puede recalcular quedan fuera de este flujo.
 
 ## Integración
 
-- Aplica `0029_split_presets.sql` antes de publicar. Solo añade una tabla y sus índices.
+- Aplica `0028_split_presets.sql` antes de publicar. Solo añade una tabla y sus índices.
   La versión anterior de la aplicación sigue leyendo y escribiendo los mismos gastos.
 - `readPresetCatalog(actor)` en `src/lib/db/split-presets.ts` obtiene las divisiones, las personas
   en orden de reparto y las reglas habilitadas de la casa del actor. Para gestionar divisiones,

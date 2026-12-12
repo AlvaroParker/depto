@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { changeSplitPreset, readPresetCatalog } from "@/lib/db/split-presets";
 import { createExpense, findExpenseById } from "@/lib/db/expenses";
@@ -9,6 +8,7 @@ import { insertTestHousehold, insertTestUser } from "../fixtures/households";
 import {
 	applyMigrations,
 	createUnmigratedTestBindings,
+	migrationFiles,
 	type TestBindings,
 } from "../fixtures/miniflare";
 
@@ -38,9 +38,7 @@ let db: D1Database;
 beforeEach(async () => {
 	fixture = await createUnmigratedTestBindings();
 	db = fixture.database;
-	const previous = (await readdir("migrations"))
-		.filter((file) => file.endsWith(".sql") && file < "0029")
-		.sort();
+	const previous = (await migrationFiles()).filter((file) => file < "0028");
 	await applyMigrations(db, previous);
 	await insertTestHousehold(db, householdId, "Casa de prueba", "");
 	await insertTestHousehold(db, other.householdId, "Otra", "other-");
@@ -53,7 +51,7 @@ beforeEach(async () => {
 		});
 });
 afterEach(async () => fixture.dispose());
-const migrate = () => applyMigrations(db, ["0029_split_presets.sql"]);
+const migrate = () => applyMigrations(db, ["0028_split_presets.sql"]);
 
 it("upgrades populated D1 and keeps legacy writes and historical snapshots independent of preset changes", async () => {
 	const before = (
