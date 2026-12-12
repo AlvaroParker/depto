@@ -5,7 +5,9 @@ import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./u
 
 // The server keeps one registration mode per run: `private` by default, `public` with
 // `pnpm test:e2e:registration`. The integration tests cover every mode.
-const isPublic = process.env.REGISTRATION_MODE === "public";
+// Wrangler types the variable as the value in wrangler.jsonc, but each run may override it.
+const mode: string | undefined = process.env.REGISTRATION_MODE;
+const isPublic = mode === "public";
 
 function password(): string {
 	const value = process.env.E2E_PASSWORD;
