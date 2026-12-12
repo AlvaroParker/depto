@@ -74,6 +74,7 @@ function add(a: number, b: number) {
 function balance(beforeUndatedMinor = 0, undatedMinor = 0) {
 	return {
 		amountMinor: undatedMinor ? null : beforeUndatedMinor,
+		minimumMinor: beforeUndatedMinor - undatedMinor,
 		beforeUndatedMinor,
 		undatedMinor,
 	};

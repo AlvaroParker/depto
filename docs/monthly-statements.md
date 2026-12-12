@@ -1,0 +1,53 @@
+# Estado de cuenta mensual
+
+En **Resumen → Estado de cuenta**, cada integrante puede revisar su mes en la casa seleccionada.
+Los montos están en pesos chilenos enteros. El informe recalcula los períodos con los datos vigentes
+al consultar. No conserva una foto de lo que se sabía al cierre de cada mes.
+
+## Cómo cuadrar un mes
+
+- **Gastos** usa la fecha del gasto. Tu consumo suma tus partes. Lo que pagaste suma una vez cada
+  compra que pagaste, incluso si no participaste en el reparto. Lo que adelantaste por otras
+  personas suma solo las partes de ellas. No se conoce otra fecha para el cargo del comercio.
+- **Transferencias** usa solo la fecha de pago informada (`paid_on`). Cada transferencia cuenta una
+  vez, aunque cubra varios gastos. El registro (`created_at`) y los cambios se muestran en horario
+  de Santiago. Nunca se usan para adivinar la fecha de pago.
+- **Saldos** separa lo que debes de lo que te deben, por persona y en total. En cada sentido, al
+  saldo inicial se le suman las partes nuevas y se le restan los abonos aplicados del mes. Un abono
+  cuenta desde el día del pago o, si se reasignó, desde la reasignación. Nunca antes del gasto.
+  El saldo final de un mes abre el siguiente si los datos no cambian.
+
+Por ejemplo, si te correspondían $10.001 de una compra de noviembre y transferiste $7.000 el 1 de
+diciembre, noviembre cierra con $10.001 por pagar. Diciembre abre con esos $10.001, registra $7.000
+enviados y cierra con $3.001. Si te deben $3.001 en sentido contrario, ambas deudas siguen visibles.
+
+## Correcciones y datos incompletos
+
+Las correcciones de monto, fecha o reparto modifican el mes del gasto. Eliminarlo lo excluye y
+retiene los abonos. Restaurarlo vuelve a incluirlo. Liberar un pago deja el dinero sin aplicar hasta
+que se reasigne. Ninguna de esas operaciones crea otra transferencia. Anular un pago lo excluye de
+los movimientos de dinero. Los ajustes y reversas se consultan por mes de registro y ya están
+reflejados en los datos vigentes. No se suman de nuevo.
+
+Los pagos sin fecha aparecen aparte, para todos los meses. Si falta la fecha de aplicación,
+el saldo afectado es incierto. El mínimo descuenta todos esos abonos y el máximo ninguno.
+La parte del gasto muestra lo pendiente hoy. Las partes pagadas sin respaldo en el registro
+también generan incertidumbre. Un pago reconstruido sin verificar puede haber sido mayor que la
+porción conservada. El [registro de transferencias](transfer-ledger.md) no permite recuperar
+marcas reabiertas antes del registro ni reconstruir cambios anteriores al historial.
+
+## Contrato de lectura
+
+`getMonthlyStatement(actor, "AAAA-MM", db?)` en `src/lib/db/monthly-statement.ts` usa una sola
+lectura por lotes de D1. Recibe el `MemberActor` autenticado y comprueba cuenta, casa y participante
+activo en ese mismo lote. Devuelve `Ok(null)` si ya no hay acceso. Conserva a las contrapartes que
+salieron. No habilita acceso de exintegrantes, permisos de exportación ni herramientas MCP.
+
+`MonthlyStatement` en `src/lib/util/monthly-statement.ts` identifica la base `current_restated`,
+la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMinor` es nulo, usa
+`minimumMinor` y `beforeUndatedMinor`. Las líneas de `counterparties` enlazan `expenseId`, `shareId`,
+`transferId` y `allocationId`. `changes` incluye `eventId`. Solo `cash` suma al flujo del mes.
+`undated` y `reserved` abarcan todo el historial y `adjustments` identifica las transferencias con
+cambios ese mes. Estas listas pueden compartir una misma transferencia. Usa su `id` para identificarla.
+Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo
+del intervalo como deuda efectiva.

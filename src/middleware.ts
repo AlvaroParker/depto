@@ -16,6 +16,7 @@ export const config = {
 	matcher: [
 		"/",
 		"/expenses/:path*",
+		"/statements/:path*",
 		"/settings/:path*",
 		"/household/:path*",
 		"/households/:path*",
