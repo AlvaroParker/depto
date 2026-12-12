@@ -13,6 +13,8 @@ import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import { Button } from "@/components/ui/button";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import type { Participant } from "@/lib/types/participant";
+import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 
 interface Change {
@@ -27,9 +29,20 @@ type Describe = (
 ) => Change[];
 
 /** Writes a group the way a person would read it, leaving out what both versions share. */
-function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Describe {
+function describer(expenseKinds: ExpenseKind[], participants: Participant[]): Describe {
+	const names = new Map(participants.map((person) => [person.id, person.name]));
 	const people = (ids: string[]) =>
 		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
+
+	/** The amount is what the mark settles, and it can differ while the people are the same. */
+	function paid(content: ExpenseDraftContent): string {
+		const shares = draftShares(content, [...names.keys()]);
+		return (
+			content.initialPaidParticipantIds
+				.map((id) => `${people([id])}${shares[id] ? ` ${formatMoney(shares[id])}` : ""}`)
+				.join(", ") || "Nadie"
+		);
+	}
 
 	function split({ itemization, shareAllocations, splitMode }: ExpenseDraftContent): string {
 		if (itemization) {
@@ -51,8 +64,9 @@ function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Des
 			case "expenseDate":
 				return content.expenseDate ? formatExpenseDate(content.expenseDate) : "Sin fecha";
 			case "initialPaidParticipantIds":
+				return paid(content);
 			case "participantIds":
-				return people(content[field]);
+				return people(content.participantIds);
 			case "kindId":
 				return content.kindId
 					? (expenseKinds.find((kind) => kind.id === content.kindId)?.name ?? "Otra categoría")
@@ -73,6 +87,7 @@ function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Des
 	// Only a group that joins several decisions needs to name each one.
 	const labels: Partial<Record<DraftField, string>> = {
 		amountMinor: "Monto",
+		initialPaidParticipantIds: "Ya pagó su parte",
 		itemization: "División",
 		paidByParticipantId: "Pagó",
 		participantIds: "Participan",
@@ -83,19 +98,19 @@ function describer(expenseKinds: ExpenseKind[], names: Map<string, string>): Des
 		const combined = group.fields.includes("amountMinor") && group.fields.length > 1;
 		const rows = new Map<string, string>();
 		for (const field of group.fields) {
-			if (!sameField(field, content, other))
+			// The same mark settles another amount when anything else in the group differs.
+			const settled = combined && field === "initialPaidParticipantIds";
+			if (settled || !sameField(field, content, other))
 				rows.set((combined && labels[field]) || group.label, value(field, content));
 		}
 		return [...rows].map(([label, text]) => ({ label, value: text }));
 	};
 }
 
-/** A long description is cut short. People and amounts never are, because they decide the choice. */
+/** Always the whole text, line breaks included. A cut could hide exactly what differs. */
 function ChangeText({ change, labeled = true }: { change: Change; labeled?: boolean }) {
 	return (
-		<span
-			className={`[overflow-wrap:anywhere] ${change.label === "Descripción" ? "line-clamp-4" : "block"}`}
-		>
+		<span className="block [overflow-wrap:anywhere] whitespace-pre-line">
 			{labeled ? <strong className="font-semibold">{change.label}: </strong> : null}
 			{change.value}
 		</span>
@@ -128,10 +143,11 @@ interface DraftConflictProps {
 	focusOnMount: boolean;
 	latest: ExpenseDraft;
 	mine: ExpenseDraftContent;
-	names: Map<string, string>;
 	note?: string;
 	onDiscard: () => void;
 	onSave: (merged: ExpenseDraftContent) => void;
+	/** Everyone either version names. */
+	participants: Participant[];
 	pending: boolean;
 	saving: boolean;
 }
@@ -146,10 +162,10 @@ export function DraftConflict({
 	focusOnMount,
 	latest,
 	mine,
-	names,
 	note,
 	onDiscard,
 	onSave,
+	participants,
 	pending,
 	saving,
 }: DraftConflictProps) {
@@ -160,7 +176,11 @@ export function DraftConflict({
 	const stored = storedContent(base);
 	const theirs = storedContent(latest);
 	const { mine: onlyMine, overlapping, theirs: onlyTheirs } = compareDrafts(stored, mine, theirs);
-	const describe = describer(expenseKinds, names);
+	const describe = describer(
+		expenseKinds,
+		// Leftover pesos of an equal split follow this order.
+		[...participants].sort((left, right) => left.sortOrder - right.sortOrder),
+	);
 	const edited = onlyMine.length > 0 || overlapping.length > 0;
 	const other = latest.updatedByName;
 

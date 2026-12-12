@@ -4,12 +4,14 @@ import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
 	carryLaterEdits,
 	changedFields,
 	compareDrafts,
 	fieldValues,
+	holdsAttempt,
 	storedContent,
 } from "@/components/expenses/draft-content";
 import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
@@ -121,8 +123,7 @@ function DraftForm({
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? stored.kindId,
 	} as ExpenseDraftContent;
-	const changes = changedFields(content, stored);
-	const dirty = fields.hasAmountErrors || Object.keys(changes).length > 0;
+	const dirty = fields.hasAmountErrors || Object.keys(changedFields(content, stored)).length > 0;
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
@@ -130,13 +131,15 @@ function DraftForm({
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
-	const [busy, setBusy] = useState<"review" | "save" | null>(null);
+	const [busy, setBusy] = useState<"merge" | "review" | "save" | null>(null);
 	const [pending, startTransition] = useTransition();
 	const [receiptPending, setReceiptPending] = useState(false);
 	const locked = pending || receiptPending;
 
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const mounted = useRef(true);
+	/** Saves that failed without saying whether they landed. */
+	const unanswered = useRef<ExpenseDraftContent[]>([]);
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
 	const snapshot = JSON.stringify({ content, invalidAmounts: fields.invalidAmounts });
@@ -181,7 +184,7 @@ function DraftForm({
 			statusRef.current?.focus({ preventScroll: true });
 	}, [status]);
 
-	function begin(next: "review" | "save") {
+	function begin(next: "merge" | "review" | "save") {
 		setBusy(next);
 		setErrors({});
 		setFailure(null);
@@ -189,14 +192,41 @@ function DraftForm({
 		setLaterEdits(false);
 	}
 
-	function fail(error: ExpenseDraftApiError) {
+	/**
+	 * Saves `sent` on top of `from`. A version conflict is our own doing when the draft holds exactly
+	 * what an attempt from here wrote: then only its answer was lost, and whatever is still missing is
+	 * saved on top of it. Any other newer version is returned as a conflict.
+	 */
+	async function store(
+		from: ExpenseDraft,
+		sent: ExpenseDraftContent,
+	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; from: ExpenseDraft }>> {
+		const patch = changedFields(sent, storedContent(from));
+		if (Object.keys(patch).length === 0) return Ok(from);
+		const result = await saveDraft(from.id, patch, from.version);
+		if (result.ok) {
+			unanswered.current = [];
+			return Ok(result.val.draft);
+		}
+		const error = result.val;
+		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
+			if (!error.errors) unanswered.current.push(sent);
+			return Err({ error, from });
+		}
+		const current = error.draft;
+		return [sent, ...unanswered.current].some((attempt) => holdsAttempt(from, attempt, current))
+			? store(current, sent)
+			: Err({ error, from });
+	}
+
+	function fail(error: ExpenseDraftApiError, from: ExpenseDraft) {
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
 			setErrors(error.errors ?? {});
 			setFailure(error);
 			return;
 		}
 		const { mine, overlapping } = compareDrafts(
-			stored,
+			storedContent(from),
 			latestContent.current,
 			storedContent(error.draft),
 		);
@@ -214,19 +244,31 @@ function DraftForm({
 		begin(next);
 		startTransition(async () => {
 			if (dirty) {
-				const result = await saveDraft(base.id, changes, base.version);
-				if (result.err) return fail(result.val);
+				const result = await store(base, content);
+				if (result.err) {
+					const { error, from } = result.val;
+					// An earlier attempt may have landed before this one failed.
+					setBase(from);
+					return fail(error, from);
+				}
+				const saved = result.val;
 				if (!mounted.current) {
-					settleUnsaved(base, content, result.val.draft);
+					settleUnsaved(base, content, saved);
 					router.refresh();
 					return;
 				}
-				setBase(result.val.draft);
+				const later =
+					Boolean(latestInvalid.current) ||
+					Object.keys(changedFields(latestContent.current, content)).length > 0;
+				const altered = Object.keys(changedFields(content, storedContent(saved))).length > 0;
+				if (altered && (later || next === "save")) {
+					// The stored version is not what these fields say, so they start again from it.
+					resume(saved, "Borrador guardado.");
+					return;
+				}
+				setBase(saved);
 				// The fields stay open while saving. Anything written since then is not stored yet.
-				if (
-					latestInvalid.current ||
-					Object.keys(changedFields(latestContent.current, content)).length > 0
-				) {
+				if (later) {
 					setLaterEdits(true);
 					router.refresh();
 					return;
@@ -244,26 +286,37 @@ function DraftForm({
 		router.refresh();
 	}
 
+	/** Starts the form again from a saved version, keeping what was written while it was saved. */
+	function resume(saved: ExpenseDraft, status: string) {
+		onReload({
+			base: saved,
+			content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
+			invalidAmounts: latestInvalid.current,
+			focusId: document.activeElement?.id,
+			status,
+		});
+		router.refresh();
+	}
+
 	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft) {
 		if (fields.focusAmountError()) return;
-		const patch = changedFields(merged, storedContent(latest));
 		// Every choice went to the stored version, so there is nothing left to save.
-		if (Object.keys(patch).length === 0) return load(latest);
-		begin("save");
+		if (Object.keys(changedFields(merged, storedContent(latest))).length === 0) return load(latest);
+		begin("merge");
 		startTransition(async () => {
-			const result = await saveDraft(base.id, patch, latest.version);
-			if (result.err) return fail(result.val);
-			const saved = result.val.draft;
-			router.refresh();
-			if (!mounted.current) return settleUnsaved(base, content, saved);
+			const result = await store(latest, merged);
+			// The fields still hold the edits from before the choice, so they keep their own base.
+			if (result.err) return fail(result.val.error, base);
+			if (!mounted.current) {
+				settleUnsaved(base, content, result.val);
+				router.refresh();
+				return;
+			}
 			// The draft now also holds someone else's changes, so the form starts from it.
-			onReload({
-				base: saved,
-				content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
-				invalidAmounts: latestInvalid.current,
-				focusId: document.activeElement?.id,
-				status: `Borrador guardado. También incluye lo que guardó ${latest.updatedByName}.`,
-			});
+			resume(
+				result.val,
+				`Borrador guardado. También incluye lo que guardó ${latest.updatedByName}.`,
+			);
 		});
 	}
 
@@ -333,28 +386,31 @@ function DraftForm({
 				</div>
 			) : null}
 
-			<ExpenseFields
-				draft
-				errors={errors}
-				expenseKinds={expenseKinds}
-				fields={fields}
-				isNew
-				payers={people.filter(
-					(person) =>
-						participants.some((participant) => participant.id === person.id) ||
-						person.id === initial.paidByParticipantId,
-				)}
-				receipt={
-					<DraftReceipt
-						disabled={locked || conflict !== null}
-						draftId={base.id}
-						onChange={changeReceipt}
-						receipt={base.receipt}
-						shared={shared}
-						unsavedFields={dirty}
-					/>
-				}
-			/>
+			{/* The chosen version replaces these fields, so nothing can be written while it is saved. */}
+			<fieldset className="contents" disabled={pending && busy === "merge"}>
+				<ExpenseFields
+					draft
+					errors={errors}
+					expenseKinds={expenseKinds}
+					fields={fields}
+					isNew
+					payers={people.filter(
+						(person) =>
+							participants.some((participant) => participant.id === person.id) ||
+							person.id === initial.paidByParticipantId,
+					)}
+					receipt={
+						<DraftReceipt
+							disabled={locked || conflict !== null}
+							draftId={base.id}
+							onChange={changeReceipt}
+							receipt={base.receipt}
+							shared={shared}
+							unsavedFields={dirty}
+						/>
+					}
+				/>
+			</fieldset>
 
 			{conflict && fields.hasAmountErrors ? (
 				<Button onClick={fields.focusAmountError} variant="secondary">
@@ -368,17 +424,10 @@ function DraftForm({
 					key={conflict.version}
 					latest={conflict}
 					mine={content}
-					names={
-						new Map(
-							[...base.participants, ...conflict.participants, ...people].map((person) => [
-								person.id,
-								person.name,
-							]),
-						)
-					}
 					note={conflictNote}
 					onDiscard={() => load(conflict)}
 					onSave={(merged) => saveMerged(merged, conflict)}
+					participants={[...base.participants, ...conflict.participants, ...people]}
 					pending={locked}
 					saving={pending}
 				/>

@@ -1,5 +1,6 @@
 import type { ExpenseFieldValues } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import { sameLineContent } from "@/lib/util/draft-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -73,11 +74,28 @@ function comparable(content: ExpenseDraftContent, field: DraftField): string {
 	}
 }
 
+/** A line without an ID is one the server has not answered for yet, so its content identifies it. */
+function sameLines(
+	left: ExpenseDraftContent["itemization"],
+	right: ExpenseDraftContent["itemization"],
+): boolean {
+	if (!left || !right) return left === right;
+	return (
+		left.discountMinor === right.discountMinor &&
+		left.items.length === right.items.length &&
+		left.items.every((line, index) => {
+			const other = right.items[index];
+			return (!line.id || !other.id || line.id === other.id) && sameLineContent(line, other);
+		})
+	);
+}
+
 export function sameField(
 	field: DraftField,
 	left: ExpenseDraftContent,
 	right: ExpenseDraftContent,
 ): boolean {
+	if (field === "itemization") return sameLines(left.itemization, right.itemization);
 	return comparable(left, field) === comparable(right, field);
 }
 
@@ -92,9 +110,31 @@ export function changedFields(
 }
 
 /**
+ * Whether `attempt`, a save written on `base`, is exactly what `current` holds. Then that save
+ * landed and only its answer was lost. Everything in the draft must match: equal values in just the
+ * fields that were sent could also come from another tab that changed more than that.
+ */
+export function holdsAttempt(
+	base: ExpenseDraft,
+	attempt: ExpenseDraftContent,
+	current: ExpenseDraft,
+): boolean {
+	return (
+		current.version === base.version + 1 &&
+		current.visibility === base.visibility &&
+		current.receipt?.filename === base.receipt?.filename &&
+		current.receipt?.sizeBytes === base.receipt?.sizeBytes &&
+		Object.keys(changedFields(attempt, storedContent(current))).length === 0
+	);
+}
+
+/**
  * Amounts written by hand must add up to the total for a specific set of people, and in an open
  * account they also depend on who paid. Mixing those from two versions would produce a split that
  * nobody wrote.
+ *
+ * "Ya pagó" means a person paid their part, as it was, to whoever paid the expense. So once someone
+ * is marked in either version, the marks stay with the amounts and the payer they were made for.
  */
 function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): DraftFieldGroup[] {
 	const manual = [mine, theirs].filter(manualSplit);
@@ -103,26 +143,33 @@ function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): Dr
 	const payer: DraftField[] = ["paidByParticipantId"];
 	const people: DraftField[] = ["participantIds"];
 	const split: DraftField[] = ["itemization", "splitMode", "shareAllocations"];
-	const money: DraftFieldGroup[] = [
-		...(manual.length === 0
-			? [
-					{ fields: amount, label: "Monto" },
-					{ fields: people, label: "Entre quiénes se divide" },
-					{ fields: split, label: "Cómo se divide" },
-				]
-			: [
-					{
-						fields: [...amount, ...(open ? payer : []), ...people, ...split],
-						label: "Monto y división",
-					},
-				]),
-		...(open ? [] : [{ fields: payer, label: "Quién pagó" }]),
-	];
+	const paid: DraftField[] = ["initialPaidParticipantIds"];
+	const debt = [...amount, ...payer, ...people, ...split];
+	const paidApart =
+		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
+		debt.every((field) => sameField(field, mine, theirs));
+	const money: DraftFieldGroup[] = !paidApart
+		? [{ fields: [...debt, ...paid], label: "Monto, división y quién ya pagó" }]
+		: [
+				...(manual.length === 0
+					? [
+							{ fields: amount, label: "Monto" },
+							{ fields: people, label: "Entre quiénes se divide" },
+							{ fields: split, label: "Cómo se divide" },
+						]
+					: [
+							{
+								fields: [...amount, ...(open ? payer : []), ...people, ...split],
+								label: "Monto y división",
+							},
+						]),
+				...(open ? [] : [{ fields: payer, label: "Quién pagó" }]),
+				{ fields: paid, label: "Quién ya pagó su parte" },
+			];
 	return [
 		{ fields: ["name"], label: "Nombre del gasto" },
 		{ fields: ["kindId"], label: "Categoría" },
 		...money,
-		{ fields: ["initialPaidParticipantIds"], label: "Quién ya pagó su parte" },
 		{ fields: ["expenseDate"], label: "Fecha" },
 		{ fields: ["description"], label: "Descripción" },
 		{ fields: ["sendEmailNotifications"], label: "Notificaciones por correo" },
@@ -157,21 +204,10 @@ export function mergeDrafts(
 	theirs: ExpenseDraftContent,
 	keepMine: DraftFieldGroup[],
 ): ExpenseDraftContent {
-	const merged: ExpenseDraftContent = {
+	return {
 		...theirs,
 		...Object.fromEntries(
 			keepMine.flatMap((group) => group.fields.map((field) => [field, mine[field]])),
-		),
-	};
-	// The form only offers "ya pagó" for people who still owe a part.
-	const owing = new Set([
-		...merged.participantIds,
-		...(merged.itemization?.items ?? []).flatMap((item) => item.participantIds ?? []),
-	]);
-	return {
-		...merged,
-		initialPaidParticipantIds: merged.initialPaidParticipantIds.filter(
-			(id) => owing.has(id) && id !== merged.paidByParticipantId,
 		),
 	};
 }
