@@ -120,11 +120,21 @@ These routes require a browser session. Bearer tokens are refused.
 optional and may be incomplete. A save replaces only the top-level fields it sends, so an editor
 never erases a field it does not know. Unknown fields are refused.
 
-`itemization` holds the receipt lines: a label, an amount, the people who share it, and an optional
-discount for the whole receipt. Lines get a stable `id` the first time they are saved. A line sent
-without one keeps the `id` of a stored line with the same label, amount, and people. If nothing
-matches, it is a new line. Repeated IDs are refused. When there are lines, they decide the split and
-`splitMode` and `shareAllocations` are ignored.
+`itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
+When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each
+line has:
+
+- `id`: stable from the first time it is saved.
+- `label` and `netAmountMinor`: the name, and the price after the line's own discount.
+- `originalAmountMinor` and `lineDiscountMinor`: the printed price and the line's own discount. Only
+  discounted lines carry them.
+- `type: "charge"`: delivery, tip, or another charge. It is split like a product, but the
+  whole-receipt discount does not lower it.
+- `participantIds`: only when the line is not for everyone.
+
+Any of these may be missing or not add up until the draft is published.
+
+A line without an ID keeps the ID of an identical stored line when one exists. Repeated IDs are refused.
 
 Nobody can start as paid with $0. An equal split can produce that by itself, when the total has fewer
 pesos than people. `review` and publishing then return an `initialPaidParticipantIds` error that
@@ -132,13 +142,18 @@ names each person.
 
 ## Building on drafts
 
-**An editor for receipt lines** can send `{ itemization }` with `PATCH` and leave the other fields
-alone. It should always send back the `id` of each stored line: without it, a line whose label, amount,
-or people changed becomes a new one. After a save, take the new IDs from the answer. Until it merges
-line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a
-summary of the lines where the editor would go. A new field per line, such as the original price, must
-first be added to `DraftItemSchema`, to the expense itemization schema, and to `sameLineContent` in
-`src/lib/util/draft-lines.ts`, which decides whether two lines are the same.
+**The receipt editor** is `ReceiptEditor` in `src/components/expenses/`, shown by `ExpenseFields` when
+the split is "Por productos". New expenses, drafts, and saved expenses share it. `receipt-lines.ts` in
+`src/lib/util/` holds its rules, and `receipt-text.ts` reads pasted lines and documents their format.
+All amounts come from `allocateReceipt`, the same engine that records the expense.
+
+When two people edit one draft, the editor keeps both changes line by line by `id`. If both changed
+the same line, the person saving wins. Other fields are replaced whole, as described above.
+
+A new field per line must be added to `DraftItemSchema` and to `ExpenseItemSchema`. `allocateReceipt`
+has to write it in the same key order as the schema, or the expense history shows edits nobody made.
+
+Update `sameLineContent` in `src/lib/util/draft-lines.ts` too, so retries compare every part of the line.
 
 **Other entry points**, such as MCP tools, should call the functions in
 `src/lib/services/expense-drafts.ts` with an authenticated actor. They check membership themselves,
