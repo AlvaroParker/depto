@@ -5,9 +5,7 @@ import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./u
 
 // The server keeps one registration mode per run: `private` by default, `public` with
 // `pnpm test:e2e:registration`. The integration tests cover every mode.
-// Wrangler types the variable as the value in wrangler.jsonc, but each run may override it.
-const mode: string | undefined = process.env.REGISTRATION_MODE;
-const isPublic = mode === "public";
+const isPublic = process.env.E2E_PUBLIC_REGISTRATION === "1";
 
 function password(): string {
 	const value = process.env.E2E_PASSWORD;
@@ -95,7 +93,16 @@ test("spends an operator link once", async ({ browser, page }) => {
 	test.skip(!isPublic, "Needs a mode that accepts links.");
 	const output = execFileSync(
 		"pnpm",
-		["-s", "household:invitations", "create", "--local", "--url", process.env.E2E_BASE_URL ?? ""],
+		[
+			"-s",
+			"household:invitations",
+			"create",
+			"--local",
+			"--persist-to",
+			".wrangler/e2e",
+			"--url",
+			process.env.E2E_BASE_URL ?? "",
+		],
 		{ encoding: "utf8" },
 	);
 	const link = /http\S+\/register\/\S+/.exec(output)![0];

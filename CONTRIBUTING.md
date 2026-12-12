@@ -40,8 +40,9 @@ Elige las pruebas que cubren el comportamiento que cambiaste.
 | `pnpm cf:build`              | Compilación para Cloudflare Workers                 |
 
 Para las pruebas de navegador, instala Chromium con `pnpm exec playwright install chromium` y
-detén el servidor local. Las pruebas E2E borran el estado de D1 y R2 en `.wrangler/state`. Usa un
-checkout de pruebas si necesitas conservar tus datos de desarrollo.
+detén el servidor local. Playwright inicia el servidor en `127.0.0.1` con sus propias variables y
+reinicia solo la base D1 y el bucket R2 de `.wrangler/e2e`. Las pruebas no usan tu `.dev.vars` ni
+modifican los datos de desarrollo de `.wrangler/state`.
 
 ## Enviar cambios
 

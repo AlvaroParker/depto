@@ -36,11 +36,21 @@ export default defineConfig({
 		trace: "retain-on-failure",
 	},
 	webServer: {
-		command: `pnpm db:reset:local && pnpm dev --hostname 127.0.0.1 --port ${e2ePort}`,
+		// Wrangler reads .dev.vars next to its config before consulting the process environment.
+		// Keep the test config, D1 and R2 together, away from the developer's bindings and data.
+		command: [
+			"rm -rf .wrangler/e2e && mkdir -p .wrangler/e2e",
+			"cp wrangler.jsonc .wrangler/e2e/wrangler.jsonc",
+			"pnpm db:migrate:local --persist-to .wrangler/e2e",
+			`pnpm dev --hostname 127.0.0.1 --port ${e2ePort}`,
+		].join(" && "),
 		env: {
 			APP_BASE_URL: e2eBaseUrl,
 			AUTH_SECRET: randomBytes(32).toString("base64url"),
+			DEPTO_E2E_SERVER: "1",
 			E2E_PASSWORD: e2ePassword,
+			REGISTRATION_MODE: process.env.E2E_PUBLIC_REGISTRATION === "1" ? "public" : "private",
+			RESEND_API_KEY: "",
 		},
 		reuseExistingServer: false,
 		url: `${e2eBaseUrl}/login`,
