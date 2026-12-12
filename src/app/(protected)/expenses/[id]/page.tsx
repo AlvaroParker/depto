@@ -90,6 +90,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				currentUser={{ participantId: actor.participantId }}
 				initialShares={expense.shares}
 				itemized={breakdown !== null}
+				key={expense.version}
 				payeeBankTransferDetails={bankTransferDetails.val}
 				payeeName={expense.payer.name}
 				splitMode={expense.splitMode}

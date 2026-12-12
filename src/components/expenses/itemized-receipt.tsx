@@ -46,6 +46,7 @@ function personLabel(person: ReceiptPerson): string {
 }
 
 function describeSharing(line: ReceiptLine): string {
+	if (line.hasMissingShares) return "División incompleta";
 	const people = line.shares.map((share) => share.person);
 	if (people.length === 1) return people[0].isViewer ? "Solo tú" : `Solo ${people[0].shortName}`;
 	if (people.length <= 3) return listFormatter.format(people.map((person) => person.shortName));
@@ -54,7 +55,7 @@ function describeSharing(line: ReceiptLine): string {
 
 /** Pesos have no cents, so some shares of an uneven product carry one more than the others. */
 function describeRounding(line: ReceiptLine, currency: string): string | null {
-	if (line.finalMinor % line.shares.length === 0) return null;
+	if (line.hasMissingShares || line.finalMinor % line.shares.length === 0) return null;
 	const amounts = line.shares.map((share) => share.amountMinor);
 	const most = Math.max(...amounts);
 	const count = amounts.filter((amount) => amount === most).length;
@@ -150,7 +151,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 
 			<div
 				aria-labelledby={hasOwnView ? `${id}-whole-tab` : undefined}
-				hidden={view !== "whole"}
+				hidden={hasOwnView && view !== "whole"}
 				id={`${id}-whole`}
 				role={hasOwnView ? "tabpanel" : undefined}
 			>
@@ -181,7 +182,8 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; currency: string }) {
 	const { lines } = breakdown;
 	const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
-	const allOpen = openIds.size === lines.length;
+	const [expanded, setExpanded] = useState(false);
+	const allOpen = lines.every((line) => openIds.has(line.id));
 	const hasDiscount = breakdown.discountMinor > 0;
 	const isLong = isLongList(lines);
 	const canOpenAll = lines.length > 1 && breakdown.people.length > 1;
@@ -213,7 +215,6 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 								isLong && "max-sm:basis-full",
 							)}
 						>
-							{/* A shortened list hides products that the button opens too. */}
 							{isLong
 								? `Abre un producto para ver cada parte, o los ${lines.length} a la vez.`
 								: "Abre un producto para ver cada parte."}
@@ -227,9 +228,10 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 					{canOpenAll ? (
 						<Button
 							className="-mr-3 shrink-0 px-3 max-[299px]:-ml-3"
-							onClick={() =>
-								setOpenIds(allOpen ? new Set() : new Set(lines.map((line) => line.id)))
-							}
+							onClick={() => {
+								if (!allOpen) setExpanded(true);
+								setOpenIds(allOpen ? new Set() : new Set(lines.map((line) => line.id)));
+							}}
 							variant="ghost"
 						>
 							{/* Both labels share one cell, so switching them never reflows the row. */}
@@ -262,7 +264,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 				</div>
 			) : null}
 
-			<ShortenedList lines={lines}>
+			<ShortenedList expanded={expanded} lines={lines} setExpanded={setExpanded}>
 				{(line) => (
 					<LineDetails
 						currency={currency}
@@ -458,6 +460,11 @@ function PersonAmounts({ currency, line }: { currency: string; line: ReceiptLine
 					</AmountRow>
 				))}
 			</dl>
+			{line.hasMissingShares ? (
+				<p className="text-ink-muted mt-2 text-xs leading-5">
+					Faltan asignaciones. Consulta División y reembolsos para confirmar los montos.
+				</p>
+			) : null}
 			{rounding ? <p className="text-ink-muted mt-2 text-xs leading-5">{rounding}</p> : null}
 		</>
 	);
@@ -475,6 +482,7 @@ function OwnShare({
 	const lines = breakdown.lines.filter((line) =>
 		line.shares.some((share) => share.person.isViewer),
 	);
+	const [expanded, setExpanded] = useState(false);
 	const otherCount = breakdown.lines.length - lines.length;
 	const hasShared = lines.some((line) => line.shares.length > 1);
 	return (
@@ -497,7 +505,7 @@ function OwnShare({
 					</JumpLink>
 				) : null}
 			</div>
-			<ShortenedList lines={lines}>
+			<ShortenedList expanded={expanded} lines={lines} setExpanded={setExpanded}>
 				{(line) => {
 					const own = (
 						<span className={rowAmount}>
@@ -508,7 +516,7 @@ function OwnShare({
 						</span>
 					);
 					// Nothing to open when the product is only yours. Its name still lines up.
-					return line.shares.length === 1 ? (
+					return line.shares.length === 1 && !line.hasMissingShares ? (
 						<div className={cn(rowGrid, "min-h-14 items-start py-3 text-sm")}>
 							<span aria-hidden />
 							<ProductName note="Solo tú">{line.label}</ProductName>
@@ -517,7 +525,11 @@ function OwnShare({
 					) : (
 						<ProductDisclosure
 							line={line}
-							note={`${formatMoney(line.finalMinor, currency)} entre ${line.shares.length} personas`}
+							note={
+								line.hasMissingShares
+									? "División incompleta"
+									: `${formatMoney(line.finalMinor, currency)} entre ${line.shares.length} personas`
+							}
 							prices={own}
 						>
 							<PersonAmounts currency={currency} line={line} />
@@ -540,12 +552,15 @@ function OwnShare({
 
 function ShortenedList({
 	children,
+	expanded,
 	lines,
+	setExpanded,
 }: {
 	children: (line: ReceiptLine) => ReactNode;
+	expanded: boolean;
 	lines: ReceiptLine[];
+	setExpanded: (expanded: boolean) => void;
 }) {
-	const [expanded, setExpanded] = useState(false);
 	const listRef = useRef<HTMLUListElement>(null);
 	const canShorten = isLongList(lines);
 	const visible = canShorten && !expanded ? lines.slice(0, SHORT_LIST_LENGTH) : lines;

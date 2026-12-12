@@ -44,7 +44,7 @@ describe("buildReceiptBreakdown", () => {
 		const breakdown = buildReceiptBreakdown({ ...context, expense, itemization });
 
 		expect(breakdown).toMatchObject({
-			beforeMinor: 10_001,
+			beforeMinor: 10_001n,
 			discountMinor: 1_001,
 			reconciles: true,
 			totalMinor: 9_000,
@@ -60,6 +60,18 @@ describe("buildReceiptBreakdown", () => {
 			expense.shares.map((share) => share.shareAmountMinor),
 		);
 		expect(breakdown.lines[1].shares.map((share) => share.person.name)).toEqual(["Caro", "Ana"]);
+	});
+
+	it("recovers the global discount from legacy lines, without overriding a recorded value", () => {
+		const { expense, itemization } = purchase();
+		const legacy = structuredClone(itemization);
+		Reflect.deleteProperty(legacy, "discountMinor");
+		expect(buildReceiptBreakdown({ ...context, expense, itemization: legacy })).toMatchObject({
+			discountMinor: 1_001,
+			reconciles: true,
+		});
+		itemization.discountMinor = 0;
+		expect(buildReceiptBreakdown({ ...context, expense, itemization }).reconciles).toBe(false);
 	});
 
 	it.each([

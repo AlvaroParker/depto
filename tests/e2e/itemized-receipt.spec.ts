@@ -90,9 +90,12 @@ test("keeps the reading position when a long receipt expands and shortens", asyn
 	const next = detail.locator("summary").filter({ hasText: /^Producto 13/ });
 	await expectFocusedInReach(next);
 
+	const shorten = detail.getByRole("button", { name: "Mostrar menos productos" });
+	await shorten.click();
 	await page.setViewportSize({ height: 320, width: 667 });
 	await detail.getByRole("button", { name: "Abrir todos" }).click();
-	const shorten = detail.getByRole("button", { name: "Mostrar menos productos" });
+	await expect(detail.getByRole("button", { name: "Cerrar todos" })).toBeFocused();
+	await expect(detail.locator("details[open]")).toHaveCount(64);
 	await shorten.press("Enter");
 	await expectFocusedInReach(expand);
 });

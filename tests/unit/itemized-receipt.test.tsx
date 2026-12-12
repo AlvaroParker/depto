@@ -2,7 +2,7 @@
 
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ItemizedReceipt } from "@/components/expenses/itemized-receipt";
 import type { ExpenseShare } from "@/lib/types/expense";
 import { allocateReceipt, type ItemizationInput } from "@/lib/types/itemization";
@@ -10,9 +10,12 @@ import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
 
 const names: Record<string, string> = { p_ana: "Ana", p_beto: "Beto" };
 
-function renderReceipt(
+// jsdom has no layout. The browser test checks that opened products stay in view.
+HTMLDetailsElement.prototype.scrollIntoView = vi.fn();
+
+function receipt(
 	items: ItemizationInput["itemization"]["items"],
-	{ discountMinor = 0, viewer = "p_ana" } = {},
+	{ discountMinor = 0, viewer = "p_ana", omit = "" } = {},
 ) {
 	const amountMinor = items.reduce((sum, item) => sum + item.netAmountMinor, 0) - discountMinor;
 	const { itemization, shareAllocations } = allocateReceipt({
@@ -34,11 +37,11 @@ function renderReceipt(
 	);
 	const breakdown = buildReceiptBreakdown({
 		activeParticipantIds: new Set(["p_ana"]),
-		expense: { amountMinor, shares },
+		expense: { amountMinor, shares: shares.filter((share) => share.id !== omit) },
 		itemization,
 		viewerParticipantId: viewer,
 	});
-	render(<ItemizedReceipt breakdown={breakdown} currency="CLP" source={null} />);
+	return <ItemizedReceipt breakdown={breakdown} currency="CLP" source={null} />;
 }
 
 afterEach(cleanup);
@@ -46,13 +49,11 @@ afterEach(cleanup);
 describe("ItemizedReceipt", () => {
 	it("switches by keyboard to only the products and amounts of the current person", async () => {
 		const user = userEvent.setup();
-		renderReceipt(
-			[
-				{ label: "Pan", netAmountMinor: 2_000 },
-				{ label: "Café", netAmountMinor: 8_000, participantIds: ["p_beto"] },
-			],
-			{ discountMinor: 1_000 },
-		);
+		const items = [
+			{ label: "Pan", netAmountMinor: 2_000 },
+			{ label: "Café", netAmountMinor: 8_000, participantIds: ["p_beto"] },
+		];
+		const { rerender } = render(receipt(items, { discountMinor: 1_000 }));
 
 		await user.click(screen.getByRole("tab", { name: /Toda la compra/ }));
 		await user.keyboard("{ArrowRight}");
@@ -62,10 +63,13 @@ describe("ItemizedReceipt", () => {
 		expect(within(own).getAllByRole("listitem")).toHaveLength(1);
 		expect(own).toHaveTextContent("Pan$1.800 entre 2 personas$900");
 		expect(own).not.toHaveTextContent("Café");
+		rerender(receipt([items[1]]));
+		expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+		expect(screen.getByText("Café")).toBeVisible();
 	});
 
 	it("does not present a discount or a previous price when none was recorded", () => {
-		renderReceipt([{ label: "Pan", netAmountMinor: 2_000 }]);
+		render(receipt([{ label: "Pan", netAmountMinor: 2_000 }]));
 
 		expect(screen.getByText(/Sin descuento global/)).toBeVisible();
 		expect(screen.queryByText(/antes/i)).not.toBeInTheDocument();
@@ -73,24 +77,41 @@ describe("ItemizedReceipt", () => {
 	});
 
 	it("shows the whole purchase to someone who shares none of its products", () => {
-		renderReceipt([{ label: "Café", netAmountMinor: 8_000 }], { viewer: "p_otra" });
+		render(receipt([{ label: "Café", netAmountMinor: 8_000 }], { viewer: "p_otra" }));
 
 		expect(screen.queryByRole("tab")).not.toBeInTheDocument();
 		expect(screen.getByText("Ningún producto de esta compra se dividió contigo.")).toBeVisible();
 		expect(screen.getByText("Café")).toBeVisible();
 	});
 
-	it("explains who pays what of the shared products in someone's own part", () => {
-		renderReceipt([
-			{ label: "Pan", netAmountMinor: 2_001 },
-			{ label: "Té", netAmountMinor: 3_000 },
-			{ label: "Café", netAmountMinor: 8_000, participantIds: ["p_ana"] },
-		]);
+	it("explains an unmatched allocation without inventing a rounding amount", async () => {
+		const user = userEvent.setup();
+		render(
+			receipt([{ label: "Té", netAmountMinor: 2_001, participantIds: ["p_beto"] }], {
+				omit: "p_beto",
+			}),
+		);
+		await user.click(screen.getByText("Té"));
+		expect(screen.getByText(/Faltan asignaciones/)).toBeVisible();
+		expect(screen.queryByText(/no se divide exacto/)).not.toBeInTheDocument();
+	});
 
-		const own = document.getElementById(
-			screen.getByRole("tab", { name: /Tu parte/ }).getAttribute("aria-controls")!,
-		)!;
-		const [bread, tea, coffee] = within(own).getAllByRole("listitem", { hidden: true });
+	it("explains who pays what of the shared products in someone's own part", async () => {
+		const user = userEvent.setup();
+		render(
+			receipt([
+				{ label: "Pan", netAmountMinor: 2_001 },
+				{ label: "Té", netAmountMinor: 3_000 },
+				{ label: "Café", netAmountMinor: 8_000, participantIds: ["p_ana"] },
+			]),
+		);
+
+		await user.click(screen.getByRole("tab", { name: /Tu parte/ }));
+		const own = screen.getByRole("tabpanel", { name: /Tu parte/ });
+		const [bread, tea, coffee] = within(own).getAllByRole("listitem");
+		await user.click(within(bread).getByText("Pan"));
+		await user.click(within(tea).getByText("Té"));
+		expect(within(bread).getByText("Ana (tú)")).toBeVisible();
 		expect(bread).toHaveTextContent("Ana (tú)$1.001Beto$1.000");
 		expect(bread).toHaveTextContent("$2.001 no se divide exacto: una persona lleva $1 más.");
 		expect(tea).toHaveTextContent("Ana (tú)$1.500Beto$1.500");

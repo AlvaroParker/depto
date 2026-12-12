@@ -18,13 +18,15 @@ export interface ReceiptLine {
 	beforeMinor: number;
 	discountMinor: number;
 	finalMinor: number;
+	hasMissingShares: boolean;
 	id: string;
 	label: string;
 	shares: { amountMinor: number; person: ReceiptPerson }[];
 }
 
 export interface ReceiptBreakdown {
-	beforeMinor: number;
+	/** The sum before the global discount can exceed the safe range of a single amount. */
+	beforeMinor: bigint;
 	discountMinor: number;
 	lines: ReceiptLine[];
 	people: ReceiptPerson[];
@@ -105,22 +107,27 @@ export function buildReceiptBreakdown({
 			beforeMinor: item.netAmountMinor,
 			discountMinor: item.discountMinor,
 			finalMinor: item.finalAmountMinor,
+			hasMissingShares: !shares.length || shares.length !== item.shareAllocations.length,
 			id: item.id,
 			label: item.label,
 			shares,
 		};
 	});
 	const totalMinor = sum(lines.map((line) => line.finalMinor));
+	const lineDiscounts = sum(lines.map((line) => line.discountMinor));
+	// Older receipts store the distributed discounts only on the individual products.
+	const discountMinor = itemization.discountMinor ?? lineDiscounts;
 	return {
-		beforeMinor: sum(lines.map((line) => line.beforeMinor)),
-		discountMinor: itemization.discountMinor,
+		beforeMinor: lines.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
+		discountMinor,
 		lines,
 		people,
 		reconciles:
 			totalMinor === expense.amountMinor &&
-			sum(lines.map((line) => line.discountMinor)) === itemization.discountMinor &&
+			lineDiscounts === discountMinor &&
 			lines.every(
 				(line) =>
+					!line.hasMissingShares &&
 					line.beforeMinor - line.discountMinor === line.finalMinor &&
 					sum(line.shares.map((share) => share.amountMinor)) === line.finalMinor,
 			) &&
