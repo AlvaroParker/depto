@@ -29,6 +29,7 @@ export interface ReceiptBreakdown {
 	beforeMinor: bigint;
 	discountMinor: number;
 	lines: ReceiptLine[];
+	payerName: string;
 	people: ReceiptPerson[];
 	/** Lines, discount and allocations add up to the recorded total and to every recorded share. */
 	reconciles: boolean;
@@ -72,20 +73,23 @@ export function buildReceiptBreakdown({
 	viewerParticipantId,
 }: {
 	activeParticipantIds: ReadonlySet<string>;
-	expense: Pick<ExpenseDetail, "amountMinor" | "shares">;
+	expense: Pick<ExpenseDetail, "amountMinor" | "payer" | "shares">;
 	itemization: AllocatedReceipt;
 	viewerParticipantId: string;
 }): ReceiptBreakdown {
 	// Two members can have the same display name. Number namesakes in the same
 	// household order as the split so all parts of this receipt identify them alike.
 	const participants = expense.shares.map(({ participant }) => participant);
+	// Someone can advance the purchase without consuming any of it. Include them
+	// when distinguishing names, but only actual shares belong in the totals.
+	if (!participants.some(({ id }) => id === expense.payer.id)) participants.push(expense.payer);
 	const names = participants.map(({ id, name }) => {
 		const matches = participants.filter((other) => comparable(other.name) === comparable(name));
 		return matches.length > 1
 			? `${name} (${matches.findIndex((other) => other.id === id) + 1})`
 			: name;
 	});
-	const people = participants.map((participant, index): ReceiptPerson => ({
+	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
 		id: participant.id,
 		isViewer: participant.id === viewerParticipantId,
 		itemCount: 0,
@@ -128,6 +132,7 @@ export function buildReceiptBreakdown({
 		beforeMinor: lines.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
 		discountMinor,
 		lines,
+		payerName: names[participants.findIndex(({ id }) => id === expense.payer.id)],
 		people,
 		reconciles:
 			totalMinor === expense.amountMinor &&

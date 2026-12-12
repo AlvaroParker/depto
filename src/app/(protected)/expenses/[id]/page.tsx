@@ -48,7 +48,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	const participantNames = Object.fromEntries(
 		breakdown?.people.map(({ id, name }) => [id, name]) ?? [],
 	);
-	const payerName = participantNames[expense.payer.id] ?? expense.payer.name;
+	const payerName = breakdown?.payerName ?? expense.payer.name;
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<div className="flex items-center justify-between gap-4">

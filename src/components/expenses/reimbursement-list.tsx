@@ -76,9 +76,12 @@ export function ReimbursementList({
 	const paymentShare = dialog?.action === "payment" ? selected : null;
 	const revertShare = dialog?.action === "revert" ? selected : null;
 	const amountShare = dialog?.action === "amount" ? selected : null;
+	const proofChanged =
+		selected && selected.paymentProof?.uploadedAt !== dialog?.share.paymentProof?.uploadedAt;
 	if (
 		dialog &&
 		(!selected ||
+			proofChanged ||
 			selected.status !== dialog.share.status ||
 			selected.paidToParticipantId !== dialog.share.paidToParticipantId ||
 			selected.remainingMinor !== dialog.share.remainingMinor ||
@@ -88,13 +91,18 @@ export function ReimbursementList({
 	) {
 		setDialog(null);
 		setFile(null);
-		setError("Cambió la división. Revisa los montos antes de continuar.");
+		setError(
+			proofChanged
+				? "Cambió el comprobante de pago. Revísalo antes de continuar."
+				: "Cambió la división. Revisa los montos antes de continuar.",
+		);
 	}
 
 	function finishUpdate(updated: ExpenseShare | ExpenseShare[]) {
 		// After awaiting the request, close the dialog in the refresh transition.
 		// Its opener must be enabled again when focus is restored.
 		startTransition(() => {
+			setError("");
 			setLocal({
 				source: initialShares,
 				shares: Array.isArray(updated)

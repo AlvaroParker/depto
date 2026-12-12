@@ -30,7 +30,7 @@ function purchase() {
 		shareAmountMinor: owed.get(id)!,
 		status: "pending",
 	}));
-	return { expense: { amountMinor: 9_000, shares }, itemization };
+	return { expense: { amountMinor: 9_000, payer: shares[0].participant, shares }, itemization };
 }
 
 const context = {
@@ -90,10 +90,17 @@ describe("buildReceiptBreakdown", () => {
 		expect(people[2].shortName).toBe(ana.participant.name);
 	});
 
-	it("uses the same distinctive labels for namesakes on a product and in the totals", () => {
+	it("distinguishes namesakes on a product and in the totals, including a payer outside the split", () => {
 		const { expense, itemization } = purchase();
 		expense.shares[0].participant.name = expense.shares[1].participant.name = "Camila";
-		const { lines, people } = buildReceiptBreakdown({ ...context, expense, itemization });
+		expense.payer = { id: "p_camila", name: "Camila", slug: "camila", sortOrder: 4 };
+		const { lines, payerName, people, reconciles } = buildReceiptBreakdown({
+			...context,
+			expense,
+			itemization,
+		});
+		expect(payerName).toBe("Camila (3)");
+		expect(reconciles).toBe(true);
 		expect(people.map((person) => person.name)).toEqual(["Camila (1)", "Camila (2)", "Ana"]);
 		expect(lines[0].shares.map(({ person }) => person.shortName)).toEqual([
 			"Camila (1)",
