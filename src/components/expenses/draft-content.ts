@@ -1,7 +1,11 @@
-import type { ExpenseFieldValues, FormExtras } from "@/components/expenses/expense-fields";
+import type {
+	ExpenseFieldValues,
+	FormExtras,
+	UnusedReceipt,
+} from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
-import { sameLineContent } from "@/lib/util/draft-lines";
-import { mergeReceiptLines } from "@/lib/util/receipt-lines";
+import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
+import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -9,7 +13,8 @@ export type DraftField = keyof ExpenseDraftContent;
 export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
-	receipt?: { lineId: string } | "discount";
+	/** Parts of the receipt decided here. Its other lines are decided apart. */
+	receipt?: { lineIds: string[] } | "discount";
 }
 
 export interface DraftComparison {
@@ -140,6 +145,31 @@ const DEBT = [
 	"shareAllocations",
 ] as const satisfies DraftField[];
 
+const SPLIT = ["itemization", "splitMode", "shareAllocations"] as const satisfies DraftField[];
+const PEOPLE_LABEL = "Entre quiénes se divide";
+
+const isForEveryone = (line: DraftLine | undefined) => Boolean(line && !line.participantIds);
+
+/**
+ * «Todos» and an equal split mean the people their author was looking at. When the versions divide
+ * between different people, a split changed in either one stays with its own people. Otherwise a cost
+ * could reach someone who was not on screen. An equal split that was always equal has no lines to
+ * mix, so there the people are still decided apart.
+ */
+function splitNeedsPeople(
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+): boolean {
+	const versions = [mine, theirs];
+	return (
+		!sameField("participantIds", mine, theirs) &&
+		[base, ...versions].some(({ itemization }) => itemization) &&
+		versions.some(({ itemization }) => !itemization || itemization.items.some(isForEveryone)) &&
+		versions.some((version) => SPLIT.some((field) => !sameField(field, base, version)))
+	);
+}
+
 /**
  * Amounts written by hand must add up to the total for a specific set of people, and in an open
  * account they also depend on who paid. Mixing those from two versions would produce a split that
@@ -148,13 +178,17 @@ const DEBT = [
  * "Ya pagó" means a person paid their part, as it was, to whoever paid the expense. So once someone
  * is marked in either version, the marks stay with the amounts and the payer they were made for.
  */
-function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): DraftFieldGroup[] {
+function fieldGroups(
+	base: ExpenseDraftContent,
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+): DraftFieldGroup[] {
 	const manual = [mine, theirs].filter(manualSplit);
 	const open = manual.some((content) => content.splitMode === "open");
 	const amount: DraftField[] = ["amountMinor"];
 	const payer: DraftField[] = ["paidByParticipantId"];
 	const people: DraftField[] = ["participantIds"];
-	const split: DraftField[] = ["itemization", "splitMode", "shareAllocations"];
+	const split: DraftField[] = [...SPLIT];
 	const paid: DraftField[] = ["initialPaidParticipantIds"];
 	const paidApart =
 		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
@@ -165,8 +199,12 @@ function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): Dr
 				...(manual.length === 0
 					? [
 							{ fields: amount, label: "Monto" },
-							{ fields: people, label: "Entre quiénes se divide" },
-							{ fields: split, label: "Cómo se divide" },
+							...(splitNeedsPeople(base, mine, theirs)
+								? [{ fields: [...people, ...split], label: "Entre quiénes y cómo se divide" }]
+								: [
+										{ fields: people, label: PEOPLE_LABEL },
+										{ fields: split, label: "Cómo se divide" },
+									]),
 						]
 					: [
 							{
@@ -212,10 +250,20 @@ export function compareRevisions(
 	return compareDrafts(base, mine, theirs, disputed);
 }
 
+/** One number per line in all these versions, so a line has the same name wherever it appears. */
+export function lineNumbers(...versions: ExpenseDraftContent[]): Map<string, number> {
+	const numbers = new Map<string, number>();
+	for (const { itemization } of versions)
+		for (const { id } of itemization ? withLineIds(itemization).items : [])
+			if (id && !numbers.has(id)) numbers.set(id, numbers.size + 1);
+	return numbers;
+}
+
 type RecordChange = (group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) => void;
 
 /** Keep whole splits together when changing modes or confirming who already paid. */
 function compareReceipt(
+	group: DraftFieldGroup,
 	base: ExpenseDraftContent,
 	mine: ExpenseDraftContent,
 	theirs: ExpenseDraftContent,
@@ -237,15 +285,37 @@ function compareReceipt(
 	if (lines.some((map, i) => map.has(undefined) || map.size !== receipts[i].items.length))
 		return false;
 	const [before, own, latest] = lines;
-	const ids = new Set([...before.keys(), ...latest.keys(), ...own.keys()]);
-	let index = 0;
-	for (const id of ids) {
-		index++;
-		if (!id || sameLineContent(own.get(id), latest.get(id))) continue;
+	const numbers = lineNumbers(base, theirs, mine);
+	const changedIn = (version: typeof before, id: string) =>
+		!sameLineContent(before.get(id), version.get(id));
+	const withPeople = new Set<string>();
+	if (group.fields.includes("participantIds")) {
+		// Even the same line in both versions is for other people. A line nobody touched only follows
+		// whoever changed the people while looking at it.
+		for (const id of numbers.keys())
+			if (
+				(changedIn(own, id) || changedIn(latest, id)) &&
+				(isForEveryone(own.get(id)) || isForEveryone(latest.get(id)))
+			)
+				withPeople.add(id);
+		const lineIds = [...withPeople];
 		record(
-			{ fields: [], label: `Línea ${index}`, receipt: { lineId: id } },
-			!sameLineContent(before.get(id), own.get(id)),
-			!sameLineContent(before.get(id), latest.get(id)),
+			{
+				fields: ["participantIds"],
+				...(lineIds.length
+					? { label: group.label, receipt: { lineIds } }
+					: { label: PEOPLE_LABEL }),
+			},
+			!sameField("participantIds", base, mine) || lineIds.some((id) => changedIn(own, id)),
+			!sameField("participantIds", base, theirs) || lineIds.some((id) => changedIn(latest, id)),
+		);
+	}
+	for (const [id, number] of numbers) {
+		if (withPeople.has(id) || sameLineContent(own.get(id), latest.get(id))) continue;
+		record(
+			{ fields: [], label: `Línea ${number}`, receipt: { lineIds: [id] } },
+			changedIn(own, id),
+			changedIn(latest, id),
 		);
 	}
 	if (mine.itemization.discountMinor !== theirs.itemization.discountMinor) {
@@ -267,19 +337,19 @@ export function compareDrafts(
 ): DraftComparison {
 	const comparison: DraftComparison = { mine: [], overlapping: [], theirs: [] };
 	function record(group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) {
-		const contested = group.receipt
-			? disputed.includes("itemization")
-			: group.fields.some((field) => disputed.includes(field));
+		const contested =
+			group.fields.some((field) => disputed.includes(field)) ||
+			(Boolean(group.receipt) && disputed.includes("itemization"));
 		if (contested) comparison.overlapping.push(group);
 		else if (!theirsChanged) comparison.mine.push(group);
 		else if (!mineChanged) comparison.theirs.push(group);
 		else comparison.overlapping.push(group);
 	}
-	for (const group of fieldGroups(mine, theirs)) {
+	for (const group of fieldGroups(base, mine, theirs)) {
 		const differs = (left: ExpenseDraftContent, right: ExpenseDraftContent) =>
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
-		if (group.fields.includes("itemization") && compareReceipt(base, mine, theirs, record))
+		if (group.fields.includes("itemization") && compareReceipt(group, base, mine, theirs, record))
 			continue;
 		record(group, differs(base, mine), differs(base, theirs));
 	}
@@ -288,7 +358,8 @@ export function compareDrafts(
 
 /**
  * What the form keeps when it starts again with other content. A payment mark taken back only means
- * something for the division it was on.
+ * something for the division it was on. Lines waiting behind another split have no place next to
+ * the lines of the new content, so callers ask before replacing them.
  */
 export function carryExtras(
 	extras: FormExtras | undefined,
@@ -298,7 +369,40 @@ export function carryExtras(
 	const sameDivision = ([...DEBT, "initialPaidParticipantIds"] as const).every((field) =>
 		sameField(field, mine, next),
 	);
-	return extras && { ...extras, reopenedMarks: sameDivision ? extras.reopenedMarks : [] };
+	return (
+		extras && {
+			...extras,
+			reopenedMarks: sameDivision ? extras.reopenedMarks : [],
+			unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
+		}
+	);
+}
+
+/**
+ * The lines waiting behind another split would give way to the receipt in `next`, and no version
+ * has them. Switching away from a stored receipt leaves its own lines waiting, which is no loss.
+ */
+export function losesUnusedReceipt(
+	extras: FormExtras | undefined,
+	next: ExpenseDraftContent,
+	stored: ExpenseDraftContent,
+): boolean {
+	const unused = extras?.unusedReceipt;
+	if (!unused || !next.itemization) return false;
+	return (
+		Object.keys(unused.unreadable).length > 0 ||
+		![next, stored].some((version) => sameLines(version.itemization, unused.itemization))
+	);
+}
+
+/** The same lines someone agreed to leave out of a save. What they wrote since is not. */
+export function isLeftOut(extras: FormExtras | undefined, leftOut: UnusedReceipt | undefined) {
+	return Boolean(leftOut && JSON.stringify(extras?.unusedReceipt) === JSON.stringify(leftOut));
+}
+
+/** Text or lines that no stored version has, because they are never sent. */
+export function hasUnsentReceipt(extras: FormExtras | undefined): boolean {
+	return Boolean(extras?.pastedText || extras?.unusedReceipt);
 }
 
 /** Their version, with the given groups taken from mine. */
@@ -315,7 +419,7 @@ export function mergeDrafts(
 	};
 	const parts = keepMine.flatMap(({ receipt }) => (receipt ? [receipt] : []));
 	if (parts.length && mine.itemization && theirs.itemization) {
-		const ids = new Set(parts.flatMap((part) => (part === "discount" ? [] : [part.lineId])));
+		const ids = new Set(parts.flatMap((part) => (part === "discount" ? [] : part.lineIds)));
 		merged.itemization = {
 			discountMinor: parts.includes("discount")
 				? mine.itemization.discountMinor

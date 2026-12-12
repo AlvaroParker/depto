@@ -7,11 +7,18 @@ import {
 	changedFields,
 	compareRevisions,
 	type DraftEdit,
+	hasUnsentReceipt,
 	holdsEdit,
+	isLeftOut,
+	losesUnusedReceipt,
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
-import type { FormExtras, InvalidAmounts } from "@/components/expenses/expense-fields";
+import type {
+	FormExtras,
+	InvalidAmounts,
+	UnusedReceipt,
+} from "@/components/expenses/expense-fields";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
@@ -112,10 +119,12 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	if (unsaved.invalidAmounts || confirmed.version >= stored.version)
 		return { ...unsaved, recovered: true };
 	const content = withoutOverlap(unsaved, stored);
-	if (!content) return { ...unsaved, conflict: stored, recovered: true };
+	// Another receipt would take the place of the lines waiting here, so the person decides.
+	if (!content || losesUnusedReceipt(unsaved.extras, content, storedContent(confirmed)))
+		return { ...unsaved, conflict: stored, recovered: true };
 	const extras = carryExtras(unsaved.extras, unsaved.content, content);
 	const pending =
-		Boolean(extras?.pastedText) ||
+		hasUnsentReceipt(extras) ||
 		Object.keys(changedFields(content, storedContent(stored))).length > 0;
 	return pending
 		? { base: stored, content, extras, knownPeople: unsaved.knownPeople, recovered: true }
@@ -127,13 +136,18 @@ export function settleUnsaved(
 	editor: symbol,
 	sent: ExpenseDraftContent,
 	stored: ExpenseDraft,
+	/** The lines someone agreed to leave out of that save. */
+	leftOut?: UnusedReceipt,
 ): void {
 	const unsaved = readUnsaved(stored.id);
 	if (unsaved?.editor !== editor) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
+	const carried = carryExtras(unsaved.extras, unsaved.content, content);
+	const extras =
+		carried && isLeftOut(carried, leftOut) ? { ...carried, unusedReceipt: undefined } : carried;
 	if (
 		!unsaved.invalidAmounts &&
-		!unsaved.extras?.pastedText &&
+		!hasUnsentReceipt(extras) &&
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)
 		forgetUnsaved(stored.id);
@@ -141,7 +155,7 @@ export function settleUnsaved(
 		keepUnsaved({
 			base: stored,
 			content,
-			extras: carryExtras(unsaved.extras, unsaved.content, content),
+			extras,
 			invalidAmounts: unsaved.invalidAmounts,
 			knownPeople: unsaved.knownPeople,
 		});

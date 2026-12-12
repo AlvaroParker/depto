@@ -37,7 +37,11 @@ a normal expense exactly once.
   `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
   one total and one group of people, so the total, the people, and the split are chosen together. In
   an open account, who paid is part of that choice too. On reopening a draft, positive manual
-  shares stay fixed even if they happen to match an equal split.
+  shares stay fixed even if they happen to match an equal split. A receipt line for "Todos" means the
+  people its author was looking at. If the two versions divide between different people, a changed
+  line for everyone and those people are one choice, and so is switching to or from receipt lines.
+  Lines that name their own people are still combined. A choice that covers a whole split lists the
+  lines, discount, amount, and people that differ.
 - **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
   expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
   all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
@@ -48,6 +52,11 @@ a normal expense exactly once.
 - **Pasted lines.** Text left in the "Pegar líneas" panel stops every save until it is added or
   discarded, even with the panel closed. It stays in the memory of the tab like other unsaved edits,
   and never goes into a draft or an expense.
+- **Lines behind another split.** Lines, a receipt discount, or unreadable amounts written before
+  choosing another split wait in "Por productos", and Back brings them back there. They stay in the
+  memory of the tab and are never sent while another split is chosen. Saving asks before leaving them
+  out, and then drops them. They also survive a choice between two versions, unless the chosen one has
+  its own receipt. That asks first.
 - **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
   removing a stored file asks first, because the old one is deleted.
 
@@ -155,7 +164,8 @@ All amounts come from `allocateReceipt`, the same engine that records the expens
 
 When two people edit one draft, the editor combines independent changes by line `id`. Conflicting
 edits to the same line, including removal versus editing, and competing receipt-wide discounts
-require an explicit choice. Payment selections stay with the split they were confirmed against.
+require an explicit choice. A changed line without `participantIds` belongs with the people of its
+own version, so both are chosen together when those people differ. Payment selections stay with the split they were confirmed against.
 
 A new field per line must be added to `DraftItemSchema` and to `ExpenseItemSchema`. `allocateReceipt`
 has to write it in the same key order as the schema, or the expense history shows edits nobody made.

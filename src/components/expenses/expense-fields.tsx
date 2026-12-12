@@ -33,6 +33,7 @@ import {
 	blankLine,
 	divisionKey,
 	isBlankLine,
+	RECEIPT_DISCOUNT_ID,
 	sumReceipt,
 	type UnreadableAmounts,
 	unreadableFields,
@@ -97,6 +98,12 @@ export interface PaidMark {
 	payerId: string;
 }
 
+/** What was written for the receipt before another split was chosen, readable or not. */
+export interface UnusedReceipt {
+	itemization: DraftItemization;
+	unreadable: UnreadableAmounts;
+}
+
 /**
  * What a form holds besides the fields of the expense. It stays in this tab's memory: text from a
  * receipt is only stored as the lines someone added.
@@ -106,6 +113,8 @@ export interface FormExtras {
 	pastedText: string;
 	/** Payment marks taken back because what they settled changed. */
 	reopenedMarks: PaidMark[];
+	/** Waits in «Por productos» while another split is chosen. */
+	unusedReceipt?: UnusedReceipt;
 }
 
 export interface ExpenseFieldValues {
@@ -172,12 +181,17 @@ export function useExpenseFields(
 		...initial.invalidAmounts?.shares,
 	}));
 	// The lines stay here while another split is chosen, so trying one never loses them.
-	const [lines, setLines] = useState(initial.itemization ? withLineIds(initial.itemization) : null);
+	const [lines, setLines] = useState(() => {
+		const receipt = initial.itemization ?? initial.extras?.unusedReceipt?.itemization;
+		return receipt ? withLineIds(receipt) : null;
+	});
 	const [byProducts, setByProducts] = useState(Boolean(initial.itemization));
 	const itemization = byProducts ? lines : null;
 	// Receipt amounts that are not whole pesos, kept as they were written until someone fixes them.
 	const [unreadableAmounts, setUnreadableAmounts] = useState<UnreadableAmounts>(
-		initial.invalidAmounts?.receipt ?? {},
+		initial.itemization
+			? (initial.invalidAmounts?.receipt ?? {})
+			: (initial.extras?.unusedReceipt?.unreadable ?? {}),
 	);
 	// Text pasted but not added yet. Like the lines, it waits here while another split is chosen.
 	const [pendingPaste, setPendingPaste] = useState<PendingPaste>(() => {
@@ -414,7 +428,10 @@ export function useExpenseFields(
 			}
 		}
 		setPayerId(nextPayerId);
-		setPaidMarks((current) => current.filter((mark) => mark.participantId !== nextPayerId));
+		// With receipt lines, every mark made for another payer is taken back and explained. That
+		// includes the new payer's own, in case they were chosen by mistake.
+		if (!itemization)
+			setPaidMarks((current) => current.filter((mark) => mark.participantId !== nextPayerId));
 	}
 
 	function toggleParticipant(participantId: string, selected: boolean) {
@@ -469,6 +486,29 @@ export function useExpenseFields(
 	const unusedLineCount = itemization
 		? 0
 		: (lines?.items.filter((item) => !isBlankLine(item, unreadableAmounts)).length ?? 0);
+	const unusedDiscount = Boolean(
+		!itemization &&
+		lines &&
+		(lines.discountMinor || unreadableAmounts[RECEIPT_DISCOUNT_ID] !== undefined),
+	);
+	const unusedReceipt: UnusedReceipt | undefined =
+		lines && (unusedLineCount > 0 || unusedDiscount)
+			? {
+					itemization: lines,
+					unreadable: Object.fromEntries(
+						unreadableFields(lines, unreadableAmounts).map((field) => [
+							field,
+							unreadableAmounts[field],
+						]),
+					),
+				}
+			: undefined;
+
+	/** Once another split was saved without what was written for the receipt, as someone agreed. */
+	function dropUnusedReceipt() {
+		setLines(null);
+		setUnreadableAmounts({});
+	}
 
 	/**
 	 * Asks before saving another division leaves out what was written for the receipt. While the lines
@@ -477,12 +517,17 @@ export function useExpenseFields(
 	function confirmWithoutReceipt(losing: { lines: boolean; paste: boolean }): boolean {
 		if (itemization) return true;
 		const linesLost = losing.lines && unusedLineCount > 0;
+		const discountLost = losing.lines && unusedLineCount === 0 && unusedDiscount;
 		const pasteLost = losing.paste && pastedText !== "";
-		if (!linesLost && !pasteLost) return true;
-		const question = !pasteLost
-			? "Al guardar esta división se quitarán las líneas y sus asignaciones. El comprobante se conserva. ¿Quieres guardar sin las líneas?"
-			: linesLost
+		if (!linesLost && !discountLost && !pasteLost) return true;
+		const question = linesLost
+			? pasteLost
 				? "Al guardar esta división se quitarán las líneas, sus asignaciones y el texto pegado que no agregaste. El comprobante se conserva. ¿Quieres guardar sin ellos?"
+				: "Al guardar esta división se quitarán las líneas y sus asignaciones. El comprobante se conserva. ¿Quieres guardar sin las líneas?"
+			: discountLost
+				? pasteLost
+					? "Al guardar esta división se quitarán el descuento de la boleta y el texto pegado que no agregaste. El comprobante se conserva. ¿Quieres guardar sin ellos?"
+					: "Al guardar esta división se quitará el descuento de la boleta. El comprobante se conserva. ¿Quieres guardar sin el descuento?"
 				: "El texto pegado que no agregaste se perderá al guardar esta división. ¿Quieres guardar sin ese texto?";
 		if (window.confirm(question)) return true;
 		if (pasteLost) {
@@ -513,9 +558,10 @@ export function useExpenseFields(
 		changeUnreadable,
 		confirmWithoutReceipt,
 		description,
+		dropUnusedReceipt,
 		eligibleInitialPaidParticipants,
 		expenseDate,
-		extras: { pastedText, reopenedMarks } satisfies FormExtras,
+		extras: { pastedText, reopenedMarks, unusedReceipt } satisfies FormExtras,
 		financialFieldsLocked,
 		focusAmountError,
 		focusPaidError,
@@ -869,12 +915,13 @@ export function ExpenseFields({
 									);
 								})}
 							</div>
-							{unusedLineCount ? (
+							{fields.extras.unusedReceipt ? (
 								<p className="text-ink-muted text-xs leading-5">
-									{unusedLineCount === 1
-										? "La línea que escribiste sigue en «Por productos»."
-										: `Las ${unusedLineCount} líneas que escribiste siguen en «Por productos».`}{" "}
-									Si guardas con esta división, se descartan.
+									{unusedLineCount === 0
+										? "El descuento que escribiste sigue en «Por productos». Si guardas con esta división, se descarta."
+										: unusedLineCount === 1
+											? "La línea que escribiste sigue en «Por productos». Si guardas con esta división, se descarta."
+											: `Las ${unusedLineCount} líneas que escribiste siguen en «Por productos». Si guardas con esta división, se descartan.`}
 								</p>
 							) : null}
 							{!itemization && fields.extras.pastedText ? (

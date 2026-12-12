@@ -14,7 +14,10 @@ import {
 	type DraftEdit,
 	type DraftField,
 	fieldValues,
+	hasUnsentReceipt,
 	holdsEdit,
+	isLeftOut,
+	losesUnusedReceipt,
 	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
@@ -153,7 +156,7 @@ function DraftForm({
 		]),
 	);
 	const { people, knownPeople } = roster;
-	/** Pasted text survives any choice about the stored draft, because neither version has it. */
+	/** What is never sent survives any choice about the stored draft: neither version has it. */
 	function onReload(next: LoadedDraft) {
 		const extras = carryExtras(
 			latestExtras.current,
@@ -193,8 +196,8 @@ function DraftForm({
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
 		Object.keys(changedFields(content, stored)).length > 0;
-	/** Pasted text is never saved, but leaving would lose it. */
-	const hasPaste = fields.extras.pastedText !== "";
+	/** Pasted text, and lines behind another split, are never saved, but leaving would lose them. */
+	const hasUnsent = hasUnsentReceipt(fields.extras);
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
@@ -221,7 +224,7 @@ function DraftForm({
 	const mounted = useRef(true);
 	const latestContent = useRef(content);
 	const latestInvalid = useRef(fields.invalidAmounts);
-	const latestExtras = useRef(fields.extras);
+	const latestExtras = useRef<FormExtras>(fields.extras);
 	const snapshot = JSON.stringify({
 		content,
 		extras: fields.extras,
@@ -231,7 +234,7 @@ function DraftForm({
 	useLeaveGuard({
 		draftId: base.id,
 		saving: locked,
-		unsaved: dirty || hasPaste || fields.unusedLineCount > 0,
+		unsaved: dirty || hasUnsent,
 	});
 
 	useEffect(() => {
@@ -250,14 +253,14 @@ function DraftForm({
 		latestContent.current = current.content;
 		latestInvalid.current = current.invalidAmounts;
 		latestExtras.current = current.extras;
-		if (!dirty && !hasPaste) return forgetUnsaved(base.id);
+		if (!dirty && !hasUnsent) return forgetUnsaved(base.id);
 		// During a merge the old fields are disabled. Only the submitted choice can
 		// survive a navigation, including discarding a malformed amount.
 		const kept = merging
 			? { ...merging, extras: carryExtras(current.extras, current.content, merging.content) }
 			: { base, ...current };
 		keepUnsaved({ ...kept, editor, knownPeople, unanswered });
-	}, [base, dirty, editor, hasPaste, knownPeople, merging, snapshot, unanswered]);
+	}, [base, dirty, editor, hasUnsent, knownPeople, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -355,7 +358,11 @@ function DraftForm({
 			error.draft,
 			unresolved,
 		);
-		if (!latestInvalid.current && mine.length === 0 && overlapping.length === 0) {
+		const asks =
+			mine.length > 0 ||
+			overlapping.length > 0 ||
+			losesUnusedReceipt(latestExtras.current, storedContent(error.draft), stored);
+		if (!latestInvalid.current && !asks) {
 			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
 			router.refresh();
 			return;
@@ -369,7 +376,13 @@ function DraftForm({
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
 		// Reviewing leaves this page, and the pasted text with it. Saving alone keeps it here.
 		if (!fields.confirmWithoutReceipt({ lines: true, paste: next === "review" })) return;
-		const { pastedText } = fields.extras;
+		const { pastedText, unusedReceipt: leftOut } = fields.extras;
+		/** Only the lines in the question. What was written while saving is still here. */
+		function dropLeftOut() {
+			if (!isLeftOut(latestExtras.current, leftOut)) return;
+			latestExtras.current = { ...latestExtras.current, unusedReceipt: undefined };
+			fields.dropUnusedReceipt();
+		}
 		begin(next);
 		const edit = dirty ? startEdit(confirmed, content, unanswered) : undefined;
 		startTransition(async () => {
@@ -381,13 +394,15 @@ function DraftForm({
 				}
 				const saved = result.val;
 				if (!mounted.current) {
-					settleUnsaved(editor, content, saved);
+					settleUnsaved(editor, content, saved, leftOut);
 					router.refresh();
 					return;
 				}
+				dropLeftOut();
 				const later =
 					Boolean(latestInvalid.current) ||
 					latestExtras.current.pastedText !== pastedText ||
+					latestExtras.current.unusedReceipt !== undefined ||
 					Object.keys(changedFields(latestContent.current, content)).length > 0;
 				const altered = Object.keys(changedFields(content, storedContent(saved))).length > 0;
 				if (altered && (later || next === "save")) {
@@ -406,6 +421,7 @@ function DraftForm({
 			if (next === "save") setStatus("Borrador guardado.");
 			else {
 				if (pastedText) fields.setPendingPaste({ open: false, text: "" });
+				dropLeftOut();
 				router.push(expenseDraftPath(base.id));
 			}
 			// Other pages keep a copy of the draft from before this change.
@@ -413,11 +429,11 @@ function DraftForm({
 		});
 	}
 
-	function load(next: ExpenseDraft, keepPaste: boolean) {
+	function load(next: ExpenseDraft, keepUnsent: boolean) {
 		onReload({
 			base: next,
 			status: "Estás viendo la última versión guardada.",
-			...(keepPaste ? {} : { extras: undefined }),
+			...(keepUnsent ? {} : { extras: undefined }),
 		});
 		router.refresh();
 	}
@@ -434,14 +450,22 @@ function DraftForm({
 		router.refresh();
 	}
 
-	/** `discard` goes back to the stored draft. Only `everything` also drops the pasted text. */
+	/** `discard` goes back to the stored draft. Only `everything` also drops what is never sent. */
 	function saveMerged(
 		merged: ExpenseDraftContent,
 		latest: ExpenseDraft,
 		discard?: "edits" | "everything",
 	) {
-		const keepPaste = discard !== "everything";
+		const keepUnsent = discard !== "everything";
 		if (!discard && fields.focusAmountError()) return;
+		if (
+			keepUnsent &&
+			losesUnusedReceipt(fields.extras, merged, stored) &&
+			!window.confirm(
+				"La versión que elegiste tiene su propia boleta. Se quitará lo que escribiste en «Por productos» y no guardaste. ¿Quieres continuar?",
+			)
+		)
+			return;
 		if (!discard && fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true }))
 			return;
 		// Discarding must also resolve a lost merge response. A retry can already have
@@ -449,7 +473,7 @@ function DraftForm({
 		const attempt =
 			unanswered && unanswered.from.version >= latest.version ? unanswered : undefined;
 		if (!attempt && Object.keys(changedFields(merged, storedContent(latest))).length === 0)
-			return load(latest, keepPaste);
+			return load(latest, keepUnsent);
 		begin({ base: latest, content: merged });
 		const from = attempt?.from ?? latest;
 		const edit = startEdit(from, merged, attempt);
@@ -489,7 +513,7 @@ function DraftForm({
 				router.refresh();
 				return;
 			}
-			if (discard) return load(result.val, keepPaste);
+			if (discard) return load(result.val, keepUnsent);
 			// The draft now also holds someone else's changes, so the form starts from it.
 			resume(
 				result.val,
@@ -556,9 +580,11 @@ function DraftForm({
 								? `Recuperamos los cambios que no habías guardado, pero ${conflict.updatedByName} guardó otra versión.`
 								: dirty
 									? "Recuperamos los cambios que no habías guardado."
-									: hasPaste
-										? "Recuperamos el texto de la boleta que no habías agregado."
-										: "Los cambios recuperados ya están guardados."}
+									: fields.extras.unusedReceipt
+										? "Recuperamos lo que escribiste de la boleta. Está en «Por productos»."
+										: hasUnsent
+											? "Recuperamos el texto de la boleta que no habías agregado."
+											: "Los cambios recuperados ya están guardados."}
 					</p>
 					{/* It keeps its place after saving, so the form does not move. */}
 					{conflict ? (
@@ -573,7 +599,7 @@ function DraftForm({
 						</Button>
 					) : (
 						<Button
-							className={`shrink-0 ${dirty || hasPaste ? "" : "invisible"}`}
+							className={`shrink-0 ${dirty || hasUnsent ? "" : "invisible"}`}
 							disabled={locked}
 							onClick={() => saveMerged(storedContent(base), base, "everything")}
 							variant="secondary"
@@ -682,7 +708,7 @@ function DraftForm({
 						>
 							{pending
 								? ""
-								: laterEdits && (dirty || hasPaste)
+								: laterEdits && (dirty || hasUnsent)
 									? "Borrador guardado. Lo que escribiste después sigue sin guardar."
 									: dirty
 										? "Tienes cambios sin guardar."
