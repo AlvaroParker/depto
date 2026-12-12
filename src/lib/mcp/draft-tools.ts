@@ -7,6 +7,7 @@ import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import {
 	attachDraftReceipt,
 	createDraftForActor,
+	type DraftPaymentDoubt,
 	discardDraftForActor,
 	findDraftDuplicates,
 	publishDraftForActor,
@@ -61,7 +62,11 @@ function alreadyPublished(expenseId: string) {
 
 /** Maps each way a draft operation can fail to the same code the web API uses. */
 function draftFailure(
-	failure: DraftRefusal | { errors: DraftErrors; kind: "invalid" } | { kind: "storage_error" },
+	failure:
+		| DraftPaymentDoubt
+		| DraftRefusal
+		| { errors: DraftErrors; kind: "invalid" }
+		| { kind: "storage_error" },
 	actor: OAuthActor,
 ): CallToolResult {
 	switch (failure.kind) {
@@ -83,6 +88,12 @@ function draftFailure(
 				"El borrador cambió. Esta solicitud no se aplicó, aunque un intento anterior sin respuesta pudo guardarse. Compara draft con lo que enviaste: si ya lo tiene, no lo repitas. Si no, revísalo con el usuario antes de hacer otro cambio.",
 				"DRAFT_VERSION_CONFLICT",
 				{ draft: draftDto(failure.draft, actor) },
+			);
+		case "payment_confirmation_required":
+			return mcpBusinessError(
+				"No se guardó nada: el cambio altera partes marcadas como pagadas. Pregunta al usuario quiénes ya pagaron y repite la llamada agregando en content initialPaidParticipantIds con todas esas personas, también las que no cambian, o [] si nadie ha pagado.",
+				"PAYMENT_CONFIRMATION_REQUIRED",
+				{ draft: draftDto(failure.draft, actor), issues: toIssues(failure.errors) },
 			);
 		case "invalid":
 			return mcpBusinessError("Revisa los datos del borrador.", "VALIDATION_ERROR", {

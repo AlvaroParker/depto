@@ -554,7 +554,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"update_expense_draft",
 		DRAFT_WRITE_SCOPES,
-		"Cambia un borrador abierto. Envía un solo tipo de cambio por llamada: content y visibility, un recibo nuevo, o removeReceipt=true. Si devuelve DRAFT_VERSION_CONFLICT, trae el borrador actual: combina los cambios con el usuario en vez de sobrescribirlos.",
+		"Cambia un borrador abierto. Envía un solo tipo de cambio por llamada: content y visibility, un recibo nuevo, o removeReceipt=true. Si devuelve DRAFT_VERSION_CONFLICT, trae el borrador actual: combina los cambios con el usuario en vez de sobrescribirlos. Si devuelve PAYMENT_CONFIRMATION_REQUIRED, no cambió nada: pregunta quiénes ya pagaron y repite con initialPaidParticipantIds.",
 		{
 			draftId,
 			version,

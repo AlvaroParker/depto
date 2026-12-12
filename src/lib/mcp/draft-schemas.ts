@@ -16,7 +16,7 @@ export const DraftContentInputSchema = ExpenseDraftPatchSchema.extend({
 	amountMinor: shape.amountMinor.describe("Total en pesos CLP enteros; 1000 representa $1.000."),
 	expenseDate: shape.expenseDate.describe("Fecha del gasto en YYYY-MM-DD."),
 	initialPaidParticipantIds: shape.initialPaidParticipantIds.describe(
-		"Personas que ya pagaron su parte a quien pagó la compra.",
+		"Todas las personas que ya pagaron su parte a quien pagó la compra. Reemplaza la lista. Si el gasto tiene líneas, o pasa a tenerlas o dejarlas, y cambia quien pagó o la parte de alguien de la lista, debes enviarla de nuevo después de preguntar al usuario.",
 	),
 	itemization: shape.itemization.describe(
 		"Líneas del recibo. Reemplaza la lista completa: conserva el id de las líneas existentes. netAmountMinor va después del descuento propio; originalAmountMinor y lineDiscountMinor solo en líneas con descuento. type=charge marca despacho, propina u otro cargo. participantIds por línea sustituye a los del gasto. discountMinor es el descuento global. Con líneas se ignoran splitMode y shareAllocations. Usa null para quitar las líneas.",

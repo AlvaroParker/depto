@@ -555,6 +555,32 @@ describe("expense drafts", () => {
 		expect((await send([sameCoffee, sameCoffee], 4)).status).toBe(400);
 	});
 
+	it("asks the web API's callers to confirm a payment whose receipt part changes", async () => {
+		const lines = (netAmountMinor: number) => ({
+			items: [
+				{ id: "pan", label: "Pan", netAmountMinor, participantIds: [CAMILA] },
+				{ id: "té", label: "Té", netAmountMinor: 10_000 - netAmountMinor },
+			],
+		});
+		const marked = { initialPaidParticipantIds: [CAMILA] };
+		const draft = await create({
+			...COMPLETE,
+			...marked,
+			itemization: lines(4_000),
+			participantIds: [ALVARO],
+		});
+		const send = (content: Record<string, unknown>) =>
+			saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+		const refused = await send({ itemization: lines(8_000) });
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({
+			code: "PAYMENT_CONFIRMATION_REQUIRED",
+			draft: { version: 1 },
+			errors: { initialPaidParticipantIds: [expect.stringContaining("Camila")] },
+		});
+		expect((await send({ ...marked, itemization: lines(8_000) })).status).toBe(200);
+	});
+
 	it("names who would start as paid with nothing to pay, instead of failing", async () => {
 		const draft = await create({
 			...COMPLETE,

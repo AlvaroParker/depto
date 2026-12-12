@@ -8,6 +8,7 @@ import {
 	type DraftActor,
 	type DraftRefusal,
 	draftRefusal,
+	findDraftParticipants,
 	findExpenseDraft,
 	findInvalidDraftReferences,
 	isReceiptObjectReferenced,
@@ -31,6 +32,7 @@ import { type ExpenseCreateInput, ExpenseCreateInputSchema } from "@/lib/types/e
 import type { ExpenseDetail } from "@/lib/types/expense";
 import {
 	type DraftErrors,
+	draftParticipantIds,
 	draftToExpenseInput,
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
@@ -40,7 +42,13 @@ import {
 } from "@/lib/types/expense-draft";
 import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
 import { withLineIds } from "@/lib/util/draft-lines";
-import { draftShares, paidWithoutAmountError } from "@/lib/util/expense-shares";
+import {
+	DEBT_FIELDS,
+	draftShares,
+	paidWithoutAmountError,
+	unsettledMarks,
+} from "@/lib/util/expense-shares";
+import { formatMoney } from "@/lib/util/format";
 import {
 	createReceiptObjectKey,
 	validateReceiptMetadata,
@@ -102,7 +110,70 @@ export async function createDraftForActor(
 	return result.err ? { kind: "storage_error" } : result.val;
 }
 
-/** `visibility` changes who can see the draft in the same write. Only its creator may send it. */
+/** The change moves a part someone is marked as having paid, and did not say who has paid now. */
+export type DraftPaymentDoubt = {
+	draft: ExpenseDraft;
+	errors: DraftErrors;
+	kind: "payment_confirmation_required";
+};
+
+/** A version never changes, so what is decided here still holds when the save names it. */
+async function findPaymentDoubt(
+	actor: DraftActor,
+	id: string,
+	patch: Partial<ExpenseDraftContent>,
+	version: number,
+	database: D1Database,
+): Promise<DraftPaymentDoubt | null> {
+	if (patch.initialPaidParticipantIds || !DEBT_FIELDS.some((field) => field in patch)) return null;
+	const found = await findExpenseDraft(actor, id, database);
+	if (found.err) throw found.val.cause;
+	// The save itself explains why it cannot change this draft.
+	if (!found.val || draftRefusal(found.val, version)) return null;
+	const { draft } = found.val;
+	if (draft.content.initialPaidParticipantIds.length === 0) return null;
+	const next = { ...draft.content, ...patch };
+	const people = await findDraftParticipants(database, actor.householdId, [
+		...new Set([...draftParticipantIds(draft.content), ...draftParticipantIds(next)]),
+	]);
+	const marks = unsettledMarks(
+		draft.content,
+		next,
+		people.map((person) => person.id),
+	);
+	if (marks.length === 0) return null;
+	const nameOf = (person: string | null) => people.find(({ id }) => id === person)?.name;
+	const payer = nameOf(next.paidByParticipantId);
+	const previousPayer = nameOf(draft.content.paidByParticipantId);
+	const payerChanged = draft.content.paidByParticipantId !== next.paidByParticipantId;
+	const messages = marks.map(({ nextAmountMinor, participantId, previousAmountMinor }) => {
+		const paid = previousAmountMinor === null ? "" : ` (${formatMoney(previousAmountMinor)})`;
+		const before = `La parte de ${nameOf(participantId)}${paid} estaba marcada como pagada`;
+		if (payerChanged) {
+			const to = previousPayer ? ` a ${previousPayer}` : "";
+			if (next.paidByParticipantId === participantId)
+				return `${before}${to}, pero ahora esa misma persona pagó el gasto. Quita su marca.`;
+			return payer
+				? `${before}${to}, pero ahora el gasto lo pagó ${payer}. Confirma si ya le pagó.`
+				: `${before}${to}, pero ahora falta indicar quién pagó el gasto. Confirma si ya pagó.`;
+		}
+		return nextAmountMinor === null
+			? `${before}, y la nueva aún no se puede calcular. Confirma si ya pagó.`
+			: `${before}, y ahora es de ${formatMoney(nextAmountMinor)}. Confirma si ya la pagó.`;
+	});
+	return {
+		draft,
+		errors: { initialPaidParticipantIds: messages },
+		kind: "payment_confirmation_required",
+	};
+}
+
+/**
+ * `visibility` changes who can see the draft in the same write. Only its creator may send it.
+ *
+ * Changing the parts of a receipt someone is marked as having paid also requires
+ * `initialPaidParticipantIds`, to confirm or clear those payments.
+ */
 export async function saveDraftForActor(
 	actor: DraftActor,
 	id: string,
@@ -110,10 +181,12 @@ export async function saveDraftForActor(
 	version: number,
 	{ database = getBindings().DB, editId }: { database?: D1Database; editId?: string } = {},
 	visibility?: ExpenseDraftVisibility,
-): Promise<DraftInvalid | DraftStorageError | SaveDraftOutcome> {
+): Promise<DraftInvalid | DraftPaymentDoubt | DraftStorageError | SaveDraftOutcome> {
 	try {
 		const errors = await findContentErrors(patch, actor, database);
 		if (Object.keys(errors).length > 0) return { errors, kind: "invalid" };
+		const doubt = await findPaymentDoubt(actor, id, patch, version, database);
+		if (doubt) return doubt;
 	} catch {
 		return { kind: "storage_error" };
 	}

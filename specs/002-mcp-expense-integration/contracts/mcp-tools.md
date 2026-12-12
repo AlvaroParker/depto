@@ -322,6 +322,11 @@ household, and grants no access by itself. After publication it opens the expens
   the first attempt was stored, the repetition returns `DRAFT_VERSION_CONFLICT`. Compare the attached
   draft with what was sent. If it already holds the change, continue from its `version` without
   sending it again. If not, review it with the user.
+- `initialPaidParticipantIds` says who already paid their part to the payer. When the draft has
+  receipt lines before or after the change, and the change moves a marked part or the payer, send the
+  list again. Otherwise `PAYMENT_CONFIRMATION_REQUIRED` names each person in `issues` and nothing
+  changes. Ask the user, then repeat the call with everyone who has paid, including those whose part
+  stays the same, or `[]`.
 
 ### Publishing
 
@@ -337,18 +342,19 @@ only `reviewUrl` and a challenge for that scope.
 
 ### Errors
 
-| Code                      | Extra field                | Meaning                                                                  |
-| ------------------------- | -------------------------- | ------------------------------------------------------------------------ |
-| `DRAFT_NOT_FOUND`         |                            | Missing, private to someone else, or from another household              |
-| `DRAFT_VERSION_CONFLICT`  | `draft`                    | Someone changed it. Review the attached draft first                      |
-| `DRAFT_ALREADY_PUBLISHED` | `expenseId`                | Already recorded from another version                                    |
-| `DRAFT_DISCARDED`         |                            | Discarded                                                                |
-| `IDEMPOTENCY_CONFLICT`    | `draft`                    | The key already created a draft with other content                       |
-| `POSSIBLE_DUPLICATE`      | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                                     |
-| `FORBIDDEN`               |                            | Only the creator, or an admin for a shared draft, can do it              |
-| `VALIDATION_ERROR`        | `issues`                   | Invalid content, or not ready to publish                                 |
-| `INVALID_FILE`            |                            | The receipt is not a readable JPG, PNG, WebP or PDF                      |
-| `TEMPORARILY_UNAVAILABLE` |                            | Storage failed and the change may have been stored. Repeat the same call |
+| Code                            | Extra field                | Meaning                                                                  |
+| ------------------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `DRAFT_NOT_FOUND`               |                            | Missing, private to someone else, or from another household              |
+| `DRAFT_VERSION_CONFLICT`        | `draft`                    | Someone changed it. Review the attached draft first                      |
+| `DRAFT_ALREADY_PUBLISHED`       | `expenseId`                | Already recorded from another version                                    |
+| `DRAFT_DISCARDED`               |                            | Discarded                                                                |
+| `IDEMPOTENCY_CONFLICT`          | `draft`                    | The key already created a draft with other content                       |
+| `PAYMENT_CONFIRMATION_REQUIRED` | `draft`, `issues`          | The change moves a part marked as paid. Confirm or clear it              |
+| `POSSIBLE_DUPLICATE`            | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                                     |
+| `FORBIDDEN`                     |                            | Only the creator, or an admin for a shared draft, can do it              |
+| `VALIDATION_ERROR`              | `issues`                   | Invalid content, or not ready to publish                                 |
+| `INVALID_FILE`                  |                            | The receipt is not a readable JPG, PNG, WebP or PDF                      |
+| `TEMPORARILY_UNAVAILABLE`       |                            | Storage failed and the change may have been stored. Repeat the same call |
 
 ### `list_split_presets`
 

@@ -661,6 +661,83 @@ describe("MCP expense drafts and split presets", () => {
 		});
 	});
 
+	it("asks again about a payment when the lines give that person another part", async () => {
+		const camila = await connect("camila");
+		const line = (id: string, netAmountMinor: number | null, participantIds: string[]) => ({
+			id,
+			label: id,
+			netAmountMinor,
+			participantIds,
+		});
+		const receipt = (camilaPays: number | null) => ({
+			items: [
+				line("pan", camilaPays, [CAMILA]),
+				line("queso", 1_000, [TRINIDAD]),
+				line("carne", 9_000 - (camilaPays ?? 0), [ALVARO]),
+			],
+		});
+		const marked = { initialPaidParticipantIds: [CAMILA, TRINIDAD] };
+		const created = await create(camila, {
+			...COMPLETE,
+			...marked,
+			itemization: receipt(2_000),
+		});
+		const target = { draftId: created.id, version: created.version };
+		const before = await call(camila, "get_expense_draft", { draftId: created.id });
+
+		const refused = async (content: Record<string, unknown>) => {
+			const error = await fail(camila, "update_expense_draft", { ...target, content });
+			expect(error).toMatchObject({
+				code: "PAYMENT_CONFIRMATION_REQUIRED",
+				draft: { id: created.id, version: target.version },
+			});
+			return (error.issues as { message: string; path: string }[]).map(({ message, path }) => {
+				expect(path).toBe("initialPaidParticipantIds");
+				return message;
+			});
+		};
+		// Only Camila's part changes, so only that payment is in doubt.
+		expect(await refused({ itemization: receipt(8_000) })).toEqual([
+			expect.stringMatching(/Camila.*\$2\.000.*\$8\.000/),
+		]);
+		expect(await refused({ itemization: receipt(null) })).toHaveLength(2);
+		expect(await refused({ paidByParticipantId: TRINIDAD })).toEqual([
+			expect.stringMatching(/Camila.*Alvaro.*Trinidad/),
+			expect.stringContaining("Trinidad"),
+		]);
+		// Leaving the lines splits the total equally.
+		expect(await refused({ itemization: null })).toHaveLength(2);
+		expect(await call(camila, "get_expense_draft", { draftId: created.id })).toEqual(before);
+
+		const update = async (content: Record<string, unknown>) => {
+			const { draft, review } = DraftResult.parse(
+				await call(camila, "update_expense_draft", { ...target, content }),
+			);
+			target.version = draft.version;
+			return { paid: draft.content.initialPaidParticipantIds, shares: review!.shares };
+		};
+		// Changes that leave every marked part as it was do not ask.
+		const renamed = receipt(2_000);
+		renamed.items[0].label = "Pan amasado";
+		expect((await update({ itemization: renamed, name: "Almacén" })).paid).toEqual(
+			marked.initialPaidParticipantIds,
+		);
+		const confirmed = await update({ ...marked, itemization: receipt(8_000) });
+		expect(confirmed.shares).toContainEqual(
+			expect.objectContaining({ shareAmountMinor: 8_000, status: "paid" }),
+		);
+		expect((await update({ initialPaidParticipantIds: [], itemization: null })).paid).toEqual([]);
+
+		// Without lines on either side, a new total keeps the marks, as it always has.
+		await update({ initialPaidParticipantIds: [CAMILA] });
+		expect((await update({ amountMinor: 30_000 })).paid).toEqual([CAMILA]);
+		// Adding lines decides the parts again.
+		expect(await refused({ amountMinor: 10_000, itemization: receipt(2_000) })).toEqual([
+			expect.stringMatching(/Camila.*\$10\.000.*\$2\.000/),
+		]);
+		expect(await countExpenses()).toBe(0);
+	});
+
 	it("suggests a household's presets and calculates shares that a draft can copy", async () => {
 		const admin = { householdId: HOME, participantId: ALVARO, userId: "alvaro" };
 		const preset = (

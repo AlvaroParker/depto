@@ -20,6 +20,11 @@ a normal expense exactly once.
   are sent only by the attempt that created it.
 - **Similar expenses.** A draft that looks like a purchase already recorded stays open until the
   person reviews the match. See [expense reviews](expense-review.md).
+- **Payment marks.** "Ya pagó" refers to a part, as it was, and to whoever paid the expense. With
+  receipt lines before or after a save, a mark never follows another amount or payer by itself. The
+  save must send `initialPaidParticipantIds` again, to confirm or clear it. Otherwise nothing changes
+  and the answer names each person. While the lines do not add up, any change to the division asks.
+  Without lines, changing the total or the split keeps the marks.
 - **Closed drafts.** A published or discarded draft never changes again. Database triggers enforce
   this.
 - **People.** A draft keeps naming someone who left the household, but cannot be published until that
@@ -137,21 +142,24 @@ with its `expenseId`, `version`, and `reason`. See [Expense reviews](expense-rev
 `review` is either `{ ready: true, shares }`, with the exact amounts publishing would record, or
 `{ ready: false, errors }`, with Spanish messages by field.
 
-| Status | Code                      | Extra field  | Meaning                                              |
-| ------ | ------------------------- | ------------ | ---------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`        | `errors`     | Invalid content, or not ready to publish             |
-| 404    | `DRAFT_NOT_FOUND`         |              | Missing, or not visible to this person               |
-| 409    | `DRAFT_VERSION_CONFLICT`  | `draft`      | Someone changed it; the current draft is attached    |
-| 409    | `DRAFT_ALREADY_PUBLISHED` | `expenseId`  | Published from another version                       |
-| 409    | `DRAFT_DISCARDED`         |              | Discarded                                            |
-| 409    | `IDEMPOTENCY_CONFLICT`    | `draft`      | The creation key was already used with other content |
-| 409    | `POSSIBLE_DUPLICATE`      | `duplicates` | Similar expenses nobody has reviewed; still open     |
+| Status | Code                            | Extra field       | Meaning                                                   |
+| ------ | ------------------------------- | ----------------- | --------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`              | `errors`          | Invalid content, or not ready to publish                  |
+| 404    | `DRAFT_NOT_FOUND`               |                   | Missing, or not visible to this person                    |
+| 409    | `DRAFT_VERSION_CONFLICT`        | `draft`           | Someone changed it; the current draft is attached         |
+| 409    | `DRAFT_ALREADY_PUBLISHED`       | `expenseId`       | Published from another version                            |
+| 409    | `DRAFT_DISCARDED`               |                   | Discarded                                                 |
+| 409    | `IDEMPOTENCY_CONFLICT`          | `draft`           | The creation key was already used with other content      |
+| 409    | `PAYMENT_CONFIRMATION_REQUIRED` | `draft`, `errors` | The save moves a part marked as paid; confirm or clear it |
+| 409    | `POSSIBLE_DUPLICATE`            | `duplicates`      | Similar expenses nobody has reviewed; still open          |
 
 ## Content
 
 `ExpenseDraftPatchSchema` in `src/lib/types/expense-draft.ts` defines the content. Every field is
 optional and may be incomplete. A save replaces only the top-level fields it sends, so an editor
-never erases a field it does not know. Unknown fields are refused.
+never erases a field it does not know. Unknown fields are refused. The web editor sends the payment
+marks along with any change to the division, because the form has already shown them next to the new
+amounts.
 
 `itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
 When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each

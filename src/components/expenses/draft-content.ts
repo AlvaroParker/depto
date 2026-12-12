@@ -5,6 +5,7 @@ import type {
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
+import { DEBT_FIELDS } from "@/lib/util/expense-shares";
 import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
@@ -117,6 +118,21 @@ export function changedFields(
 	);
 }
 
+/**
+ * What a save sends. The server does not move payment marks to other amounts by itself, so a change
+ * to the division also says who is marked in the form, even when they are the same people.
+ */
+export function draftPatch(
+	content: ExpenseDraftContent,
+	stored: ExpenseDraftContent,
+): Partial<ExpenseDraftContent> {
+	const patch = changedFields(content, stored);
+	const { initialPaidParticipantIds } = content;
+	return initialPaidParticipantIds.length > 0 && DEBT_FIELDS.some((field) => field in patch)
+		? { ...patch, initialPaidParticipantIds }
+		: patch;
+}
+
 export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 	return (
 		left.receipt?.filename === right.receipt?.filename &&
@@ -135,16 +151,6 @@ export interface DraftEdit {
 export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
 	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
 }
-
-/** What decides how much each person owes, and to whom. */
-const DEBT = [
-	"amountMinor",
-	"paidByParticipantId",
-	"participantIds",
-	"itemization",
-	"splitMode",
-	"shareAllocations",
-] as const satisfies DraftField[];
 
 const SPLIT = ["itemization", "splitMode", "shareAllocations"] as const satisfies DraftField[];
 const PEOPLE_LABEL = "Entre quiénes se divide";
@@ -193,9 +199,9 @@ function fieldGroups(
 	const paid: DraftField[] = ["initialPaidParticipantIds"];
 	const paidApart =
 		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
-		DEBT.every((field) => sameField(field, mine, theirs));
+		DEBT_FIELDS.every((field) => sameField(field, mine, theirs));
 	const money: DraftFieldGroup[] = !paidApart
-		? [{ fields: [...DEBT, ...paid], label: "Monto, división y quién ya pagó" }]
+		? [{ fields: [...DEBT_FIELDS, ...paid], label: "Monto, división y quién ya pagó" }]
 		: [
 				...(manual.length === 0
 					? [
@@ -386,7 +392,7 @@ export function carryExtras(
 	mine: ExpenseDraftContent,
 	next: ExpenseDraftContent,
 ): FormExtras | undefined {
-	const sameDivision = ([...DEBT, "initialPaidParticipantIds"] as const).every((field) =>
+	const sameDivision = ([...DEBT_FIELDS, "initialPaidParticipantIds"] as const).every((field) =>
 		sameField(field, mine, next),
 	);
 	return (

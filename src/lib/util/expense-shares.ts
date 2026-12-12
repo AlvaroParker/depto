@@ -1,6 +1,6 @@
 import type { DraftItemization, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { allocateReceipt } from "@/lib/types/itemization";
-import { toItemizationInput } from "@/lib/util/receipt-lines";
+import { divisionKey, isBlankLine, toItemizationInput } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 /** Amount by participant ID. */
@@ -58,6 +58,71 @@ export function draftShares(
 	return Object.fromEntries(
 		shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
 	);
+}
+
+/** What decides how much each person owes, and to whom. */
+export const DEBT_FIELDS = [
+	"amountMinor",
+	"paidByParticipantId",
+	"participantIds",
+	"itemization",
+	"splitMode",
+	"shareAllocations",
+] as const satisfies (keyof ExpenseDraftContent)[];
+
+type Debt = Pick<ExpenseDraftContent, (typeof DEBT_FIELDS)[number]>;
+
+/** A payment mark that no longer describes what it was made for. */
+export interface UnsettledMark {
+	participantId: string;
+	/** `null` while that division cannot be calculated yet. */
+	previousAmountMinor: number | null;
+	nextAmountMinor: number | null;
+}
+
+/**
+ * The people marked as paid whose part or payer is different in `next`. "Ya pagó" says that someone
+ * paid their part, as it was, to whoever paid the expense. Receipt lines can move that part without
+ * anyone looking at it, so there a mark never follows the new amount by itself. A division without
+ * lines, before and after, keeps its marks.
+ */
+export function unsettledMarks(
+	current: Debt & Pick<ExpenseDraftContent, "initialPaidParticipantIds">,
+	next: Debt,
+	order: string[],
+): UnsettledMark[] {
+	if (!current.itemization && !next.itemization) return [];
+	const payerChanged = current.paidByParticipantId !== next.paidByParticipantId;
+	const [previousShares, nextShares] = [current, next].map((content) => {
+		const shares = draftShares(content, order);
+		const resolved = content.itemization
+			? Object.keys(shares).length > 0
+			: content.splitMode !== "equal" || Boolean(content.amountMinor);
+		return resolved ? shares : null;
+	});
+	const key = ({ amountMinor, itemization, participantIds }: Debt) =>
+		itemization &&
+		divisionKey({
+			amountMinor: amountMinor ?? 0,
+			itemization: {
+				...itemization,
+				items: itemization.items.filter((item) => !isBlankLine(item)),
+			},
+			participantIds,
+		});
+	const sameLines = key(current) === key(next);
+	return current.initialPaidParticipantIds.flatMap((participantId) => {
+		const previousAmountMinor = previousShares && (previousShares[participantId] ?? 0);
+		const nextAmountMinor = nextShares && (nextShares[participantId] ?? 0);
+		// Parts that cannot be calculated are the same only when what decides them is.
+		const samePart =
+			previousAmountMinor === null || nextAmountMinor === null
+				? sameLines
+				: previousAmountMinor === nextAmountMinor;
+		return samePart && !payerChanged
+			? []
+			: [{ nextAmountMinor, participantId, previousAmountMinor }];
+	});
 }
 
 /** There is nothing to pay back in a part of $0, so it cannot start as paid. */

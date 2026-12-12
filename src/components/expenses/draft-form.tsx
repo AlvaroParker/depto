@@ -13,6 +13,7 @@ import {
 	compareRevisions,
 	type DraftEdit,
 	type DraftField,
+	draftPatch,
 	fieldValues,
 	hasUnsentReceipt,
 	holdsEdit,
@@ -354,7 +355,7 @@ function DraftForm({
 		previous?: DraftEdit,
 	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; unresolved?: DraftEdit }>> {
 		const { from } = edit;
-		const patch = changedFields(sent, storedContent(from));
+		const patch = draftPatch(sent, storedContent(from));
 		// A conditional empty patch resolves a reversal even if the original request is still in flight.
 		const result = await saveDraft(from.id, patch, from.version, edit.id);
 		if (result.ok) {

@@ -488,6 +488,21 @@ describe("editing a stored draft", () => {
 				expect(content.initialPaidParticipantIds ?? []).not.toContain(CAMILA);
 		});
 
+		it("says again who paid when the division changes but the marked people do not", async () => {
+			const cheese = { id: "cheese", label: "Queso", netAmountMinor: 2_000 };
+			const three = receipt([bread, meat, { ...cheese, participantIds: [CAMILA] }]);
+			const marked = { ...three, amountMinor: 8_000, initialPaidParticipantIds: [CAMILA] };
+			const saves = serve(draftWith(2, { ...marked, ...receipt([bread, meat]) }));
+			const user = edit(draftWith(1, marked));
+			await user.click(screen.getByRole("button", { name: "Quitar producto 3: Queso" }));
+			expect(mark()).not.toBeChecked();
+			await user.click(mark());
+			await user.click(save());
+			await waitFor(() => expect(saves).toHaveLength(1));
+			expect(saves[0].content.itemization?.items).toHaveLength(2);
+			expect(saves[0].content.initialPaidParticipantIds).toEqual([CAMILA]);
+		});
+
 		it("keeps a mark through a lost answer, and takes it back when someone else paid", async () => {
 			const content = { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] };
 			const saves = serve(null, draftWith(2, { ...content, name: "Feria libre" }));
