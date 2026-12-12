@@ -513,8 +513,8 @@ function DraftForm({
 					onDiscard={() => saveMerged(storedContent(conflict), conflict, true)}
 					onSave={(merged) => saveMerged(merged, conflict)}
 					participants={[...base.participants, ...conflict.participants, ...people]}
-					pending={locked}
-					saving={pending}
+					pending={Boolean(merging) || receiptPending}
+					saving={Boolean(merging)}
 				/>
 			) : null}
 
