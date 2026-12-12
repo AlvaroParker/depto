@@ -582,12 +582,18 @@ describe("expense drafts", () => {
 	});
 
 	it("names who would start as paid with nothing to pay, instead of failing", async () => {
+		await bindings.database
+			.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+			.bind(TRINIDAD)
+			.run();
 		const draft = await create({
 			...COMPLETE,
 			amountMinor: 2,
 			initialPaidParticipantIds: [CAMILA, TRINIDAD],
 		});
-		const errors = { initialPaidParticipantIds: [expect.stringMatching(/^Trinidad tiene \$0/)] };
+		const errors = {
+			initialPaidParticipantIds: [expect.stringMatching(/^Camila \(2\) tiene \$0/)],
+		};
 		expect((await detail(draft.id)).review).toEqual({ errors, ready: false });
 		const refused = await publishDraft(call("POST", { version: 1 }), at(draft.id));
 		expect(refused.status).toBe(400);

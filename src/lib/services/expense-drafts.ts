@@ -211,7 +211,7 @@ async function evaluateDraft(
 	const errors: DraftErrors = "errors" in converted ? { ...converted.errors } : {};
 
 	const participants = await reviewNewExpenseParticipants(content, householdId, database);
-	const { people } = participants;
+	const { names, people } = participants;
 	Object.assign(errors, participants.errors);
 
 	if (content.kindId) {
@@ -236,8 +236,8 @@ async function evaluateDraft(
 			shares[person.id] === 0,
 	);
 	if (paidWithoutAmount.length > 0)
-		errors.initialPaidParticipantIds = paidWithoutAmount.map(({ name }) =>
-			paidWithoutAmountError(name),
+		errors.initialPaidParticipantIds = paidWithoutAmount.map(({ id, name }) =>
+			paidWithoutAmountError(names.get(id) ?? name),
 		);
 	return parsed.success && Object.keys(errors).length === 0 ? { input: parsed.data } : { errors };
 }
