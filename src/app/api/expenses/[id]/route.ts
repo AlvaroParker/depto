@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/server";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
-import { deleteReviewedExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getExpenseForActor } from "@/lib/services/expenses";
 import { deletePaymentProofObjectsIfUnreferenced } from "@/lib/services/files";
 import { ExpensePatchSchema } from "@/lib/types/expense";
@@ -94,41 +94,37 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const requestedVersion = new URL(request.url).searchParams.get("version");
-	if (requestedVersion !== null) {
-		const version = Number(requestedVersion);
-		if (!Number.isSafeInteger(version) || version < 1)
-			return NextResponse.json(
-				{ code: "VALIDATION_ERROR", message: "Indica la versión del gasto." },
-				{ status: 400 },
-			);
-		const reviewed = await deleteReviewedExpense(
-			authenticated.actor.householdId,
-			(await params).id,
-			authenticated.actor.userId,
-			version,
+	const version = requestedVersion === null ? undefined : Number(requestedVersion);
+	if (version !== undefined && (!Number.isSafeInteger(version) || version < 1))
+		return NextResponse.json(
+			{ code: "VALIDATION_ERROR", message: "Indica la versión del gasto." },
+			{ status: 400 },
 		);
-		if (reviewed.err)
-			return isExpenseActorForbidden(reviewed.val.cause)
-				? forbiddenResponse()
-				: databaseErrorResponse();
-		if (reviewed.val.kind === "not_found")
-			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
-		if (reviewed.val.kind === "version_conflict")
-			return NextResponse.json(
-				{ code: "VERSION_CONFLICT", message: "El gasto cambió. Actualiza su detalle." },
-				{ status: 409 },
-			);
-		return new Response(null, { status: 204 });
-	}
 	const result = await softDeleteExpense(
 		authenticated.actor.householdId,
 		(await params).id,
 		authenticated.actor.userId,
+		undefined,
+		undefined,
+		version,
 	);
-	if (result.err) return databaseErrorResponse();
-	if (!result.val)
-		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
-	return new Response(null, { status: 204 });
+	if (result.err)
+		return isExpenseActorForbidden(result.val.cause)
+			? forbiddenResponse()
+			: databaseErrorResponse();
+	switch (result.val.kind) {
+		case "deleted":
+			return new Response(null, { status: 204 });
+		case "not_found":
+			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+		case "unsupported_currency":
+			return unsupportedPaymentCurrencyResponse();
+		case "version_conflict":
+			return NextResponse.json(
+				{ code: "VERSION_CONFLICT", message: "El gasto cambió. Actualiza su detalle." },
+				{ status: 409 },
+			);
+	}
 }
 
 export async function GET(request: Request, { params }: ExpenseRouteContext) {

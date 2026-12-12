@@ -28,6 +28,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 	if (expense.err || participants.err || payers.err || expenseKinds.err)
 		throw new Error("Could not load expense editor.");
 	if (!expense.val) notFound();
+	const supported = expense.val.currency === DEFAULT_CURRENCY;
 	return (
 		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
 			<div className={FORM_COLUMN}>
@@ -46,15 +47,17 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 							Editar gasto
 						</h1>
 					</div>
-					<DeleteExpenseButton
-						expenseId={id}
-						householdName={membership.householdName}
-						initial={{ before: expenseFacts(expense.val), version: expense.val.version! }}
-						key={id}
-					/>
+					{supported ? (
+						<DeleteExpenseButton
+							expenseId={id}
+							householdName={membership.householdName}
+							initial={{ before: expenseFacts(expense.val), version: expense.val.version! }}
+							key={id}
+						/>
+					) : null}
 				</header>
 			</div>
-			{expense.val.currency === DEFAULT_CURRENCY ? (
+			{supported ? (
 				<ExpenseForm
 					canEditFinancials={canManageHousehold(actor.householdRole)}
 					defaultDate={expense.val.expenseDate}
@@ -69,8 +72,8 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 			) : (
 				<p className="mx-auto max-w-3xl leading-relaxed [overflow-wrap:anywhere]">
 					<strong>{expense.val.name}</strong> se registró en {expense.val.currency}. Solo puedes
-					editar gastos en pesos chilenos (CLP). Pide a quien administra la instalación que revise
-					la moneda original.
+					editar o eliminar gastos en pesos chilenos (CLP). Pide a quien administra la instalación
+					que revise la moneda original.
 				</p>
 			)}
 		</main>

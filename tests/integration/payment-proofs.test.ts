@@ -255,7 +255,7 @@ describe("share payment proofs", () => {
 		if (retained.err || retained.val.kind !== "updated") throw new Error("fixture failed");
 		expect(
 			(await softDeleteExpense(HOUSEHOLD, expenseId, OWNER.id, bindings.database, NOW)).val,
-		).toBe(true);
+		).toEqual({ kind: "deleted" });
 		expect(
 			(await findSharePaymentProof(HOUSEHOLD, newCamilaShare.id, bindings.database)).val,
 		).toBeNull();

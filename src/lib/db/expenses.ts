@@ -1047,62 +1047,52 @@ export async function updateExpense(
 	});
 }
 
-/**
- * Deletes the version someone reviewed. Nothing is written when the expense changed since, and
- * repeating a deletion that already went through succeeds.
- */
-export async function deleteReviewedExpense(
-	householdId: string,
-	id: string,
-	actorUserId: string,
-	expectedVersion: number,
-	database: D1Database = getDatabase(),
-	now: Date = new Date(),
-): Promise<Result<{ kind: "deleted" | "not_found" | "version_conflict" }, DbError>> {
-	return safeDbCall(async () => {
-		const timestamp = now.toISOString();
-		const [result] = await expenseActorBatch(database, householdId, actorUserId, timestamp, [
-			database
-				.prepare(
-					`UPDATE expenses SET deleted_at = ?, updated_at = ?
-					 WHERE household_id = ? AND id = ? AND version = ? AND deleted_at IS NULL`,
-				)
-				.bind(timestamp, timestamp, householdId, id, expectedVersion),
-		]);
-		if (result.meta.changes > 0) return { kind: "deleted" };
-		const current = await database
-			.prepare("SELECT deleted_at, version FROM expenses WHERE household_id = ? AND id = ?")
-			.bind(householdId, id)
-			.first<{ deleted_at: string | null; version: number }>();
-		if (!current) return { kind: "not_found" };
-		if (!current.deleted_at) return { kind: "version_conflict" };
-		// Deleting moves the reviewed version to the next one, and nothing edits a deleted expense.
-		return { kind: current.version === expectedVersion + 1 ? "deleted" : "not_found" };
-	});
-}
+export type ExpenseDeletion = {
+	kind: "deleted" | "not_found" | "unsupported_currency" | "version_conflict";
+};
 
+/**
+ * Deletes an expense in the household's currency. Others stay as they were recorded, because they
+ * cannot be corrected or restored. With the version someone reviewed, nothing is written when the
+ * expense changed since, and repeating a deletion that already went through succeeds.
+ */
 export async function softDeleteExpense(
 	householdId: string,
 	id: string,
 	actorUserId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<boolean, DbError>> {
+	expectedVersion?: number,
+): Promise<Result<ExpenseDeletion, DbError>> {
 	return safeDbCall(async () => {
-		const [result] = await expenseActorBatch(
-			database,
-			householdId,
-			actorUserId,
-			now.toISOString(),
-			[
-				database
-					.prepare(
-						`UPDATE expenses SET deleted_at = ?, updated_at = ?
-					 WHERE household_id = ? AND id = ? AND deleted_at IS NULL`,
-					)
-					.bind(now.toISOString(), now.toISOString(), householdId, id),
-			],
-		);
-		return result.meta.changes > 0;
+		const timestamp = now.toISOString();
+		const [result] = await expenseActorBatch(database, householdId, actorUserId, timestamp, [
+			database
+				.prepare(
+					`UPDATE expenses SET deleted_at = ?, updated_at = ?
+					 WHERE household_id = ? AND id = ? AND currency = ? AND version = COALESCE(?, version)
+					   AND deleted_at IS NULL`,
+				)
+				.bind(timestamp, timestamp, householdId, id, DEFAULT_CURRENCY, expectedVersion ?? null),
+		]);
+		if (result.meta.changes > 0) return { kind: "deleted" };
+		const current = await database
+			.prepare(
+				"SELECT currency, deleted_at, version FROM expenses WHERE household_id = ? AND id = ?",
+			)
+			.bind(householdId, id)
+			.first<{ currency: string; deleted_at: string | null; version: number }>();
+		if (!current) return { kind: "not_found" };
+		// Deleting moves the reviewed version to the next one, and nothing edits a deleted expense.
+		if (current.deleted_at)
+			return {
+				kind:
+					expectedVersion !== undefined && current.version === expectedVersion + 1
+						? "deleted"
+						: "not_found",
+			};
+		return {
+			kind: current.currency === DEFAULT_CURRENCY ? "version_conflict" : "unsupported_currency",
+		};
 	});
 }

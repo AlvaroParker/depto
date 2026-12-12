@@ -543,7 +543,9 @@ export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
 	if (denied) return denied;
 	const result = await softDeleteExpense(actor.householdId, expenseId, actor.userId);
 	if (result.err) return mcpBusinessError("No pudimos eliminar el gasto.");
-	if (!result.val) return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
+	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
+	if (result.val.kind !== "deleted")
+		return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
 	return mcpSuccess("Gasto eliminado de los saldos; se conserva su historial.", {
 		expenseId,
 		deleted: true,

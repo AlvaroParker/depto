@@ -275,7 +275,7 @@ describe("expense corrections", () => {
 					NOW,
 				)
 			).val,
-		).toBe(true);
+		).toEqual({ kind: "deleted" });
 		const page = await listExpenses(
 			{},
 			{ database: bindings.database, householdId: TEST_HOUSEHOLD_ID },
