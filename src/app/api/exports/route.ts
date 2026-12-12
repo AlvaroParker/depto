@@ -7,7 +7,7 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
-import { readFinancialExport } from "@/lib/db/financial-export";
+import { readFinancialExport, UnsupportedExportCurrency } from "@/lib/db/financial-export";
 import { financialExportFiles } from "@/lib/services/financial-export";
 
 const ExportOptions = z.strictObject({
@@ -23,6 +23,16 @@ export async function GET(request: Request) {
 	const authorization = await authorize(request);
 	if (!authorization.allowed) return authorization.response;
 	const result = await readFinancialExport(authorization.actor, scope);
+	if (result.err && result.val.cause instanceof UnsupportedExportCurrency) {
+		return Response.json(
+			{
+				code: "UNSUPPORTED_CURRENCY",
+				message:
+					"Hay gastos en otra moneda. La copia solo admite pesos chilenos. Pide ayuda a quien administra la instalación.",
+			},
+			{ status: 422, headers: { "Cache-Control": "private, no-store" } },
+		);
+	}
 	if (result.err) return databaseErrorResponse();
 	if (!result.val) return forbiddenResponse();
 

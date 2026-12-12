@@ -85,7 +85,9 @@ consulta y no se suman al resumen.
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala
 por shareId en los valores anteriores. Los números de pago grupal solo sirven para
-relacionar cuotas dentro de esta copia. No se incluyen adjuntos de gastos eliminados.
+relacionar cuotas dentro de esta copia. Los montos de cada cuota explican la división.
+En tu copia personal, los datos de pago entre otras personas quedan en blanco.
+No se incluyen adjuntos de gastos eliminados.
 
 Relaciona las tablas por sus identificadores. En adjuntos, referencia_id apunta al gasto
 para una boleta y a la cuota o transferencia para un comprobante. Varios pagos pueden

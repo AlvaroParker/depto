@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDashboardSummary } from "@/lib/db/dashboard";
-import { attachSharePaymentProof } from "@/lib/db/expense-shares";
+import { attachSharePaymentProof, updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
-import { readFinancialExport, type ExportScope } from "@/lib/db/financial-export";
+import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
@@ -110,6 +110,27 @@ describe("financial export snapshot", () => {
 		expect(JSON.stringify(full?.data)).not.toContain("private-hash");
 	});
 
+	it("refuses to label legacy amounts in another currency as Chilean pesos", async () => {
+		const expense = (
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 9000,
+					currency: "CLP",
+					kindId: "kind-other",
+					expenseDate: "2026-12-01",
+					name: "Compra anterior",
+					paidByParticipantId: admin.participantId,
+					participantIds: [admin.participantId, member.participantId],
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		await db.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?").bind(expense.id).run();
+		await expect(read(admin, "household")).rejects.toThrow("Only CLP");
+	});
+
 	it("keeps reversed payments interpretable and excludes files once the expense is deleted", async () => {
 		const purchase = {
 			amountMinor: 4500,
@@ -155,7 +176,7 @@ describe("financial export snapshot", () => {
 		expect((await read(admin, "household"))?.files).toEqual([]);
 	});
 
-	it("keeps other people's payment identifiers and proof names out of a shared purchase", async () => {
+	it("shares the allocation but only exports payments to their parties and the household", async () => {
 		const other = "participant_trinidad";
 		await insertTestUser(db, { id: "trinidad", participantId: other });
 		const third = { householdId, participantId: other, userId: "trinidad" };
@@ -200,9 +221,40 @@ describe("financial export snapshot", () => {
 			null,
 			db,
 		);
+		const share = expense.shares.find((part) => part.participant.id === member.participantId)!;
+		for (const status of ["paid", "pending"] as const) {
+			(
+				await updateShareStatus(
+					householdId,
+					share.id,
+					status,
+					{ id: member.userId, participantId: member.participantId },
+					db,
+				)
+			).unwrap();
+		}
+		function paymentChanges(history: ExportRow[]) {
+			return history
+				.filter((event) => event.accion === "share_updated")
+				.map((event) => JSON.parse(String(event.despues)))
+				.filter((detail) => detail.shareId === share.id)
+				.map((detail) => detail.reimbursedMinor);
+		}
 		const household = (await read(admin, "household"))!.data;
 		const personal = (await read(member, "personal"))!.data;
 		const otherData = (await read(third, "personal"))!.data;
+		const creditor = (await read(admin, "personal"))!.data;
+		for (const data of [household, personal, creditor]) {
+			expect(paymentChanges(data.historial)).toEqual([500, 3000, 500]);
+		}
+		expect(paymentChanges(otherData.historial)).toEqual([]);
+		expect(otherData.cuotas.find((row) => row.id === share.id)).toMatchObject({
+			monto_clp: 3000,
+			estado: null,
+			pagado: null,
+			reembolsado_clp: null,
+			pendiente_clp: null,
+		});
 		expect(JSON.stringify(household.historial)).toContain("trini-banco.png");
 		expect(JSON.stringify(otherData.historial)).toContain("trini-banco.png");
 		expect(JSON.stringify(personal)).not.toContain("trini-banco.png");
@@ -236,6 +288,16 @@ describe("financial export snapshot", () => {
 		expect(updated.unwrap().kind).toBe("updated");
 		const after = (await read(third, "personal"))!;
 		expect(after.data.gastos).toMatchObject([{ id: expense.id }]);
+		const replaced = after.data.historial.find(
+			(row) =>
+				row.accion === "participant_removed" && JSON.parse(String(row.antes)).shareId === share.id,
+		);
+		expect(JSON.parse(String(replaced?.antes))).toEqual({
+			shareId: share.id,
+			participantId: member.participantId,
+			shareAmountMinor: 3000,
+			paidToParticipantId: admin.participantId,
+		});
 		expect(JSON.stringify(after.data.historial)).toContain("trini-banco.png");
 		expect(after.files).toEqual([]);
 		expect(JSON.stringify((await read(member, "personal"))!.data)).not.toContain("trini-banco.png");

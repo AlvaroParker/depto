@@ -619,7 +619,8 @@ paths:
       summary: Download personal or household records for the selected household
       description: >-
         Requires a browser session. Members can export their own purchases, shares, transfers and
-        related records. Administrators can also export the household's full financial history and
+        related records. Shared allocations are retained, but other parties' payment details and
+        payment events are omitted. Administrators can also export the household's full financial history and
         provider information. Totals exclude deleted expenses. Optional attachments are included
         once per stored object, with a manifest of references and unavailable files.
       security:
@@ -650,6 +651,7 @@ paths:
         "401": { description: Browser session missing or account changed }
         "403": { description: Membership or household export permission required }
         "409": { description: Selected household changed or must be chosen }
+        "422": { description: The selected records contain an unsupported currency other than CLP }
   /expenses:
     get:
       operationId: listExpenses

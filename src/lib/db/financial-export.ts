@@ -8,14 +8,29 @@ import type { MemberActor } from "@/lib/types/actor";
 export type ExportScope = "personal" | "household";
 export type ExportRow = Record<string, number | string | null>;
 
+export class UnsupportedExportCurrency extends Error {}
+
 export interface FinancialExport {
 	data: Record<string, ExportRow[]>;
 	files: ExportRow[];
 	scope: ExportScope;
 }
 
-const visibleBulkPayment =
-	"s.bulk_payment_id IS NOT NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
+const visiblePayment = "(?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
+const visibleBulkPayment = `s.bulk_payment_id IS NOT NULL AND ${visiblePayment}`;
+
+// Keep the split that explains a shared purchase, even when the payment is private.
+function personalShare(snapshot: ExportRow[string], participantId: string) {
+	if (typeof snapshot !== "string") return null;
+	const {
+		shareId,
+		participantId: debtor,
+		paidToParticipantId,
+		shareAmountMinor,
+	} = JSON.parse(snapshot);
+	if (participantId === debtor || participantId === paidToParticipantId) return snapshot;
+	return JSON.stringify({ shareId, participantId: debtor, paidToParticipantId, shareAmountMinor });
+}
 
 // A shared purchase can contain payments between other people. Proof events identify only
 // the share, so resolve both current and replaced shares before exposing their filenames.
@@ -36,6 +51,16 @@ function personalHistory(data: FinancialExport["data"], participantId: string) {
 	}
 	return data.historial.filter((row) => {
 		const action = String(row.accion);
+		if (
+			action === "share_updated" ||
+			action === "participant_added" ||
+			action === "participant_removed"
+		) {
+			row.antes = personalShare(row.antes, participantId);
+			row.despues = personalShare(row.despues, participantId);
+			// A payment or reopening also fires the share trigger. Drop its time and author too.
+			return row.antes !== row.despues;
+		}
 		if (!action.startsWith("proof_") && !action.startsWith("reimbursement_")) return true;
 		const detail = JSON.parse(String(row.despues ?? row.antes));
 		return action.startsWith("proof_")
@@ -99,7 +124,7 @@ const tables = {
 		WHERE ?4 OR p.id = a.id GROUP BY p.id ORDER BY p.sort_order`,
 	categorias: `SELECT k.id, k.name AS nombre, k.icon_key AS icono
 		FROM actor a JOIN expense_kinds k ON k.household_id = a.household_id ORDER BY k.sort_order`,
-	gastos: `SELECT id, name AS nombre, description AS descripcion, amount_minor AS monto_clp,
+	gastos: `SELECT id, name AS nombre, description AS descripcion, currency AS moneda, amount_minor AS monto_clp,
 		expense_date AS fecha, paid_by_participant_id AS pagado_por, kind_id AS categoria_id,
 		split_mode AS reparto, merchant_name AS comercio, merchant_rut AS rut,
 		receipt_type AS tipo_documento, receipt_folio AS folio, itemization AS detalle,
@@ -107,9 +132,11 @@ const tables = {
 		FROM selected_expenses ORDER BY expense_date, id`,
 	cuotas: `SELECT s.id, s.expense_id AS gasto_id, s.participant_id AS participante_id,
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
-		s.status AS estado, s.paid_at AS pagado, s.reimbursed_minor AS reembolsado_clp,
-		s.remaining_minor AS pendiente_clp,
-		CASE WHEN ?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id) THEN marker.id END AS marcada_por,
+		CASE WHEN ${visiblePayment} THEN s.status END AS estado,
+		CASE WHEN ${visiblePayment} THEN s.paid_at END AS pagado,
+		CASE WHEN ${visiblePayment} THEN s.reimbursed_minor END AS reembolsado_clp,
+		CASE WHEN ${visiblePayment} THEN s.remaining_minor END AS pendiente_clp,
+		CASE WHEN ${visiblePayment} THEN marker.id END AS marcada_por,
 		CASE WHEN ${visibleBulkPayment} THEN
 			DENSE_RANK() OVER (ORDER BY CASE WHEN ${visibleBulkPayment} THEN s.bulk_payment_id END)
 		END AS pago_grupal_id,
@@ -205,6 +232,9 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			Object.keys(tables).map((name, i) => [name, results[i].results]),
 		);
 		if (!data.casa.length) return null;
+		if (data.gastos.some((expense) => expense.moneda !== "CLP")) {
+			throw new UnsupportedExportCurrency("Only CLP amounts can be included in this export.");
+		}
 		if (!household) {
 			data.historial = personalHistory(data, actor.participantId);
 			data.participantes = personalParticipants(data);

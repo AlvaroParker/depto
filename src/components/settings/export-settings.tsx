@@ -3,6 +3,7 @@
 import { Download, LoaderCircle } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { isApiError } from "@/lib/api/client";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 
 interface ExportSettingsProps {
@@ -72,6 +73,13 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 			if (response.status === 409) {
 				setError("Cambiaste de casa. Recarga la página y revisa la casa seleccionada.");
 				return;
+			}
+			if (response.status === 422) {
+				const error = await response.json();
+				if (isApiError(error)) {
+					setError(error.message);
+					return;
+				}
 			}
 			if (!response.ok || !response.headers.get("Content-Type")?.includes("application/zip")) {
 				setError("No pudimos preparar el archivo. Vuelve a intentarlo en unos minutos.");
