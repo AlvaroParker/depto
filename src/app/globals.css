@@ -66,13 +66,14 @@ html:has(:focus-visible) {
 /* Keep focused controls clear of the fixed navigation, including when it wraps. */
 @media (width < 64rem) {
 	html:has([data-mobile-navigation]) {
-		scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+		--mobile-navigation-offset: calc(6rem + env(safe-area-inset-bottom));
+		scroll-padding-bottom: var(--mobile-navigation-offset);
 	}
 }
 
 @media (width < 300px) {
 	html:has([data-mobile-navigation]) {
-		scroll-padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+		--mobile-navigation-offset: calc(10rem + env(safe-area-inset-bottom));
 	}
 }
 

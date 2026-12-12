@@ -37,6 +37,7 @@ import {
 	type InvalidAmounts,
 	type UnusedReceipt,
 	useExpenseFields,
+	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
@@ -133,7 +134,7 @@ function DraftForm({
 	expenseKinds,
 	loaded,
 	onReload: reload,
-	participants,
+	participants: active,
 	presets,
 	reloaded,
 }: DraftEditorProps & {
@@ -144,6 +145,7 @@ function DraftForm({
 	const router = useRouter();
 	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
+	const { participants, include } = usePresetRoster(active);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
 	// Membership can change without changing the draft version. Refresh names and
 	// membership on return without replacing the financial revision under edit.
@@ -622,7 +624,8 @@ function DraftForm({
 				fields={fields}
 				isNew
 				onAttachReceipt={(file) => attachToDraft.current?.(file)}
-				onPresetApplied={() => {
+				onPresetApplied={(members) => {
+					include(members);
 					setErrors({});
 					setStatus("");
 				}}

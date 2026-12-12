@@ -8,6 +8,7 @@ import {
 	draftContentFromFields,
 	ExpenseFields,
 	useExpenseFields,
+	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { AttachmentInput } from "@/components/ui/attachment-input";
@@ -82,11 +83,12 @@ export function ExpenseForm({
 	defaultDate,
 	expense: initialExpense,
 	expenseKinds,
-	participants,
-	payers = participants,
+	participants: loaded,
+	payers,
 	presets,
 }: ExpenseFormProps) {
 	const router = useRouter();
+	const { participants, include } = usePresetRoster(loaded);
 	// The editable fields and the version used to save them must come from the same read.
 	const [expense] = useState(initialExpense);
 	const recordedShares =
@@ -214,6 +216,7 @@ export function ExpenseForm({
 		if (!resetErrors()) return;
 		if (!Number.isSafeInteger(fields.amountMinor) || fields.amountMinor <= 0) {
 			setErrors({ amountMinor: ["Ingresa un monto válido en pesos enteros."] });
+			document.getElementById("amountMinor")?.focus();
 			return;
 		}
 		// Lines nobody touched are not sent, so an older receipt that does not add up can be renamed.
@@ -357,11 +360,12 @@ export function ExpenseForm({
 				isNew={!expense}
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
-				onPresetApplied={() => {
+				onPresetApplied={(people) => {
+					include(people);
 					setErrors({});
 					setFormError("");
 				}}
-				payers={payers}
+				payers={payers ?? participants}
 				presets={presets}
 				presetsDisabled={pending || Boolean(saved)}
 				previousShares={recordedShares}

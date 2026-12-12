@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,6 +128,15 @@ describe("expense form amounts", () => {
 		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
 		expect(within(paid).getByRole("checkbox", { name: /Camila/ })).toHaveFocus();
 		expect(fetcher).not.toHaveBeenCalled();
+	});
+
+	it("returns to the total when zero cannot be saved", async () => {
+		const user = await startSplit();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(total(), "0");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(total()).toHaveAccessibleDescription(/Ingresa un monto válido/);
+		expect(total()).toHaveFocus();
 	});
 });
 
@@ -295,11 +304,11 @@ describe("expense form with saved divisions", () => {
 	});
 	const food = division("food", "Fruta y verdura", [5_000, 5_000]);
 	const internet = division("internet", "Internet", [7_000, 3_000]);
-	const form = (presets: PresetCatalog) => (
+	const form = (presets: PresetCatalog, available = participants) => (
 		<ExpenseForm
 			defaultDate="2026-12-01"
 			expenseKinds={expenseKinds}
-			participants={participants}
+			participants={available}
 			presets={presets}
 		/>
 	);
@@ -320,6 +329,76 @@ describe("expense form with saved divisions", () => {
 		return { user, ...view };
 	}
 	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
+
+	it("lets a member review a repaired division before copying any amounts", async () => {
+		const broken = catalogOf(food);
+		broken.people[1].active = false;
+		const repaired = division("food", food.name, [6_000, 4_000], 2);
+		const fetcher = vi
+			.fn()
+			.mockResolvedValueOnce(json(200, catalogOf(repaired)))
+			.mockResolvedValueOnce(json(200, allocateSplitPreset(repaired, 10_000, catalogOf().people)));
+		vi.stubGlobal("fetch", fetcher);
+		const user = userEvent.setup();
+		render(form(broken, [alvaro, participants[2]]));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByRole("alert")).toHaveTextContent(/Camila.*administra/);
+		expect(applyButton()).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Actualizar lista" }));
+		expect(screen.getByLabelText("División guardada")).toHaveFocus();
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+		expect(screen.queryByRole("checkbox", { name: "Camila" })).not.toBeInTheDocument();
+		await user.click(applyButton());
+		expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ version: 2 });
+		expect(part(camila)).toHaveValue("4000");
+		expect(screen.getByLabelText("Nombre del gasto")).toHaveValue("Pan");
+	});
+
+	it("ignores an old refresh after switching divisions and keeps an empty list refreshable", async () => {
+		const late = Promise.withResolvers<Response>();
+		const fetcher = vi
+			.fn()
+			.mockReturnValueOnce(late.promise)
+			.mockResolvedValueOnce(json(200, catalogOf()));
+		const { user } = await reviewInternet(fetcher);
+		const refresh = screen.getByRole("button", { name: "Actualizar lista" });
+		const selector = screen.getByLabelText("División guardada");
+		await user.click(refresh);
+		await user.selectOptions(selector, "food");
+		await user.click(refresh);
+		await act(async () => late.resolve(json(200, catalogOf(food))));
+		expect(selector).toHaveAccessibleDescription(/No quedan divisiones/);
+		expect(refresh).toHaveFocus();
+		expect(applyButton()).toBeDisabled();
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+		expect(screen.getByRole("button", { name: "Ver divisiones" })).toHaveFocus();
+	});
+
+	it("keeps receipt payment reminders but clears current marks when applying a division", async () => {
+		vi.stubGlobal("fetch", async () =>
+			json(200, allocateSplitPreset(food, 9_000, catalogOf().people)),
+		);
+		const user = userEvent.setup();
+		render(form(catalogOf(food)));
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), participants[2].id);
+		await user.type(screen.getByLabelText("Monto (CLP)"), "9000");
+		await user.click(screen.getByRole("radio", { name: /Por productos/ }));
+		await user.type(screen.getByLabelText("Precio del producto 1"), "9000");
+		const paid = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		const mark = () => paid.getByRole("checkbox", { name: /Camila/ });
+		await user.click(mark());
+		await user.click(screen.getByRole("radio", { name: /Partes iguales/ }));
+		expect(mark()).toHaveAccessibleDescription(/había pagado \$3\.000/);
+		await user.click(paid.getByRole("checkbox", { name: /Alvaro/ }));
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.click(applyButton());
+		expect(paid.getByRole("checkbox", { name: /Alvaro/ })).not.toBeChecked();
+		expect(mark()).toHaveAccessibleDescription(/había pagado \$3\.000/);
+		await user.click(mark());
+		expect(mark()).not.toHaveAccessibleDescription();
+	});
 
 	it("keeps naming the applied copy, whatever is suggested, adjusted or renamed later", async () => {
 		const { rerender, user } = await reviewInternet(async () =>

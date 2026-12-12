@@ -151,6 +151,23 @@ function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
 	);
 }
 
+
+/** A reviewed split can include someone who regained access after the form opened.
+ * Only Apply adds them. Never drop other people or their edits on a catalog refresh. */
+export function usePresetRoster(loaded: Participant[]) {
+	const [added, setAdded] = useState<Participant[]>([]);
+	const participants = useMemo(() => {
+		if (!added.length) return loaded;
+		const extra = added.filter((person) => !loaded.some((p) => p.id === person.id));
+		return [...loaded, ...extra].sort((a, b) => a.sortOrder - b.sortOrder);
+	}, [added, loaded]);
+	function include(people: Participant[]) {
+		const extra = people.filter((person) => !participants.some((p) => p.id === person.id));
+		if (extra.length) setAdded([...added, ...extra]);
+	}
+	return { participants, include };
+}
+
 /** State and rules shared by every form that describes an expense. */
 export function useExpenseFields(
 	initial: ExpenseFieldValues,
@@ -505,7 +522,6 @@ export function useExpenseFields(
 		setShareAmounts(shares);
 		setSharesEdited(true);
 		setPaidMarks([]);
-		setReopenedMarks([]);
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
@@ -733,7 +749,7 @@ interface ExpenseFieldsProps {
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
 	onAttachReceipt: (file: File) => void;
-	onPresetApplied?: () => void;
+	onPresetApplied: (people: Participant[]) => void;
 	payers: Participant[];
 	presets?: PresetCatalog | null;
 	presetsDisabled?: boolean;
@@ -947,11 +963,10 @@ export function ExpenseFields({
 								paidByParticipantId: payerId,
 							}}
 							clearPayments={initialPaidParticipantIds.length > 0}
-							onApply={(snapshot, preset) => {
+							onApply={(snapshot, preset, people) => {
 								fields.applyPreset(snapshot, preset);
-								onPresetApplied?.();
+								onPresetApplied(people);
 							}}
-							participantIds={participants.map((participant) => participant.id)}
 						/>
 					) : null}
 
@@ -1179,7 +1194,7 @@ export function ExpenseFields({
 							</div>
 							{/* It stays above the navigation while the parts are edited, so the difference is never
 							    hidden behind it. */}
-							<div className="border-line-strong bg-paper sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-10 -mx-4 -mb-4 grid gap-1 rounded-b-2xl border-t px-4 py-3 text-sm tabular-nums max-[330px]:-mx-1 max-[330px]:px-1 lg:bottom-0 [@media(max-height:30rem)]:static">
+							<div className="border-line-strong bg-paper sticky bottom-[var(--mobile-navigation-offset,0px)] z-10 -mx-4 -mb-4 grid min-w-0 gap-1 rounded-b-2xl border-t px-4 py-3 text-sm [overflow-wrap:anywhere] tabular-nums max-[330px]:-mx-1 max-[330px]:px-1 [@media(max-height:30rem)]:static">
 								<div
 									className="flex flex-wrap items-center justify-between gap-x-2"
 									aria-live="polite"

@@ -6,7 +6,13 @@ import {
 	suggestSplitPreset,
 } from "@/lib/split-presets";
 
-const people = ["a", "b", "c"].map((id) => ({ id, name: id, active: true }));
+const people = ["a", "b", "c"].map((id, sortOrder) => ({
+	id,
+	name: id,
+	slug: id,
+	sortOrder,
+	active: true,
+}));
 function preset(method: SplitPresetInput["method"], values: (number | null)[]): SplitPresetInput {
 	return {
 		name: "Casa",

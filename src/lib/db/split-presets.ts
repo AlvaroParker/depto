@@ -28,7 +28,7 @@ export function readPresetCatalog({ householdId, userId }: MemberActor, db = get
 				.bind(householdId, userId),
 			db
 				.prepare(
-					`SELECT p.id, p.name, (${activeMembershipSql("p")}) AS active
+					`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, (${activeMembershipSql("p")}) AS active
 				FROM participants p WHERE p.household_id=?1 AND ${authorized}
 				AND ((${activeMembershipSql("p")}) OR EXISTS (
 					SELECT 1 FROM split_presets s, json_each(s.definition, '$.members') m
@@ -47,7 +47,7 @@ export function readPresetCatalog({ householdId, userId }: MemberActor, db = get
 				.bind(householdId, userId),
 		])) as [
 			D1Result<{ definition: string; id: string; version: number }>,
-			D1Result<{ id: string; name: string; active: number }>,
+			D1Result<{ id: string; name: string; slug: string; sortOrder: number; active: number }>,
 			D1Result<PresetRule>,
 		];
 		return {

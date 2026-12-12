@@ -22,8 +22,8 @@ const preset: SplitPreset = {
 };
 const catalog = (...presets: SplitPreset[]): PresetCatalog => ({
 	people: [
-		{ active: true, id: "a", name: "Alvaro" },
-		{ active: true, id: "c", name: "Camila" },
+		{ active: true, id: "a", name: "Alvaro", slug: "alvaro", sortOrder: 1 },
+		{ active: true, id: "c", name: "Camila", slug: "camila", sortOrder: 2 },
 	],
 	presets,
 	rules: [],

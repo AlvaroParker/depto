@@ -15,6 +15,11 @@ vuelve a marcar los reembolsos iniciales que correspondan. Se conservan las conf
 habituales para corregir gastos con pagos. Los gastos con reparto por producto y las cuentas
 abiertas que el usuario no puede recalcular quedan fuera de este flujo.
 
+Si alguien perdió acceso o los montos fijos superan el gasto, pide a quien administra la casa
+que revise la división. En la vista previa, elige **Actualizar lista** para ver los cambios sin
+perder lo escrito. Revisa el reparto antes de elegir **Aplicar división**. Si ya no existe,
+puedes elegir otra división o ingresar los montos a mano.
+
 Si aplicas una división a una cuenta abierta, el reparto pasa a montos manuales y cada
 persona deja de poder ajustar su propia parte. Si desactivas una regla recurrente, puedes
 seguir usando la división. Al editarla, selecciona otra regla o **Ninguna**.
@@ -41,6 +46,8 @@ preferencias de la casa.
   nulo se dividen el saldo por igual. En partes iguales todos los valores son nulos.
   Los pesos sobrantes se asignan por mayor resto fraccional y, en empate, por orden de la casa.
 - Para reutilizar la vista previa, pasa el catálogo y los datos actuales a `SplitPresetPicker`.
+  `GET /api/split-presets` actualiza la lista para la sesión y casa activas sin guardar una copia
+  en caché. La consulta no cambia las partes del gasto.
   Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
   antes de copiar los montos. Si ya no puede aplicarse, responde 409 con el `catalog` actual, para
   mostrar los montos nuevos sin recargar el gasto que se está escribiendo. Al persistir, guarda las

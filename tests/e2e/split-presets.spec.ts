@@ -68,6 +68,7 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await member.getByRole("switch").uncheck();
 		await member.getByRole("button", { name: "Guardar gasto" }).click();
 		await expect(member.getByRole("heading", { name: expense })).toBeVisible();
+		await expect(member.getByText(`Comercio: ${merchant}`)).toBeVisible();
 		await member.getByRole("link", { name: "Editar" }).click();
 		await expect(second).toHaveValue("5001");
 		await member.getByLabel("Descripción (opcional)").fill("Con propina");
@@ -80,6 +81,25 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await expect(member.getByText(/La división cambió/)).toBeFocused();
 		await expect(member.getByRole("dialog").getByText("$5.000", { exact: true })).toBeVisible();
 		await expect(second).toHaveValue("5001");
+		// The next version cannot be applied at all. A member needs to see the fix in place.
+		const refresh = member.getByRole("button", { name: "Actualizar lista" });
+		const selector = member.getByLabel("División guardada");
+		const start = await selector.boundingBox();
+		for (const amount of ["15000", "5001"]) {
+			await row.getByRole("button", { name: `Editar ${preset}` }).click();
+			await page.getByLabel("Cómo se divide").selectOption("fixed");
+			await page.getByLabel("Monto fijo de Alvaro").fill(amount);
+			await page.getByRole("button", { name: "Guardar división" }).click();
+			await expect(page.getByRole("dialog")).toBeHidden();
+			const updated = member.waitForResponse("**/api/split-presets");
+			await refresh.click();
+			expect((await updated).headers()["cache-control"]).toContain("no-store");
+			await expect(selector).toBeFocused();
+			expect((await selector.boundingBox())?.y).toBeCloseTo(start!.y, 0);
+			await expect(second).toHaveValue("5001");
+			if (amount === "15000")
+				await expect(member.getByRole("button", { name: "Corregir el monto" })).toBeVisible();
+		}
 		await apply.click();
 		await expect(first).toHaveValue("5001");
 		await expect(member.getByLabel("Descripción (opcional)")).toHaveValue("Con propina");
@@ -129,16 +149,19 @@ test("comparing methods keeps the selector in place and leaving asks about the e
 	await expect(page.getByRole("button", { name: "Nueva división" })).toBeFocused();
 });
 
-test("a one-peso difference stays in view while the amounts are edited", async ({ page }) => {
+test("a one-peso difference stays in view while the amounts are edited", async ({
+	page,
+	isMobile,
+}) => {
 	await signIn(page);
+	if (isMobile) await page.setViewportSize({ width: 245, height: 780 });
 	await page.goto("/expenses/new");
 	await page.getByLabel("Monto (CLP)").fill("10000");
 	await page.getByLabel("Montos específicos").check();
 	for (const input of await page.getByLabel(/^Monto de /).all()) {
-		await input.focus();
-		await page.keyboard.press("End");
-		await page.keyboard.type("1");
-		const difference = page.getByText(/^Excede por/);
+		const original = await input.inputValue();
+		await input.fill(String(Number(original) + 1));
+		const difference = page.getByText("Excede por $1", { exact: true });
 		await expect(difference).toBeInViewport({ ratio: 1 });
 		// Being in the viewport is not enough: the navigation floats over its lower edge.
 		expect(
@@ -149,6 +172,6 @@ test("a one-peso difference stays in view while the amounts are edited", async (
 		).toBe(true);
 		const box = await input.boundingBox();
 		expect(box!.y + box!.height).toBeLessThanOrEqual((await difference.boundingBox())!.y);
-		await page.keyboard.press("Backspace");
+		await input.fill(original);
 	}
 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { foldText } from "@/lib/db/text-fold";
 import type { ExpenseShareAllocation } from "@/lib/types/expense";
+import type { Participant } from "@/lib/types/participant";
 import { formatMoney } from "@/lib/util/format";
 
 export const splitMethods = {
@@ -58,9 +59,7 @@ export const SplitPresetInputSchema = z
 
 export type SplitPresetInput = z.infer<typeof SplitPresetInputSchema>;
 export type SplitPreset = SplitPresetInput & { id: string; version: number };
-export interface PresetMember {
-	id: string;
-	name: string;
+export interface PresetMember extends Participant {
 	active: boolean;
 }
 export interface PresetRule {
@@ -129,7 +128,7 @@ export function allocateSplitPreset(
 	const missing = unavailableMembers(preset, people);
 	if (missing.length)
 		throw new Error(
-			`Sin acceso a la casa: ${missing.join(", ")}. Actualiza la división en Ajustes.`,
+			`Sin acceso a la casa: ${missing.join(", ")}. Pide a quien administra la casa que corrija la división y luego actualiza la lista.`,
 		);
 	if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0)
 		throw new Error("Ingresa el monto del gasto en pesos enteros.");
@@ -142,7 +141,7 @@ export function allocateSplitPreset(
 		BigInt(amountMinor) - (fixed ? ordered.reduce((sum, m) => sum + BigInt(m.value ?? 0), 0n) : 0n);
 	if (pool < 0n)
 		throw new Error(
-			`Los montos fijos suman ${formatMoney(BigInt(amountMinor) - pool)} y el gasto es de ${formatMoney(amountMinor)}. Corrige el monto o elige otra división.`,
+			`Los montos fijos suman ${formatMoney(BigInt(amountMinor) - pool)} y el gasto es de ${formatMoney(amountMinor)}. Si el gasto es correcto, elige otra división o pide a quien administra la casa que ajuste los montos fijos.`,
 		);
 	const weights = ordered.map((m) => (fixed && m.value !== null ? 0n : BigInt(m.value ?? 1)));
 	const denominator = weights.reduce((sum, w) => sum + w, 0n);
