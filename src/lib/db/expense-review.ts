@@ -1,0 +1,48 @@
+import "server-only";
+
+export interface HouseholdBalance {
+	active: boolean;
+	/** What others still owe them minus what they still owe. */
+	balanceMinor: number;
+	id: string;
+	name: string;
+}
+
+/**
+ * The net balance of everyone the household has ever had. Former members stay because their parts
+ * of past expenses, and whatever is still pending on them, remain part of the accounts.
+ */
+export async function listHouseholdBalances(
+	householdId: string,
+	database: D1Database,
+): Promise<HouseholdBalance[]> {
+	const rows = await database
+		.prepare(
+			`WITH pending AS (
+			   SELECT s.participant_id AS debtor, s.paid_to_participant_id AS creditor,
+			          s.remaining_minor AS amount
+			   FROM expense_shares s
+			   JOIN expenses e ON e.id = s.expense_id
+			   WHERE e.household_id = ?1 AND e.deleted_at IS NULL
+			     AND s.status = 'pending' AND s.remaining_minor > 0
+			 ), movements AS (
+			   SELECT creditor AS participant_id, amount FROM pending
+			   UNION ALL
+			   SELECT debtor, -amount FROM pending
+			 )
+			 SELECT p.id, p.name, p.active, COALESCE(SUM(m.amount), 0) AS balance
+			 FROM participants p
+			 LEFT JOIN movements m ON m.participant_id = p.id
+			 WHERE p.household_id = ?1
+			 GROUP BY p.id
+			 ORDER BY p.sort_order, p.id`,
+		)
+		.bind(householdId)
+		.all<{ active: number; balance: number; id: string; name: string }>();
+	return rows.results.map(({ active, balance, id, name }) => ({
+		active: active === 1,
+		balanceMinor: balance,
+		id,
+		name,
+	}));
+}

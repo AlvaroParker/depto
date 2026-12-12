@@ -4,10 +4,15 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	possibleDuplicateResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
+import { createReviewedExpenseForActor } from "@/lib/services/expense-review";
 import { createExpenseForActor, listExpensesForActor } from "@/lib/services/expenses";
 import { ExpenseCreateInputSchema, ExpenseQuerySchema } from "@/lib/types/expense";
+import { CreateExpenseOptionsSchema } from "@/lib/types/expense-review";
+import { createId } from "@/lib/util/ids";
 
 export async function GET(request: Request): Promise<NextResponse> {
 	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
@@ -38,7 +43,32 @@ export async function POST(request: Request): Promise<NextResponse> {
 	}
 	const parsed = ExpenseCreateInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await createExpenseForActor(parsed.data, authenticated.actor);
+	const options = CreateExpenseOptionsSchema.safeParse(body);
+	if (!options.success) return validationErrorResponse(options.error);
+	const { acknowledgedDuplicateIds, idempotencyKey } = options.data;
+	const result =
+		acknowledgedDuplicateIds || idempotencyKey
+			? await createReviewedExpenseForActor(
+					parsed.data,
+					authenticated.actor,
+					{
+						idempotencyKey: idempotencyKey ?? createId(),
+						requestHash: await sha256Base64Url(JSON.stringify(parsed.data)),
+						toolName: "web_create_expense",
+					},
+					acknowledgedDuplicateIds ?? [],
+				)
+			: await createExpenseForActor(parsed.data, authenticated.actor);
+	if (result.kind === "possible_duplicate") return possibleDuplicateResponse(result.duplicates);
+	if (result.kind === "conflict" || result.kind === "in_progress") {
+		return NextResponse.json(
+			{
+				code: "IDEMPOTENCY_CONFLICT",
+				message: "Esta solicitud ya se usó con otros datos. Vuelve a guardar el gasto.",
+			},
+			{ status: 409 },
+		);
+	}
 	if (result.kind === "forbidden") return forbiddenResponse();
 	if (result.kind === "storage_error") return databaseErrorResponse();
 	if (result.kind === "invalid_kind" || result.kind === "invalid_payment") {
@@ -55,5 +85,5 @@ export async function POST(request: Request): Promise<NextResponse> {
 			{ status: 400 },
 		);
 	}
-	return NextResponse.json(result.expense, { status: 201 });
+	return NextResponse.json(result.expense, { status: result.kind === "replayed" ? 200 : 201 });
 }

@@ -21,7 +21,7 @@ import {
 import { findExpenseById, previewExpenseCreation } from "@/lib/db/expenses";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
+import { createReviewedExpenseForActor } from "@/lib/services/expense-review";
 import type { ExpenseEmailConfig } from "@/lib/email/expense-created";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import { type ExpenseCreateInput, ExpenseCreateInputSchema } from "@/lib/types/expense";
@@ -34,6 +34,7 @@ import {
 	type ExpenseDraftContent,
 	type ExpenseDraftReview,
 } from "@/lib/types/expense-draft";
+import type { PossibleDuplicate } from "@/lib/types/expense-review";
 import { withLineIds } from "@/lib/util/draft-lines";
 import { draftShares, paidWithoutAmountError } from "@/lib/util/expense-shares";
 import {
@@ -205,6 +206,8 @@ export type PublishDraftOutcome =
 	| DraftStorageError
 	/** Published from a different version than the one the actor reviewed. */
 	| { expenseId: string; kind: "already_published" }
+	/** Nothing was published, because nobody has reviewed these similar expenses yet. */
+	| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 	/** `expense` is null only when a replay finds that the expense was deleted afterwards. */
 	| { expense: ExpenseDetail | null; expenseId: string; kind: "published"; replayed: boolean };
 
@@ -227,13 +230,15 @@ async function resolveSettledDraft(
  * Publishes the version the actor reviewed as a real expense, exactly once.
  *
  * The expense, its shares, its file, the retry record, and the closed draft commit together. A
- * retry, or a second person publishing the same version, gets the expense already created.
+ * retry, or a second person publishing the same version, gets the expense already created. A
+ * purchase similar to one already recorded waits until the actor has reviewed that one.
  */
 export async function publishDraftForActor(
 	actor: AuthenticatedActor,
 	id: string,
 	version: number,
 	dependencies: DraftDependencies = boundDependencies(),
+	acknowledgedDuplicateIds: string[] = [],
 ): Promise<PublishDraftOutcome> {
 	const { database, email } = dependencies;
 	const found = await findExpenseDraft(actor, id, database);
@@ -250,10 +255,11 @@ export async function publishDraftForActor(
 	}
 	if ("errors" in evaluated) return { errors: evaluated.errors, kind: "invalid" };
 
-	const created = await createIdempotentExpenseForActor(
+	const created = await createReviewedExpenseForActor(
 		evaluated.input,
 		actor,
 		{ idempotencyKey: id, requestHash: `version:${version}`, toolName: "publish_expense_draft" },
+		acknowledgedDuplicateIds,
 		{ database, email },
 		{
 			receipt,
@@ -275,11 +281,9 @@ export async function publishDraftForActor(
 	// first, changed it, or discarded it in the meantime.
 	const current = await findExpenseDraft(actor, id, database);
 	if (current.err) return { kind: "storage_error" };
-	return (
-		(await resolveSettledDraft(current.val, version, actor.householdId, database)) ?? {
-			kind: "storage_error",
-		}
-	);
+	const outcome = await resolveSettledDraft(current.val, version, actor.householdId, database);
+	if (outcome) return outcome;
+	return created.kind === "possible_duplicate" ? created : { kind: "storage_error" };
 }
 
 /**

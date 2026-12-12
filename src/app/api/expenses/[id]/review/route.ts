@@ -1,0 +1,64 @@
+import { NextResponse } from "next/server";
+import { authorizeHouseholdMember } from "@/lib/api/authorization";
+import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
+import { reviewExpenseCorrection, reviewExpenseDeletion } from "@/lib/services/expense-review";
+import { ExpenseReviewRequestSchema } from "@/lib/types/expense-review";
+
+/** Balances of the whole household travel here, so no cache may keep a copy. */
+const noStore = { "cache-control": "private, no-store" };
+
+/**
+ * Computes what a correction or a deletion would do, without writing anything. The answer names the
+ * version it describes, which the write must send back.
+ */
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+	const authorization = await authorizeHouseholdMember(request);
+	if (!authorization.allowed) return authorization.response;
+	let body: unknown;
+	try {
+		body = await request.json();
+	} catch {
+		return NextResponse.json(
+			{ message: "El cuerpo de la solicitud no es válido." },
+			{ status: 400 },
+		);
+	}
+	const parsed = ExpenseReviewRequestSchema.safeParse(body);
+	if (!parsed.success) return validationErrorResponse(parsed.error);
+	const { actor } = authorization;
+	const { id } = await params;
+	const result =
+		parsed.data.action === "delete"
+			? await reviewExpenseDeletion(actor, id)
+			: await reviewExpenseCorrection(actor, id, parsed.data.changes);
+	switch (result.kind) {
+		case "review":
+			return NextResponse.json(result.review, { headers: noStore });
+		case "storage_error":
+			return databaseErrorResponse();
+		case "not_found":
+			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+		case "forbidden":
+			return NextResponse.json(
+				{
+					message:
+						"En una cuenta abierta, solo quien administra la casa puede cambiar el total, quién pagó o la división.",
+				},
+				{ status: 403 },
+			);
+		case "itemization_required":
+			return NextResponse.json(
+				{ message: "Modifica las líneas del recibo para cambiar sus partes." },
+				{ status: 409 },
+			);
+		case "invalid":
+			return NextResponse.json(
+				{
+					code: "VALIDATION_ERROR",
+					errors: result.errors,
+					message: "Revisa los datos ingresados.",
+				},
+				{ status: 400 },
+			);
+	}
+}

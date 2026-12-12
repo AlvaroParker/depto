@@ -2,13 +2,18 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import type { z } from "zod";
-import { databaseErrorResponse, forbiddenResponse } from "@/lib/api/server";
+import {
+	databaseErrorResponse,
+	forbiddenResponse,
+	possibleDuplicateResponse,
+} from "@/lib/api/server";
 import type { DraftRefusal } from "@/lib/db/expense-drafts";
 import {
 	type DraftErrors,
 	DraftVersionSchema,
 	type ExpenseDraftApiError,
 } from "@/lib/types/expense-draft";
+import type { PossibleDuplicate } from "@/lib/types/expense-review";
 
 const noStore = { "cache-control": "private, no-store" };
 
@@ -42,9 +47,12 @@ export function draftFailureResponse(
 		| DraftRefusal
 		| { errors: DraftErrors; kind: "invalid" }
 		| { expenseId: string; kind: "already_published" }
+		| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 		| { kind: "storage_error" },
 ) {
 	switch (failure.kind) {
+		case "possible_duplicate":
+			return possibleDuplicateResponse(failure.duplicates);
 		case "storage_error":
 			return databaseErrorResponse();
 		case "forbidden":

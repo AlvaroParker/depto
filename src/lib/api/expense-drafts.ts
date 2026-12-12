@@ -94,9 +94,13 @@ export function setDraftVisibility(
 }
 
 /** Safe to repeat with the same version: a retry returns the expense already created. */
-export function publishDraft(id: string, version: number): DraftResult<PublishDraftResponse> {
+export function publishDraft(
+	id: string,
+	version: number,
+	acknowledgedDuplicateIds: string[] = [],
+): DraftResult<PublishDraftResponse> {
 	return apiRequest(draftUrl(id, "/publish"), {
-		body: JSON.stringify({ version }),
+		body: JSON.stringify({ acknowledgedDuplicateIds, version }),
 		method: "POST",
 	});
 }

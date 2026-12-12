@@ -840,6 +840,13 @@ async function prepareExpenseUpdate(
 					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
 				),
 				proofRemoved: Boolean(share && affectedIds.has(share.id) && share.paymentProof),
+				// A changed share starts over, so whatever was paid on it is owed again.
+				remainingAfterMinor:
+					share && !affectedIds.has(share.id)
+						? (share.remainingMinor ?? 0)
+						: participantId === input.paidByParticipantId
+							? 0
+							: (afterAmountMinor ?? 0),
 			};
 		});
 	return {
@@ -878,6 +885,9 @@ export async function previewExpenseUpdate(
 			beforePayerId: existing.payer.id,
 			afterPayerId: input.paidByParticipantId,
 			changes: plan.changes,
+			itemizationChanged:
+				plan.serializedItemization !==
+				(existing.itemization ? JSON.stringify(existing.itemization) : null),
 			requiresPaidReset: plan.changes.some((change) => change.paymentReset),
 		} as const;
 	});
@@ -1034,6 +1044,40 @@ export async function updateExpense(
 		const updated = await findExpense(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		return { kind: "updated", expense: updated, removedPaymentProofObjectKeys };
+	});
+}
+
+/**
+ * Deletes the version someone reviewed. Nothing is written when the expense changed since, and
+ * repeating a deletion that already went through succeeds.
+ */
+export async function deleteReviewedExpense(
+	householdId: string,
+	id: string,
+	actorUserId: string,
+	expectedVersion: number,
+	database: D1Database = getDatabase(),
+	now: Date = new Date(),
+): Promise<Result<{ kind: "deleted" | "not_found" | "version_conflict" }, DbError>> {
+	return safeDbCall(async () => {
+		const timestamp = now.toISOString();
+		const [result] = await expenseActorBatch(database, householdId, actorUserId, timestamp, [
+			database
+				.prepare(
+					`UPDATE expenses SET deleted_at = ?, updated_at = ?
+					 WHERE household_id = ? AND id = ? AND version = ? AND deleted_at IS NULL`,
+				)
+				.bind(timestamp, timestamp, householdId, id, expectedVersion),
+		]);
+		if (result.meta.changes > 0) return { kind: "deleted" };
+		const current = await database
+			.prepare("SELECT deleted_at, version FROM expenses WHERE household_id = ? AND id = ?")
+			.bind(householdId, id)
+			.first<{ deleted_at: string | null; version: number }>();
+		if (!current) return { kind: "not_found" };
+		if (!current.deleted_at) return { kind: "version_conflict" };
+		// Deleting moves the reviewed version to the next one, and nothing edits a deleted expense.
+		return { kind: current.version === expectedVersion + 1 ? "deleted" : "not_found" };
 	});
 }
 
