@@ -3,6 +3,7 @@ import "server-only";
 import { RECEIPT_EXTENSION_BY_TYPE, type ReceiptContentType } from "@/lib/const/receipts";
 import type { ExportRow, FinancialExport } from "@/lib/db/financial-export";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 function cell(value: ExportRow[string]) {
 	if (value === null) return "";
@@ -24,7 +25,9 @@ async function* csv(rows: Iterable<ExportRow>) {
 }
 
 function receipt(row: ExportRow) {
-	return row.detalle ? (JSON.parse(String(row.detalle)) as AllocatedReceipt) : null;
+	if (!row.detalle) return null;
+	const detail = JSON.parse(String(row.detalle)) as AllocatedReceipt;
+	return { ...detail, discountMinor: receiptDiscount(detail) };
 }
 
 function* expenseRows(expenses: ExportRow[]) {
@@ -65,7 +68,8 @@ async function* json(scope: FinancialExport["scope"], tables: FinancialExport["d
 		yield `,${JSON.stringify(name)}:[`;
 		for (const [index, row] of rows.entries()) {
 			const record: Record<string, unknown> = { ...row };
-			for (const key of ["detalle", "antes", "despues"]) {
+			if (name === "gastos" && row.detalle) record.detalle = receipt(row);
+			for (const key of ["antes", "despues"]) {
 				if (typeof record[key] === "string") record[key] = JSON.parse(record[key]);
 			}
 			yield (index ? "," : "") + JSON.stringify(record);

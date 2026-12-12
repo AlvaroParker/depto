@@ -333,7 +333,7 @@ describe("financial export snapshot", () => {
 							id: "g1",
 							nombre: original,
 							detalle: JSON.stringify({
-								discountMinor: 50,
+								// Older receipts only recorded the global discount on each product.
 								items: [
 									{
 										id: "a",
@@ -388,7 +388,7 @@ describe("financial export snapshot", () => {
 		});
 		expect(contents.get("adjuntos/1.png")).toBe("png");
 		expect(contents.has("ADJUNTOS_FALTANTES.txt")).toBe(true);
-		expect(contents.get("gastos.csv")).toContain(`"'=1+1;""Prueba"""`);
+		expect(contents.get("gastos.csv")).toContain(`"'=1+1;""Prueba""";50`);
 		expect(contents.get("productos.csv")).toContain('"Pan";200;50;150;"producto";250;50');
 		expect(contents.get("productos.csv")).toContain('"Despacho";80;0;80;"cargo";;');
 		expect(contents.get("repartos.csv")).toContain('"g1";"a";"p1";150');
