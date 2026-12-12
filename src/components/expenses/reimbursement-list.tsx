@@ -17,6 +17,7 @@ import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
 	PAYMENT_PROOF_CONTENT_TYPES,
@@ -32,6 +33,9 @@ interface ReimbursementListProps {
 	currency: string;
 	currentUser: { participantId: string };
 	initialShares: ExpenseShare[];
+	/** The amounts come from the products each person shares. */
+	itemized?: boolean;
+	participantNames?: Record<string, string>;
 	payeeBankTransferDetails: BankTransferDetails | null;
 	payeeName: string;
 	splitMode: ExpenseSplitMode;
@@ -42,37 +46,91 @@ export function ReimbursementList({
 	currency,
 	currentUser,
 	initialShares,
+	itemized = false,
+	participantNames,
 	payeeBankTransferDetails,
 	payeeName,
 	splitMode,
 }: ReimbursementListProps) {
 	const router = useRouter();
-	const [shares, setShares] = useState(initialShares);
-	const [paymentShare, setPaymentShare] = useState<ExpenseShare | null>(null);
-	const [revertShare, setRevertShare] = useState<ExpenseShare | null>(null);
-	const [amountShare, setAmountShare] = useState<ExpenseShare | null>(null);
+	// Keep a successful local change until the next server snapshot arrives.
+	// A receipt upload refreshes this page too. Leave the active dialog and its file mounted.
+	const [local, setLocal] = useState<{ source: ExpenseShare[]; shares: ExpenseShare[] } | null>(
+		null,
+	);
+	const current = local?.source === initialShares ? local.shares : initialShares;
+	const shares = current.map((share) => {
+		const name = participantNames?.[share.participant.id];
+		return name ? { ...share, participant: { ...share.participant, name } } : share;
+	});
+	const [dialog, setDialog] = useState<{
+		action: "payment" | "revert" | "amount";
+		share: ExpenseShare;
+	} | null>(null);
 	const [amountValue, setAmountValue] = useState("");
 	const [file, setFile] = useState<File | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
 
-	function updateLocalShare(updated: ExpenseShare) {
-		setShares((current) => current.map((share) => (share.id === updated.id ? updated : share)));
-		router.refresh();
+	const selected = shares.find((share) => share.id === dialog?.share.id);
+	const canPay = currency === DEFAULT_CURRENCY;
+	const paymentShare = dialog?.action === "payment" ? selected : null;
+	const revertShare = dialog?.action === "revert" ? selected : null;
+	const amountShare = dialog?.action === "amount" ? selected : null;
+	const proofChanged =
+		selected && selected.paymentProof?.uploadedAt !== dialog?.share.paymentProof?.uploadedAt;
+	if (
+		dialog &&
+		(!canPay ||
+			!selected ||
+			proofChanged ||
+			selected.status !== dialog.share.status ||
+			selected.paidToParticipantId !== dialog.share.paidToParticipantId ||
+			selected.remainingMinor !== dialog.share.remainingMinor ||
+			selected.shareAmountMinor !== dialog.share.shareAmountMinor ||
+			(dialog.action === "amount" && splitMode !== "open") ||
+			(dialog.action === "revert" && !selected.paymentProof))
+	) {
+		setDialog(null);
+		setFile(null);
+		setError(
+			!canPay
+				? ""
+				: proofChanged
+					? "Cambió el comprobante de pago. Revísalo antes de continuar."
+					: "Cambió la división. Revisa los montos antes de continuar.",
+		);
+	}
+
+	function finishUpdate(updated: ExpenseShare | ExpenseShare[]) {
+		// After awaiting the request, close the dialog in the refresh transition.
+		// Its opener must be enabled again when focus is restored.
+		startTransition(() => {
+			setError("");
+			setLocal({
+				source: initialShares,
+				shares: Array.isArray(updated)
+					? updated
+					: current.map((share) => (share.id === updated.id ? updated : share)),
+			});
+			setDialog(null);
+			setFile(null);
+			router.refresh();
+		});
 	}
 
 	function openPaymentDialog(share: ExpenseShare) {
 		setError("");
 		setFile(null);
 		setProgress(null);
-		setPaymentShare(share);
+		setDialog({ action: "payment", share });
 	}
 
 	function openAmountDialog(share: ExpenseShare) {
 		setError("");
 		setAmountValue(String(share.shareAmountMinor));
-		setAmountShare(share);
+		setDialog({ action: "amount", share });
 	}
 
 	function submitAmount() {
@@ -91,9 +149,7 @@ export function ReimbursementList({
 				setError(result.val.message);
 				return;
 			}
-			setShares(result.val.shares);
-			setAmountShare(null);
-			router.refresh();
+			finishUpdate(result.val.shares);
 		});
 	}
 
@@ -130,9 +186,7 @@ export function ReimbursementList({
 				setError(result.val.message);
 				return;
 			}
-			updateLocalShare(result.val);
-			setPaymentShare(null);
-			setFile(null);
+			finishUpdate(result.val);
 		});
 	}
 
@@ -147,8 +201,7 @@ export function ReimbursementList({
 				setError(result.val.message);
 				return;
 			}
-			updateLocalShare(result.val);
-			setRevertShare(null);
+			finishUpdate(result.val);
 		});
 	}
 
@@ -163,22 +216,37 @@ export function ReimbursementList({
 		: "Guardar";
 
 	return (
-		<section className="border-line bg-paper mt-9 min-w-0 rounded-[1.75rem] border p-5 sm:p-7">
-			<div className="mb-5 flex items-center justify-between gap-4">
+		<section
+			aria-labelledby="division-title"
+			className="border-line bg-paper focus-visible:outline-accent mt-9 min-w-0 scroll-mt-4 rounded-[1.75rem] border p-5 focus-visible:outline-2 focus-visible:outline-offset-4 sm:p-7"
+			id="division"
+			tabIndex={-1}
+		>
+			<div className="mb-5 flex items-center justify-between gap-4 max-[299px]:flex-wrap">
 				<div>
-					<h2 className="font-display text-2xl font-semibold">División y reembolsos</h2>
+					<h2 className="font-display text-2xl font-semibold" id="division-title">
+						División y reembolsos
+					</h2>
 					<p className="text-ink-muted mt-1 text-xs">
 						Los comprobantes son privados para el hogar.
 					</p>
 				</div>
 				<span className="text-ink-muted text-xs">
-					{splitMode === "open"
-						? "Cuenta abierta"
-						: splitMode === "custom"
-							? "Montos específicos"
-							: `Exacta entre ${shares.length}`}
+					{itemized
+						? "Por producto"
+						: splitMode === "open"
+							? "Cuenta abierta"
+							: splitMode === "custom"
+								? "Montos específicos"
+								: `Exacta entre ${shares.length}`}
 				</span>
 			</div>
+			{!canPay ? (
+				<p className="text-ink-muted mb-3 text-sm" role="status">
+					Este gasto se registró en {currency}. Solo puedes modificar partes y registrar pagos en
+					pesos chilenos (CLP).
+				</p>
+			) : null}
 			<div className="divide-line divide-y">
 				{shares.map((share) => {
 					const ownsShare = share.participant.id === currentUser.participantId;
@@ -232,7 +300,7 @@ export function ReimbursementList({
 								</p>
 							) : null}
 
-							{manageable || amountEditable ? (
+							{canPay && (manageable || amountEditable) ? (
 								<div className="flex flex-wrap justify-end gap-2">
 									{amountEditable ? (
 										<Button
@@ -258,9 +326,11 @@ export function ReimbursementList({
 											<Button
 												aria-label={`Marcar pendiente: ${share.participant.name}`}
 												disabled={pending}
-												onClick={() =>
-													share.paymentProof ? setRevertShare(share) : markPending(share)
-												}
+												onClick={() => {
+													if (!share.paymentProof) return markPending(share);
+													setError("");
+													setDialog({ action: "revert", share });
+												}}
 												variant="ghost"
 											>
 												Marcar pendiente
@@ -288,7 +358,7 @@ export function ReimbursementList({
 						? `El saldo que no asigne ${amountShare.participant.name} quedará en la parte de ${payeeName}. Total: ${formatMoney(amountMinor, currency)}.`
 						: undefined
 				}
-				onClose={() => !pending && setAmountShare(null)}
+				onClose={() => !pending && setDialog(null)}
 				open={Boolean(amountShare)}
 				title="Ajustar monto abierto"
 			>
@@ -314,7 +384,7 @@ export function ReimbursementList({
 						</p>
 					) : null}
 					<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-						<Button disabled={pending} onClick={() => setAmountShare(null)} variant="ghost">
+						<Button disabled={pending} onClick={() => setDialog(null)} variant="ghost">
 							Cancelar
 						</Button>
 						<Button disabled={pending || !amountValue.trim()} onClick={submitAmount}>
@@ -331,7 +401,7 @@ export function ReimbursementList({
 						? `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
 						: undefined
 				}
-				onClose={() => !pending && setPaymentShare(null)}
+				onClose={() => !pending && setDialog(null)}
 				open={Boolean(paymentShare)}
 				title={paymentShare?.status === "paid" ? "Comprobante de pago" : "Registrar pago"}
 			>
@@ -364,7 +434,7 @@ export function ReimbursementList({
 						</p>
 					) : null}
 					<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-						<Button disabled={pending} onClick={() => setPaymentShare(null)} variant="ghost">
+						<Button disabled={pending} onClick={() => setDialog(null)} variant="ghost">
 							Cancelar
 						</Button>
 						<Button
@@ -380,12 +450,17 @@ export function ReimbursementList({
 
 			<Dialog
 				description="El archivo se eliminará de forma permanente y este monto volverá a aparecer como deuda pendiente."
-				onClose={() => !pending && setRevertShare(null)}
+				onClose={() => !pending && setDialog(null)}
 				open={Boolean(revertShare)}
 				title="Quitar comprobante"
 			>
+				{error ? (
+					<p className="text-danger mb-4 text-sm" role="alert">
+						{error}
+					</p>
+				) : null}
 				<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-					<Button disabled={pending} onClick={() => setRevertShare(null)} variant="ghost">
+					<Button disabled={pending} onClick={() => setDialog(null)} variant="ghost">
 						Cancelar
 					</Button>
 					<Button
@@ -399,7 +474,7 @@ export function ReimbursementList({
 				</div>
 			</Dialog>
 
-			{error && !paymentShare ? (
+			{error && !dialog ? (
 				<p className="text-danger mt-4 text-sm" role="alert">
 					{error}
 				</p>

@@ -12,12 +12,32 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await page.getByRole("button", { name: "Guardar gasto" }).click();
 
+	// The receipt can finish uploading while the payment dialog is already open.
+	const receipt = Promise.withResolvers<void>();
+	await page.route(
+		"**/api/expenses/*/receipt",
+		async (route) => {
+			await receipt.promise;
+			await route.continue();
+		},
+		{ times: 1 },
+	);
+	await page.getByLabel("Comprobante", { exact: true }).setInputFiles({
+		buffer: Buffer.from(PNG_BYTES),
+		mimeType: "image/png",
+		name: "compra.png",
+	});
 	await page.getByRole("button", { name: "Marcar pagado: Camila" }).click();
 	await page.getByLabel("Comprobante de pago (opcional)").setInputFiles({
 		buffer: Buffer.from(PNG_BYTES),
 		mimeType: "image/png",
 		name: "transferencia.png",
 	});
+	receipt.resolve();
+	await expect(
+		page.getByRole("link", { name: /Ver compra\.png/i, includeHidden: true }),
+	).toBeAttached();
+	await expect(page.getByRole("dialog").getByText("transferencia.png")).toBeVisible();
 	await page.getByRole("button", { name: "Marcar pagado y subir comprobante" }).click();
 
 	const proofLink = page.getByRole("link", { name: "Ver comprobante de pago de Camila" });
@@ -37,6 +57,7 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 		name: "transferencia-final.png",
 	});
 	await page.getByRole("button", { exact: true, name: "Reemplazar comprobante" }).click();
+	await expect(page.getByRole("button", { name: "Reemplazar comprobante: Camila" })).toBeFocused();
 	await expect(page.getByText("transferencia-final.png")).toBeVisible();
 
 	await page.getByRole("button", { name: "Marcar pendiente: Camila" }).click();

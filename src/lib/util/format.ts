@@ -1,6 +1,6 @@
 const currencyFormatters = new Map<string, Intl.NumberFormat>();
 
-export function formatMoney(amountMinor: number, currency = "CLP"): string {
+export function formatMoney(amountMinor: number | bigint, currency = "CLP"): string {
 	let formatter = currencyFormatters.get(currency);
 	if (!formatter) {
 		formatter = new Intl.NumberFormat("es-CL", {
