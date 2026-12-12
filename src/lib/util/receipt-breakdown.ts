@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import { receiptDiscount } from "@/lib/util/receipt-lines";
 
 export interface ReceiptPerson {
 	chargeCount: number;
@@ -145,8 +146,7 @@ export function buildReceiptBreakdown({
 	});
 	const totalMinor = sum(lines.map((line) => line.finalMinor));
 	const lineDiscounts = sum(lines.map((line) => line.discountMinor));
-	// Older receipts store the distributed discounts only on the individual products.
-	const discountMinor = itemization.discountMinor ?? lineDiscounts;
+	const discountMinor = receiptDiscount(itemization);
 	return {
 		beforeMinor: lines
 			.filter((line) => !line.isCharge)

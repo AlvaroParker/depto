@@ -392,6 +392,27 @@ describe("expense form with receipt lines", () => {
 		expect(input).toHaveValue("1.390");
 	});
 
+	it.each([
+		["recovers the discount an older receipt kept only in its products", undefined, "100", true],
+		["shows a recorded $0 discount that its products contradict", 0, "", false],
+	])("%s, and renames the expense", (_, discountMinor, shown, balanced) => {
+		const itemization = structuredClone(expense.itemization!);
+		Object.assign(itemization, { discountMinor });
+		Object.assign(itemization.items[0], { discountMinor: 100, netAmountMinor: 1_101 });
+		renderForm({ ...expense, itemization });
+		expect(screen.getByLabelText("Descuento de la boleta")).toHaveValue(shown);
+		expect(Boolean(screen.queryByText("Cuadra con el total"))).toBe(balanced);
+		expect(Boolean(screen.queryByText("Las líneas superan el total por $100"))).toBe(!balanced);
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
+		const renamed = save();
+		expect(renamed).toMatchObject({
+			amountMinor: 1_001,
+			paidByParticipantId: "participant_alvaro",
+			shareAllocations: [{ shareAmountMinor: 500 }, { shareAmountMinor: 501 }],
+		});
+		expect(renamed).not.toHaveProperty("itemization");
+	});
+
 	it("keeps recorded shares exact until a line changes, and then sends the lines", () => {
 		renderForm(expense);
 		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
@@ -404,6 +425,16 @@ describe("expense form with receipt lines", () => {
 			],
 		});
 		expect(renamed).not.toHaveProperty("itemization");
+		cleanup();
+
+		renderForm(expense);
+		const people = screen.getByLabelText("Lo que le toca a cada persona");
+		expect(people).toHaveTextContent("Alvaro$500Camila$501");
+		// The name of a product decides nothing, so it does not look like a new division either.
+		fireEvent.change(screen.getByLabelText("Nombre del producto 1"), { target: { value: "Té" } });
+		expect(people).toHaveTextContent("Alvaro$500Camila$501");
+		fireEvent.change(screen.getByLabelText("Precio del producto 1"), { target: { value: "2000" } });
+		expect(people).toHaveTextContent("Alvaro$1.000antes $500Camila$1.000antes $501");
 		cleanup();
 
 		renderForm(expense);

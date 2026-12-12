@@ -84,6 +84,11 @@ export function ExpenseForm({
 	payers = participants,
 }: ExpenseFormProps) {
 	const router = useRouter();
+	const recordedShares =
+		expense &&
+		Object.fromEntries(
+			expense.shares.map((share) => [share.participant.id, share.shareAmountMinor]),
+		);
 	const fields = useExpenseFields(
 		{
 			amountMinor: expense?.amountMinor ?? null,
@@ -105,16 +110,15 @@ export function ExpenseForm({
 				: participants.map((participant) => participant.id),
 			payerId: expense?.payer.id ?? "",
 			sendEmailNotifications: true,
-			shareAmounts: expense
-				? Object.fromEntries(
-						expense.shares.map((share) => [share.participant.id, share.shareAmountMinor]),
-					)
-				: Object.fromEntries(participants.map((participant) => [participant.id, 0])),
+			shareAmounts:
+				recordedShares ??
+				Object.fromEntries(participants.map((participant) => [participant.id, 0])),
 			splitMode: expense?.splitMode ?? "equal",
 		},
 		participants,
 		{
 			financialFieldsLocked: Boolean(expense?.splitMode === "open" && !canEditFinancials),
+			recordedShares: expense?.itemization ? recordedShares : undefined,
 		},
 	);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
@@ -148,7 +152,7 @@ export function ExpenseForm({
 	const content = draftContentFromFields(fields);
 	const [initialContent] = useState(content);
 	const receiptLines = ({ amountMinor, itemization, participantIds }: typeof content) =>
-		JSON.stringify([amountMinor, itemization, participantIds]);
+		JSON.stringify([amountMinor, itemization, [...(participantIds ?? [])].sort()]);
 	const linesChanged =
 		Boolean(fields.itemization) &&
 		(fields.hasAmountErrors || receiptLines(content) !== receiptLines(initialContent));
@@ -200,7 +204,9 @@ export function ExpenseForm({
 
 	function submit(formData: FormData) {
 		if (!resetErrors()) return;
-		if (fields.itemization && !receiptEditor.current?.check()) return;
+		// Lines nobody touched are not sent, so an older receipt that does not add up can be renamed.
+		const allowUnfinished = Boolean(expense?.itemization) && !linesChanged;
+		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished })) return;
 		if (fields.manualAllocationInvalid) {
 			setErrors({
 				shareAllocations: [
@@ -333,12 +339,7 @@ export function ExpenseForm({
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
 				payers={payers}
-				previousShares={
-					expense &&
-					Object.fromEntries(
-						expense.shares.map((share) => [share.participant.id, share.shareAmountMinor]),
-					)
-				}
+				previousShares={recordedShares}
 				receiptEditorRef={receiptEditor}
 				receiptOriginal={
 					receipt

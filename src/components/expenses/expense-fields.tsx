@@ -26,6 +26,7 @@ import { formatMoney } from "@/lib/util/format";
 import { cn } from "@/lib/util/cn";
 import {
 	blankLine,
+	divisionKey,
 	isBlankLine,
 	sumReceipt,
 	type UnreadableAmounts,
@@ -104,7 +105,14 @@ export interface ExpenseFieldValues {
 export function useExpenseFields(
 	initial: ExpenseFieldValues,
 	participants: Participant[],
-	{ financialFieldsLocked = false }: { financialFieldsLocked?: boolean } = {},
+	{
+		financialFieldsLocked = false,
+		recordedShares,
+	}: {
+		financialFieldsLocked?: boolean;
+		/** What each person owes in a saved expense. It holds until something that decides it changes. */
+		recordedShares?: Shares;
+	} = {},
 ) {
 	const [name, setName] = useState(initial.name);
 	const [description, setDescription] = useState(initial.description);
@@ -147,7 +155,7 @@ export function useExpenseFields(
 	);
 	// Text pasted but not added yet. Like the lines, it waits here while another split is chosen.
 	const [pendingPaste, setPendingPaste] = useState({ open: false, text: "" });
-	const receiptTotals = useMemo(
+	const lineTotals = useMemo(
 		() => (itemization ? sumReceipt(itemization, participantIds) : null),
 		[itemization, participantIds],
 	);
@@ -157,6 +165,23 @@ export function useExpenseFields(
 
 	const parsedAmount = parseClpAmount(amountValue);
 	const amountMinor = parsedAmount ?? 0;
+	// Dividing an older receipt again can move its last peso, so its own shares are shown meanwhile.
+	const division =
+		recordedShares && itemization
+			? divisionKey({
+					amountMinor,
+					itemization: {
+						discountMinor: itemization.discountMinor,
+						items: itemization.items.filter((item) => !isBlankLine(item, unreadableAmounts)),
+					},
+					participantIds,
+				})
+			: null;
+	const [recordedDivision] = useState(division);
+	const receiptTotals =
+		lineTotals && recordedShares && division === recordedDivision
+			? { ...lineTotals, shares: recordedShares }
+			: lineTotals;
 	const selectedParticipants = participants.filter((participant) =>
 		participantIds.includes(participant.id),
 	);

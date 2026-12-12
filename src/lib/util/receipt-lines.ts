@@ -1,3 +1,4 @@
+import type { ExpenseDetail } from "@/lib/types/expense";
 import type { DraftItem, DraftItemization } from "@/lib/types/expense-draft";
 import {
 	type AllocatedReceipt,
@@ -35,11 +36,21 @@ export function withLineIds(itemization: DraftItemization): DraftItemization {
 	};
 }
 
+/**
+ * The discount for the whole receipt. Older receipts only say how much of it each product took. A
+ * recorded $0 is an answer, even when the products say something else.
+ */
+export function receiptDiscount(
+	receipt: Pick<AllocatedReceipt, "items"> & { discountMinor?: number },
+): number {
+	return receipt.discountMinor ?? receipt.items.reduce((sum, item) => sum + item.discountMinor, 0);
+}
+
 /** A recorded receipt as its editor takes it: what was written, without what was calculated. */
-export function editableReceipt({ discountMinor, items }: AllocatedReceipt): DraftItemization {
+export function editableReceipt(receipt: AllocatedReceipt): DraftItemization {
 	return {
-		discountMinor: discountMinor || null,
-		items: items.map((item) => ({
+		discountMinor: receiptDiscount(receipt) || null,
+		items: receipt.items.map((item) => ({
 			id: item.id,
 			label: item.label,
 			netAmountMinor: item.netAmountMinor,
@@ -47,6 +58,67 @@ export function editableReceipt({ discountMinor, items }: AllocatedReceipt): Dra
 			lineDiscountMinor: item.lineDiscountMinor,
 			type: item.type,
 			participantIds: item.participantIds,
+		})),
+	};
+}
+
+/**
+ * Everything that decides who owes what, to tell whether a correction changes it. The name of a
+ * product does not count, and neither does the order in which its people were chosen.
+ */
+export function divisionKey({
+	amountMinor,
+	itemization: { discountMinor, items },
+	participantIds,
+}: {
+	amountMinor: number;
+	itemization: {
+		discountMinor?: number | null;
+		items: Pick<DraftItem, "netAmountMinor" | "participantIds" | "type">[];
+	};
+	participantIds: string[];
+}): string {
+	const people = (ids: string[]) => [...ids].sort();
+	return JSON.stringify([
+		amountMinor,
+		discountMinor ?? 0,
+		people(participantIds),
+		items.map((item) => [
+			item.netAmountMinor,
+			item.type === "charge",
+			people(item.participantIds ?? participantIds),
+		]),
+	]);
+}
+
+/**
+ * Allocates corrected lines. An older receipt may have rounded its last peso another way, so
+ * renaming a product keeps the recorded shares, and the payments made for them.
+ */
+export function reviseReceipt(
+	input: ItemizationInput,
+	recorded: Pick<ExpenseDetail, "amountMinor" | "itemization" | "shares">,
+): ReturnType<typeof allocateReceipt> {
+	const receipt = allocateReceipt(input);
+	const { amountMinor, itemization: stored, shares } = recorded;
+	if (!stored) return receipt;
+	const division = divisionKey({
+		amountMinor,
+		itemization: { discountMinor: receiptDiscount(stored), items: stored.items },
+		participantIds: stored.defaultParticipantIds ?? shares.map((share) => share.participant.id),
+	});
+	if (divisionKey(input) !== division) return receipt;
+	return {
+		itemization: {
+			...receipt.itemization,
+			items: receipt.itemization.items.map((item, index) => {
+				const { discountMinor, finalAmountMinor, shareAllocations } = stored.items[index];
+				return { ...item, discountMinor, finalAmountMinor, shareAllocations };
+			}),
+		},
+		shareAllocations: shares.map((share) => ({
+			participantId: share.participant.id,
+			shareAmountMinor: share.shareAmountMinor,
 		})),
 	};
 }

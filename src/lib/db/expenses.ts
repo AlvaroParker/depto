@@ -30,6 +30,7 @@ import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { createId } from "@/lib/util/ids";
+import { reviseReceipt } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
@@ -761,7 +762,7 @@ async function prepareExpenseUpdate(
 		return { kind: "unsupported_currency" } as const;
 	const id = existing.id;
 	const receipt =
-		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
+		input.itemization && reviseReceipt({ ...input, itemization: input.itemization }, existing);
 	if (receipt)
 		input = {
 			...input,
