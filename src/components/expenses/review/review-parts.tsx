@@ -18,24 +18,43 @@ export function purchaseDescription(expense: ExpenseFacts, householdName?: strin
 		.join(" · ");
 }
 
-function ChangeRow({ after, before, label }: { after: string; before?: string; label: string }) {
+function ChangeRow({
+	after,
+	before,
+	label,
+	collapseText = false,
+}: {
+	after: string;
+	before?: string;
+	label: string;
+	collapseText?: boolean;
+}) {
 	const changed = before !== undefined && before !== after;
 	if (changed && Math.max(before.length, after.length) > 80) {
+		const comparison = (
+			<>
+				<p className="whitespace-pre-wrap">
+					<strong>Antes</strong> · {before}
+				</p>
+				<p className="mt-2 whitespace-pre-wrap">
+					<strong>Después</strong> · {after}
+				</p>
+			</>
+		);
 		return (
 			<div className="min-w-0 [overflow-wrap:anywhere]">
 				<dt className="text-ink-muted">{label}</dt>
 				<dd>
-					<details>
-						<summary className="cursor-pointer py-2.5 font-semibold underline underline-offset-4">
-							Comparar los textos completos
-						</summary>
-						<p className="whitespace-pre-wrap">
-							<strong>Antes</strong> · {before}
-						</p>
-						<p className="mt-2 whitespace-pre-wrap">
-							<strong>Después</strong> · {after}
-						</p>
-					</details>
+					{collapseText ? (
+						<details>
+							<summary className="cursor-pointer py-2.5 font-semibold underline underline-offset-4">
+								Comparar los textos completos
+							</summary>
+							{comparison}
+						</details>
+					) : (
+						comparison
+					)}
 				</dd>
 			</div>
 		);
@@ -68,7 +87,7 @@ export function FieldChanges({ changes }: { changes: FactChange[] }) {
 	return (
 		<dl className="grid min-w-0 gap-2 text-sm leading-6">
 			{changes.map(({ key, ...change }) => (
-				<ChangeRow key={key} {...change} />
+				<ChangeRow collapseText={key === "description"} key={key} {...change} />
 			))}
 		</dl>
 	);
