@@ -99,6 +99,11 @@ Una casa activa siempre conserva al menos una persona administradora. Si alguien
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
 
+Por defecto, las personas nuevas solo entran con una invitación a una casa existente. Para que alguien
+sin cuenta cree su propia casa, configura `vars.REGISTRATION_MODE`. Con `invite_only`, necesita un
+enlace que emites desde la terminal. Con `public`, cualquiera puede registrarse.
+[Guía de registro](docs/household-registration.md)
+
 ## Conectar un asistente por MCP
 
 Añade `https://gastos.example.com/mcp` con el dominio de tu instalación en un cliente compatible

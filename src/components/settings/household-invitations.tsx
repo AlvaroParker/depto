@@ -74,8 +74,9 @@ export function HouseholdInvitations({ initialInvitations }: HouseholdInvitation
 				</span>
 				<div className="min-w-0 flex-1 basis-32">
 					<h2
-						className="font-display text-2xl font-semibold [overflow-wrap:anywhere]"
+						className="font-display scroll-mt-8 text-2xl font-semibold [overflow-wrap:anywhere]"
 						id="household-invitations-title"
+						tabIndex={-1}
 					>
 						Invitar con enlace
 					</h2>

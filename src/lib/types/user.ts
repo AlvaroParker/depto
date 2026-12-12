@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { HouseholdRole } from "@/lib/const/roles";
 import type { ParticipantBankAccount } from "@/lib/types/bank-account";
-import { HouseholdNameSchema } from "@/lib/types/household";
+import { HouseholdNameSchema, InvitationTokenSchema } from "@/lib/types/household";
 
 /** A login. Household access and roles come from its memberships, never from the account. */
 export interface AppUser {
@@ -36,7 +36,10 @@ const usernameSchema = z
 	.trim()
 	.min(3, "El usuario debe tener al menos 3 caracteres.")
 	.max(32, "El usuario no puede superar los 32 caracteres.")
-	.regex(/^[a-zA-Z0-9._-]+$/, "Usa solamente letras, números, puntos, guiones y guiones bajos.");
+	.regex(
+		/^[a-zA-Z0-9._-]+$/,
+		"Usa letras sin tildes ni ñ, números, puntos, guiones o guiones bajos.",
+	);
 
 const passwordSchema = z
 	.string()
@@ -63,8 +66,8 @@ const accountFields = {
 	username: usernameSchema,
 };
 
-/** The first login on an empty installation creates its first household and becomes its admin. */
-export const BootstrapInputSchema = z
+/** An account created together with a household, which it administers. */
+export const NewHouseholdInputSchema = z
 	.object({
 		...accountFields,
 		householdName: HouseholdNameSchema,
@@ -75,7 +78,14 @@ export const BootstrapInputSchema = z
 		path: ["passwordConfirmation"],
 	});
 
-export type BootstrapInput = z.infer<typeof BootstrapInputSchema>;
+export type NewHouseholdInput = z.infer<typeof NewHouseholdInputSchema>;
+
+/** The same form, filled in by someone without an account, with their creation link if any. */
+export const HouseholdRegistrationInputSchema = NewHouseholdInputSchema.and(
+	z.object({ token: InvitationTokenSchema.optional() }),
+);
+
+export type HouseholdRegistrationInput = z.infer<typeof HouseholdRegistrationInputSchema>;
 
 const AccountInputSchema = z.object(accountFields);
 
@@ -92,7 +102,7 @@ export type ProfileInput = z.infer<typeof ProfileInputSchema>;
 
 export const InvitationRegistrationInputSchema = AccountInputSchema.extend({
 	passwordConfirmation: z.string(),
-	token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "La invitación no es válida."),
+	token: InvitationTokenSchema,
 }).refine((input) => input.password === input.passwordConfirmation, {
 	message: "Las contraseñas no coinciden.",
 	path: ["passwordConfirmation"],

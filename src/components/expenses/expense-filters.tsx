@@ -145,7 +145,7 @@ export function ExpenseFilters({
 				<span className="sr-only">Buscar gastos</span>
 				<Search aria-hidden className="text-ink-faint absolute top-3.5 left-3" size={18} />
 				<input
-					className="border-line-strong bg-paper-strong/45 focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border pr-3 pl-10 text-sm outline-none focus:ring-2"
+					className="border-line-strong bg-paper-strong/45 focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border pr-3 pl-10 text-base outline-none focus:ring-2"
 					name="q"
 					onChange={(event) => updateSearch(event.target.value)}
 					placeholder="Buscar nombre o descripción"
@@ -155,7 +155,7 @@ export function ExpenseFilters({
 			<label className="min-w-0">
 				<span className="sr-only">Filtrar por categoría</span>
 				<select
-					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-sm outline-none focus:ring-2"
+					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
 					name="kind"
 					onChange={(event) => updateFilter("kind", event.target.value)}
 					value={values.kind}
@@ -171,7 +171,7 @@ export function ExpenseFilters({
 			<label className="min-w-0">
 				<span className="sr-only">Filtrar por quién pagó</span>
 				<select
-					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-sm outline-none focus:ring-2"
+					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
 					name="payer"
 					onChange={(event) => updateFilter("payer", event.target.value)}
 					value={values.payer}
@@ -187,7 +187,7 @@ export function ExpenseFilters({
 			<label className="min-w-0">
 				<span className="sr-only">Filtrar por estado</span>
 				<select
-					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-sm outline-none focus:ring-2"
+					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
 					name="pending"
 					onChange={(event) => updateFilter("pending", event.target.value)}
 					value={values.pending}

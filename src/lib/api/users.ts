@@ -1,9 +1,9 @@
 import { apiRequest, type ApiResult } from "@/lib/api/client";
 import type { HouseholdRole } from "@/lib/const/roles";
-import type { BootstrapInput, ProfileInput } from "@/lib/types/user";
+import type { NewHouseholdInput, ProfileInput } from "@/lib/types/user";
 
 export function bootstrapInstallation(
-	input: BootstrapInput,
+	input: NewHouseholdInput,
 ): Promise<ApiResult<{ householdId: string }>> {
 	return apiRequest("/api/bootstrap", { body: JSON.stringify(input), method: "POST" });
 }

@@ -62,6 +62,9 @@
 	"upload_source_maps": true,
 	"vars": {
 		"APP_BASE_URL": "https://depto.parker.ci",
+		// Keep this deployment private. Only household administrators may invite new accounts.
+		// Separate self-hosted installations can opt in as described in docs/household-registration.md.
+		"REGISTRATION_MODE": "private",
 		"RESEND_FROM_EMAIL": "La cuenta <info@depto.parker.ci>",
 	},
 	"secrets": {

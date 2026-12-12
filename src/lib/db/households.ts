@@ -16,7 +16,7 @@ import type {
 	HouseholdSummary,
 	InvitationPreview,
 } from "@/lib/types/household";
-import type { AccountInput, BootstrapInput, ManagedUser } from "@/lib/types/user";
+import type { AccountInput, NewHouseholdInput, ManagedUser } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -86,7 +86,7 @@ export async function findActiveMembership(
 
 /** Must immediately follow the household insert or invitation claim in the same D1 batch.
  * Only its successful write can create or revive the membership, even on a same-time retry. */
-function prepareMembershipUpsert(
+export function prepareMembershipUpsert(
 	database: D1Database,
 	input: { householdId: string; name: string; role: HouseholdRole; userId: string },
 	timestamp: string,
@@ -127,7 +127,10 @@ function prepareMembershipUpsert(
  * Ends a batch that created an account: if no membership was created with it (a lost race or a
  * closed household), the account is removed in the same transaction so no login is left behind.
  */
-function prepareOrphanAccountCleanup(database: D1Database, userId: string): D1PreparedStatement {
+export function prepareOrphanAccountCleanup(
+	database: D1Database,
+	userId: string,
+): D1PreparedStatement {
 	return database
 		.prepare(
 			"DELETE FROM app_users WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM participants WHERE user_id = ?1)",
@@ -135,7 +138,7 @@ function prepareOrphanAccountCleanup(database: D1Database, userId: string): D1Pr
 		.bind(userId);
 }
 
-function prepareDefaultKinds(
+export function prepareDefaultKinds(
 	database: D1Database,
 	householdId: string,
 	timestamp: string,
@@ -163,7 +166,7 @@ type BootstrapOutcome =
  * finished setup already has an unclaimed household; the first account adopts it.
  */
 export async function bootstrapInstallation(
-	input: BootstrapInput,
+	input: NewHouseholdInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<BootstrapOutcome, DbError>> {
