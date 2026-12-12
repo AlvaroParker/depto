@@ -584,10 +584,16 @@ describe("MCP expense drafts and split presets", () => {
 
 	it("returns review links that open the draft's household after signing in", async () => {
 		const draft = await create(await connect("camila"));
+		// Next may normalize the request URL to a different loopback host in a compiled Worker.
 		const open = (cookie: string) =>
-			openHousehold(new Request(draft.reviewUrl, { headers: { cookie } }));
+			openHousehold(
+				new Request(draft.reviewUrl.replace(origin, "https://localhost"), {
+					headers: { cookie, host: new URL(origin).host },
+				}),
+			);
 		(auth as unknown as Mock).mockResolvedValue(null);
 		const login = new URL((await open("")).headers.get("location")!);
+		expect(login.origin).toBe(origin);
 		expect(login.pathname).toBe("/login");
 		expect(login.searchParams.get("callbackUrl")).toContain(encodeURIComponent(draft.id));
 
