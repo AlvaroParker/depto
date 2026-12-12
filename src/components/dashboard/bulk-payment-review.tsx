@@ -55,7 +55,7 @@ export function BulkPaymentReview({
 	return (
 		<section aria-busy={!obligations && !error} aria-labelledby={headingId} className="min-w-0">
 			<h3 className="text-ink mb-2 text-sm font-medium" id={headingId}>
-				Gastos que pagarás
+				Gastos incluidos
 			</h3>
 			{error ? (
 				<div className="border-line grid justify-items-start gap-3 rounded-2xl border p-4">
@@ -79,7 +79,7 @@ export function BulkPaymentReview({
 								</p>
 							</div>
 							<div className="text-right">
-								<p className="text-sm leading-5 font-semibold">
+								<p className="text-sm leading-5 font-semibold tabular-nums">
 									{formatMoney(obligation.remainingMinor)}
 								</p>
 								{change ? (

@@ -83,7 +83,7 @@ export function BulkPaymentDialog({
 	const expenseCount = preview?.expenseCount ?? debt.amountOwedExpenseCount;
 	const nothingPending = preview !== null && preview.confirmationToken === null;
 	const total = formatMoney(totalAmountMinor);
-	const summary = `Marcarás como pagados ${expenseCountLabel(expenseCount)} por un total de ${total}.`;
+	const summary = `${expenseCountLabel(expenseCount)} por un total de ${total}. Confirma solo si ya pagaste. Depto no transfiere dinero.`;
 	const nothingPendingMessage = rejected
 		? undefined // The notice already says so.
 		: `Ya no tienes gastos pendientes con ${recipientName}.`;
@@ -133,7 +133,7 @@ export function BulkPaymentDialog({
 			description={nothingPending ? nothingPendingMessage : summary}
 			onClose={close}
 			open
-			title={`Pagar deuda a ${recipientName}`}
+			title={`Registrar pago a ${recipientName}`}
 		>
 			<div className="grid gap-5">
 				{rejected ? (
@@ -234,7 +234,7 @@ export function BulkPaymentDialog({
 							onClick={submitPayment}
 						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-							{file ? `Pagar ${total} y subir comprobante` : `Pagar ${total}`}
+							{file ? `Registrar ${total} con comprobante` : `Registrar pago de ${total}`}
 						</Button>
 					)}
 				</div>

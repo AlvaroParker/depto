@@ -93,11 +93,11 @@ test("attaches a pasted image when paying all debt to a person", async ({ page }
 	const expenseUrl = page.url();
 	await page.goto("/");
 	await page.getByRole("button", { name: /Pagar todo lo que debes a Camila:/ }).click();
-	const dialog = page.getByRole("dialog", { name: "Pagar deuda a Camila" });
+	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await copyImage(page);
 	await dialog.getByRole("button", { name: "Pegar imagen" }).click();
 	await expect(dialog.getByRole("status")).toContainText("imagen-pegada.png");
-	await dialog.getByRole("button", { name: /Pagar .* y subir comprobante/ }).click();
+	await dialog.getByRole("button", { name: /Registrar .* con comprobante/ }).click();
 	await expect(dialog).not.toBeVisible();
 	await expect(page.getByRole("status")).toContainText("Pago registrado:");
 	await page.goto(expenseUrl);

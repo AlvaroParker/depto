@@ -95,7 +95,7 @@ describe("bulk payment dashboard", () => {
 		await user.click(
 			screen.getByRole("button", { name: "Pagar todo lo que debes a Camila: $100.000" }),
 		);
-		expect(screen.getByRole("dialog", { name: "Pagar deuda a Camila" })).toBeVisible();
+		expect(screen.getByRole("dialog", { name: "Registrar pago a Camila" })).toBeVisible();
 		expect(screen.getByText(/6 gastos por un total de \$100\.000/)).toBeVisible();
 		expect(screen.getByText(/Camila todavía te deberá/)).toHaveTextContent("$30.000");
 		expect(screen.getByText(/este pago no compensa esa deuda/)).toBeVisible();
@@ -117,7 +117,7 @@ describe("bulk payment dashboard", () => {
 
 		await user.click(screen.getByRole("button", { name: /Pagar todo lo que debes/ }));
 		expect(await screen.findByText("Arriendo")).toBeVisible();
-		await user.click(screen.getByRole("button", { name: "Pagar $100.000" }));
+		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
 			"Pago registrado: 6 gastos por $100.000 a Camila.",
@@ -154,12 +154,12 @@ describe("bulk payment dashboard", () => {
 		render(<PersonalDebtOverview debts={[debt]} />);
 		await user.click(screen.getByRole("button", { name: /Pagar todo lo que debes/ }));
 		await screen.findByText("Arriendo");
-		await user.click(screen.getByRole("button", { name: "Pagar $100.000" }));
+		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
 
 		const notice = await screen.findByRole("alert");
 		expect(notice).toHaveFocus();
 		expect(notice).toHaveTextContent("El total sigue siendo $100.000.");
-		const rows = within(screen.getByRole("list", { name: "Gastos que pagarás" }))
+		const rows = within(screen.getByRole("list", { name: "Gastos incluidos" }))
 			.getAllByRole("listitem")
 			.map((row) => row.textContent);
 		expect(rows).toEqual([
@@ -172,7 +172,7 @@ describe("bulk payment dashboard", () => {
 		]);
 		expect(screen.getByText("Ya no está pendiente: Comida ($2.000).")).toBeVisible();
 
-		const pay = screen.getByRole("button", { name: "Pagar $100.000" });
+		const pay = screen.getByRole("button", { name: "Registrar pago de $100.000" });
 		expect(pay).toBeDisabled();
 		await user.click(screen.getByRole("checkbox", { name: /Revisé los cambios/ }));
 		await user.click(pay);

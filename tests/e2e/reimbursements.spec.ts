@@ -45,13 +45,13 @@ test("pays every pending expense owed to one person from the dashboard", async (
 
 	await page.goto("/");
 	await page.getByRole("button", { name: /^Pagar todo lo que debes a Camila:/ }).click();
-	const dialog = page.getByRole("dialog", { name: "Pagar deuda a Camila" });
+	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await expect(dialog.getByText(/gastos por un total/)).toBeVisible();
 	await dialog.getByRole("button", { name: "Copiar datos bancarios" }).click();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
 		"Camila\n9.068.826-K\nCuenta Vista\n009068826\nBanco Estado\ncamila@example.com",
 	);
-	await dialog.getByRole("button", { name: /^Pagar \$/ }).click();
+	await dialog.getByRole("button", { name: /^Registrar pago de \$/ }).click();
 	await expect(page.getByRole("status")).toContainText("Pago registrado");
 
 	for (const url of expenseUrls) {
@@ -79,7 +79,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	const expenseUrl = page.url();
 	await page.goto("/");
 	await page.getByRole("button", { name: /^Pagar todo lo que debes a Camila:/ }).click();
-	const dialog = page.getByRole("dialog", { name: "Pagar deuda a Camila" });
+	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await expect(dialog.getByText(expenseName)).toBeVisible();
 
 	// The total stays the same, so only the reviewed version reveals the correction.
@@ -92,7 +92,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	await expect(otherPage.getByRole("heading", { name: renamed })).toBeVisible();
 	await otherContext.close();
 
-	const pay = dialog.getByRole("button", { name: /^Pagar \$/ });
+	const pay = dialog.getByRole("button", { name: /^Registrar pago de \$/ });
 	await pay.click();
 	await expect(dialog.getByRole("alert")).toContainText("El total sigue siendo");
 	await expect(dialog.getByRole("listitem").filter({ hasText: renamed })).toContainText("Editado");
