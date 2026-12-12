@@ -26,8 +26,9 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 				token.displayName = user.displayName;
 				token.sessionExpiresAt = user.sessionExpiresAt;
 				token.sessionId = user.sessionId;
-				// Not read here. It keeps the cookie valid if the previous release is restored.
-				token.sessionVersion = user.sessionVersion;
+				// Older Workers accept only the account's numeric version (missing means zero).
+				// They must reject these sessions because they cannot check device revocations.
+				token.sessionVersion = "revocable";
 				token.username = user.username;
 				return token;
 			}
@@ -110,7 +111,6 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 					name: result.val.displayName,
 					sessionExpiresAt: session.val.expiresAt.getTime(),
 					sessionId: session.val.id,
-					sessionVersion: result.val.sessionVersion,
 					username: result.val.username,
 				};
 			},

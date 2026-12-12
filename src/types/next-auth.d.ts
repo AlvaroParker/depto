@@ -7,7 +7,6 @@ declare module "next-auth" {
 		displayName: string;
 		sessionExpiresAt: number;
 		sessionId: string;
-		sessionVersion: number;
 		username: string;
 	}
 
@@ -27,7 +26,7 @@ declare module "next-auth/jwt" {
 		/** Epoch milliseconds. */
 		sessionExpiresAt?: number;
 		sessionId?: string;
-		sessionVersion?: number;
+		sessionVersion?: "revocable";
 		username: string;
 	}
 }

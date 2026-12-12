@@ -79,7 +79,8 @@ En despliegues posteriores, vuelve a aplicar las migraciones con `pnpm db:migrat
 ejecutar `pnpm run deploy`. Usa `pnpm run`: `pnpm deploy` es otro comando de pnpm. El Worker conserva los secretos ya configurados. Si actualizas una
 instalación creada antes de las casas, lee primero la
 [nota de despliegue](docs/household-memberships-rollout.md). Si la actualización incluye la migración
-`0027`, todas las personas deberán ingresar de nuevo y verificar su correo. Lee
+`0026`, todas las personas deberán ingresar de nuevo. Para recuperar su contraseña por correo,
+primero tendrán que verificar la dirección en Ajustes. Lee
 [Acceso a la cuenta](docs/account-access.md) antes de publicar.
 
 ## Casas y roles

@@ -1,4 +1,4 @@
--- Verified email, emailed account links, and one server-side record per browser session.
+-- Verified email, one-time account links, and one server-side record per browser session.
 --
 -- Everything here is additive. The previous application version ignores these tables and columns,
 -- so it keeps working between this migration and the next deployment, and after a rollback.

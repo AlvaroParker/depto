@@ -1,11 +1,10 @@
-import { readdir } from "node:fs/promises";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findAppUserById } from "@/lib/db/users";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
 import {
 	applyMigrations,
 	createUnmigratedTestBindings,
+	migrationFiles,
 	type TestBindings,
 } from "../fixtures/miniflare";
 
@@ -23,16 +22,14 @@ const PRESERVED_TABLES = [
 	"expense_shares",
 ];
 
-describe("migration 0027 on an installation in use", () => {
+describe("migration 0026 on an installation in use", () => {
 	let bindings: TestBindings;
 	let database: D1Database;
 
 	beforeEach(async () => {
 		bindings = await createUnmigratedTestBindings();
 		database = bindings.database;
-		const files = (await readdir(path.join(process.cwd(), "migrations")))
-			.filter((file) => file.endsWith(".sql") && file < "0024")
-			.sort();
+		const files = (await migrationFiles()).filter((file) => file < "0026");
 		await applyMigrations(database, files);
 		await insertTestHousehold(database, "home", "Casa", "");
 		for (const [id, email, disabledAt] of [
@@ -103,7 +100,7 @@ describe("migration 0027 on an installation in use", () => {
 
 	it("keeps every existing record and verifies nobody", async () => {
 		const before = await snapshot();
-		await applyMigrations(database, ["0027_account_access.sql"]);
+		await applyMigrations(database, ["0026_account_access.sql"]);
 		const after = await snapshot();
 		before.app_users = before.app_users.map((row) => ({
 			...(row as object),
@@ -118,7 +115,7 @@ describe("migration 0027 on an installation in use", () => {
 	});
 
 	it("lets the previous release keep writing, without carrying a verification to a new address", async () => {
-		await applyMigrations(database, ["0027_account_access.sql"]);
+		await applyMigrations(database, ["0026_account_access.sql"]);
 		await database
 			.prepare(
 				"UPDATE app_users SET verified_email = email, email_verified_at = ? WHERE id = 'ana'",

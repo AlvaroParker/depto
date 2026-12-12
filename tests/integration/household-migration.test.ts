@@ -314,8 +314,11 @@ describe("household migrations from a legacy installation", () => {
 			.prepare("SELECT name, household_id FROM expense_kinds WHERE id = 'custom-kind'")
 			.first();
 		expect(custom).toEqual({ household_id: INITIAL, name: "kind-rent" });
-		// Disabled accounts still cannot sign in. The current sign-in code also needs this migration.
-		await applyMigrations(database, ["0027_account_access.sql"]);
+		// Bring the legacy database up to date before using the current sign-in code.
+		await applyMigrations(
+			database,
+			(await migrationFiles()).filter((file) => file > "0023_household_memberships.sql"),
+		);
 		const disabledLogin = await authenticateCredentials({
 			clientAddress: "203.0.113.1",
 			database,

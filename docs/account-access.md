@@ -1,7 +1,7 @@
 # Acceso a la cuenta: correo, recuperación y sesiones
 
 Esta nota explica cómo funcionan la verificación del correo, la recuperación de la contraseña y las
-sesiones, y qué cambia al desplegar la migración `0027_account_access.sql`.
+sesiones, y qué cambia al desplegar la migración `0026_account_access.sql`.
 
 ## Despliegue
 
@@ -13,16 +13,16 @@ sesiones, y qué cambia al desplegar la migración `0027_account_access.sql`.
 Al publicar:
 
 - **Todas las personas deben ingresar una vez más.** Las sesiones anteriores no están en la lista que
-  permite cerrarlas, así que dejan de servir. Las aplicaciones conectadas por MCP y el bot de Telegram
-  no cambian.
+  permite cerrarlas, así que dejan de servir. Las aplicaciones conectadas por MCP conservan sus permisos.
 - **Ningún correo queda verificado.** Hasta ahora nadie comprobaba que las direcciones fueran
   correctas. Avisa que cada persona debe verificar el suyo en **Ajustes → Correo**. Mientras no lo
   haga, no podrá recuperar su cuenta si olvida la contraseña.
 
-Para volver a la versión anterior, publícala de nuevo sin tocar la base. Las personas con una sesión
-abierta la conservan, pero la versión anterior no mira la lista de sesiones: una que alguien cerró
-desde Ajustes vuelve a servir hasta su vencimiento. Cambiar la contraseña las cierra todas en ambas
-versiones.
+Si debes volver a la versión anterior, conserva la base migrada. El Worker anterior rechaza las
+sesiones emitidas por la nueva versión porque no puede consultar las revocaciones por dispositivo.
+Quienes usaron la versión nueva tendrán que ingresar otra vez. Las cookies anteriores a esta
+actualización que aún no hayan vencido podrían volver a funcionar en la versión anterior. Para
+evitarlo, prioriza publicar una corrección que mantenga la gestión de sesiones.
 
 ## Duración de las sesiones
 
