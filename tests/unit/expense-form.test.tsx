@@ -932,7 +932,7 @@ describe("expense form with receipt lines", () => {
 		expect(screen.getByLabelText("Lo que le toca a cada persona")).toHaveTextContent(
 			"Alvaro$500Camila$501",
 		);
-		expect(save()).toMatchObject({
+		expect(save().changes.division).toMatchObject({
 			participantIds: ["participant_alvaro", "participant_trinidad"],
 			itemization: { items: [{ participantIds: ["participant_alvaro", CAMILA] }] },
 		});
@@ -956,7 +956,7 @@ describe("expense form with receipt lines", () => {
 			"Las líneas deben sumar el total de la boleta.",
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Usar $1.000 como total" }));
-		expect(save()).toMatchObject({
+		expect(save().changes.division).toMatchObject({
 			amountMinor: 1_000,
 			itemization: {
 				items: [

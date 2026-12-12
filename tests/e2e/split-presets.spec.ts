@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
+import { saveNewExpense, signIn, uniqueName } from "./helpers";
 
 async function openNewDivision(page: Page) {
 	await page.goto("/settings");
@@ -66,7 +66,7 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await expect(first).toHaveValue("5000");
 		await second.fill("5001");
 		await member.getByRole("switch").uncheck();
-		await member.getByRole("button", { name: "Guardar gasto" }).click();
+		await saveNewExpense(member);
 		await expect(member.getByRole("heading", { name: expense })).toBeVisible();
 		await expect(member.getByText(`Comercio: ${merchant}`)).toBeVisible();
 		await member.getByRole("link", { name: "Editar" }).click();
@@ -104,6 +104,10 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await expect(first).toHaveValue("5001");
 		await expect(member.getByLabel("Descripción (opcional)")).toHaveValue("Con propina");
 		await member.getByRole("button", { name: "Guardar cambios", exact: true }).click();
+		await member
+			.getByRole("dialog", { name: "Revisa la corrección" })
+			.getByRole("button", { name: "Guardar cambios" })
+			.click();
 		await expect(member.getByRole("heading", { name: expense })).toBeVisible();
 		await row.getByRole("button", { name: `Eliminar ${preset}` }).click();
 		await page.getByRole("button", { name: "Eliminar división" }).click();
