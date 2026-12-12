@@ -334,7 +334,25 @@ components:
       properties:
         paidToParticipant: { $ref: "#/components/schemas/Participant" }
         paidExpenseCount: { type: integer, minimum: 1 }
-        amountPaidMinor: { type: integer, minimum: 1 }
+        amountPaidMinor:
+          type: integer
+          minimum: 1
+          description: Total originally confirmed. It never changes.
+        recordedMinor:
+          type: integer
+          minimum: 1
+          description: >-
+            What Depto can account for. Less than amountPaidMinor only for an older payment whose
+            evidence is reconstructed_unverified. Nothing says what became of the difference.
+        evidence: { type: string, enum: [recorded, reconstructed, reconstructed_unverified] }
+        appliedMinor:
+          type: integer
+          minimum: 0
+          description: Part of recordedMinor that pays active expenses now.
+        heldMinor:
+          type: integer
+          minimum: 0
+          description: Part of recordedMinor kept by deleted expenses.
         paidAt: { type: string, format: date-time }
         proofAttached:
           type: boolean
@@ -345,7 +363,7 @@ components:
         unappliedMinor:
           type: integer
           minimum: 0
-          description: Part of this payment that no expense uses since shares were reopened or edited.
+          description: Part of recordedMinor that no expense uses since shares were reopened or edited.
         voidedAt: { type: [string, "null"], format: date-time }
     ExpenseSummary:
       type: object
@@ -1215,7 +1233,9 @@ paths:
                 expectedRemainingMinor:
                   type: integer
                   minimum: 0
-                  description: Amount the person reviewed. Paying fails if the share owes another.
+                  description: >-
+                    Amount the person reviewed. Paying fails if the share owes another. Reopening
+                    fails unless it is zero, what a paid share owes.
       responses:
         "200":
           description: >-
@@ -1374,7 +1394,8 @@ paths:
           required: false
           description: >-
             What the share owed when reviewed, or zero if it was already paid. Defaults to what it
-            owes when the upload starts.
+            owes when the upload starts. It must owe exactly this when the proof is saved, so a
+            payment recorded during the upload keeps its own proof.
           schema: { type: integer, minimum: 0 }
       requestBody:
         required: true

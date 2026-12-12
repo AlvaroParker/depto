@@ -14,12 +14,17 @@ older payments where possible and marks their `evidence` separately from `record
   on that original expense. A proof attached directly to a transfer is available only to its payer
   and recipient while they are active members. Applying the transfer elsewhere does not move the
   original expense's proofs.
-- `set_my_payment_status` and `mark_my_payment_paid_with_proof` accept `expectedRemainingMinor` and
-  return `SHARE_CHANGED`, with nothing written, when the share owes a different amount.
+- `set_my_payment_status` and `mark_my_payment_paid_with_proof` accept `shareId` and
+  `expectedRemainingMinor`, and return `SHARE_CHANGED`, with nothing written, when the caller's share
+  is another one or owes a different amount. **Send both.** See
+  [reviewed shares](#reviewed-shares) for calls that omit them.
+- `get_my_debt_breakdown` adds `shareId` to each expense, so it can be sent back when paying it.
 - `record_reimbursement` accepts `paidOn`, the day the money moved. Send it only when the user states
   it. Omitting it keeps the request hash, so earlier retries still match.
 - Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
   of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it.
+- `pay_all_my_debt` adds `evidence`, `recordedMinor`, `appliedMinor`, and `heldMinor`. For a payment
+  older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`.
 - `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
   now. It is informational and never subtracted from the debt.
 
@@ -179,14 +184,23 @@ exact reimbursements still replay with their original confirmation or idempotenc
 
 - Scope: `reimbursements:write`
 - Annotation: not read-only, potentially destructive when reverting, idempotent
-- Input: `expenseId`, `status: paid|pending`, optional `expectedRemainingMinor` (the reviewed `remainingMinor`)
-- Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again reuses fully available funds only when reopening was the last release. A simultaneous or later manual release, correction or void prevents automatic reuse.
+- Input: `expenseId`, `status: paid|pending`, and the [reviewed share](#reviewed-shares): optional `shareId` and `expectedRemainingMinor`. Reopening a payment while expecting a positive amount returns `SHARE_CHANGED`, because a paid share owes zero.
+- Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again reuses fully available funds only when reopening was the last release. A simultaneous or later manual release, correction or void prevents automatic reuse. So does editing an open share's amount after reopening it, even if the amount is changed back.
+
+#### Reviewed shares
+
+Correcting who paid an expense, or its amounts, replaces its shares. `shareId` therefore identifies both the creditor and the original amount, and `expectedRemainingMinor` what was still owed. Take them from `get_expense` (`shares[].id`, `remainingMinor`) or `get_my_debt_breakdown` (`shareId`, `shareAmountMinor`). Both are checked again in the transaction that writes.
+
+Both fields are optional, so clients with earlier definitions keep working. Without `shareId`, the caller's current share is used only if the caller has never owed that expense to someone else. Otherwise nothing says which creditor the user approved, and the call returns `SHARE_CHANGED` until it includes `shareId`. This is the one earlier call that stops working.
+
+After `SHARE_CHANGED`, read the expense again, show the user the recipient and amount, and ask for confirmation before sending the new values. Reading them requires `expenses:read`. A connection with only `reimbursements:write` cannot recover from this error alone.
 
 ### `mark_my_payment_paid_with_proof`
 
 - Scope: `reimbursements:write`
 - Annotation: not read-only, replaces the proof the share shows, not idempotent (each upload creates new metadata). Replaced proofs are kept.
-- Input: `expenseId`, exactly one of `proof` or `proofInline`, optional `expectedRemainingMinor` (zero if the share was already paid). Without it, the amount owed when the call starts is used, so a share reopened during the upload is not paid again.
+- Input: `expenseId`, exactly one of `proof` or `proofInline`, and the [reviewed share](#reviewed-shares): optional `shareId` and `expectedRemainingMinor`. Send zero to replace the proof of a share already paid. Without it, the amount owed when the call starts is used. The share must still owe exactly that when the proof is saved. A share reopened during the upload is not paid again, and one paid during the upload keeps its own proof.
+- After an uncertain result, read the expense before retrying. If the first call succeeded, the share is paid and a retry with the earlier positive amount returns `SHARE_CHANGED`.
 - Output: resolved share, paid state, and safe proof metadata.
 - File metadata: `_meta["openai/fileParams"]` declares the proof descriptor fields.
 
@@ -214,6 +228,7 @@ exact reimbursements still replay with their original confirmation or idempotenc
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
 - `BULK_PAYMENT_CHANGED` includes the consented `household` and a refreshed `preview` when the connection also has `expenses:read`. Show them and ask the user to confirm again before sending the new token.
 - Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. This holds even after every share in the payment was reopened: `unappliedMinor` says how much of it no longer pays anything. A payment made before migration `0030` is found if any of its shares was still paid when that migration was applied.
+- `amountPaidMinor` and `paidExpenseCount` are always what was confirmed. `recordedMinor` is what Depto can account for, divided into `appliedMinor`, `heldMinor` (kept by deleted expenses), and `unappliedMinor` unless the payment was voided. `evidence: reconstructed_unverified` means an older payment is only partly known. Report both amounts and do not guess what happened to the difference.
 
 ## Additional tools
 
@@ -224,7 +239,7 @@ exact reimbursements still replay with their original confirmation or idempotenc
 | `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                                                                                             |
 | `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                                                                               |
 | `read_expense_file`      | `expenses:read`  | `expenseId`, `kind` (`receipt`, `payment_proof`, or `reimbursement_proof`), `shareId` or `proofId` for a payment proof, `reimbursementId` for a transfer's; returns private image content or embedded PDF resource plus safe metadata, never public object URLs. |
-| `get_my_debt_breakdown`  | `expenses:read`  | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details and totals.                                                                                                                                        |
+| `get_my_debt_breakdown`  | `expenses:read`  | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details (with `shareId`) and totals.                                                                                                                       |
 | `get_expense_report`     | `expenses:read`  | Required inclusive `dateFrom`/`dateTo`, optional `kind`/`payer`; household spending grouped by category/payer in integer CLP.                                                                                                                                    |
 
 Expense edits/deletions and receipt replacement/removal declare destructive behavior. File reads, debt details and reports are read-only. File replacement declares non-idempotence because each upload creates new metadata. Access follows the existing household visibility rules.

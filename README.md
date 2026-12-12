@@ -60,6 +60,9 @@ Time Travel de D1 y continúa con la versión actual. Después de `0024`, no vue
 Worker anterior a `0601705` porque necesita las columnas retiradas. En instalaciones nuevas puedes
 aplicar todas las migraciones de una vez.
 
+Si ya tienes datos, anota otro marcador **antes de aplicar `0030`** y lee
+[qué se pierde al restaurarlo](docs/transfer-ledger.md#actualizar-una-instalación).
+
 Ejecuta `pnpm auth:secret` y guarda la línea `AUTH_SECRET=...` que genera en un archivo `.env.deploy`
 en la raíz del repositorio. Si usas Resend, añade una segunda línea `RESEND_API_KEY=...`. Mantén ese
 archivo fuera de Git.

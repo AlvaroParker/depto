@@ -29,7 +29,9 @@ y solo existe si alguien lo indicó. Depto nunca lo estima.
 El dinero sin aplicar no reduce ninguna deuda por sí solo. Si vuelves a marcar como pagada la misma
 parte por el mismo monto, Depto reutiliza las transferencias que se liberaron al volverla a pendiente
 si todo ese dinero sigue disponible. Si después o en ese mismo instante hubo una liberación manual,
-una corrección del gasto o una anulación, Depto registra un pago nuevo.
+una corrección del gasto o una anulación, Depto registra un pago nuevo. También lo hace si el monto
+de una cuenta abierta se editó después de reabrirla, aunque haya vuelto al mismo valor. El dinero
+anterior queda sin aplicar hasta que alguien lo aplique.
 
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
 si el gasto se restaura.
@@ -42,7 +44,8 @@ administrador no da acceso adicional.
 
 Los recibos y los comprobantes de cada parte, incluidos los anteriores, siguen disponibles para
 quienes integran la casa. Si una transferencia se aplica a otro gasto, el comprobante de la parte
-se queda en el gasto original.
+se queda en el gasto original. Por eso `proofAttached`, en el detalle de un gasto, solo es verdadero
+si hay un comprobante de la transferencia o uno adjunto a ese mismo gasto.
 
 En MCP, `read_expense_file` requiere el permiso `expenses:read` para la casa autorizada. Con
 `reimbursement_proof` verifica la membresía al buscar el archivo. Si no hay un comprobante de
@@ -50,6 +53,41 @@ transferencia visible, busca el último de esa transferencia adjunto al gasto so
 encuentra ninguno, devuelve `NOT_FOUND`.
 
 ## Actualizar una instalación
+
+### Antes de migrar
+
+Anota un punto de recuperación de D1, junto con la hora y la versión del Worker publicada:
+
+```bash
+pnpm exec wrangler d1 time-travel info expenses-db
+pnpm exec wrangler deployments list
+```
+
+El primer comando muestra un marcador (`bookmark`) del estado actual. Guárdalo fuera de la base. D1
+conserva los marcadores por tiempo limitado: 30 días en el plan pago de Workers y 7 en el gratuito.
+
+### Si algo falla después
+
+Vuelve primero solo al Worker que estaba publicado justo antes de migrar. Esa versión funciona con la
+base ya migrada, y así no se pierde ningún dato. Otras más antiguas pueden no hacerlo.
+
+Restaurar la base es el último recurso. `wrangler d1 time-travel restore` la reemplaza completa,
+no solo las tablas de esta migración:
+
+- **Se pierde todo lo escrito después del marcador**, en todas las casas: gastos, pagos, correcciones,
+  cuentas, sesiones y permisos de MCP.
+- También se pierden las claves de reintento posteriores. Si alguien repite un pago hecho después del
+  marcador, Depto lo registrará como nuevo.
+- R2 no retrocede. Los archivos subidos después del marcador quedan sin referencia, y los que se
+  borraron no vuelven.
+- La base queda sin `0030`. El Worker nuevo no funciona con ella, así que publica a la vez la versión
+  anterior.
+
+Antes de restaurar, detén las escrituras, exporta la base con `wrangler d1 export` y anota el marcador
+actual. El comando también devuelve uno que permite deshacer la restauración. Con esa copia podrás
+revisar y volver a registrar a mano lo que se perdió.
+
+### Migrar y publicar
 
 Aplica las migraciones antes de publicar el Worker, como en cualquier actualización:
 
@@ -83,6 +121,11 @@ por `evidence`:
 - `reconstructed`: se reconstruyó y cubre todo lo que se sabe del pago.
 - `reconstructed_unverified`: viene de un pago completo del que ya no queda todo, o que no guardó
   cuánto cubría. El monto original pudo ser mayor.
+
+Al reintentar uno de esos pagos completos, la respuesta separa lo confirmado (`amountPaidMinor`) de
+lo que Depto todavía conoce (`recordedMinor`). Si se confirmaron $900 y solo quedan $500, informa
+ambos montos y `reconstructed_unverified`. No explica la diferencia, porque nada indica qué pasó con
+ella. `recordedMinor` se divide en `appliedMinor`, `heldMinor` y `unappliedMinor`.
 
 Los pagos que se reabrieron o recalcularon antes de `0030` no se reconstruyen. Los montos exactos ya
 tenían su transferencia. Si alguno se revirtió antes, su dinero aparece sin aplicar y sin motivo.
@@ -134,6 +177,9 @@ ni herramientas que las usen.
   gasto, así que el par transferencia y gasto ya no es único.
 - Mantén separadas `created_at` y `paid_on`. Si `paid_on` es nula, informa que la fecha se desconoce.
 - Incluye `evidence`: solo `recorded` fue registrado en el momento del pago.
+- `by_mark` indica que el monto se aplicó al marcar la parte completa como pagada, y no cambia.
+  `counted_as_partial` y `reuse_closed_at` solo determinan qué pasa al reabrir o volver a pagar la
+  parte. No los uses para describir el origen de un pago.
 - Suma los montos por separado con `reimbursement_totals`: aplicado, retenido en gastos eliminados y
   sin aplicar. No descuentes el dinero sin aplicar de las deudas.
 - `expense_share_payment_proofs` puede tener filas con `share_id` nulo. Solo evitan que una versión
