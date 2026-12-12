@@ -148,13 +148,22 @@ export function ExpenseForm({
 	);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [message, setFormError] = useState("");
-	const [refused, setRefused] = useState<UnavailableSelection | null>(null);
+	const [refused, setRefused] = useState<(UnavailableSelection & { payerName?: string }) | null>(
+		null,
+	);
 	const selection = {
 		paidByParticipantId: fields.payerId,
 		participantIds: fields.participantIds,
 		itemization: fields.itemization,
 	};
 	const membership = refused ? selectionErrors(selection, refused, fields.names) : {};
+	if (
+		membership.paidByParticipantId &&
+		refused?.payerName &&
+		fields.names.get(fields.payerId) !== refused.payerName
+	) {
+		membership.paidByParticipantId[0] += ` Antes figuraba como «${refused.payerName}».`;
+	}
 	const invalidSelection = Object.keys(membership).length > 0;
 	const formError =
 		message || (invalidSelection ? "Revisa quién pagó y las personas que siguen en la casa." : "");
@@ -179,8 +188,8 @@ export function ExpenseForm({
 	useEffect(() => {
 		if (pending || !formError || correction.dialog.view) return;
 		if (invalidSelection || document.activeElement === document.body) alert.current?.focus();
-		if (invalidSelection) alert.current?.scrollIntoView?.({ block: "center" });
-	}, [formError, invalidSelection, pending, correction.dialog.view]);
+		if (invalidSelection || saved?.href) alert.current?.scrollIntoView?.({ block: "center" });
+	}, [formError, invalidSelection, pending, correction.dialog.view, saved]);
 
 	function leaveTo(href: string) {
 		setLeaving(true);
@@ -243,11 +252,22 @@ export function ExpenseForm({
 		};
 	}
 
+	// A roster refresh may renumber namesakes while the same refused payer is still selected.
+	function rememberRefusal(unavailable?: UnavailableSelection) {
+		if (!unavailable) return setRefused(null);
+		const { payerId } = unavailable;
+		setRefused({
+			...unavailable,
+			payerName:
+				payerId && (refused?.payerId === payerId ? refused.payerName : fields.names.get(payerId)),
+		});
+	}
+
 	function fail(error: ExpenseSelectionError) {
 		if (error.unavailable) {
 			duplicates.close();
 			correction.close();
-			setRefused(error.unavailable);
+			rememberRefusal(error.unavailable);
 			setFormError("");
 			return;
 		}
@@ -304,7 +324,7 @@ export function ExpenseForm({
 	async function continueCorrection(step: CorrectionStep) {
 		if (step.kind === "failed") return fail(step.error);
 		if (step.kind === "reviewing") {
-			setRefused(step.unavailable ?? null);
+			rememberRefusal(step.unavailable);
 			return;
 		}
 		if (step.kind === "saved") return finish(expense!.id, step.replaces, step.edited);
@@ -452,13 +472,14 @@ export function ExpenseForm({
 				isNew={!expense}
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
-				onPresetApplied={(people) => {
+				onPresetApplied={(people, verifiedIds) => {
 					include(people);
-					// Applying a split doesn't change who paid. Clear only confirmed memberships.
-					const active = new Set(people.map(({ id }) => id));
+					// Only the people in this split were verified. The catalog may predate the refusal.
+					const active = new Set(verifiedIds);
 					setRefused(
 						(previous) =>
 							previous && {
+								payerName: previous.payerName,
 								payerId:
 									previous.payerId && !active.has(previous.payerId) ? previous.payerId : undefined,
 								participantIds: previous.participantIds.filter((id) => !active.has(id)),

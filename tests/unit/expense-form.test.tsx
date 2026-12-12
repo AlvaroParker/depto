@@ -383,6 +383,40 @@ describe("expense form with saved divisions", () => {
 	}
 	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
 
+	it("does not clear a refused payer when a different pair is verified for a split", async () => {
+		const former = { ...participants[2], name: "Camila" };
+		const catalog = catalogOf(internet);
+		catalog.people[2].name = former.name;
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValueOnce(
+					json(400, {
+						message: "Revisa quién pagó.",
+						unavailable: { payerId: former.id, participantIds: [former.id] },
+					}),
+				)
+				.mockResolvedValueOnce(json(200, allocateSplitPreset(internet, 10_000, catalog.people))),
+		);
+		const user = userEvent.setup();
+		render(form(catalog, [alvaro, camila, former]));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Internet");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		const payer = screen.getByLabelText("¿Quién pagó?");
+		await user.selectOptions(payer, former.id);
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		const warning = /Camila \(2\) ya no está en la casa. Elige a otra/;
+		expect(await screen.findByText(warning)).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.click(applyButton());
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("3000");
+		expect(payer).toHaveValue(former.id);
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.selectOptions(payer, camila.id);
+		expect(screen.queryByText(warning)).not.toBeInTheDocument();
+	});
+
 	it("keeps each namesake's amount from preview through confirmation even with an unrelated former member", async () => {
 		const available = [{ ...alvaro, name: "Camila" }, camila, participants[2]];
 		const catalog = catalogOf(internet);
@@ -1055,7 +1089,7 @@ describe("expense form with receipt lines", () => {
 		const original: StoredReceipt = { filename: "original.pdf", id: "original", sizeBytes: 10 };
 		const newer: StoredReceipt = { filename: "de-camila.pdf", id: "newer", sizeBytes: 20 };
 
-		function reviewed(attachment: StoredReceipt | null) {
+		function reviewed(attachment: StoredReceipt | null, version = expense.version) {
 			const before = expenseFacts(expense);
 			return Response.json({
 				after: { ...before, name: "Verduras" },
@@ -1063,7 +1097,7 @@ describe("expense form with receipt lines", () => {
 				before,
 				input: { name: "Verduras" },
 				people: [],
-				version: expense.version,
+				version,
 			});
 		}
 
@@ -1196,7 +1230,8 @@ describe("expense form with receipt lines", () => {
 		it("rechecks a correction in the dialog after losing the save response", async () => {
 			const request = vi
 				.fn()
-				.mockResolvedValueOnce(reviewed(original))
+				.mockResolvedValueOnce(reviewed(original, expense.version! + 1))
+				.mockRejectedValueOnce(new TypeError("offline"))
 				.mockRejectedValueOnce(new TypeError("offline"))
 				.mockResolvedValueOnce(
 					Response.json({ attachment: newer, unchanged: true, version: expense.version! + 2 }),
@@ -1205,6 +1240,11 @@ describe("expense form with receipt lines", () => {
 			const confirm = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
 			await user.click(confirm.getByRole("button", { name: "Guardar y reemplazar archivo" }));
 			await confirm.findByText(/No pudimos confirmar si los cambios se guardaron/);
+			(await confirm.findByRole("button", { name: "Volver a revisar" })).focus();
+			await user.keyboard("{Enter}");
+			await confirm.findByText(/No pudimos conectarnos/);
+			expect(confirm.queryByText(/Tu corrección todavía no se guarda/)).not.toBeInTheDocument();
+			expect(confirm.getByText(/intento anterior/i)).toBeVisible();
 			(await confirm.findByRole("button", { name: "Volver a revisar" })).focus();
 			await user.keyboard("{Enter}");
 			expect(

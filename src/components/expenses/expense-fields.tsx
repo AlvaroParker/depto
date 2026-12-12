@@ -761,7 +761,7 @@ interface ExpenseFieldsProps {
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
 	onAttachReceipt: (file: File) => void;
-	onPresetApplied: (people: Participant[]) => void;
+	onPresetApplied: (people: Participant[], verifiedIds: string[]) => void;
 	payers: Participant[];
 	presets?: PresetCatalog | null;
 	presetsDisabled?: boolean;
@@ -974,7 +974,7 @@ export function ExpenseFields({
 							clearPayments={initialPaidParticipantIds.length > 0}
 							onApply={(snapshot, preset, people) => {
 								fields.applyPreset(snapshot, preset);
-								onPresetApplied(people);
+								onPresetApplied(people, snapshot.participantIds);
 							}}
 						/>
 					) : null}
