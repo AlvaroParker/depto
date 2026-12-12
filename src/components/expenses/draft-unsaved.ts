@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import {
 	carryLaterEdits,
 	changedFields,
-	compareDrafts,
+	compareRevisions,
 	type DraftEdit,
 	holdsEdit,
 	mergeDrafts,
@@ -13,11 +13,13 @@ import {
 import type { InvalidAmounts } from "@/components/expenses/expense-fields";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import type { Participant } from "@/lib/types/participant";
 
 interface UnsavedDraft {
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
+	knownPeople?: Participant[];
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
 }
@@ -68,18 +70,14 @@ export function forgetUnsaved(draftId: string): void {
 /** Nothing to ask: what was written here is either untouched by the newer version or already in it. */
 function withoutOverlap({ base, content, unanswered }: UnsavedDraft, stored: ExpenseDraft) {
 	const theirs = storedContent(stored);
-	const { mine, overlapping } = compareDrafts(
-		storedContent(base),
-		content,
-		theirs,
-		unanswered?.fields,
-	);
+	const { mine, overlapping } = compareRevisions(base, content, stored, unanswered);
 	return overlapping.length === 0 ? mergeDrafts(content, theirs, mine) : null;
 }
 
 /** How to open the form for a stored draft, with any edits left behind on it. */
 export function recoverUnsaved(stored: ExpenseDraft): {
 	base: ExpenseDraft;
+	knownPeople?: Participant[];
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
 	invalidAmounts?: InvalidAmounts;
@@ -88,34 +86,30 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 } {
 	const unsaved = readUnsaved(stored.id);
 	if (!unsaved) return { base: stored };
-	// A cached page can predate the version used for a merge. Keep its unresolved
-	// choice available, including the ability to undo a write that may still land.
-	const merging = unsaved.unanswered?.from;
-	if (merging && merging.version > unsaved.base.version && stored.version <= merging.version)
-		return { ...unsaved, conflict: merging, recovered: true };
+	const confirmed = unsaved.unanswered?.from ?? unsaved.base;
 	// An edit reversed after a lost response still needs saving against its committed version.
-	if (
-		unsaved.base.version === unsaved.unanswered?.from.version &&
-		holdsEdit(stored, unsaved.unanswered)
-	)
+	if (holdsEdit(stored, unsaved.unanswered))
 		return {
 			base: stored,
 			content: unsaved.content,
+			knownPeople: unsaved.knownPeople,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
 		};
 	// A private edit must not silently move to a shared audience on Back or Forward.
-	if (stored.version > unsaved.base.version && stored.visibility !== unsaved.base.visibility)
+	if (stored.version > confirmed.version && stored.visibility !== confirmed.visibility)
 		return { ...unsaved, conflict: stored, recovered: true };
 	// Going forward can show an older copy of the page than the one these edits were written on.
 	// Unreadable amounts must be corrected before comparing versions. The next save
 	// still carries the original version, so a concurrent edit will require review.
-	if (unsaved.invalidAmounts || unsaved.base.version >= stored.version)
+	if (unsaved.invalidAmounts || confirmed.version >= stored.version)
 		return { ...unsaved, recovered: true };
 	const content = withoutOverlap(unsaved, stored);
 	if (!content) return { ...unsaved, conflict: stored, recovered: true };
 	const pending = Object.keys(changedFields(content, storedContent(stored))).length > 0;
-	return pending ? { base: stored, content, recovered: true } : { base: stored };
+	return pending
+		? { base: stored, content, knownPeople: unsaved.knownPeople, recovered: true }
+		: { base: stored };
 }
 
 /** A save that finishes after leaving the form only leaves behind what was written after it. */
@@ -132,7 +126,13 @@ export function settleUnsaved(
 		Object.keys(changedFields(content, storedContent(stored))).length === 0
 	)
 		forgetUnsaved(base.id);
-	else keepUnsaved({ base: stored, content, invalidAmounts: unsaved.invalidAmounts });
+	else
+		keepUnsaved({
+			base: stored,
+			content,
+			invalidAmounts: unsaved.invalidAmounts,
+			knownPeople: unsaved.knownPeople,
+		});
 }
 
 /** The part of the Navigation API used here. TypeScript does not describe it yet. */

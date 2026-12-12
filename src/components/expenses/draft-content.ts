@@ -180,21 +180,42 @@ function fieldGroups(mine: ExpenseDraftContent, theirs: ExpenseDraftContent): Dr
 	];
 }
 
+/** The open form, conflict choices and Back must agree about which edits need a decision. */
+export function compareRevisions(
+	opened: ExpenseDraft,
+	mine: ExpenseDraftContent,
+	latest: ExpenseDraft,
+	edit?: DraftEdit,
+): DraftComparison {
+	const original = storedContent(opened);
+	const base = edit ? storedContent(edit.from) : original;
+	const theirs = storedContent(latest);
+	// If there are unseen revisions we cannot tell whether a collaborator undid our
+	// edit. With one new revision, only a change since opening or confirming it matters.
+	const disputed = edit?.fields.filter(
+		(field) =>
+			latest.version > edit.from.version + 1 ||
+			!sameField(field, original, base) ||
+			!sameField(field, base, theirs),
+	);
+	return compareDrafts(base, mine, theirs, disputed);
+}
+
 /** Compares two versions that both started from `base`. */
 export function compareDrafts(
 	base: ExpenseDraftContent,
 	mine: ExpenseDraftContent,
 	theirs: ExpenseDraftContent,
-	attempted: DraftField[] = [],
+	disputed: DraftField[] = [],
 ): DraftComparison {
 	const comparison: DraftComparison = { mine: [], overlapping: [], theirs: [] };
 	for (const group of fieldGroups(mine, theirs)) {
 		const differs = (left: ExpenseDraftContent, right: ExpenseDraftContent) =>
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
-		if (!differs(base, theirs)) comparison.mine.push(group);
-		else if (!differs(base, mine) && !group.fields.some((field) => attempted.includes(field)))
-			comparison.theirs.push(group);
+		if (group.fields.some((field) => disputed.includes(field))) comparison.overlapping.push(group);
+		else if (!differs(base, theirs)) comparison.mine.push(group);
+		else if (!differs(base, mine)) comparison.theirs.push(group);
 		else comparison.overlapping.push(group);
 	}
 	return comparison;

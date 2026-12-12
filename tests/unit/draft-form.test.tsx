@@ -71,8 +71,8 @@ function serve(
 	return saves;
 }
 
-function edit(draft: ExpenseDraft) {
-	render(<DraftEditor draft={draft} expenseKinds={[]} participants={participants} />);
+function edit(draft: ExpenseDraft, active = participants) {
+	render(<DraftEditor draft={draft} expenseKinds={[]} participants={active} />);
 	return userEvent.setup();
 }
 
@@ -130,6 +130,45 @@ describe("editing a stored draft", () => {
 			version: 2,
 		});
 	});
+
+	it.each(["conflict", "return", "own revision"] as const)(
+		"compares a follow-up save with the confirmed payment on %s",
+		async (outcome) => {
+			const paid = draftWith(2, { initialPaidParticipantIds: [CAMILA] });
+			const reversed = { ...draftWith(3), updatedByName: "Camila" };
+			const saves = serve(
+				null,
+				{ conflict: paid, ours: true },
+				outcome === "conflict" ? { conflict: reversed } : null,
+				draftWith(outcome === "own revision" ? 3 : 4, {
+					...(outcome === "own revision" ? paid.content : reversed.content),
+					description: "Fruta",
+				}),
+			);
+			const user = edit(draftWith(1));
+			await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ }));
+			await user.click(save());
+			await screen.findByRole("alert");
+			await user.type(description(), "Fruta");
+			await user.click(save());
+			if (outcome !== "conflict") {
+				await screen.findByRole("alert");
+				cleanup();
+				edit(outcome === "return" ? reversed : paid);
+			}
+			if (outcome === "own revision") {
+				expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
+				await user.click(save());
+			} else {
+				const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
+				await user.click(within(choice).getByRole("radio", { name: /Guardado por.*Nadie/ }));
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			}
+			await screen.findByText(/Borrador guardado\./);
+			expect(saves.at(-1)?.content).toEqual({ description: "Fruta" });
+			expect(saves.at(-1)?.version).toBe(outcome === "own revision" ? 2 : 3);
+		},
+	);
 
 	it("can undo an unconfirmed payment even though the form matches its starting values", async () => {
 		const paid = { initialPaidParticipantIds: [CAMILA] };
@@ -344,6 +383,37 @@ describe("editing a stored draft", () => {
 		await user.click(await screen.findByRole("button", { name: /Guardar mis cambios/ }));
 		await screen.findByText(/Borrador guardado\. También/);
 		expect(saves.at(-1)).toMatchObject({ version: 3, content: mine });
+	});
+
+	it("keeps a former member's selected share through an interrupted merge and Back", async () => {
+		const active = participants.slice(0, 1);
+		const earlier = draftWith(1, {
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: ALVARO, shareAmountMinor: 8_000 },
+				{ participantId: CAMILA, shareAmountMinor: 12_000 },
+			],
+		});
+		earlier.participants[1].active = false;
+		const newer = draftWith(2, { participantIds: [ALVARO] });
+		newer.participants = earlier.participants.slice(0, 1);
+		const chosen = { ...earlier.content, amountMinor: 21_000 };
+		const saves = serve({ conflict: newer }, null, draftWith(3, chosen));
+		const user = edit(earlier, active);
+		await user.clear(total());
+		await user.type(total(), "21000");
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Tu cambio/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await screen.findByRole("alert");
+		const formerShare = () => screen.getByLabelText(/Monto de Camila .*ya no está/);
+		expect(formerShare()).toHaveValue("12000");
+		cleanup();
+		edit(newer, active);
+		expect(formerShare()).toHaveValue("12000");
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves.at(-1)?.content.shareAllocations).toEqual(chosen.shareAllocations);
 	});
 
 	it("keeps a stored open share fixed even when it originally matched an equal split", async () => {

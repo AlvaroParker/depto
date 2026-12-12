@@ -68,6 +68,9 @@ empty versioned patch. That either supersedes an outstanding request or lets the
 the version already saved. Discarding edits in the form follows the same rule. If a later revision
 has replaced the ID, the editor asks about conflicting changes to any field in the unanswered save,
 including changes undone locally. The same comparison applies when returning to the form.
+If a retry confirms an earlier save, further comparisons and attachment changes use that
+confirmed revision, even if the next request is interrupted. This keeps a collaborator's
+later reversal visible, including when they restored the value the editor started with.
 If a merge or discard is interrupted, the form shows the submitted choice. Editing, retrying and
 returning through Back all start from that choice. An editor that has already closed can receive a
 response but cannot send a follow-up write over the returning editor's decision.

@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import {
-	compareDrafts,
+	compareRevisions,
+	type DraftEdit,
 	type DraftField,
 	type DraftFieldGroup,
 	mergeDrafts,
@@ -137,7 +138,7 @@ function ChangeList({ changes, title }: { changes: Change[]; title: string }) {
 export const DRAFT_CONFLICT_ID = "draft-conflict";
 
 interface DraftConflictProps {
-	attempted?: DraftField[];
+	edit?: DraftEdit;
 	/** The version the edits started from. */
 	base: ExpenseDraft;
 	expenseKinds: ExpenseKind[];
@@ -159,7 +160,7 @@ interface DraftConflictProps {
  * both changed the same thing, saving waits for a choice, because either answer drops a real edit.
  */
 export function DraftConflict({
-	attempted,
+	edit,
 	base,
 	expenseKinds,
 	focusOnMount,
@@ -176,13 +177,12 @@ export function DraftConflict({
 	const panel = useRef<HTMLElement>(null);
 	const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
 	const [unanswered, setUnanswered] = useState(false);
-	const stored = storedContent(base);
 	const theirs = storedContent(latest);
 	const {
 		mine: onlyMine,
 		overlapping,
 		theirs: onlyTheirs,
-	} = compareDrafts(stored, mine, theirs, attempted);
+	} = compareRevisions(base, mine, latest, edit);
 	const describe = describer(
 		expenseKinds,
 		// Leftover pesos of an equal split follow this order.

@@ -3,13 +3,13 @@
 import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
 	carryLaterEdits,
 	changedFields,
-	compareDrafts,
+	compareRevisions,
 	type DraftEdit,
 	type DraftField,
 	fieldValues,
@@ -38,6 +38,7 @@ import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
 	type ExpenseDraftContent,
+	draftParticipantIds,
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -52,8 +53,10 @@ interface DraftEditorProps {
 }
 
 interface LoadedDraft {
-	/** The stored draft the form compares against and saves on top of. */
+	/** The stored draft shown when this form opened. Discard restores its contents. */
 	base: ExpenseDraft;
+	/** Names from the version a selected split came from, even after a later version removed them. */
+	knownPeople?: Participant[];
 	/** A newer stored draft whose changes clash with these edits. */
 	conflict?: ExpenseDraft;
 	/** A submitted choice that could not be confirmed. The fields now show that choice. */
@@ -73,12 +76,24 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 	const [{ loaded, revision }, setEditor] = useState<{ loaded: LoadedDraft; revision: number }>(
 		() => ({ loaded: recoverUnsaved(draft), revision: 0 }),
 	);
+	const knownPeople = useMemo(() => {
+		const people = [
+			...(loaded.knownPeople ?? []),
+			...loaded.base.participants,
+			...props.participants,
+		];
+		return [...new Map(people.map((person) => [person.id, person])).values()];
+	}, [loaded, props.participants]);
 	return (
 		<DraftForm
 			key={revision}
+			knownPeople={knownPeople}
 			loaded={loaded}
 			onReload={(next) =>
-				setEditor((current) => ({ loaded: next, revision: current.revision + 1 }))
+				setEditor((current) => ({
+					loaded: { ...next, knownPeople },
+					revision: current.revision + 1,
+				}))
 			}
 			reloaded={revision > 0}
 			{...props}
@@ -93,11 +108,13 @@ function isClosed({ code }: ExpenseDraftApiError): boolean {
 
 function DraftForm({
 	expenseKinds,
+	knownPeople,
 	loaded,
 	onReload,
 	participants,
 	reloaded,
 }: Omit<DraftEditorProps, "draft"> & {
+	knownPeople: Participant[];
 	loaded: LoadedDraft;
 	onReload: (next: LoadedDraft) => void;
 	reloaded: boolean;
@@ -105,13 +122,18 @@ function DraftForm({
 	const router = useRouter();
 	const [base, setBase] = useState(loaded.base);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
+	const referenced = new Set(draftParticipantIds(initial));
 	const people: Participant[] = [
 		...participants,
-		...loaded.base.participants
-			.filter((person) => !participants.some((participant) => participant.id === person.id))
+		...knownPeople
+			.filter(
+				(person) =>
+					referenced.has(person.id) &&
+					!participants.some((participant) => participant.id === person.id),
+			)
 			.map((person) => ({
 				...person,
-				name: person.active ? person.name : `${person.name} (ya no está en la casa)`,
+				name: `${person.name} (ya no está en la casa)`,
 			})),
 	];
 	const fields = useExpenseFields(
@@ -122,7 +144,11 @@ function DraftForm({
 		},
 		people,
 	);
-	const stored = storedContent(base);
+	const [unanswered, setUnanswered] = useState(loaded.unanswered);
+	// A retry can confirm our own write before its follow-up request is interrupted.
+	// Further writes and comparisons start there. Discard still restores the original choice.
+	const confirmed = unanswered?.from ?? base;
+	const stored = storedContent(confirmed);
 	const written = draftContentFromFields(fields);
 	const content = {
 		// A recovered choice can have different receipt lines and split details from
@@ -132,7 +158,6 @@ function DraftForm({
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
-	const [unanswered, setUnanswered] = useState(loaded.unanswered);
 	const dirty =
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
@@ -177,8 +202,8 @@ function DraftForm({
 		if (!dirty) return forgetUnsaved(base.id);
 		// During a merge the old fields are disabled. Only the submitted choice can
 		// survive a navigation, including discarding a malformed amount.
-		keepUnsaved({ ...(merging ?? { base, ...current }), unanswered });
-	}, [base, dirty, merging, snapshot, unanswered]);
+		keepUnsaved({ ...(merging ?? { base, ...current }), knownPeople, unanswered });
+	}, [base, dirty, knownPeople, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -199,9 +224,10 @@ function DraftForm({
 
 	// Saving disables the button that started it, which would leave a keyboard user nowhere.
 	useEffect(() => {
-		if (status && document.activeElement === document.body)
-			statusRef.current?.focus({ preventScroll: true });
-	}, [status]);
+		if (pending || document.activeElement !== document.body) return;
+		if (failure) failureRef.current?.focus();
+		else if (status) statusRef.current?.focus({ preventScroll: true });
+	}, [failure, pending, status]);
 
 	function begin(next: Action) {
 		setBusy(next);
@@ -215,7 +241,7 @@ function DraftForm({
 	function startEdit(
 		from: ExpenseDraft,
 		sent: ExpenseDraftContent,
-		previous = unanswered,
+		previous: DraftEdit | undefined,
 	): DraftEdit {
 		const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
 		const edit = {
@@ -234,7 +260,8 @@ function DraftForm({
 	async function store(
 		sent: ExpenseDraftContent,
 		edit: DraftEdit,
-	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; edit: DraftEdit }>> {
+		previous?: DraftEdit,
+	): Promise<Result<ExpenseDraft, { error: ExpenseDraftApiError; unresolved?: DraftEdit }>> {
 		const { from } = edit;
 		const patch = changedFields(sent, storedContent(from));
 		// A conditional empty patch resolves a reversal even if the original request is still in flight.
@@ -244,34 +271,35 @@ function DraftForm({
 			return Ok(result.val.draft);
 		}
 		const error = result.val;
-		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
-			if (error.errors || isClosed(error)) setUnanswered(unanswered);
-			return Err({ error, edit });
-		}
-		const current = error.draft;
+		const current = error.code === "DRAFT_VERSION_CONFLICT" ? error.draft : undefined;
 		// A returned editor can already have discarded this edit using the same ID.
 		// Only the active form may issue a follow-up write.
-		if (!mounted.current || !holdsEdit(current, edit)) {
-			// This request lost the race. A previous one might have landed before another edit.
-			setUnanswered(unanswered);
-			return Err({ error, edit });
+		if (!current || !mounted.current || !holdsEdit(current, edit)) {
+			// A refusal rules out this request, but an earlier attempt may have landed.
+			const unresolved = current || error.errors || isClosed(error) ? previous : edit;
+			setUnanswered(unresolved);
+			return Err({ error, unresolved });
 		}
-		setUnanswered(undefined);
-		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) return Ok(current);
-		return store(sent, startEdit(current, sent, edit));
+		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) {
+			setUnanswered(undefined);
+			return Ok(current);
+		}
+		const next = startEdit(current, sent, edit);
+		// Even a rejected follow-up must compare against the version we just confirmed.
+		return store(sent, next, { ...next, fields: previous?.fields ?? edit.fields });
 	}
 
-	function fail(error: ExpenseDraftApiError) {
+	function fail(error: ExpenseDraftApiError, unresolved?: DraftEdit) {
 		if (error.code !== "DRAFT_VERSION_CONFLICT" || !error.draft) {
 			setErrors(error.errors ?? {});
 			setFailure(error);
 			return;
 		}
-		const { mine, overlapping } = compareDrafts(
-			stored,
+		const { mine, overlapping } = compareRevisions(
+			base,
 			latestContent.current,
-			storedContent(error.draft),
-			unanswered?.fields,
+			error.draft,
+			unresolved,
 		);
 		if (!latestInvalid.current && mine.length === 0 && overlapping.length === 0) {
 			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
@@ -285,12 +313,12 @@ function DraftForm({
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
 		begin(next);
-		const edit = dirty ? startEdit(unanswered?.from ?? base, content) : undefined;
+		const edit = dirty ? startEdit(confirmed, content, unanswered) : undefined;
 		startTransition(async () => {
 			if (edit) {
-				const result = await store(content, edit);
+				const result = await store(content, edit, unanswered);
 				if (result.err) {
-					if (mounted.current) fail(result.val.error);
+					if (mounted.current) fail(result.val.error, result.val.unresolved);
 					return;
 				}
 				const saved = result.val;
@@ -350,16 +378,21 @@ function DraftForm({
 			return load(latest);
 		begin({ base: latest, content: merged });
 		const from = attempt?.from ?? latest;
-		const edit = startEdit(from, merged);
+		const edit = startEdit(from, merged, attempt);
 		startTransition(async () => {
-			const result = await store(merged, edit);
+			const result = await store(merged, edit, attempt);
 			if (result.err) {
 				if (!mounted.current) return;
-				const { error, edit: failed } = result.val;
+				const { error, unresolved } = result.val;
 				if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
 					// Reconcile the person's latest choice, including a discard, rather
 					// than the form values from before they made that choice.
-					onReload({ base: latest, content: merged, conflict: error.draft, unanswered: attempt });
+					onReload({
+						base: latest,
+						content: merged,
+						conflict: error.draft,
+						unanswered: unresolved,
+					});
 					return;
 				}
 				if (error.errors || isClosed(error)) return fail(error);
@@ -370,7 +403,7 @@ function DraftForm({
 					content: merged,
 					interrupted: error,
 					recovered: true,
-					unanswered: failed,
+					unanswered: unresolved,
 				});
 				return;
 			}
@@ -392,8 +425,8 @@ function DraftForm({
 		setReceiptPending(true);
 		setFailure(null);
 		const result = file
-			? await uploadDraftReceipt(base.id, file, base.version, onProgress)
-			: await removeDraftReceipt(base.id, base.version);
+			? await uploadDraftReceipt(confirmed.id, file, confirmed.version, onProgress)
+			: await removeDraftReceipt(confirmed.id, confirmed.version);
 		setReceiptPending(false);
 		if (result.ok) {
 			setUnanswered(undefined);
@@ -413,7 +446,7 @@ function DraftForm({
 			setConflict(error.draft);
 			// It may be this same change, from an attempt that landed without an answer. A name and a
 			// size cannot prove it, so the person looks at the stored file before deciding.
-			if (!sameReceipt(error.draft, base)) {
+			if (!sameReceipt(error.draft, confirmed)) {
 				setConflictNote("El comprobante guardado es otro. Revísalo antes de volver a cambiarlo.");
 				return "El comprobante guardado ya había cambiado.";
 			}
@@ -424,7 +457,7 @@ function DraftForm({
 		return error.errors?.receipt?.[0] ?? error.message;
 	}
 
-	const current = conflict ?? base;
+	const current = conflict ?? confirmed;
 	const shared = current.visibility === "household";
 	const form = (
 		<form
@@ -502,8 +535,8 @@ function DraftForm({
 				</Button>
 			) : conflict ? (
 				<DraftConflict
-					attempted={unanswered?.fields}
 					base={base}
+					edit={unanswered}
 					expenseKinds={expenseKinds}
 					focusOnMount={conflict !== loaded.conflict}
 					key={conflict.version}
