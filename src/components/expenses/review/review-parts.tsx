@@ -271,6 +271,10 @@ export function ReviewActions({
 }) {
 	const blocked = pending || disabled;
 	const alert = useRef<HTMLParagraphElement>(null);
+	// A fast response can put a different decision under the same finger. Touch browsers
+	// can report both taps as single clicks. Keep focus on the new evidence in either case.
+	const lastTap = useRef<number | null>(null);
+	const repeatedTap = (time: number) => lastTap.current !== null && time - lastTap.current < 500;
 	// Removing the confirm button would otherwise leave keyboard focus outside the dialog.
 	useEffect(() => {
 		if (error && document.activeElement === document.body) alert.current?.focus();
@@ -296,7 +300,16 @@ export function ReviewActions({
 						aria-disabled={blocked}
 						disabled={disabled}
 						className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
-						onClick={() => {
+						onPointerDown={(event) => {
+							if (repeatedTap(event.timeStamp)) event.preventDefault();
+						}}
+						onClick={(event) => {
+							// Keyboard and assistive activation have no pointer click count.
+							if (event.detail > 0) {
+								const repeat = event.detail > 1 || repeatedTap(event.timeStamp);
+								lastTap.current = event.timeStamp;
+								if (repeat) return;
+							}
 							if (!blocked) onConfirm();
 						}}
 						variant={variant}

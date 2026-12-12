@@ -86,6 +86,33 @@ describe("ReceiptField", () => {
 		expect(mocks.refresh).toHaveBeenCalled();
 	});
 
+	it("does not let a second tap accept a different file that just arrived", async () => {
+		const receipt = { filename: "original.pdf", id: "original", sizeBytes: 10 };
+		const newer = { ...receipt, filename: "otra.pdf", id: "newer" };
+		const file = new File(["%PDF-1.4"], "mia.pdf", { type: "application/pdf" });
+		mocks.uploadReceipt
+			.mockResolvedValueOnce(Err({ code: "RECEIPT_CHANGED", message: "Cambió.", receipt: newer }))
+			.mockResolvedValueOnce(Err({ code: "RECEIPT_NOT_SAVED", message: "No se guardó." }));
+		const user = userEvent.setup();
+		const { container } = render(<ReceiptField expenseId="expense-1" receipt={receipt} />);
+		await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file);
+		const confirm = () => screen.getByRole("button", { name: "Reemplazar comprobante" });
+		// Two taps at the same position can both have a click count of one.
+		fireEvent.click(confirm(), { detail: 1 });
+		await screen.findByText("otra.pdf");
+		fireEvent.click(confirm(), { detail: 1 });
+		expect(mocks.uploadReceipt).toHaveBeenCalledOnce();
+
+		confirm().focus();
+		await user.keyboard("{Enter}");
+		expect(mocks.uploadReceipt).toHaveBeenLastCalledWith(
+			"expense-1",
+			file,
+			newer,
+			expect.any(Function),
+		);
+	});
+
 	it("announces invalid file errors without starting an upload", () => {
 		const { container } = render(<ReceiptField expenseId="expense-1" receipt={null} />);
 		const input = container.querySelector<HTMLInputElement>('input[type="file"]');
