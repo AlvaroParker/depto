@@ -5,12 +5,21 @@ import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/a
 import { getBindings } from "@/lib/db/bindings";
 import { findExpenseById } from "@/lib/db/expenses";
 import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
-import { attachMcpReceipt } from "@/lib/services/files";
+import {
+	attachMcpReceipt,
+	attachReviewedReceipt,
+	type ReviewedReceiptOutcome,
+} from "@/lib/services/files";
+import { type ReceiptApiError, REPLACES_RECEIPT_HEADER } from "@/lib/types/receipt";
 
 interface ReceiptRouteContext {
 	params: Promise<{ id: string }>;
 }
 
+/**
+ * With `x-receipt-replaces`, replaces only the file the person reviewed. Without it, any file is
+ * replaced, as API clients have always done.
+ */
 export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	const authenticated = await authenticateRequestActor(request, {
 		requiredScope: "expenses:write",
@@ -21,8 +30,43 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	const upload = await readReceiptUpload(request);
 	if (upload.response) return upload.response;
 	const { householdId } = authenticated.actor;
-	if (!(await attachMcpReceipt(authenticated.actor, expenseId, upload.file))) {
-		return NextResponse.json({ message: "No pudimos guardar el comprobante." }, { status: 503 });
+	const replaces = request.headers.get(REPLACES_RECEIPT_HEADER);
+	const outcome: ReviewedReceiptOutcome = replaces
+		? await attachReviewedReceipt(authenticated.actor, expenseId, upload.file, replaces)
+		: {
+				kind: (await attachMcpReceipt(authenticated.actor, expenseId, upload.file))
+					? "attached"
+					: "failed",
+			};
+	switch (outcome.kind) {
+		case "changed":
+			return NextResponse.json(
+				{
+					code: "RECEIPT_CHANGED",
+					message: "El comprobante del gasto cambió. No reemplazamos el archivo actual.",
+					receipt: outcome.receipt,
+				} satisfies ReceiptApiError,
+				{ headers: { "cache-control": "private, no-store" }, status: 409 },
+			);
+		case "failed":
+			return NextResponse.json(
+				{
+					// The other 5xx answers leave the result unknown. This one is certain.
+					...(replaces ? { code: "RECEIPT_NOT_SAVED" } : {}),
+					message: "No pudimos guardar el comprobante.",
+				},
+				{ status: 503 },
+			);
+		case "not_found":
+			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+		case "unconfirmed":
+			return NextResponse.json(
+				{
+					code: "RECEIPT_UNCONFIRMED",
+					message: "No pudimos confirmar si el comprobante quedó guardado.",
+				},
+				{ status: 503 },
+			);
 	}
 	const expense = await findExpenseById(householdId, expenseId);
 	if (expense.err || !expense.val) return databaseErrorResponse();

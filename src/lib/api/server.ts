@@ -3,6 +3,7 @@ import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
+import type { PossibleDuplicate, PossibleDuplicateApiError } from "@/lib/types/expense-review";
 
 export function unauthorizedResponse() {
 	return NextResponse.json({ message: "Debes iniciar sesión." }, { status: 401 });
@@ -92,6 +93,19 @@ export function databaseErrorResponse() {
 		{ message: "No pudimos acceder a los datos. Inténtalo nuevamente." },
 		{ status: 503 },
 	);
+}
+
+/** Nothing was saved. The client shows the matches and repeats the request with the reviewed IDs. */
+export function possibleDuplicateResponse(duplicates: PossibleDuplicate[]) {
+	const error: PossibleDuplicateApiError = {
+		code: "POSSIBLE_DUPLICATE",
+		duplicates,
+		message: "Ya hay un gasto parecido. Revísalo antes de guardar este.",
+	};
+	return NextResponse.json(error, {
+		headers: { "cache-control": "private, no-store" },
+		status: 409,
+	});
 }
 
 export function validationErrorResponse(error: ZodError) {

@@ -8,7 +8,7 @@ import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import { ItemizedReceipt } from "@/components/expenses/itemized-receipt";
 import { ReceiptField } from "@/components/expenses/receipt-field";
 import { ReceiptViewer } from "@/components/expenses/receipt-viewer";
-import { findExpenseById } from "@/lib/db/expenses";
+import { findExpenseById, findExpenseForReview } from "@/lib/db/expenses";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: ExpenseDetailPageProps): Prom
 
 export default async function ExpenseDetailPage({ params }: ExpenseDetailPageProps) {
 	const { actor } = await requireHouseholdPage();
-	const result = await findExpenseById(actor.householdId, (await params).id);
+	const result = await findExpenseForReview(actor.householdId, (await params).id);
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;
@@ -128,7 +128,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 					{expense.hasReceipt && expense.receiptFilename ? (
 						<ReceiptViewer expenseId={expense.id} filename={expense.receiptFilename} />
 					) : null}
-					<ReceiptField expenseId={expense.id} />
+					<ReceiptField expenseId={expense.id} receipt={expense.reviewedReceipt ?? null} />
 				</div>
 			</section>
 			<p className="text-ink-faint mt-6 text-xs">Creado {formatDateTime(expense.createdAt)}</p>

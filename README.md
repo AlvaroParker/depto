@@ -107,9 +107,15 @@ Cualquier integrante puede revisar y aplicar una división. El gasto o borrador 
 montos que guardaste aunque después cambie la división.
 
 Cualquier integrante puede corregir un gasto dividido en partes iguales o con montos específicos.
-Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Si la corrección
-afecta partes con pagos registrados, Depto pide confirmación antes de revertir los pagos aplicados
-a esas partes y retirar sus comprobantes. Los demás pagos se conservan.
+Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Antes de guardar una
+corrección que mueve dinero, o de eliminar un gasto, Depto muestra las partes y los saldos de las
+personas afectadas, antes y después. Si la corrección toca partes con pagos registrados, también
+indica qué pagos se anulan y qué comprobantes se quitan. Los demás pagos se conservan. Si alguien
+cambia el gasto mientras lo revisas, no se guarda nada y la revisión se actualiza.
+
+Al agregar un gasto o publicar un borrador, Depto avisa si se parece a uno ya registrado y explica
+por qué. Puedes registrarlo igual si la compra se repitió a propósito.
+[Detalles técnicos](docs/expense-review.md)
 
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no

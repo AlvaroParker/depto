@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { pressHistoryButton, signIn, uniqueName } from "./helpers";
+import {
+	pressHistoryButton,
+	publishCurrentDraft,
+	saveNewExpense,
+	signIn,
+	uniqueName,
+} from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -118,8 +124,7 @@ test("turns a pasted supermarket receipt into exact shares, through a draft", as
 	await page.getByRole("button", { name: "Guardar y revisar" }).click();
 
 	await expect(page.getByRole("heading", { name: "Así quedará dividido" })).toBeVisible();
-	await page.getByRole("button", { name: "Publicar gasto" }).click();
-	await page.waitForURL(/\/expenses\/(?!drafts)[^/]+$/);
+	await publishCurrentDraft(page);
 	const detail = page.getByRole("region", { name: "Detalle de la compra" });
 	await expect(detail.getByText("38 productos y 1 cargo")).toBeVisible();
 	await expect(detail.getByText("Cuadra exacto: las partes de todos suman $54.980.")).toBeVisible();
@@ -150,8 +155,7 @@ test("edits a recorded receipt without overwriting a newer version", async ({ pa
 	await question;
 	await expect(page.getByLabel("Nombre del producto 2")).toHaveValue("Palta");
 	await editor(page).getByRole("button", { name: "Usar $9.000 como total" }).click();
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
-	await page.waitForURL(/\/expenses\/(?!new)[^/]+$/);
+	await saveNewExpense(page);
 	const expenseUrl = page.url();
 
 	await page.goto(`${expenseUrl}/edit`);
@@ -165,15 +169,16 @@ test("edits a recorded receipt without overwriting a newer version", async ({ pa
 	await choosePeople(page, ["Camila"]);
 	await expectPeople(page, { Alvaro: "antes $3.000", Camila: "$7.000" });
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
-	await expect(page.getByText("El gasto cambió mientras lo editabas")).toBeVisible();
+	const review = page.getByRole("dialog", { name: "Revisa la corrección" });
+	await expect(review.getByText("El gasto cambió mientras lo revisabas")).toBeVisible();
+	await expect(review.getByText("Puesto 12", { exact: true })).toBeVisible();
 	await checkPage(page, "stale edit");
 
-	page.once("dialog", (dialog) => dialog.accept());
-	await page.getByRole("button", { name: "Descartar lo mío y cargarla" }).click();
-	await expect(page.getByLabel("Descripción (opcional)")).toHaveValue("Puesto 12");
-	await page.getByRole("button", { name: "Personas del producto 2: todos" }).click();
-	await choosePeople(page, ["Camila"]);
+	// The other person's description is preserved even if the reviewer goes back to the lines.
+	await review.getByRole("button", { name: "Seguir editando" }).click();
+	await expectPeople(page, { Alvaro: "antes $3.000", Camila: "$7.000" });
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
+	await review.getByRole("button", { name: "Guardar cambios" }).click();
 	await page.waitForURL(expenseUrl);
 	await expect(page.getByText("Solo Camila")).toBeVisible();
 	await expect(page.getByText("Puesto 12")).toBeVisible();

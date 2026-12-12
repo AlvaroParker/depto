@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { PNG_BYTES } from "../fixtures/files";
 
 test("uploads, views, replaces, and removes proof for an owned reimbursement", async ({ page }) => {
@@ -10,7 +10,7 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await page.getByLabel("Monto (CLP)").fill("9000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila", "Trinidad"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 
 	// The receipt can finish uploading while the payment dialog is already open.
 	const receipt = Promise.withResolvers<void>();

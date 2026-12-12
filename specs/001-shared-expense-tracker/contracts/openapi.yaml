@@ -48,6 +48,17 @@ components:
       properties:
         message: { type: string }
         code: { type: string }
+        unavailable:
+          type: object
+          description: >-
+            Roles refused in the submitted purchase or correction. Use the editor's existing
+            participant labels when explaining which people left the household.
+          required: [participantIds]
+          properties:
+            participantIds:
+              type: array
+              items: { type: string }
+            payerId: { type: string }
         errors:
           type: object
           additionalProperties:
@@ -356,6 +367,78 @@ components:
               default: []
               description: Selected non-payer share recipients whose shares start paid.
               items: { type: string }
+            idempotencyKey:
+              type: string
+              minLength: 1
+              maxLength: 128
+              description: >-
+                Repeating the request with this key returns the expense already created. Sending it, or
+                acknowledgedDuplicates, also checks for similar expenses.
+            acknowledgedDuplicates:
+              type: array
+              maxItems: 500
+              description: >-
+                Similar expenses the person reviewed and considers other purchases. One that was
+                edited since, or that now matches for another reason, must be reviewed again.
+              items:
+                type: object
+                additionalProperties: false
+                required: [expenseId, reason, version]
+                properties:
+                  expenseId: { type: string }
+                  reason: { $ref: "#/components/schemas/DuplicateReason" }
+                  version: { type: integer, minimum: 1 }
+    PossibleDuplicate:
+      type: object
+      required:
+        [
+          expenseId,
+          version,
+          name,
+          amountMinor,
+          currency,
+          expenseDate,
+          merchantName,
+          payerName,
+          registeredByName,
+          reason,
+          confidence,
+          matched,
+          different,
+        ]
+      properties:
+        expenseId: { type: string }
+        version: { type: integer, minimum: 1 }
+        name: { type: string }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        expenseDate: { type: string, format: date }
+        merchantName: { type: [string, "null"] }
+        payerName: { type: string }
+        registeredByName:
+          type: [string, "null"]
+          description: Household label of the registrar, null if unknown or also the payer.
+        reason: { $ref: "#/components/schemas/DuplicateReason" }
+        confidence: { type: string, enum: [high, medium, low] }
+        matched:
+          type: array
+          items: { $ref: "#/components/schemas/DuplicateField" }
+        different:
+          type: array
+          items: { $ref: "#/components/schemas/DuplicateField" }
+    DuplicateReason:
+      type: string
+      enum: [fiscal_identity, merchant_date_total, date_total]
+    StoredReceipt:
+      type: object
+      required: [id, filename, sizeBytes]
+      properties:
+        id: { type: string, description: Opaque. Changes with every upload. }
+        filename: { type: string }
+        sizeBytes: { type: integer, minimum: 1 }
+    DuplicateField:
+      type: string
+      enum: [amount, date, documentType, folio, merchant, name, rut]
     Dashboard:
       type: object
       required:
@@ -715,6 +798,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ExpenseCreateInput" }
       responses:
+        "200":
+          description: The idempotency key already created this expense
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpenseDetail" }
         "201":
           description: Expense created
           content:
@@ -726,6 +814,21 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ApiError" }
         "401": { description: Unauthenticated }
+        "409":
+          description: >-
+            POSSIBLE_DUPLICATE lists similar expenses to review. IDEMPOTENCY_CONFLICT means the
+            key was used with other content. EXPENSE_DELETED means an earlier request saved the
+            purchase and it was later deleted. None of these responses creates another expense.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ApiError" }
+                  - type: object
+                    properties:
+                      duplicates:
+                        type: array
+                        items: { $ref: "#/components/schemas/PossibleDuplicate" }
   /expenses/{expenseId}:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }
@@ -771,7 +874,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ExpenseDetail" }
-        "400": { description: Validation failed }
+        "400":
+          description: >-
+            Validation failed. PARTICIPANT_UNAVAILABLE means a new payer or recipient is
+            unavailable. No changes were saved. Request a fresh review of the correction.
         "401": { description: Unauthenticated }
         "403": { description: Only root/admin may structurally edit an existing open expense }
         "404": { description: Expense not found }
@@ -786,10 +892,86 @@ paths:
       security:
         - sessionCookie: []
         - expenseOAuth: [expenses:write]
+      parameters:
+        - in: query
+          name: version
+          required: false
+          description: >-
+            Deletes only this reviewed version. Repeating a deletion that went through returns 204.
+          schema: { type: integer, minimum: 1 }
       responses:
         "204": { description: Expense deleted }
+        "400": { description: Invalid version }
         "401": { description: Unauthenticated }
+        "403": { description: The person no longer belongs to the household }
         "404": { description: Expense not found }
+        "409": { description: VERSION_CONFLICT; the expense changed since it was reviewed }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /expenses/{expenseId}/review:
+    parameters:
+      - { in: path, name: expenseId, required: true, schema: { type: string } }
+    post:
+      operationId: reviewExpenseChange
+      summary: Preview a correction or a deletion without writing anything
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, changes]
+                  properties:
+                    action: { type: string, const: correct }
+                    openedVersion:
+                      type: integer
+                      minimum: 1
+                      description: The version the person started editing.
+                    changes:
+                      type: object
+                      additionalProperties: false
+                      required: [details]
+                      properties:
+                        details:
+                          type: object
+                          description: Only the descriptive fields the person changed.
+                        division:
+                          type: object
+                          description: >-
+                            Total, payer, participants, and split, sent whole when any of them changed.
+                            With `opened`, the receipt and payer the person started from, only the
+                            receipt lines they edited replace the stored ones. After an unanswered
+                            save, optional `opened.revisit` carries `lineIds` (up to 600 strings)
+                            and booleans `discount`, `participants` and `payer`. They identify
+                            earlier edits to include even if the user restored the original values.
+                            Optional `firstReceipt: true` in `revisit` means the unanswered save
+                            introduced the lines in `opened`. A stored receipt sharing no line IDs
+                            with any unanswered attempt (`opened` or `revisit.lineIds`) requires
+                            a new review from the current expense.
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action: { type: string, const: delete }
+      responses:
+        "200":
+          description: >-
+            The reviewed version and everyone affected, with their share, net balance, and recorded
+            payments. A correction also returns the stored file as `attachment`, and the exact input to
+            send back with that version.
+        "400": { description: Validation failed }
+        "401": { description: Unauthenticated }
+        "403": { description: Only an admin may recalculate an open expense }
+        "404": { description: Expense not found }
+        "409":
+          description: >-
+            `VERSION_CONFLICT` when the expense changed since openedVersion and the correction no
+            longer fits it, with the stored facts in `before` and their `version`. Otherwise, the
+            receipt lines must change to change its shares.
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /expenses/{expenseId}/receipt:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }
@@ -812,6 +994,13 @@ paths:
             required: true,
             schema: { type: integer, maximum: 10485760 },
           }
+        - in: header
+          name: X-Receipt-Replaces
+          required: false
+          description: >-
+            The `id` of the stored file this one may replace, or `none`. Without it, any stored file
+            is replaced.
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -828,7 +1017,25 @@ paths:
         "400": { description: "Invalid type, name, body, or size" }
         "401": { description: Unauthenticated }
         "404": { description: Expense not found }
+        "409":
+          description: >-
+            `RECEIPT_CHANGED`. The stored file is not the one in X-Receipt-Replaces and was kept.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ApiError" }
+                  - type: object
+                    properties:
+                      receipt:
+                        oneOf:
+                          - { $ref: "#/components/schemas/StoredReceipt" }
+                          - { type: "null" }
         "413": { description: Receipt exceeds 10 MB }
+        "503":
+          description: >-
+            With X-Receipt-Replaces, `RECEIPT_NOT_SAVED` is certain, and `RECEIPT_UNCONFIRMED` means
+            the file may have been attached.
     get:
       operationId: getExpenseReceipt
       summary: Stream a private receipt associated with the expense

@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, FilePenLine, Save } from "lucide-react";
+import { FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -11,20 +11,35 @@ import {
 	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
+import {
+	CorrectionDialog,
+	type CorrectionStep,
+	useCorrectionReview,
+} from "@/components/expenses/review/correction-review";
+import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
+import {
+	ReceiptReplacementDialog,
+	type ReceiptUploadStep,
+	useReceiptUpload,
+} from "@/components/expenses/review/receipt-replacement";
+import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
-import { apiRequest } from "@/lib/api/client";
 import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
-import { uploadReceipt } from "@/lib/api/receipts";
+import { createReviewedExpense } from "@/lib/api/expense-review";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { PresetCatalog } from "@/lib/split-presets";
-import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
+import type { ExpenseCreateInput, ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import type { ExpenseSelectionError, UnavailableSelection } from "@/lib/types/expense-review";
 import type { Participant } from "@/lib/types/participant";
+import type { StoredReceipt } from "@/lib/types/receipt";
+import { selectionErrors } from "@/lib/util/expense-review";
 import { createId } from "@/lib/util/ids";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 import { receiptFileError } from "@/lib/util/receipt-file";
 import { editableReceipt, toItemizationInput } from "@/lib/util/receipt-lines";
 
@@ -33,6 +48,7 @@ interface ExpenseFormProps {
 	defaultDate: string;
 	expense?: ExpenseDetail;
 	expenseKinds: ExpenseKind[];
+	householdName?: string;
 	participants: Participant[];
 	payers?: Participant[];
 	presets?: PresetCatalog | null;
@@ -56,7 +72,7 @@ function changedDraft(
 	const path = expenseDraftPath(draft.id);
 	const another = !saved || draft.status === "discarded";
 	const [change, href, label] = draft.publishedExpenseId
-		? ["y ya se publicó como gasto", `/expenses/${draft.publishedExpenseId}`, "Ver el gasto"]
+		? ["y ya se publicó como gasto", path, "Ver el gasto"]
 		: draft.status === "discarded"
 			? ["y después se descartó"]
 			: [
@@ -83,6 +99,7 @@ export function ExpenseForm({
 	defaultDate,
 	expense: initialExpense,
 	expenseKinds,
+	householdName,
 	participants: loaded,
 	payers: eligiblePayers,
 	presets,
@@ -131,7 +148,27 @@ export function ExpenseForm({
 		},
 	);
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
-	const [formError, setFormError] = useState("");
+	const [message, setFormError] = useState("");
+	const [refused, setRefused] = useState<(UnavailableSelection & { payerName?: string }) | null>(
+		null,
+	);
+	const selection = {
+		paidByParticipantId: fields.payerId,
+		participantIds: fields.participantIds,
+		itemization: fields.itemization,
+	};
+	const membership = refused ? selectionErrors(selection, refused, fields.names) : {};
+	if (
+		membership.paidByParticipantId &&
+		refused?.payerName &&
+		withoutDepartureNote(fields.names.get(fields.payerId) ?? "") !==
+			withoutDepartureNote(refused.payerName)
+	) {
+		membership.paidByParticipantId[0] += ` Antes figuraba como «${refused.payerName}».`;
+	}
+	const invalidSelection = Object.keys(membership).length > 0;
+	const formError =
+		message || (invalidSelection ? "Revisa quién pagó y las personas que siguen en la casa." : "");
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
 	/** The record already exists, so this form must not save it a second time. */
@@ -144,11 +181,17 @@ export function ExpenseForm({
 	// What is sent is fixed when saving starts. Nothing written later would reach the saved record.
 	const locked = pending || leaving || saved !== null;
 	const alert = useRef<HTMLParagraphElement>(null);
+	const correction = useCorrectionReview(expense, fields.names);
+	const duplicates = useDuplicateReview();
+	const receiptUpload = useReceiptUpload();
+	const trigger = useReviewTrigger();
 
 	// Saving disables whatever had focus, which would leave a keyboard user nowhere.
 	useEffect(() => {
-		if (!pending && formError && document.activeElement === document.body) alert.current?.focus();
-	}, [formError, pending]);
+		if (pending || !formError || correction.dialog.view) return;
+		if (invalidSelection || document.activeElement === document.body) alert.current?.focus();
+		if (invalidSelection || saved?.href) alert.current?.scrollIntoView?.({ block: "center" });
+	}, [formError, invalidSelection, pending, correction.dialog.view, saved]);
 
 	function leaveTo(href: string) {
 		setLeaving(true);
@@ -156,8 +199,8 @@ export function ExpenseForm({
 		router.refresh();
 	}
 
-	const [conflict, setConflict] = useState(false);
-	const [editUnconfirmed, setEditUnconfirmed] = useState(false);
+	/** The expense holds what is written here, and only its file is left to decide. */
+	const [fieldsSaved, setFieldsSaved] = useState(false);
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
 	const content = draftContentFromFields(fields);
 	const [initialContent] = useState(content);
@@ -182,7 +225,6 @@ export function ExpenseForm({
 		setErrors({});
 		setFormError("");
 		if (fields.focusAmountError()) return false;
-		setConflict(false);
 		const receiptError = receipt && receiptFileError(receipt);
 		if (receiptError) setErrors({ receipt: [receiptError] });
 		return !receiptError;
@@ -212,7 +254,109 @@ export function ExpenseForm({
 		};
 	}
 
-	function submit(formData: FormData) {
+	// A roster refresh may renumber namesakes while the same refused payer is still selected.
+	function rememberRefusal(unavailable?: UnavailableSelection) {
+		if (!unavailable) return setRefused(null);
+		const { payerId } = unavailable;
+		setRefused({
+			...unavailable,
+			payerName:
+				payerId && (refused?.payerId === payerId ? refused.payerName : fields.names.get(payerId)),
+		});
+	}
+
+	function fail(error: ExpenseSelectionError) {
+		if (error.unavailable) {
+			duplicates.close();
+			correction.close();
+			rememberRefusal(error.unavailable);
+			setFormError("");
+			return;
+		}
+		setErrors(error.errors ?? {});
+		setFormError(error.message);
+	}
+
+	/** Once the expense is saved, this form has nothing left to send. Its file is handled there. */
+	function leaveReceiptFor(id: string, message: string) {
+		setSaved({ href: `/expenses/${id}`, label: "Ir al gasto" });
+		setFormError(`El gasto se guardó. ${message}`);
+	}
+
+	/**
+	 * The expense is saved, so its file can fail without losing anything. `replaces` is the stored
+	 * file the person agreed to replace.
+	 */
+	async function finish(id: string, replaces: StoredReceipt | null = null, edited = true) {
+		setRefused(null);
+		correction.close();
+		duplicates.close();
+		setFieldsSaved(edited);
+		if (receipt) settleReceipt(id, await receiptUpload.upload(id, receipt, replaces), edited);
+		else leaveTo(`/expenses/${id}`);
+	}
+
+	function settleReceipt(id: string, step: ReceiptUploadStep, edited: boolean) {
+		if (step.kind === "attached") leaveTo(`/expenses/${id}`);
+		// While the question is open, the failure shows there and the person can try again.
+		if (step.kind !== "failed" || receiptUpload.dialog.question) return;
+		if (!edited) setFormError(step.message);
+		else
+			leaveReceiptFor(
+				id,
+				step.unconfirmed
+					? "No pudimos confirmar si el comprobante se subió. Abre el gasto y revisa qué archivo tiene antes de volver a subirlo."
+					: "El comprobante no se subió. Abre el gasto para volver a intentarlo.",
+			);
+	}
+
+	function keepStoredReceipt() {
+		const { current, expenseId, file } = receiptUpload.dialog.question!;
+		receiptUpload.close();
+		setReceipt(null);
+		const message = receiptUpload.unconfirmed
+			? "No pudimos confirmar si el comprobante se subió. Abre el gasto para revisar qué archivo tiene."
+			: current
+				? `Conserva el comprobante «${current.filename}» y no subimos «${file.name}».`
+				: `No subimos «${file.name}».`;
+		if (fieldsSaved) leaveReceiptFor(expenseId, message);
+		else if (receiptUpload.unconfirmed) setFormError(message);
+	}
+
+	async function continueCorrection(step: CorrectionStep) {
+		if (step.kind === "failed") return fail(step.error);
+		if (step.kind === "reviewing") {
+			rememberRefusal(step.unavailable);
+			return;
+		}
+		if (step.kind === "saved") return finish(expense!.id, step.replaces, step.edited);
+		if (step.kind === "saved_unasked") {
+			setRefused(null);
+			correction.close();
+			setFieldsSaved(step.edited);
+			const { attachment: current, changed } = step;
+			receiptUpload.ask({ changed, current, expenseId: expense!.id, file: receipt! });
+		}
+	}
+
+	async function create(input: ExpenseCreateInput) {
+		const result = await createReviewedExpense(input, duplicates.begin(JSON.stringify(input)));
+		if (result.ok) return finish(result.val.id);
+		const error = result.val;
+		if (error.code === "NETWORK_ERROR" || (error.httpStatus ?? 0) >= 500) {
+			const uncertain = {
+				...error,
+				message:
+					"No pudimos confirmar si el gasto se guardó. Vuelve a guardar sin cambiar los datos para recuperar el mismo gasto.",
+			};
+			duplicates.handle(uncertain);
+			return fail(uncertain);
+		}
+		if (duplicates.handle(error)) setRefused(null);
+		else fail(error);
+	}
+
+	function submit() {
 		if (!resetErrors()) return;
 		if (!Number.isSafeInteger(fields.amountMinor) || fields.amountMinor <= 0) {
 			setErrors({ amountMinor: ["Ingresa un monto válido en pesos enteros."] });
@@ -247,49 +391,18 @@ export function ExpenseForm({
 			...divisionInput(),
 		};
 		setSaving("expense");
-		startTransition(async () => {
-			const result = await apiRequest<ExpenseDetail>(
-				expense ? `/api/expenses/${expense.id}` : "/api/expenses",
-				{
-					body: JSON.stringify({
-						...input,
-						...(expense
-							? {
-									expectedVersion: expense.version,
-									resetPaidReimbursements: formData.get("resetPaidReimbursements") === "on",
-								}
-							: {
-									initialPaidParticipantIds: fields.initialPaidParticipantIds,
-									sendEmailNotifications: fields.sendEmailNotifications,
-								}),
-					}),
-					method: expense ? "PATCH" : "POST",
-				},
+		if (expense) {
+			startTransition(async () =>
+				continueCorrection(await correction.submit(input, receipt, selection)),
 			);
-			if (result.err) {
-				setErrors(result.val.errors ?? {});
-				if (result.val.code === "VERSION_CONFLICT") return setConflict(true);
-				// Only the answer is known to be missing. The edit may have been saved.
-				if (result.val.code === "NETWORK_ERROR" || (result.val.httpStatus ?? 0) >= 500)
-					setEditUnconfirmed(true);
-				setFormError(result.val.message);
-				return;
-			}
-			const href = `/expenses/${result.val.id}`;
-			if (receipt) {
-				setReceiptProgress(0);
-				const upload = await uploadReceipt(result.val.id, receipt, setReceiptProgress);
-				setReceiptProgress(null);
-				if (upload.err) {
-					setSaved({ href, label: "Ir al gasto para revisarlo" });
-					setFormError(
-						"El gasto se guardó, pero no pudimos confirmar que el comprobante se subiera. Abre el gasto para revisar el archivo.",
-					);
-					return;
-				}
-			}
-			leaveTo(href);
-		});
+			return;
+		}
+		const purchase: ExpenseCreateInput = {
+			...input,
+			initialPaidParticipantIds: fields.initialPaidParticipantIds,
+			sendEmailNotifications: fields.sendEmailNotifications,
+		};
+		startTransition(() => create(purchase));
 	}
 
 	function saveAsDraft() {
@@ -312,6 +425,7 @@ export function ExpenseForm({
 				return;
 			}
 			setDraftUnconfirmed(false);
+			setRefused(null);
 			const { draft, untouched } = result.val;
 			if (!untouched) {
 				const { message, record } = changedDraft(result.val, receipt);
@@ -348,20 +462,31 @@ export function ExpenseForm({
 			className="max-w-full min-w-0"
 			onSubmit={(event) => {
 				event.preventDefault();
-				submit(new FormData(event.currentTarget));
+				if (!locked) submit();
 			}}
 		>
 			<ExpenseFields
 				autoFocusName
 				disabled={locked}
-				errors={errors}
+				errors={{ ...errors, ...membership }}
 				expenseKinds={expenseKinds}
 				fields={fields}
 				isNew={!expense}
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
-				onPresetApplied={(people) => {
+				onPresetApplied={(people, verifiedIds) => {
 					include(people);
+					// Only the people in this split were verified. The catalog may predate the refusal.
+					const active = new Set(verifiedIds);
+					setRefused(
+						(previous) =>
+							previous && {
+								payerName: previous.payerName,
+								payerId:
+									previous.payerId && !active.has(previous.payerId) ? previous.payerId : undefined,
+								participantIds: previous.participantIds.filter((id) => !active.has(id)),
+							},
+					);
 					setErrors({});
 					setFormError("");
 				}}
@@ -402,25 +527,6 @@ export function ExpenseForm({
 					/>
 				}
 			>
-				{expense?.shares.some((share) => share.status === "paid" || share.reimbursedMinor) &&
-				!fields.financialFieldsLocked ? (
-					<label className="border-warning/25 bg-warning/8 grid grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
-						<input
-							className="mt-1 size-4"
-							disabled={locked}
-							name="resetPaidReimbursements"
-							type="checkbox"
-						/>
-						<span>
-							<strong className="text-warning-strong block">Confirmar recálculo financiero</strong>
-							<span className="text-ink-muted mt-1 block leading-6">
-								Los cambios financieros reiniciarán reembolsos pagados y eliminarán sus
-								comprobantes.
-							</span>
-						</span>
-					</label>
-				) : null}
-
 				{formError ? (
 					<p
 						className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere] outline-none"
@@ -431,45 +537,6 @@ export function ExpenseForm({
 						{formError}
 					</p>
 				) : null}
-
-				{conflict && expense ? (
-					<div
-						className="border-danger/20 bg-danger/8 grid gap-3 rounded-2xl border p-4 text-sm leading-6"
-						role="alert"
-					>
-						<p>
-							<strong className="block">
-								{editUnconfirmed
-									? "El gasto guardado ya no es el que abriste"
-									: "El gasto cambió mientras lo editabas"}
-							</strong>
-							{editUnconfirmed
-								? "Un intento anterior quedó sin respuesta, así que tus cambios pueden estar ya guardados. También pudo cambiarlo otra persona. Este último intento no cambió nada."
-								: "Este intento no se guardó, para no borrar esos cambios."}{" "}
-							Lo que escribiste sigue aquí. Compáralo con la versión guardada antes de cargarla.
-						</p>
-						{receipt ? (
-							<p className="[overflow-wrap:anywhere]">
-								No subimos «{receipt.name}». Si la versión guardada ya tiene lo que necesitas, sube
-								el archivo desde la página del gasto.
-							</p>
-						) : null}
-						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-							<a
-								className="border-line-strong bg-paper hover:bg-paper-strong focus-visible:outline-ink inline-flex min-h-11 items-center justify-center gap-2 rounded-full border px-5 font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
-								href={`/expenses/${expense.id}`}
-								rel="noreferrer"
-								target="_blank"
-							>
-								Ver versión guardada <ExternalLink aria-hidden size={15} />
-							</a>
-							<Button onClick={() => window.location.reload()} variant="ghost">
-								Descartar lo mío y cargarla
-							</Button>
-						</div>
-					</div>
-				) : null}
-
 				{draftUnconfirmed ? (
 					<p className="text-sm leading-6">
 						Es posible que tu borrador ya esté guardado. Vuelve a guardar el borrador o revisa la
@@ -486,7 +553,8 @@ export function ExpenseForm({
 				) : !expense && !saved ? (
 					<p className="text-ink-muted text-sm leading-6">
 						El borrador es privado y puedes guardarlo incompleto. No modifica saldos ni envía
-						correos hasta que lo publiques.
+						correos hasta que lo publiques. Si ya hay una compra parecida, te preguntaremos antes de
+						registrar el gasto.
 					</p>
 				) : null}
 				<div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
@@ -525,7 +593,14 @@ export function ExpenseForm({
 									: "Guardar borrador"}
 						</Button>
 					)}
-					<Button className="sm:min-w-48" disabled={locked} type="submit">
+					{/* Keep the trigger focusable while saving so the review can restore focus. */}
+					<Button
+						aria-disabled={pending}
+						className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55 sm:min-w-48"
+						disabled={leaving || Boolean(saved)}
+						onClick={trigger.remember}
+						type="submit"
+					>
 						<Save aria-hidden size={18} />{" "}
 						{pending && saving === "expense"
 							? "Guardando…"
@@ -533,13 +608,55 @@ export function ExpenseForm({
 								? "Guardar cambios"
 								: "Guardar gasto"}
 					</Button>
-					{receiptProgress !== null ? (
+					{(receiptProgress ?? receiptUpload.progress) !== null ? (
 						<span className="text-ink-muted self-center text-sm">
-							Subiendo comprobante {receiptProgress}%
+							Subiendo comprobante {receiptProgress ?? receiptUpload.progress}%
 						</span>
 					) : null}
 				</div>
 			</ExpenseFields>
+			<ReviewTaps value={trigger.lastTap}>
+				<ReceiptReplacementDialog
+					{...receiptUpload.dialog}
+					note={
+						fieldsSaved
+							? "Lo demás del gasto ya se guardó. Solo falta decidir qué pasa con el archivo."
+							: undefined
+					}
+					onClose={keepStoredReceipt}
+					onConfirm={() =>
+						startTransition(async () => {
+							const { expenseId } = receiptUpload.dialog.question!;
+							settleReceipt(expenseId, await receiptUpload.confirm(), fieldsSaved);
+						})
+					}
+					pending={pending}
+				/>
+				{expense ? (
+					<CorrectionDialog
+						{...correction.dialog}
+						expenseId={expense.id}
+						householdName={householdName}
+						onClose={correction.close}
+						onConfirm={() =>
+							startTransition(async () => continueCorrection(await correction.confirm()))
+						}
+						onReload={() => window.location.reload()}
+						pending={pending}
+					/>
+				) : (
+					<DuplicateDialog
+						{...duplicates.dialog}
+						action="save"
+						onClose={duplicates.close}
+						onConfirm={() => {
+							duplicates.acknowledge();
+							submit();
+						}}
+						pending={pending}
+					/>
+				)}
+			</ReviewTaps>
 		</form>
 	);
 }

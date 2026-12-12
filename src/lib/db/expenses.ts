@@ -29,6 +29,7 @@ import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { createId } from "@/lib/util/ids";
 import { receiptDiscount, reviseReceipt } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
@@ -85,6 +86,7 @@ interface ShareRow {
 	participant_sort_order: number;
 	proof_content_type: PaymentProofContentType | null;
 	proof_filename: string | null;
+	proof_object_key?: string | null;
 	proof_size_bytes: number | null;
 	proof_uploaded_at: string | null;
 	proof_uploaded_by_user_id: string | null;
@@ -105,6 +107,9 @@ export interface ExpenseListContext {
 	householdId: string;
 	participantScopeId?: string | null;
 }
+
+/** A known refusal before a batch, distinct from a lost database response. */
+export class UnavailableExpenseParticipant extends Error {}
 
 /** Current members, plus former members already on this expense when editing it. */
 async function findSelectedParticipants(
@@ -133,7 +138,7 @@ async function findSelectedParticipants(
 		.bind(...bindings)
 		.all<ParticipantRow>();
 	if (result.results.length !== participantIds.length) {
-		throw new Error("One or more selected participants are not available.");
+		throw new UnavailableExpenseParticipant("One or more selected participants are not available.");
 	}
 	return result.results;
 }
@@ -159,7 +164,7 @@ async function assertPayerAvailable(
 		)
 		.bind(...bindings)
 		.first<{ id: string }>();
-	if (!payer) throw new Error("The payer is not available.");
+	if (!payer) throw new UnavailableExpenseParticipant("The payer is not available.");
 }
 
 const expenseSelect = (detail = false) => `
@@ -294,6 +299,7 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 async function findShares(
 	database: D1Database,
 	expenseIds: string[],
+	reviewFiles = false,
 ): Promise<Map<string, ExpenseShare[]>> {
 	const grouped = new Map<string, ExpenseShare[]>();
 	if (expenseIds.length === 0) return grouped;
@@ -304,6 +310,7 @@ async function findShares(
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,
+			        ${reviewFiles ? "proof.object_key AS proof_object_key," : ""}
 			        proof.filename AS proof_filename, proof.content_type AS proof_content_type,
 			        proof.size_bytes AS proof_size_bytes, proof.uploaded_at AS proof_uploaded_at,
 			        proof.uploaded_by_user_id AS proof_uploaded_by_user_id
@@ -317,7 +324,10 @@ async function findShares(
 		.all<ShareRow>();
 	for (const row of result.results) {
 		const shares = grouped.get(row.expense_id) ?? [];
-		shares.push(mapShare(row));
+		const share = mapShare(row);
+		if (share.paymentProof && row.proof_object_key)
+			share.paymentProof.uploadId = await sha256Base64Url(row.proof_object_key);
+		shares.push(share);
 		grouped.set(row.expense_id, shares);
 	}
 	return grouped;
@@ -327,6 +337,7 @@ async function findExpense(
 	database: D1Database,
 	householdId: string,
 	id: string,
+	reviewFiles = false,
 ): Promise<ExpenseDetail | null> {
 	const row = await database
 		.prepare(
@@ -336,10 +347,21 @@ async function findExpense(
 		.first<ExpenseRow>();
 	if (!row) return null;
 	const [shares, reimbursements] = await Promise.all([
-		findShares(database, [id]),
+		findShares(database, [id], reviewFiles),
 		expenseReimbursements(database, id),
 	]);
-	return { ...mapDetail(row, shares.get(id) ?? []), reimbursements };
+	const detail = mapDetail(row, shares.get(id) ?? []);
+	if (reviewFiles) {
+		detail.reviewedReceipt =
+			row.receipt_object_key && row.receipt_filename && row.receipt_size_bytes
+				? {
+						filename: row.receipt_filename,
+						id: await sha256Base64Url(row.receipt_object_key),
+						sizeBytes: row.receipt_size_bytes,
+					}
+				: null;
+	}
+	return { ...detail, reimbursements };
 }
 
 /** Writes that must commit in the same transaction as the new expense, or not at all. */
@@ -527,6 +549,7 @@ async function prepareExpenseCreation(
 export type IdempotentExpenseCreationOutcome =
 	| { expense: ExpenseDetail; kind: "created" }
 	| { expense: ExpenseDetail; kind: "replayed" }
+	| { kind: "deleted" }
 	| { kind: "conflict" }
 	| { kind: "in_progress" };
 
@@ -544,7 +567,16 @@ async function resolveExistingIdempotentExpense(
 	}
 	if (!existing.expenseId) return { kind: "in_progress" };
 	const expense = await findExpense(database, idempotency.householdId, existing.expenseId);
-	if (!expense) throw new Error("Idempotent expense could not be read.");
+	if (!expense) {
+		const deleted = await database
+			.prepare(
+				"SELECT 1 FROM expenses WHERE household_id = ? AND id = ? AND deleted_at IS NOT NULL",
+			)
+			.bind(idempotency.householdId, existing.expenseId)
+			.first();
+		if (deleted) return { kind: "deleted" };
+		throw new Error("Idempotent expense could not be read.");
+	}
 	return { expense, kind: "replayed" };
 }
 
@@ -591,18 +623,19 @@ export async function createExpenseIdempotently(
 		const existing = await resolveExistingIdempotentExpense(database, idempotency);
 		if (existing) return existing;
 
-		const prepared = await prepareExpenseCreation(
-			idempotency.householdId,
-			input,
-			createdByUserId,
-			database,
-			now,
-			extras,
-		);
-		prepared.statements.push(
-			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
-		);
+		// A concurrent request may commit before preparation sees that a member left.
 		try {
+			const prepared = await prepareExpenseCreation(
+				idempotency.householdId,
+				input,
+				createdByUserId,
+				database,
+				now,
+				extras,
+			);
+			prepared.statements.push(
+				prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),
+			);
 			await expenseActorBatch(
 				database,
 				idempotency.householdId,
@@ -610,16 +643,26 @@ export async function createExpenseIdempotently(
 				now.toISOString(),
 				prepared.statements,
 			);
+			const expense = await findExpense(database, idempotency.householdId, prepared.expenseId);
+			if (!expense) throw new Error("Created expense could not be read.");
+			return { expense, kind: "created" };
 		} catch (cause) {
 			if (isExpenseActorForbidden(cause)) throw cause;
+			// The write may have committed even if its answer or the subsequent detail read failed.
 			const raced = await resolveExistingIdempotentExpense(database, idempotency);
 			if (raced) return raced;
 			throw cause;
 		}
-		const expense = await findExpense(database, idempotency.householdId, prepared.expenseId);
-		if (!expense) throw new Error("Created expense could not be read.");
-		return { expense, kind: "created" };
 	});
+}
+
+/** Read the receipt with the version it belongs to. The browser gets upload IDs, never R2 keys. */
+export async function findExpenseForReview(
+	householdId: string,
+	id: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<ExpenseDetail | null, DbError>> {
+	return safeDbCall(() => findExpense(database, householdId, id, true));
 }
 
 export async function findExpenseById(
@@ -840,6 +883,13 @@ async function prepareExpenseUpdate(
 					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
 				),
 				proofRemoved: Boolean(share && affectedIds.has(share.id) && share.paymentProof),
+				// A changed share starts over, so whatever was paid on it is owed again.
+				remainingAfterMinor:
+					share && !affectedIds.has(share.id)
+						? (share.remainingMinor ?? 0)
+						: participantId === input.paidByParticipantId
+							? 0
+							: (afterAmountMinor ?? 0),
 			};
 		});
 	return {
@@ -878,6 +928,9 @@ export async function previewExpenseUpdate(
 			beforePayerId: existing.payer.id,
 			afterPayerId: input.paidByParticipantId,
 			changes: plan.changes,
+			itemizationChanged:
+				plan.serializedItemization !==
+				(existing.itemization ? JSON.stringify(existing.itemization) : null),
 			requiresPaidReset: plan.changes.some((change) => change.paymentReset),
 		} as const;
 	});
@@ -1037,28 +1090,52 @@ export async function updateExpense(
 	});
 }
 
+export type ExpenseDeletion = {
+	kind: "deleted" | "not_found" | "unsupported_currency" | "version_conflict";
+};
+
+/**
+ * Deletes an expense in the household's currency. Others stay as they were recorded, because they
+ * cannot be corrected or restored. With the version someone reviewed, nothing is written when the
+ * expense changed since, and repeating a deletion that already went through succeeds.
+ */
 export async function softDeleteExpense(
 	householdId: string,
 	id: string,
 	actorUserId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<boolean, DbError>> {
+	expectedVersion?: number,
+): Promise<Result<ExpenseDeletion, DbError>> {
 	return safeDbCall(async () => {
-		const [result] = await expenseActorBatch(
-			database,
-			householdId,
-			actorUserId,
-			now.toISOString(),
-			[
-				database
-					.prepare(
-						`UPDATE expenses SET deleted_at = ?, updated_at = ?
-					 WHERE household_id = ? AND id = ? AND deleted_at IS NULL`,
-					)
-					.bind(now.toISOString(), now.toISOString(), householdId, id),
-			],
-		);
-		return result.meta.changes > 0;
+		const timestamp = now.toISOString();
+		const [result] = await expenseActorBatch(database, householdId, actorUserId, timestamp, [
+			database
+				.prepare(
+					`UPDATE expenses SET deleted_at = ?, updated_at = ?
+					 WHERE household_id = ? AND id = ? AND currency = ? AND version = COALESCE(?, version)
+					   AND deleted_at IS NULL`,
+				)
+				.bind(timestamp, timestamp, householdId, id, DEFAULT_CURRENCY, expectedVersion ?? null),
+		]);
+		if (result.meta.changes > 0) return { kind: "deleted" };
+		const current = await database
+			.prepare(
+				"SELECT currency, deleted_at, version FROM expenses WHERE household_id = ? AND id = ?",
+			)
+			.bind(householdId, id)
+			.first<{ currency: string; deleted_at: string | null; version: number }>();
+		if (!current) return { kind: "not_found" };
+		// Deleting moves the reviewed version to the next one, and nothing edits a deleted expense.
+		if (current.deleted_at)
+			return {
+				kind:
+					expectedVersion !== undefined && current.version === expectedVersion + 1
+						? "deleted"
+						: "not_found",
+			};
+		return {
+			kind: current.currency === DEFAULT_CURRENCY ? "version_conflict" : "unsupported_currency",
+		};
 	});
 }

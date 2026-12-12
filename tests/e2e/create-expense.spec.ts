@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 test("creates an exact expense and shows it in detail and history", async ({ page }) => {
 	await signIn(page);
@@ -29,7 +29,7 @@ test("creates an exact expense and shows it in detail and history", async ({ pag
 	const createRequest = page.waitForRequest(
 		(request) => request.url().endsWith("/api/expenses") && request.method() === "POST",
 	);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	expect((await createRequest).postDataJSON()).toMatchObject({ sendEmailNotifications: false });
 	await expect(page).toHaveURL(/\/expenses\/[0-9a-f-]+$/);
 	await expect(page.getByRole("heading", { name })).toBeVisible();

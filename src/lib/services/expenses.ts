@@ -34,10 +34,11 @@ export type CreateExpenseServiceResult =
 export type CreateIdempotentExpenseServiceResult =
 	| { kind: "created"; expense: ExpenseDetail; notification: "sent" | "skipped" | "failed" }
 	| { kind: "replayed"; expense: ExpenseDetail }
+	| { kind: "deleted" }
 	| { kind: "conflict" }
 	| { kind: "in_progress" }
 	| { kind: "invalid_kind" }
-	| ReturnType<typeof paymentFailure>;
+	| (ReturnType<typeof paymentFailure> & { cause?: unknown });
 
 export interface ExpenseServiceDependencies {
 	database?: D1Database;
@@ -126,7 +127,10 @@ export async function createIdempotentExpenseForActor(
 		new Date(),
 		extras,
 	);
-	if (created.err) return paymentFailure(created.val.cause);
+	if (created.err) {
+		const failure = paymentFailure(created.val.cause);
+		return failure.kind === "storage_error" ? { ...failure, cause: created.val.cause } : failure;
+	}
 	if (created.val.kind !== "created") return created.val;
 	return {
 		expense: created.val.expense,

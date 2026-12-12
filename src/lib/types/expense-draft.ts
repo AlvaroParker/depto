@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "@/lib/const/currencies";
-import type { ApiError } from "./api";
 import {
 	ExpenseDateSchema,
 	ExpenseShareAllocationSchema,
@@ -9,6 +8,7 @@ import {
 	type ExpenseDetail,
 	type ShareStatus,
 } from "./expense";
+import { AcknowledgedDuplicatesSchema, type PossibleDuplicateApiError } from "./expense-review";
 import { ExpenseItemSchema } from "./itemization";
 import type { Participant } from "./participant";
 import { itemizationProblem, toItemizationInput } from "@/lib/util/receipt-lines";
@@ -125,7 +125,10 @@ export const ShareDraftRequestSchema = z.strictObject({
 	version: DraftVersionSchema,
 	visibility: ExpenseDraftVisibilitySchema,
 });
-export const PublishDraftRequestSchema = z.strictObject({ version: DraftVersionSchema });
+export const PublishDraftRequestSchema = z.strictObject({
+	acknowledgedDuplicates: AcknowledgedDuplicatesSchema.default([]),
+	version: DraftVersionSchema,
+});
 
 export type ExpenseDraftStatus = "open" | "published" | "discarded";
 
@@ -187,7 +190,7 @@ export interface PublishDraftResponse {
 }
 
 /** Conflict responses carry the current draft so a client can offer to reload or overwrite. */
-export interface ExpenseDraftApiError extends ApiError {
+export interface ExpenseDraftApiError extends PossibleDuplicateApiError {
 	draft?: ExpenseDraft;
 	expenseId?: string;
 }

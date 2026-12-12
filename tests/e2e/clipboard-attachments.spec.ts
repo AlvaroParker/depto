@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 async function copyImage(page: Page) {
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -43,7 +43,7 @@ test("pastes a receipt from the clipboard button before saving an expense", asyn
 	await expect(page.getByText("Archivo seleccionado:")).not.toBeVisible();
 	await page.getByRole("button", { name: "Pegar imagen" }).click();
 	await expect(page.getByRole("status")).toContainText("imagen-pegada.png");
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	const receipt = page.getByRole("link", { name: "Ver imagen-pegada.png" });
 	await expect(receipt).toBeVisible();
 	await expectStoredImage(page, await receipt.getAttribute("href"));
@@ -52,7 +52,7 @@ test("pastes a receipt from the clipboard button before saving an expense", asyn
 test("uploads a receipt on an existing expense using keyboard paste", async ({ page }) => {
 	await signIn(page);
 	await prepareExpense(page);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page.getByRole("button", { name: "Subir comprobante" })).toBeVisible();
 	await copyImage(page);
 	await page.getByRole("button", { name: "Pegar imagen" }).focus();
@@ -65,7 +65,7 @@ test("uploads a receipt on an existing expense using keyboard paste", async ({ p
 test("pastes and replaces an individual payment proof", async ({ page }) => {
 	await signIn(page);
 	await prepareExpense(page);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await page.getByRole("button", { name: "Marcar pagado: Alvaro" }).click();
 	const dialog = page.getByRole("dialog", { name: "Registrar pago" });
 	await copyImage(page);
@@ -88,7 +88,7 @@ test("pastes and replaces an individual payment proof", async ({ page }) => {
 test("attaches a pasted image when paying all debt to a person", async ({ page }) => {
 	await signIn(page);
 	await prepareExpense(page);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page.getByRole("button", { name: "Marcar pagado: Alvaro" })).toBeVisible();
 	const expenseUrl = page.url();
 	await page.goto("/");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 test("marks a reimbursement paid and updates the dashboard", async ({ page }) => {
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -10,7 +10,7 @@ test("marks a reimbursement paid and updates the dashboard", async ({ page }) =>
 	await page.getByLabel("Monto (CLP)").fill("9000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila", "Trinidad"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	const paidButton = page.getByRole("button", { name: "Marcar pagado: Camila" });
 	await expect(paidButton).toBeVisible();
 	await paidButton.click();
@@ -36,10 +36,7 @@ test("pays every pending expense owed to one person from the dashboard", async (
 		await page.getByLabel("Monto (CLP)").fill(String(amount));
 		await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
 		await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
-		await page.getByRole("button", { name: "Guardar gasto" }).click();
-		await page.waitForURL(
-			(url) => url.pathname.startsWith("/expenses/") && url.pathname !== "/expenses/new",
-		);
+		await saveNewExpense(page);
 		expenseUrls.push(page.url());
 	}
 
@@ -72,10 +69,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	await page.getByLabel("Monto (CLP)").fill("6000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
-	await page.waitForURL(
-		(url) => url.pathname.startsWith("/expenses/") && url.pathname !== "/expenses/new",
-	);
+	await saveNewExpense(page);
 	const expenseUrl = page.url();
 	await page.goto("/");
 	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();

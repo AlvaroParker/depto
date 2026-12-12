@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 test("blocks regular users from category administration", async ({ page }) => {
 	await signIn(page, "camila");
@@ -35,7 +35,7 @@ test("lets an admin create and edit an icon category, then use and filter it", a
 	await page.getByLabel("Monto (CLP)").fill("12000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page).toHaveURL(/\/expenses\/[0-9a-f-]+$/);
 	await expect(page.getByText(editedName, { exact: false })).toBeVisible();
 

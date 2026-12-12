@@ -18,6 +18,7 @@ const focusableSelector = [
 	'input:not([disabled]):not([type="hidden"])',
 	"select:not([disabled])",
 	"textarea:not([disabled])",
+	"summary",
 	'[contenteditable="true"]',
 	'[tabindex]:not([tabindex="-1"])',
 ].join(",");
@@ -47,6 +48,8 @@ interface DialogProps {
 	open: boolean;
 	/** Preferred destination when the action removes the button that opened this dialog. */
 	fallbackFocus?: RefObject<HTMLElement | null>;
+	/** Let keyboard users read long reviews before tabbing to the decisions at the end. */
+	scrollableReview?: boolean;
 	title: string;
 }
 
@@ -56,16 +59,46 @@ export function Dialog({
 	fallbackFocus,
 	onClose,
 	open,
+	scrollableReview = false,
 	title,
 }: DialogProps) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const headingRef = useRef<HTMLDivElement>(null);
-	const [pinHeading, setPinHeading] = useState(false);
+	const contentRef = useRef<HTMLDivElement>(null);
+	// A review can receive End on its close button as soon as showModal focuses it.
+	// Keep the scrolling region in place before the first ResizeObserver delivery.
+	const [pinHeading, setPinHeading] = useState(scrollableReview);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const titleId = useId();
 	const descriptionId = useId();
 
 	function keepFocusInside(event: KeyboardEvent<HTMLDialogElement>) {
+		const content = contentRef.current;
+		if (
+			scrollableReview &&
+			pinHeading &&
+			content &&
+			event.target instanceof HTMLElement &&
+			event.target.hasAttribute("data-dialog-close") &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.shiftKey
+		) {
+			// The close button sits outside the scrolling region when the heading is pinned.
+			const page = content.clientHeight * 0.9;
+			const scrollTo = {
+				End: content.scrollHeight,
+				Home: 0,
+				PageDown: content.scrollTop + page,
+				PageUp: content.scrollTop - page,
+			};
+			if (Object.hasOwn(scrollTo, event.key)) {
+				event.preventDefault();
+				content.scrollTop = scrollTo[event.key as keyof typeof scrollTo];
+				return;
+			}
+		}
 		if (event.key !== "Tab") return;
 		const focusableElements = Array.from(
 			event.currentTarget.querySelectorAll<HTMLElement>(focusableSelector),
@@ -102,7 +135,10 @@ export function Dialog({
 
 		const previousBodyOverflow = document.body.style.overflow;
 		document.body.style.overflow = "hidden";
-		dialog.querySelector<HTMLElement>("[data-dialog-close]")?.focus();
+		const first =
+			dialog.querySelector<HTMLElement>("[data-dialog-initial-focus]") ??
+			dialog.querySelector<HTMLElement>("[data-dialog-close]");
+		first?.focus();
 
 		// With large text or a long recipient, let the heading scroll away instead of
 		// shrinking the form to a sliver. Recheck when the content or viewport changes.
@@ -144,7 +180,9 @@ export function Dialog({
 					className="flex h-full min-h-0 items-end justify-center pt-[env(safe-area-inset-top)] sm:items-center sm:p-6"
 					onMouseDown={(event) => event.currentTarget === event.target && onClose()}
 				>
-					<div className="animate-rise border-line bg-paper flex max-h-full w-full min-w-0 flex-col overflow-y-auto overscroll-contain rounded-t-3xl border shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:max-w-lg sm:rounded-3xl">
+					<div
+						className={`animate-rise border-line bg-paper flex max-h-full w-full min-w-0 flex-col overscroll-contain rounded-t-3xl border shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:max-w-lg sm:rounded-3xl ${pinHeading ? "overflow-clip" : "overflow-y-auto"}`}
+					>
 						<div
 							ref={headingRef}
 							className="flex shrink-0 items-start justify-between gap-4 px-5 pt-5 pb-4 sm:px-6 sm:pt-6"
@@ -176,7 +214,11 @@ export function Dialog({
 							</Button>
 						</div>
 						<div
-							className={`px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6 ${pinHeading ? "min-h-0 overflow-y-auto overscroll-contain" : "shrink-0"}`}
+							aria-labelledby={scrollableReview ? titleId : undefined}
+							className={`focus-visible:outline-accent px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 sm:pb-6 ${pinHeading ? "min-h-0 overflow-y-auto overscroll-contain" : "shrink-0"}`}
+							ref={contentRef}
+							role={scrollableReview ? "region" : undefined}
+							tabIndex={scrollableReview ? 0 : undefined}
 						>
 							{children}
 						</div>

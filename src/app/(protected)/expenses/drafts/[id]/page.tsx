@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
+import { findExpenseById } from "@/lib/db/expenses";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { reviewExpenseDraft } from "@/lib/services/expense-drafts";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
@@ -30,7 +31,11 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 		throw new Error("Could not load expense draft.");
 	if (!found.val) notFound();
 	const { draft } = found.val;
-	if (draft.publishedExpenseId) redirect(`/expenses/${draft.publishedExpenseId}`);
+	if (draft.publishedExpenseId) {
+		const published = await findExpenseById(actor.householdId, draft.publishedExpenseId);
+		if (published.err) throw new Error("Could not load published expense.");
+		if (published.val) redirect(`/expenses/${published.val.id}`);
+	}
 
 	const backLink = (
 		<Link
@@ -40,18 +45,29 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 			← Todos los borradores
 		</Link>
 	);
-	if (draft.status === "discarded")
+	if (draft.status === "discarded" || draft.publishedExpenseId)
 		return (
 			<main className="mx-auto max-w-3xl px-4 py-7 sm:px-7 sm:py-10">
-				{backLink}
-				<h1 className="sr-only">Borrador descartado</h1>
-				<div className="mt-6">
+				{draft.publishedExpenseId ? null : backLink}
+				<h1 className="sr-only">
+					{draft.publishedExpenseId ? "Borrador publicado" : "Borrador descartado"}
+				</h1>
+				<div className="mt-6" role={draft.publishedExpenseId ? "alert" : undefined}>
 					<EmptyState
-						description={`${draft.updatedByName} lo descartó. Sus datos y su comprobante se borraron.`}
+						description={
+							draft.publishedExpenseId
+								? "Este borrador se publicó y después se eliminó el gasto. No se volvió a crear. Consulta con tu casa antes de registrarlo otra vez."
+								: `${draft.updatedByName} lo descartó. Sus datos y su comprobante se borraron.`
+						}
 						icon={FileX2}
-						title="Este borrador ya no existe"
+						title={
+							draft.publishedExpenseId
+								? "El gasto publicado se eliminó"
+								: "Este borrador ya no existe"
+						}
 					/>
 				</div>
+				{draft.publishedExpenseId ? backLink : null}
 			</main>
 		);
 

@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { DraftItem, DraftItemization } from "@/lib/types/expense-draft";
+import type { RevisitedFields } from "@/lib/types/expense-review";
 import {
 	type AllocatedReceipt,
 	allocateReceipt,
@@ -339,18 +340,106 @@ export function sumReceipt(
  * Follow the line numbers shown in the comparison. Restored lines get their original place,
  * followed by new lines in the saved receipt and finally the ones added locally.
  */
-export function mergeReceiptLines(
-	mine: DraftItem[],
-	theirs: DraftItem[],
+export function mergeReceiptLines<Line extends { id?: string }>(
+	mine: Line[],
+	theirs: Line[],
 	chosen: Set<string>,
-	order: ReadonlyMap<string, number>,
-): DraftItem[] {
+	order: Iterable<string>,
+): Line[] {
 	const own = new Map(mine.map((item) => [item.id, item]));
 	const saved = new Map(theirs.map((item) => [item.id, item]));
-	const merged: DraftItem[] = [];
-	for (const id of order.keys()) {
+	const merged: Line[] = [];
+	for (const id of order) {
 		const item = (chosen.has(id) ? own : saved).get(id);
 		if (item) merged.push(item);
 	}
 	return merged;
+}
+
+/** One version of a receipt: its lines and who shares the ones without their own people. */
+export type ReceiptVersion = Pick<ItemizationInput, "itemization" | "participantIds">;
+
+/** A recorded receipt as a correction sends it, or null when no lines decide the split. */
+export function receiptVersion({
+	itemization,
+	shares,
+}: Pick<ExpenseDetail, "itemization" | "shares">): ReceiptVersion | null {
+	if (!itemization) return null;
+	return {
+		itemization: toItemizationInput(editableReceipt(itemization)),
+		participantIds:
+			itemization.defaultParticipantIds ?? shares.map((share) => share.participant.id),
+	};
+}
+
+type ReceiptEdits = Pick<RevisitedFields, "lineIds" | "discount" | "participants">;
+
+/** Include earlier edits whose save might have gone through, even if now undone in the editor. */
+export function receiptEdits(
+	opened: ReceiptVersion,
+	mine: ReceiptVersion,
+	prior?: ReceiptEdits,
+): ReceiptEdits {
+	const people = (ids: string[] | undefined) => (ids ? [...ids].sort() : null);
+	const lines = ({ itemization }: ReceiptVersion) =>
+		new Map(
+			itemization.items.map((item) => [
+				item.id,
+				JSON.stringify([
+					item.label,
+					item.netAmountMinor,
+					item.lineDiscountMinor ?? 0,
+					item.type === "charge",
+					people(item.participantIds),
+				]),
+			]),
+		);
+	const original = lines(opened);
+	const edited = lines(mine);
+	const changed = new Set(prior?.lineIds);
+	for (const id of new Set([...original.keys(), ...edited.keys()])) {
+		if (id && original.get(id) !== edited.get(id)) changed.add(id);
+	}
+	return {
+		discount:
+			Boolean(prior?.discount) ||
+			(mine.itemization.discountMinor ?? 0) !== (opened.itemization.discountMinor ?? 0),
+		lineIds: [...changed],
+		participants:
+			Boolean(prior?.participants) ||
+			JSON.stringify(people(mine.participantIds)) !== JSON.stringify(people(opened.participantIds)),
+	};
+}
+
+/**
+ * Puts someone's receipt edits on top of the stored receipt. Only the lines, the discount, and the
+ * people they changed since they opened it are applied, so everyone else's corrections stay. Where
+ * both changed the same one, theirs is replaced, which the review must show before saving.
+ */
+export function applyReceiptEdits(
+	opened: ReceiptVersion,
+	mine: ReceiptVersion,
+	stored: ReceiptVersion,
+	prior?: ReceiptEdits,
+): ReceiptVersion & { amountMinor: number } {
+	const edits = receiptEdits(opened, mine, prior);
+	const changed = new Set(edits.lineIds);
+	// The saved order breaks rounding ties. Restore a deleted line before its next
+	// surviving neighbour, and append genuinely new products after the saved ones.
+	const order = stored.itemization.items.flatMap(({ id }) => (id ? [id] : []));
+	const original = opened.itemization.items.map(({ id }) => id);
+	for (const { id } of mine.itemization.items) {
+		if (!id || !changed.has(id) || order.includes(id)) continue;
+		const was = original.indexOf(id);
+		const next =
+			was < 0 ? undefined : original.slice(was + 1).find((key) => key && order.includes(key));
+		order.splice(next ? order.indexOf(next) : order.length, 0, id);
+	}
+	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed, order);
+	const discountMinor = (edits.discount ? mine : stored).itemization.discountMinor ?? 0;
+	return {
+		amountMinor: items.reduce((sum, item) => sum + item.netAmountMinor, 0) - discountMinor,
+		itemization: { discountMinor, items },
+		participantIds: (edits.participants ? mine : stored).participantIds,
+	};
 }

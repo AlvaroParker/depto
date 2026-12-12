@@ -20,13 +20,41 @@ export async function pressHistoryButton(page: Page, step: -1 | 1) {
 
 export async function selectExpenseParticipants(page: Page, names: string[]): Promise<void> {
 	const participantGroup = page.getByRole("group", { name: "¿Entre quiénes se divide?" });
-	for (const checkbox of await participantGroup.getByRole("checkbox").all()) {
+	const participants = participantGroup.getByRole("checkbox");
+	// The form can stream in after navigation. all() alone returns an empty list at that point.
+	await expect(participants.first()).toBeVisible();
+	for (const checkbox of await participants.all()) {
 		await checkbox.uncheck();
 	}
 	for (const name of names) {
 		await participantGroup.getByRole("checkbox", { exact: true, name }).check();
 	}
 }
+
+/**
+ * Records the purchase on screen. Every spec shares one household and runs once per viewport, so a
+ * similar expense is often there already, and recording another one is deliberate.
+ */
+async function recordPurchase(page: Page, submit: string, confirm: string): Promise<void> {
+	const repeat = page.getByRole("button", { name: confirm });
+	const saved = page.waitForURL(/\/expenses\/(?!new$|drafts)[^/]+$/);
+	await page.getByRole("button", { name: submit }).click();
+	const similar = await Promise.race([
+		saved.then(() => false),
+		repeat.waitFor().then(
+			() => true,
+			() => false,
+		),
+	]);
+	if (similar) await repeat.click();
+	await saved;
+}
+
+export const saveNewExpense = (page: Page) =>
+	recordPurchase(page, "Guardar gasto", "Es otra compra, guardar");
+
+export const publishCurrentDraft = (page: Page) =>
+	recordPurchase(page, "Publicar gasto", "Es otra compra, publicar");
 
 /** Admin tools live in the sidebar on desktop, so check the Settings card that every viewport has. */
 export async function expectHouseholdAdmin(page: Page, admin: boolean): Promise<void> {

@@ -1,6 +1,8 @@
 const currencyFormatters = new Map<string, Intl.NumberFormat>();
 
 export function formatMoney(amountMinor: number | bigint, currency = "CLP"): string {
+	// Old expenses may hold a code that is not a currency, which Intl refuses to format.
+	if (!/^[A-Z]{3}$/.test(currency)) return `${currency} ${amountMinor.toLocaleString("es-CL")}`;
 	let formatter = currencyFormatters.get(currency);
 	if (!formatter) {
 		formatter = new Intl.NumberFormat("es-CL", {
@@ -11,6 +13,16 @@ export function formatMoney(amountMinor: number | bigint, currency = "CLP"): str
 		currencyFormatters.set(currency, formatter);
 	}
 	return formatter.format(amountMinor);
+}
+
+const oneDecimal = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
+
+export function formatFileSize(sizeBytes: number): string {
+	if (sizeBytes < 1024) return `${sizeBytes} B`;
+	const kilobytes = sizeBytes / 1024;
+	return kilobytes < 1024
+		? `${Math.round(kilobytes)} KB`
+		: `${oneDecimal.format(kilobytes / 1024)} MB`;
 }
 
 export function expenseCountLabel(count: number): string {

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
+import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
+import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -35,6 +37,8 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	const [error, setError] = useState<ExpenseDraftApiError | null>(null);
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
+	const duplicates = useDuplicateReview();
+	const trigger = useReviewTrigger();
 	const shared = draft.visibility === "household";
 	const unsaved = useUnsavedDraft(draft.id);
 
@@ -60,9 +64,17 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 
 	function publish() {
 		run("publish", async () => {
-			const result = await publishDraft(draft.id, draft.version);
-			if (result.err) return fail(result.val);
-			router.replace(`/expenses/${result.val.expenseId}`);
+			const { acknowledgedDuplicates } = duplicates.begin(`${draft.id}:${draft.version}`);
+			const result = await publishDraft(draft.id, draft.version, acknowledgedDuplicates);
+			if (result.err) {
+				if (duplicates.handle(result.val)) return;
+				// The page underneath shows the draft as it is now, next to what went wrong.
+				duplicates.close();
+				return fail(result.val);
+			}
+			duplicates.close();
+			// A closed draft can be replayed after deletion. Its page explains what happened.
+			if (result.val.expense) router.replace(`/expenses/${result.val.expenseId}`);
 			router.refresh();
 		});
 	}
@@ -120,7 +132,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 					</h2>
 					<p className="text-ink-muted mt-1 text-sm leading-6">
 						{ready
-							? `Se registrará el gasto y se sumará a los saldos de la casa. ${
+							? `Si hay una compra parecida, te preguntaremos antes de publicar. Al publicar, el gasto se sumará a los saldos de la casa. ${
 									sendEmail
 										? "Avisaremos por correo a quienes participan."
 										: "No enviaremos avisos por correo."
@@ -134,14 +146,22 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						>
 							{error.message}{" "}
 							{error.expenseId ? (
-								<Link className="font-semibold underline" href={`/expenses/${error.expenseId}`}>
+								<Link className="font-semibold underline" href={expenseDraftPath(draft.id)}>
 									Ver el gasto
 								</Link>
 							) : null}
 						</p>
 					) : null}
 					{ready ? (
-						<Button className="mt-4 w-full" disabled={pending} onClick={publish}>
+						// Not `disabled`, so closing the review returns keyboard focus here.
+						<Button
+							aria-disabled={pending}
+							className="mt-4 w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+							onClick={(event) => {
+								trigger.remember(event);
+								if (!pending) publish();
+							}}
+						>
 							<Send aria-hidden size={17} />
 							{pending && action === "publish" ? "Publicando gasto…" : "Publicar gasto"}
 						</Button>
@@ -200,6 +220,18 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 				) : null}
 			</div>
 
+			<ReviewTaps value={trigger.lastTap}>
+				<DuplicateDialog
+					{...duplicates.dialog}
+					action="publish"
+					onClose={duplicates.close}
+					onConfirm={() => {
+						duplicates.acknowledge();
+						publish();
+					}}
+					pending={pending}
+				/>
+			</ReviewTaps>
 			<Dialog
 				description={
 					shared

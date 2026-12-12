@@ -2,16 +2,18 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Ok } from "ts-results";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Err, Ok } from "ts-results";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
-import { putReceiptFile } from "@/lib/api/receipts";
+import { putReceiptFile, uploadReceipt } from "@/lib/api/receipts";
 import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
+import type { StoredReceipt } from "@/lib/types/receipt";
+import { expenseFacts } from "@/lib/util/expense-review";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
@@ -77,6 +79,56 @@ describe("expense form amounts", () => {
 		await user.click(within(recipients).getByRole("checkbox", { name: "Trinidad" }));
 		return user;
 	}
+
+	it("keeps the departure warning until the right namesake is removed", async () => {
+		const message = "Revisa quién pagó y las personas que siguen en la casa.";
+		const reason = "Camila ya no está en la casa. Revisa cómo se reparte su parte.";
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValueOnce(
+					Response.json(
+						{
+							code: "VALIDATION_ERROR",
+							errors: { participantIds: [reason] },
+							message,
+							unavailable: { participantIds: [participants[2].id] },
+						},
+						{ status: 400 },
+					),
+				)
+				.mockRejectedValueOnce(new TypeError("offline")),
+		);
+		const user = userEvent.setup();
+		renderForm(undefined, undefined, [
+			participants[0],
+			participants[1],
+			{ ...participants[2], name: "Camila" },
+		]);
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), "participant_alvaro");
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
+		await user.type(total(), "3000");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		await waitFor(() => expect(screen.getByText(message)).toHaveFocus());
+		await user.type(screen.getByLabelText("Nombre del gasto"), " libre");
+		const warning = /Camila \(2\) ya no está en la casa/;
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.clear(total());
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.type(total(), "3000");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		await screen.findByText(/No pudimos confirmar si el gasto se guardó/);
+		expect(screen.getByText(warning)).toBeVisible();
+		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
+		await user.click(within(recipients).getByRole("checkbox", { name: "Camila (1)" }));
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.click(within(recipients).getByRole("checkbox", { name: "Camila (2)" }));
+		expect(screen.queryByText(warning)).not.toBeInTheDocument();
+		expect(screen.queryByText(message)).not.toBeInTheDocument();
+		expect(total()).toHaveValue("3000");
+	});
 
 	// The total is unreadable after each of these prefixes until the last digit arrives.
 	it.each([
@@ -331,6 +383,40 @@ describe("expense form with saved divisions", () => {
 	}
 	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
 
+	it("does not clear a refused payer when a different pair is verified for a split", async () => {
+		const former = { ...participants[2], name: "Camila" };
+		const catalog = catalogOf(internet);
+		catalog.people[2].name = former.name;
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValueOnce(
+					json(400, {
+						message: "Revisa quién pagó.",
+						unavailable: { payerId: former.id, participantIds: [former.id] },
+					}),
+				)
+				.mockResolvedValueOnce(json(200, allocateSplitPreset(internet, 10_000, catalog.people))),
+		);
+		const user = userEvent.setup();
+		render(form(catalog, [alvaro, camila, former]));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Internet");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		const payer = screen.getByLabelText("¿Quién pagó?");
+		await user.selectOptions(payer, former.id);
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		const warning = /Camila \(2\) ya no está en la casa. Elige a otra/;
+		expect(await screen.findByText(warning)).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.click(applyButton());
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("3000");
+		expect(payer).toHaveValue(former.id);
+		expect(screen.getByText(warning)).toBeVisible();
+		await user.selectOptions(payer, camila.id);
+		expect(screen.queryByText(warning)).not.toBeInTheDocument();
+	});
+
 	it("keeps each namesake's amount from preview through confirmation even with an unrelated former member", async () => {
 		const available = [{ ...alvaro, name: "Camila" }, camila, participants[2]];
 		const catalog = catalogOf(internet);
@@ -507,7 +593,10 @@ describe("expense form with saved divisions", () => {
 });
 
 describe("expense form payer and share recipients", () => {
-	afterEach(cleanup);
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
 
 	it("keeps receipt line allocations out of preset replacement", () => {
 		const participantIds = participants.slice(0, 2).map((p) => p.id);
@@ -609,6 +698,32 @@ describe("expense form payer and share recipients", () => {
 		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
 		expect(within(recipients).queryByRole("checkbox", { name: "Alvaro" })).not.toBeInTheDocument();
 		expect(within(recipients).getByRole("checkbox", { name: "Camila" })).toBeChecked();
+	});
+
+	it("retries a lost save with the same key, and starts over once the purchase changes", async () => {
+		const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline"));
+		vi.stubGlobal("fetch", fetcher);
+		renderForm();
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Pan" } });
+		fireEvent.change(screen.getByLabelText("Monto (CLP)"), { target: { value: "3000" } });
+		fireEvent.change(screen.getByLabelText("¿Quién pagó?"), {
+			target: { value: "participant_alvaro" },
+		});
+		const save = async () => {
+			const calls = fetcher.mock.calls.length;
+			fireEvent.click(await screen.findByRole("button", { name: "Guardar gasto" }));
+			await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(calls + 1));
+			await screen.findByText(/No pudimos confirmar si el gasto se guardó/);
+			const body = JSON.parse(fetcher.mock.calls[calls][1]!.body as string) as {
+				idempotencyKey: string;
+			};
+			return body.idempotencyKey;
+		};
+		const key = await save();
+		expect(key).toEqual(expect.any(String));
+		expect(await save()).toBe(key);
+		fireEvent.change(screen.getByLabelText("Monto (CLP)"), { target: { value: "3500" } });
+		expect(await save()).not.toBe(key);
 	});
 });
 
@@ -860,38 +975,318 @@ describe("expense form with receipt lines", () => {
 		expect(Boolean(screen.queryByText("Cuadra con el total"))).toBe(balanced);
 		expect(Boolean(screen.queryByText("Las líneas superan el total por $100"))).toBe(!balanced);
 		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Verduras" } });
-		const renamed = save();
-		expect(renamed).toMatchObject({
-			amountMinor: 1_001,
-			expectedVersion: 4,
-			paidByParticipantId: "participant_alvaro",
-			shareAllocations: [{ shareAmountMinor: 500 }, { shareAmountMinor: 501 }],
+		expect(save()).toEqual({
+			action: "correct",
+			changes: { details: { name: "Verduras" } },
+			openedVersion: 4,
 		});
-		expect(renamed).not.toHaveProperty("itemization");
 	});
 
-	it("does not claim that nothing was saved when an earlier answer was lost", async () => {
+	it("keeps a stale refusal on the assigned line when the person resumes editing", async () => {
+		const opened = structuredClone(expense);
+		opened.itemization!.items.unshift({ ...opened.itemization!.items[0], id: "first" });
+		opened.amountMinor *= 2;
+		const former = participants[2].id;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce(
+				Response.json(
+					{
+						code: "VERSION_CONFLICT",
+						message: "Revisa las personas.",
+						before: { ...expenseFacts(expense), name: "Feria libre" },
+						unavailable: { participantIds: [former] },
+						version: 5,
+					},
+					{ status: 409 },
+				),
+			),
+		);
+		const user = userEvent.setup();
+		renderForm(opened, undefined, [
+			participants[0],
+			participants[1],
+			{ ...participants[2], name: "Camila" },
+		]);
+		// A cleared row still has a position in the editor, but isn't sent as a product.
+		await user.clear(screen.getByLabelText("Nombre del producto 1"));
+		await user.clear(screen.getByLabelText("Precio del producto 1"));
+		fireEvent.change(screen.getByLabelText("Total de la boleta (CLP)"), {
+			target: { value: "1001" },
+		});
+		await user.click(screen.getByRole("button", { name: /Personas del producto 2/ }));
+		const done = screen.getByText("Listo");
+		const picker = within(done.closest<HTMLElement>('[role="dialog"]')!);
+		fireEvent.click(picker.getByLabelText("Camila (2)"));
+		fireEvent.click(done);
+		await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
+		const dialog = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+		const warning = /Línea 2 \(Pan\): Camila \(2\) ya no está/;
+		expect(dialog).toHaveTextContent(warning);
+		await user.click(within(dialog).getByRole("button", { name: "Seguir editando" }));
+		expect(screen.getByText(warning)).toBeVisible();
+	});
+
+	it("rechecks the original total when the person puts it back after a lost save", async () => {
+		const opened = {
+			...expense,
+			amountMinor: 1000,
+			itemization: null,
+			splitMode: "equal" as const,
+			shares: participants.slice(0, 2).map((person) => share(person, 500)),
+		};
+		const before = expenseFacts(opened);
 		const request = vi
 			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					after: { ...before, amountMinor: 2000, name: "Asado" },
+					attachment: null,
+					before,
+					input: { amountMinor: 2000, name: "Asado" },
+					people: [],
+					version: 4,
+				}),
+			)
 			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockResolvedValueOnce(
-				Response.json({ code: "VERSION_CONFLICT", message: "" }, { status: 409 }),
+				Response.json(
+					{
+						code: "VERSION_CONFLICT",
+						message: "Revisa las líneas.",
+						before: { ...before, amountMinor: 2000, name: "Asado" },
+						version: 5,
+					},
+					{ status: 409 },
+				),
 			);
 		vi.stubGlobal("fetch", request);
 		const user = userEvent.setup();
-		const { container } = renderForm(expense);
+		renderForm(opened);
+		const total = screen.getByLabelText("Monto (CLP)");
+		fireEvent.change(total, { target: { value: "2000" } });
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Asado" } });
+		const save = screen.getByRole("button", { name: "Guardar cambios" });
+		save.focus();
+		await user.keyboard("{Enter}");
+		const dialog = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
+		await user.click(dialog.getByRole("button", { name: "Guardar cambios" }));
+		await dialog.findByText(/No pudimos confirmar si los cambios/);
+		await user.click(dialog.getByRole("button", { name: "Seguir editando" }));
+		fireEvent.change(total, { target: { value: "1000" } });
+		await user.click(save);
+		expect(JSON.parse(request.mock.calls.at(-1)![1].body).changes).toMatchObject({
+			details: { name: "Asado" },
+			division: { amountMinor: 1000 },
+		});
+		const conflict = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+		expect(conflict).not.toHaveTextContent("No guardamos nada");
+		expect(conflict).toHaveTextContent(/intento anterior/);
+	});
+
+	describe("with a new file", () => {
 		const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
-		await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
-		const submit = screen.getByRole("button", { name: "Guardar cambios" });
-		await user.click(submit);
-		await screen.findByText(/No pudimos conectarnos/);
-		await waitFor(() => expect(submit).toBeEnabled());
-		await user.click(submit);
-		const explanation = (await screen.findByText(/intento anterior quedó sin respuesta/)).closest(
-			'[role="alert"]',
-		);
-		expect(explanation).toHaveTextContent("pueden estar ya guardados");
-		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
+		const original: StoredReceipt = { filename: "original.pdf", id: "original", sizeBytes: 10 };
+		const newer: StoredReceipt = { filename: "de-camila.pdf", id: "newer", sizeBytes: 20 };
+
+		function reviewed(attachment: StoredReceipt | null, version = expense.version) {
+			const before = expenseFacts(expense);
+			return Response.json({
+				after: { ...before, name: "Verduras" },
+				attachment,
+				before,
+				input: { name: "Verduras" },
+				people: [],
+				version,
+			});
+		}
+
+		async function renameWithFile(request: Mock) {
+			vi.mocked(uploadReceipt).mockReset().mockResolvedValue(Ok(expense));
+			vi.stubGlobal("fetch", request);
+			const user = userEvent.setup();
+			const { container } = renderForm(expense);
+			fireEvent.change(screen.getByLabelText("Nombre del gasto"), {
+				target: { value: "Verduras" },
+			});
+			await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
+			return user;
+		}
+
+		it("asks about a file that arrived while an earlier save went unconfirmed", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(
+					Response.json({ attachment: newer, unchanged: true, version: expense.version! + 2 }),
+				);
+			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos confirmar si los cambios se guardaron/);
+			const submit = await screen.findByRole("button", { name: "Guardar cambios" });
+			await waitFor(() => expect(submit).toBeEnabled());
+			submit.focus();
+			await user.keyboard("{Enter}");
+
+			const dialog = await screen.findByRole("dialog", { name: "El comprobante cambió" });
+			expect(dialog).toHaveTextContent("de-camila.pdf");
+			expect(uploadReceipt).not.toHaveBeenCalled();
+			vi.mocked(uploadReceipt).mockResolvedValueOnce(Ok(expense));
+			await user.click(within(dialog).getByRole("button", { name: "Reemplazar comprobante" }));
+			await waitFor(() =>
+				expect(uploadReceipt).toHaveBeenCalledWith(expense.id, file, newer, expect.any(Function)),
+			);
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("forgets a declined attachment even when the form is submitted again", async () => {
+			const unchanged = (attachment: StoredReceipt | null) =>
+				Response.json({ attachment, unchanged: true, version: 4 });
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(unchanged(original))
+				.mockResolvedValueOnce(unchanged(null));
+			vi.stubGlobal("fetch", request);
+			vi.mocked(uploadReceipt)
+				.mockReset()
+				.mockResolvedValueOnce(
+					Err({ code: "RECEIPT_CHANGED", httpStatus: 409, message: "Cambió.", receipt: null }),
+				)
+				.mockResolvedValue(Ok(expense));
+			const user = userEvent.setup();
+			const { container } = renderForm(expense);
+			await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
+			const submit = screen.getByRole("button", { name: "Guardar cambios" });
+			submit.focus();
+			await user.keyboard("{Enter}");
+			await user.click(await screen.findByRole("button", { name: "Reemplazar comprobante" }));
+			await user.click(await screen.findByRole("button", { name: "No adjuntar" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			submit.focus();
+			await user.keyboard("{Enter}");
+			expect(uploadReceipt).toHaveBeenCalledOnce();
+			expect(
+				screen.queryByRole("button", { name: "Quitar archivo seleccionado" }),
+			).not.toBeInTheDocument();
+		});
+
+		it("asks before attaching a first file after the recheck finds the correction already saved", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockResolvedValueOnce(
+					Response.json({ code: "VERSION_CONFLICT", message: "Cambió." }, { status: 409 }),
+				)
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
+			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos conectarnos/);
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
+			expect(uploadReceipt).not.toHaveBeenCalled();
+			const dialog = await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" });
+			expect(dialog).toHaveTextContent("boleta.pdf");
+			await user.click(within(dialog).getByRole("button", { name: "Adjuntar comprobante" }));
+			expect(uploadReceipt).toHaveBeenCalledExactlyOnceWith(
+				expense.id,
+				file,
+				null,
+				expect.any(Function),
+			);
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("does not claim the first upload failed when only the second rejection is known", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
+			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos confirmar si los cambios/);
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
+			const dialog = within(
+				await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" }),
+			);
+			vi.mocked(uploadReceipt)
+				.mockResolvedValueOnce(Err({ code: "NETWORK_ERROR", message: "Sin respuesta." }))
+				.mockResolvedValueOnce(
+					Err({ code: "RECEIPT_NOT_SAVED", message: "No se guardó.", httpStatus: 503 }),
+				);
+			await user.click(dialog.getByRole("button", { name: "Adjuntar comprobante" }));
+			await dialog.findByText(/No pudimos confirmar si el comprobante/);
+			dialog.getByRole("button", { name: "Adjuntar comprobante" }).focus();
+			await user.keyboard("{Enter}");
+			expect(uploadReceipt).toHaveBeenCalledTimes(2);
+			await user.keyboard("{Escape}");
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"No pudimos confirmar si el comprobante se subió",
+			);
+		});
+
+		it("rechecks a correction in the dialog after losing the save response", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(original, expense.version! + 1))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(
+					Response.json({ attachment: newer, unchanged: true, version: expense.version! + 2 }),
+				);
+			const user = await renameWithFile(request);
+			const confirm = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
+			await user.click(confirm.getByRole("button", { name: "Guardar y reemplazar archivo" }));
+			await confirm.findByText(/No pudimos confirmar si los cambios se guardaron/);
+			(await confirm.findByRole("button", { name: "Volver a revisar" })).focus();
+			await user.keyboard("{Enter}");
+			await confirm.findByText(/No pudimos conectarnos/);
+			expect(confirm.queryByText(/Tu corrección todavía no se guarda/)).not.toBeInTheDocument();
+			expect(confirm.getByText(/intento anterior/i)).toBeVisible();
+			(await confirm.findByRole("button", { name: "Volver a revisar" })).focus();
+			await user.keyboard("{Enter}");
+			expect(
+				await screen.findByRole("dialog", { name: "El comprobante cambió" }),
+			).toHaveTextContent("de-camila.pdf");
+			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+			expect(uploadReceipt).not.toHaveBeenCalled();
+		});
+
+		it("replaces only the reviewed file, even if the saved correction names a newer one", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(original))
+				.mockResolvedValueOnce(Response.json({ ...expense, receiptFilename: newer.filename }));
+			const user = await renameWithFile(request);
+			vi.mocked(uploadReceipt).mockResolvedValueOnce(
+				Err({ code: "RECEIPT_CHANGED", httpStatus: 409, message: "Cambió.", receipt: newer }),
+			);
+			const review = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+			expect(review).toHaveTextContent("original.pdf");
+			await user.click(
+				within(review).getByRole("button", { name: "Guardar y reemplazar archivo" }),
+			);
+
+			const dialog = await screen.findByRole("dialog", { name: "El comprobante cambió" });
+			expect(uploadReceipt).toHaveBeenCalledExactlyOnceWith(
+				expense.id,
+				file,
+				original,
+				expect.any(Function),
+			);
+			// The last action is at the same spot in both bottom sheets.
+			fireEvent.click(within(dialog).getByRole("button", { name: "Reemplazar comprobante" }), {
+				detail: 1,
+			});
+			expect(uploadReceipt).toHaveBeenCalledOnce();
+			await user.click(within(dialog).getByRole("button", { name: "Conservar el actual" }));
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"El gasto se guardó. Conserva el comprobante «de-camila.pdf» y no subimos «boleta.pdf».",
+			);
+			expect(screen.getByRole("link", { name: "Ir al gasto" })).toBeInTheDocument();
+		});
 	});
 
 	it("keeps recorded shares when every product still names the same people", () => {
@@ -903,7 +1298,7 @@ describe("expense form with receipt lines", () => {
 		expect(screen.getByLabelText("Lo que le toca a cada persona")).toHaveTextContent(
 			"Alvaro$500Camila$501",
 		);
-		expect(save()).toMatchObject({
+		expect(save().changes.division).toMatchObject({
 			participantIds: ["participant_alvaro", "participant_trinidad"],
 			itemization: { items: [{ participantIds: ["participant_alvaro", CAMILA] }] },
 		});
@@ -927,7 +1322,7 @@ describe("expense form with receipt lines", () => {
 			"Las líneas deben sumar el total de la boleta.",
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Usar $1.000 como total" }));
-		expect(save()).toMatchObject({
+		expect(save().changes.division).toMatchObject({
 			amountMinor: 1_000,
 			itemization: {
 				items: [

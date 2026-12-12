@@ -3,6 +3,7 @@ import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "@/lib/const/currencies";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProof } from "@/lib/types/payment-proof";
+import type { StoredReceipt } from "@/lib/types/receipt";
 
 import { allocateReceipt, ItemizationSchema, type AllocatedReceipt } from "./itemization";
 
@@ -247,7 +248,7 @@ export interface ExpenseShare {
 	paidToParticipantId: string | null;
 	paidAt: string | null;
 	markedByUserId: string | null;
-	paymentProof: PaymentProof | null;
+	paymentProof: (PaymentProof & { uploadId?: string }) | null;
 }
 
 export interface ExpenseSummary {
@@ -270,6 +271,8 @@ export interface OpenShareAmountResponse {
 }
 
 export interface ExpenseDetail extends ExpenseSummary, ReceiptIdentity {
+	/** The file opened in the browser, including its opaque upload ID. Only loaded for review. */
+	reviewedReceipt?: StoredReceipt | null;
 	version?: number;
 	reimbursements?: z.infer<typeof ExpenseReimbursementSchema>[];
 	itemization?: AllocatedReceipt | null;

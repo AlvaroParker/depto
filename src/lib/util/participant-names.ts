@@ -5,6 +5,13 @@ export function comparableName(name: string): string {
 	return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
+const departureNote = " (ya no está en la casa)";
+
+/** Use when a badge or sentence already explains the person's departure. */
+export function withoutDepartureNote(label: string): string {
+	return label.endsWith(departureNote) ? label.slice(0, -departureNote.length) : label;
+}
+
 /** Keep current namesakes' numbers stable when a draft stops referencing a former member.
  * Former members have their own suffix and use household order within that group. */
 export function participantNames(
@@ -25,7 +32,7 @@ export function participantNames(
 		ordered.map(({ id, name, active }) => {
 			const matches = groups.get(group(name, active))!;
 			const label = matches.length > 1 ? `${name} (${matches.indexOf(id) + 1})` : name;
-			return [id, active === false ? `${label} (ya no está en la casa)` : label];
+			return [id, active === false ? label + departureNote : label];
 		}),
 	);
 }

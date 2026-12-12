@@ -457,7 +457,7 @@ export function mergeDrafts(
 						mine.itemization.items,
 						theirs.itemization.items,
 						new Set(lines.flatMap((part) => part.lineIds)),
-						lines[0].order,
+						lines[0].order.keys(),
 					)
 				: theirs.itemization.items,
 		};

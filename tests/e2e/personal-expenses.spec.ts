@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 test("filters and settles the signed-in user's pending expense shares", async ({ page }) => {
 	const expenseName = uniqueName("Pago personal");
@@ -9,7 +9,7 @@ test("filters and settles the signed-in user's pending expense shares", async ({
 	await page.getByLabel("Monto (CLP)").fill("12000");
 	await selectExpenseParticipants(page, ["Alvaro", "Camila", "Trinidad"]);
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 
 	await page.goto("/expenses");
 	await expect(page.getByText("Estado: Mis pagos pendientes", { exact: true })).toBeVisible();

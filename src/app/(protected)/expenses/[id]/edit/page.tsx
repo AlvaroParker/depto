@@ -8,17 +8,19 @@ import { canManageHousehold } from "@/lib/const/roles";
 import { DeleteExpenseButton } from "@/components/expenses/delete-expense-button";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
-import { findExpenseById } from "@/lib/db/expenses";
+import { findExpenseForReview } from "@/lib/db/expenses";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
 import { readPresetCatalog } from "@/lib/db/split-presets";
+import { expenseFacts } from "@/lib/util/expense-review";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const metadata: Metadata = { title: "Editar gasto" };
 
 export default async function EditExpensePage({ params }: { params: Promise<{ id: string }> }) {
-	const { actor } = await requireHouseholdPage();
+	const { actor, membership } = await requireHouseholdPage();
 	const id = (await params).id;
 	const [expense, participants, payers, expenseKinds, presets] = await Promise.all([
-		findExpenseById(actor.householdId, id),
+		findExpenseForReview(actor.householdId, id),
 		findParticipantsForExpense(actor.householdId, id),
 		findAvailablePayersForExpense(actor.householdId, id),
 		listExpenseKinds(actor.householdId),
@@ -27,6 +29,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 	if (expense.err || participants.err || payers.err || expenseKinds.err)
 		throw new Error("Could not load expense editor.");
 	if (!expense.val) notFound();
+	const supported = expense.val.currency === DEFAULT_CURRENCY;
 	return (
 		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
 			<div className={FORM_COLUMN}>
@@ -45,15 +48,30 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 							Editar gasto
 						</h1>
 					</div>
-					<DeleteExpenseButton expenseId={id} expenseName={expense.val.name} />
+					{supported ? (
+						<DeleteExpenseButton
+							expenseId={id}
+							householdName={membership.householdName}
+							initial={{
+								before: expenseFacts(
+									expense.val,
+									participantNames([...payers.val, ...participants.val]),
+								),
+								version: expense.val.version!,
+							}}
+							key={id}
+						/>
+					) : null}
 				</header>
 			</div>
-			{expense.val.currency === DEFAULT_CURRENCY ? (
+			{supported ? (
 				<ExpenseForm
 					canEditFinancials={canManageHousehold(actor.householdRole)}
 					defaultDate={expense.val.expenseDate}
 					expense={expense.val}
 					expenseKinds={expenseKinds.val}
+					householdName={membership.householdName}
+					key={id}
 					participants={participants.val}
 					payers={payers.val}
 					presets={presets.ok ? presets.val : null}
@@ -61,8 +79,8 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 			) : (
 				<p className="mx-auto max-w-3xl leading-relaxed [overflow-wrap:anywhere]">
 					<strong>{expense.val.name}</strong> se registró en {expense.val.currency}. Solo puedes
-					editar gastos en pesos chilenos (CLP). Pide a quien administra la instalación que revise
-					la moneda original.
+					editar o eliminar gastos en pesos chilenos (CLP). Pide a quien administra la instalación
+					que revise la moneda original.
 				</p>
 			)}
 		</main>
