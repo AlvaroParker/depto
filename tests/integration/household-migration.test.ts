@@ -33,6 +33,13 @@ async function legacyMigrations(): Promise<string[]> {
 	return (await migrationFiles()).filter((file) => file < "0023");
 }
 
+async function finishUpgrade(database: D1Database): Promise<void> {
+	await applyMigrations(
+		database,
+		(await migrationFiles()).filter((file) => file > "0023_household_memberships.sql"),
+	);
+}
+
 /**
  * Seeds the shape of a real pre-household installation: one root, one deployment admin, regular
  * users (one disabled, one sharing the root's display name), a historical participant without an
@@ -371,10 +378,7 @@ describe("household migrations from a legacy installation", () => {
 			.first();
 		expect(custom).toEqual({ household_id: INITIAL, name: "kind-rent" });
 		// Bring the legacy database up to date before using the current sign-in code.
-		await applyMigrations(
-			database,
-			(await migrationFiles()).filter((file) => file > "0023_household_memberships.sql"),
-		);
+		await finishUpgrade(database);
 		const disabledLogin = await authenticateCredentials({
 			clientAddress: "203.0.113.1",
 			database,
@@ -430,6 +434,7 @@ describe("household migrations from a legacy installation", () => {
 	});
 
 	it("binds connections and retry records to the initial household without widening them", async () => {
+		await finishUpgrade(database);
 		const principal = await findAccessTokenPrincipal(TOKEN_HASH, ORIGIN, database);
 		expect(principal.unwrap()).toMatchObject({
 			householdId: INITIAL,

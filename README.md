@@ -88,6 +88,11 @@ Si ya hay gastos o borradores con cargos como despacho o propina, usa el Worker 
 tratan los cargos como productos. Al editar incluso la descripción de un gasto pueden
 aplicarles parte del descuento global y cambiar cuánto debe cada persona.
 
+La migración `0029` permite distinguir el reparto original de una transferencia de sus aplicaciones
+posteriores. Los registros existentes conservan sus importes y quedan con `applied_at` en `NULL`.
+Antes de habilitar la reasignación de pagos, despliega el Worker que ya reconoce esta columna.
+Así, un reintento devolverá solo el reparto original incluso si necesitas volver a ese Worker.
+
 ## Casas y roles
 
 Una instalación puede alojar varias casas. Cada cuenta participa en una o más, con un rol propio en
