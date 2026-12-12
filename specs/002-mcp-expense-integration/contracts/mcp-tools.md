@@ -2,11 +2,12 @@
 
 ## Upgrade to 2.1.0
 
-Refresh the connector's tool definitions after deployment. Clients that validate results against
-cached 2.0.0 schemas may reject the new `household` field on reference data, balances, payment
-reviews, debt details and reports. `initialize` now reports `serverInfo.version` as `2.1.0`.
-All 29 tools retain their scopes. Existing grants keep their consented household and need no
-migration or new consent.
+Refresh the connector's tool definitions after deployment. Clients validating against cached
+2.0.0 schemas may reject `household` on reference data, balances, payment reviews, debt details
+and reports, or `householdRole` and `capabilities` on reference data. This also affects the
+`household` returned with `BULK_PAYMENT_CHANGED` when the connection has `expenses:read`.
+`initialize` now reports `serverInfo.version` as `2.1.0`. All 29 tools retain their scopes.
+Existing grants keep their consented household and need no migration or new consent.
 
 ## Upgrade to 2.0.0
 
@@ -64,7 +65,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `{}`
-- Output: personal dashboard totals and per-participant debts.
+- Output: the consented `household`, personal dashboard totals and per-participant debts.
 
 ### `list_expenses`
 
@@ -146,7 +147,7 @@ Expense edits/deletions and receipt replacement/removal declare destructive beha
 ## Spending insights
 
 The [spending-insights specification](../../003-mcp-spending-insights/spec.md) adds three
-tools, bringing the total to nineteen. All three require `expenses:read` and are read-only,
+tools. All three require `expenses:read` and are read-only,
 non-destructive, and idempotent. Inputs use inclusive `YYYY-MM-DD` **expense dates**,
 with ordered ranges spanning at most 60 calendar months. Monetary values are integer CLP;
 soft-deleted expenses are excluded. Unsafe integer aggregates return a business error.
@@ -160,7 +161,7 @@ been entered. Empty results indicate no recorded expenses; they do not prove no 
 
 - Input: `period: {dateFrom, dateTo}`, `baseline: {dateFrom, dateTo}`, optional `kind` and
   `payer` IDs from `get_expense_reference_data`. Both filters apply to both periods.
-- Output: `{comparison}` containing `currency`, echoed `filters`, both periods with
+- Output: `{household, comparison}`. The comparison contains `currency`, echoed `filters`, both periods with
   `totalAmountMinor` and `expenseCount`, `sameDayCount`, and `change: {amountMinor, percent}`.
 - `amountMinor` is period minus baseline. `percent` is that difference divided by the baseline
   times 100, rounded to two decimal places, or **null whenever the baseline is zero**.
@@ -184,7 +185,7 @@ Example: «¿Cómo variaron los gastos comunes en septiembre respecto a agosto?�
 ### `get_expense_trends`
 
 - Input: `dateFrom`, `dateTo`, optional `kind` and `payer`.
-- Output: `{trends}` with period metadata, `currency`, `filters`, `totalAmountMinor`,
+- Output: `{household, trends}`. Trends include period metadata, `currency`, `filters`, `totalAmountMinor`,
   `expenseCount`, and chronological `months`.
 - Each month contains `month` (`YYYY-MM`), period metadata, totals/counts, and `categories`
   (`kindId`, `kindName`, `amountMinor`, `expenseCount`). Boundary months are clipped to the
@@ -200,7 +201,7 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 
 - Input: `dateFrom`, `dateTo`, optional `kind`. Report identity always comes from the OAuth
   actor, never from a supplied participant ID.
-- Output: `{report}` with period metadata, `participantId`, `currency`, `filters`, totals,
+- Output: `{household, report}`. The report includes period metadata, `participantId`, `currency`, `filters`, totals,
   `expenseCount`, and `categories` containing the same totals/counts by category.
 - `allocatedAmountMinor`: all of the caller's current shares, including settled and unpaid.
 - `paidUpfrontAmountMinor`: full expenses initially paid by the caller, including expenses

@@ -721,8 +721,8 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 	const { preview } = result.val;
 	return mcpSuccess(
 		preview.confirmationToken
-			? "Revisa la persona, el total y los gastos antes de confirmar el pago."
-			: "No tienes deuda pendiente con esa persona.",
+			? `Antes de confirmar el pago en ${actor.householdName}, revisa el destinatario, el total y los gastos.`
+			: `No tienes deuda pendiente con esa persona en ${actor.householdName}.`,
 		{ household: connectedHousehold(actor), preview },
 	);
 }
