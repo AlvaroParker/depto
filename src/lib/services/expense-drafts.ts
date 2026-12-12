@@ -34,7 +34,8 @@ import {
 	type ExpenseDraftContent,
 	type ExpenseDraftReview,
 } from "@/lib/types/expense-draft";
-import { createId } from "@/lib/util/ids";
+import { withLineIds } from "@/lib/util/draft-lines";
+import { draftShares, paidWithoutAmountError } from "@/lib/util/expense-shares";
 import {
 	createReceiptObjectKey,
 	validateReceiptMetadata,
@@ -57,13 +58,6 @@ function boundDependencies(): DraftDependencies {
 
 type DraftInvalid = { errors: DraftErrors; kind: "invalid" };
 type DraftStorageError = { kind: "storage_error" };
-
-/** New lines get an ID once, so an editor can follow a line across saves and into the expense. */
-function withItemIds(content: Partial<ExpenseDraftContent>): Partial<ExpenseDraftContent> {
-	if (!content.itemization) return content;
-	const items = content.itemization.items.map((item) => ({ ...item, id: item.id ?? createId() }));
-	return { ...content, itemization: { ...content.itemization, items } };
-}
 
 async function findContentErrors(
 	content: Partial<ExpenseDraftContent>,
@@ -90,9 +84,13 @@ export async function createDraftForActor(
 	const creation = idempotencyKey
 		? { hash: await sha256Base64Url(JSON.stringify(content)), key: idempotencyKey }
 		: null;
+	const itemization = content.itemization && {
+		...content.itemization,
+		items: withLineIds(content.itemization.items),
+	};
 	const result = await createExpenseDraft(
 		actor,
-		{ ...EMPTY_DRAFT_CONTENT, ...withItemIds(content) },
+		{ ...EMPTY_DRAFT_CONTENT, ...content, ...(itemization ? { itemization } : {}) },
 		creation,
 		database,
 	);
@@ -112,7 +110,7 @@ export async function saveDraftForActor(
 	} catch {
 		return { kind: "storage_error" };
 	}
-	const result = await saveExpenseDraft(actor, id, withItemIds(patch), version, database);
+	const result = await saveExpenseDraft(actor, id, patch, version, database);
 	return result.err ? { kind: "storage_error" } : result.val;
 }
 
@@ -166,10 +164,24 @@ async function evaluateDraft(
 	if ("errors" in converted || Object.keys(errors).length > 0) return { errors };
 
 	const parsed = ExpenseCreateInputSchema.safeParse(converted.input);
-	if (parsed.success) return { input: parsed.data };
-	for (const issue of parsed.error.issues)
+	for (const issue of parsed.error?.issues ?? [])
 		(errors[String(issue.path[0] ?? "form")] ??= []).push(issue.message);
-	return { errors };
+	// A small total can leave someone with $0 after the split, even when nobody wrote that amount.
+	const shares = draftShares(
+		content,
+		people.map((person) => person.id),
+	);
+	const paidWithoutAmount = people.filter(
+		(person) =>
+			person.id !== payerId &&
+			content.initialPaidParticipantIds.includes(person.id) &&
+			shares[person.id] === 0,
+	);
+	if (paidWithoutAmount.length > 0)
+		errors.initialPaidParticipantIds = paidWithoutAmount.map(({ name }) =>
+			paidWithoutAmountError(name),
+		);
+	return parsed.success && Object.keys(errors).length === 0 ? { input: parsed.data } : { errors };
 }
 
 export async function reviewExpenseDraft(

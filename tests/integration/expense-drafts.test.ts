@@ -18,7 +18,7 @@ import { countExpenseDrafts } from "@/lib/db/expense-drafts";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import { findExpenseById, listExpenses } from "@/lib/db/expenses";
 import { endHouseholdMembership } from "@/lib/db/households";
-import { publishDraftForActor } from "@/lib/services/expense-drafts";
+import { publishDraftForActor, saveDraftForActor } from "@/lib/services/expense-drafts";
 import type { SessionActor } from "@/lib/types/actor";
 import type {
 	ExpenseDraft,
@@ -173,6 +173,42 @@ function interruptBeforeCommit(interfere: () => Promise<unknown>): D1Database {
 					return target.batch(statements);
 				};
 			}
+			const value = Reflect.get(target, property) as unknown;
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
+/** Runs `interfere` as soon as the first draft update commits, before anything else is read. */
+function interruptAfterCommit(interfere: () => Promise<unknown>): D1Database {
+	let pending = true;
+	let updated = false;
+	async function finish<T>(write: Promise<T>): Promise<T> {
+		const result = await write;
+		if (pending && updated) {
+			pending = false;
+			await interfere();
+		}
+		return result;
+	}
+	return new Proxy(state.database!, {
+		get(target, property) {
+			if (property === "prepare")
+				return (sql: string) => {
+					const statement = target.prepare(sql);
+					if (!sql.includes("UPDATE expense_drafts")) return statement;
+					updated = true;
+					return {
+						bind: (...values: unknown[]) => {
+							const bound = statement.bind(...values);
+							const run = bound.run.bind(bound);
+							bound.run = (<T>() => finish(run<T>())) as typeof bound.run;
+							return bound;
+						},
+					};
+				};
+			if (property === "batch")
+				return (statements: D1PreparedStatement[]) => finish(target.batch(statements));
 			const value = Reflect.get(target, property) as unknown;
 			return typeof value === "function" ? value.bind(target) : value;
 		},
@@ -454,21 +490,74 @@ describe("expense drafts", () => {
 		});
 	});
 
-	it("refuses to overwrite a newer version but accepts the retry of its own save", async () => {
-		const draft = await share(await create(COMPLETE));
-		const mine = { content: { name: "Feria del sábado" }, version: draft.version };
-		expect((await saveDraft(call("PATCH", mine), at(draft.id))).status).toBe(200);
-		// The same request again, as after a lost response.
-		expect((await saveDraft(call("PATCH", mine), at(draft.id))).status).toBe(200);
-
-		signIn("trinidad");
-		const theirs = { content: { name: "Otra cosa" }, version: draft.version };
-		const stale = await saveDraft(call("PATCH", theirs), at(draft.id));
+	it("refuses every save on an older version, even when its values are already there", async () => {
+		const draft = await create(COMPLETE);
+		const save = (content: ExpenseDraftPatch) =>
+			saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+		// Two tabs of one account. The second one knows nothing about the new amount.
+		expect((await save({ amountMinor: 45_000, name: "Feria del sábado" })).status).toBe(200);
+		const stale = await save({ name: "Feria del sábado" });
 		expect(stale.status).toBe(409);
 		expect(await stale.json()).toMatchObject({
 			code: "DRAFT_VERSION_CONFLICT",
-			draft: { name: "Feria del sábado", updatedByName: "Camila", version: draft.version + 1 },
+			draft: { amountMinor: 45_000, name: "Feria del sábado", version: 2 },
 		});
+	});
+
+	it("answers with the version a save wrote, even if another one lands right after", async () => {
+		const draft = await create(COMPLETE);
+		const database = interruptAfterCommit(() =>
+			saveDraft(call("PATCH", { content: { amountMinor: 99_000 }, version: 2 }), at(draft.id)),
+		);
+		const saved = await saveDraftForActor(
+			actor("camila", CAMILA),
+			draft.id,
+			{ name: "Feria del sábado" },
+			1,
+			{ database },
+		);
+		expect(saved).toMatchObject({
+			draft: { amountMinor: 10_000, name: "Feria del sábado", version: 2 },
+			kind: "updated",
+		});
+		expect((await detail(draft.id)).draft).toMatchObject({ amountMinor: 99_000, version: 3 });
+	});
+
+	it("keeps the identity of receipt lines that are sent again without their IDs", async () => {
+		const draft = await create(COMPLETE);
+		const bread = { label: "Pan", netAmountMinor: 3000 };
+		const coffee = { label: "Café", netAmountMinor: 4000, participantIds: [CAMILA] };
+		const send = async (items: object[], version: number) =>
+			saveDraft(call("PATCH", { content: { itemization: { items } }, version }), at(draft.id));
+		const lines = async () => (await detail(draft.id)).draft.content.itemization!.items;
+
+		expect((await send([bread, bread, coffee], 1)).status).toBe(200);
+		const stored = await lines();
+		// A lost answer, then the same lines again on the version that answer would have named.
+		expect((await send([bread, bread, coffee], 1)).status).toBe(409);
+		expect((await send([bread, bread, coffee], 2)).status).toBe(200);
+		expect(await lines()).toEqual(stored);
+
+		const changed = await send([coffee, { ...bread, netAmountMinor: 3500 }], 3);
+		expect(changed.status).toBe(200);
+		const [sameCoffee, newBread] = await lines();
+		expect(sameCoffee.id).toBe(stored[2].id);
+		expect(stored.map((line) => line.id)).not.toContain(newBread.id);
+		expect((await send([sameCoffee, sameCoffee], 4)).status).toBe(400);
+	});
+
+	it("names who would start as paid with nothing to pay, instead of failing", async () => {
+		const draft = await create({
+			...COMPLETE,
+			amountMinor: 2,
+			initialPaidParticipantIds: [CAMILA, TRINIDAD],
+		});
+		const errors = { initialPaidParticipantIds: [expect.stringMatching(/^Trinidad tiene \$0/)] };
+		expect((await detail(draft.id)).review).toEqual({ errors, ready: false });
+		const refused = await publishDraft(call("POST", { version: 1 }), at(draft.id));
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({ errors });
+		expect((await ledger()).counts).toMatchObject({ expenses: 0 });
 	});
 
 	it("names former members instead of dropping them, and asks to replace them", async () => {

@@ -37,7 +37,13 @@ const DraftItemSchema = z.strictObject({
 
 const DraftItemizationSchema = z.strictObject({
 	discountMinor: amount.nullable().default(null),
-	items: z.array(DraftItemSchema).max(MAX_DRAFT_ITEMS, "El máximo es de 300 líneas por boleta."),
+	items: z
+		.array(DraftItemSchema)
+		.max(MAX_DRAFT_ITEMS, "El máximo es de 300 líneas por boleta.")
+		.refine((items) => {
+			const ids = items.flatMap((item) => (item.id ? [item.id] : []));
+			return new Set(ids).size === ids.length;
+		}, "Los ID de las líneas deben ser únicos."),
 });
 
 /**

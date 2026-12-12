@@ -18,6 +18,7 @@ import {
 	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
+import { withLineIds } from "@/lib/util/draft-lines";
 import { createId } from "@/lib/util/ids";
 
 export type DraftActor = Pick<AuthenticatedActor, "householdId" | "householdRole" | "userId">;
@@ -42,7 +43,6 @@ interface DraftRow extends SummaryRow {
 	receipt_filename: string | null;
 	receipt_size_bytes: number | null;
 	status: ExpenseDraftStatus;
-	updated_by_user_id: string;
 	version: number;
 }
 
@@ -52,7 +52,6 @@ export interface StoredDraft {
 	/** The stored JSON. It keeps fields written by a newer version of the app. */
 	rawContent: Record<string, unknown>;
 	receipt: ReceiptMetadata | null;
-	updatedByUserId: string;
 }
 
 /** Why a change did not apply. A draft the actor cannot see reads exactly like a missing one. */
@@ -88,8 +87,8 @@ const SUMMARY_COLUMNS = `d.id, d.visibility, d.updated_at, d.created_by_user_id,
 	(SELECT p.name FROM participants p
 	 WHERE p.household_id = d.household_id AND p.user_id = d.updated_by_user_id) AS updated_by_name`;
 
-const DETAIL_COLUMNS = `${SUMMARY_COLUMNS}, d.content, d.status, d.version, d.updated_by_user_id,
-	d.published_expense_id, d.receipt_filename, d.receipt_content_type, d.receipt_size_bytes`;
+const DETAIL_COLUMNS = `${SUMMARY_COLUMNS}, d.content, d.status, d.version, d.published_expense_id,
+	d.receipt_filename, d.receipt_content_type, d.receipt_size_bytes`;
 
 function mapSummary(row: SummaryRow, actor: DraftActor): ExpenseDraftSummary {
 	return {
@@ -192,8 +191,20 @@ async function mapStoredDraft(
 		},
 		rawContent,
 		receipt,
-		updatedByUserId: row.updated_by_user_id,
 	};
+}
+
+function prepareDraftRead(
+	database: D1Database,
+	actor: DraftActor,
+	id: string,
+): D1PreparedStatement {
+	return database
+		.prepare(
+			`SELECT ${DETAIL_COLUMNS} FROM expense_drafts d
+			 WHERE d.id = ?3 AND ${accessibleDraftSql("d", "?1", "?2")}`,
+		)
+		.bind(actor.householdId, actor.userId, id);
 }
 
 async function readDraft(
@@ -201,14 +212,29 @@ async function readDraft(
 	actor: DraftActor,
 	id: string,
 ): Promise<StoredDraft | null> {
-	const row = await database
-		.prepare(
-			`SELECT ${DETAIL_COLUMNS} FROM expense_drafts d
-			 WHERE d.id = ?3 AND ${accessibleDraftSql("d", "?1", "?2")}`,
-		)
-		.bind(actor.householdId, actor.userId, id)
-		.first<DraftRow>();
+	const row = await prepareDraftRead(database, actor, id).first<DraftRow>();
 	return row ? mapStoredDraft(database, row, actor) : null;
+}
+
+/**
+ * Writes and reads the draft in one transaction. The answer is the version this write produced, or
+ * the one that refused it, and never a version someone else saved in between.
+ */
+async function writeAndReadDraft(
+	database: D1Database,
+	actor: DraftActor,
+	id: string,
+	write: D1PreparedStatement,
+): Promise<{ stored: StoredDraft | null; written: boolean }> {
+	const [written, read] = await database.batch<DraftRow>([
+		write,
+		prepareDraftRead(database, actor, id),
+	]);
+	const row = read.results[0];
+	return {
+		stored: row ? await mapStoredDraft(database, row, actor) : null,
+		written: written.meta.changes === 1,
+	};
 }
 
 export function findExpenseDraft(
@@ -277,7 +303,7 @@ async function changeDraft(
 	change: { allowed?: string; bindings: unknown[]; set: string },
 	now: Date,
 ): Promise<DraftRefusal | { draft: ExpenseDraft; kind: "updated" }> {
-	const result = await database
+	const update = database
 		.prepare(
 			`UPDATE expense_drafts
 			 SET version = version + 1, updated_at = ?5, updated_by_user_id = ?2, ${change.set}
@@ -292,10 +318,9 @@ async function changeDraft(
 			expectedVersion,
 			now.toISOString(),
 			...change.bindings,
-		)
-		.run();
-	const stored = await readDraft(database, actor, id);
-	if (result.meta.changes === 1 && stored) return { draft: stored.draft, kind: "updated" };
+		);
+	const { stored, written } = await writeAndReadDraft(database, actor, id, update);
+	if (written && stored) return { draft: stored.draft, kind: "updated" };
 	return draftRefusal(stored, expectedVersion) ?? { kind: "forbidden" };
 }
 
@@ -315,7 +340,7 @@ export function createExpenseDraft(
 ): Promise<Result<CreateDraftOutcome, DbError>> {
 	return safeDbCall(async () => {
 		const id = createId();
-		const inserted = await database
+		const insert = database
 			.prepare(
 				`INSERT INTO expense_drafts
 				 (id, household_id, created_by_user_id, creation_key, creation_hash, content, created_at,
@@ -333,12 +358,9 @@ export function createExpenseDraft(
 				creation?.hash ?? null,
 				JSON.stringify(content),
 				now.toISOString(),
-			)
-			.run();
-		if (inserted.meta.changes === 1) {
-			const stored = await readDraft(database, actor, id);
-			return stored ? { draft: stored.draft, kind: "created" } : { kind: "forbidden" };
-		}
+			);
+		const created = await writeAndReadDraft(database, actor, id, insert);
+		if (created.stored) return { draft: created.stored.draft, kind: "created" };
 		if (!creation) return { kind: "forbidden" };
 		const previous = await database
 			.prepare(
@@ -358,7 +380,13 @@ export function createExpenseDraft(
 
 export type SaveDraftOutcome = DraftRefusal | { draft: ExpenseDraft; kind: "updated" };
 
-/** Replaces only the fields in `patch`. */
+/**
+ * Replaces only the fields in `patch`, on exactly the version the actor saw.
+ *
+ * An older version is always refused, even when the draft already holds every value in `patch`: that
+ * alone cannot tell a retry from another tab that changed something else too. The refusal carries
+ * the current draft, so a client that lost the first answer can compare the whole draft.
+ */
 export function saveExpenseDraft(
 	actor: DraftActor,
 	id: string,
@@ -370,20 +398,17 @@ export function saveExpenseDraft(
 	return safeDbCall(async () => {
 		const stored = await readDraft(database, actor, id);
 		const refusal = draftRefusal(stored, expectedVersion);
-		if (refusal) {
-			// A retry of the save that produced the current version already has what it asked for.
-			const retried =
-				refusal.kind === "version_conflict" &&
-				refusal.draft.version === expectedVersion + 1 &&
-				stored!.updatedByUserId === actor.userId &&
-				Object.entries(patch).every(
-					([field, value]) =>
-						JSON.stringify(stored!.draft.content[field as keyof ExpenseDraftContent]) ===
-						JSON.stringify(value),
-				);
-			return retried ? { draft: refusal.draft, kind: "updated" } : refusal;
-		}
-		const content = JSON.stringify({ ...stored!.rawContent, ...patch });
+		if (refusal) return refusal;
+		const { draft, rawContent } = stored!;
+		const itemization = patch.itemization && {
+			...patch.itemization,
+			items: withLineIds(patch.itemization.items, draft.content.itemization?.items),
+		};
+		const content = JSON.stringify({
+			...rawContent,
+			...patch,
+			...(itemization ? { itemization } : {}),
+		});
 		return changeDraft(
 			database,
 			actor,
