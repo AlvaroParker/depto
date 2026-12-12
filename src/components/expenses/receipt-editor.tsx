@@ -730,13 +730,13 @@ export function ReceiptEditor({
 							<>
 								{removed.length ? (
 									<Button
-										className="shrink-0 px-3 @max-[25rem]:size-11 @max-[25rem]:p-0"
+										className="shrink-0 px-3 @max-md:size-11 @max-md:p-0"
 										onClick={undoRemoval}
 										title="Deshacer"
 										variant="ghost"
 									>
 										<Undo2 aria-hidden size={16} />
-										<span className="@max-[25rem]:sr-only">Deshacer</span>
+										<span className="@max-md:sr-only">Deshacer</span>
 									</Button>
 								) : null}
 								{original && !wide ? (
@@ -746,7 +746,9 @@ export function ReceiptEditor({
 										variant="ghost"
 									>
 										<ScanEye aria-hidden size={17} />
-										<span className={removed.length ? "@max-md:sr-only" : "@max-[20rem]:sr-only"}>
+										<span
+											className={removed.length ? "@max-[34rem]:sr-only" : "@max-[20rem]:sr-only"}
+										>
 											Original
 										</span>
 									</Button>
@@ -764,7 +766,7 @@ export function ReceiptEditor({
 									<span
 										className={removed.length ? "@max-[20rem]:sr-only" : "@max-[14rem]:sr-only"}
 									>
-										Pegar<span className="@max-md:sr-only"> líneas</span>
+										Pegar<span className="@max-lg:sr-only"> líneas</span>
 									</span>
 								</Button>
 							</>
