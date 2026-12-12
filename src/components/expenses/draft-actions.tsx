@@ -93,91 +93,93 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	}
 
 	return (
-		<div className="border-line bg-paper divide-line shadow-card min-w-0 divide-y rounded-3xl border">
-			<section aria-labelledby="publish-title" className="p-5">
-				<h2 className="font-semibold" id="publish-title">
-					{ready ? "Listo para publicar" : "Faltan datos para publicar"}
-				</h2>
-				<p className="text-ink-muted mt-1 text-sm leading-6">
-					{ready
-						? `Se registrará el gasto y se sumará a los saldos de la casa. ${
-								sendEmail
-									? "Avisaremos por correo a quienes participan."
-									: "No enviaremos avisos por correo."
-							}`
-						: "Completa lo que falta y vuelve a revisarlo. Nada se suma a los saldos hasta entonces."}
-				</p>
-				{error ? (
-					<p
-						className="border-danger/20 bg-danger/8 text-danger mt-4 rounded-xl border px-4 py-3 text-sm leading-6"
-						role="alert"
-					>
-						{error.message}{" "}
-						{error.expenseId ? (
-							<Link className="font-semibold underline" href={`/expenses/${error.expenseId}`}>
-								Ver el gasto
-							</Link>
-						) : null}
+		<>
+			<div className="border-line bg-paper divide-line shadow-card min-w-0 divide-y rounded-3xl border">
+				<section aria-labelledby="publish-title" className="p-5">
+					<h2 className="font-semibold" id="publish-title">
+						{ready ? "Listo para publicar" : "Todavía no se puede publicar"}
+					</h2>
+					<p className="text-ink-muted mt-1 text-sm leading-6">
+						{ready
+							? `Se registrará el gasto y se sumará a los saldos de la casa. ${
+									sendEmail
+										? "Avisaremos por correo a quienes participan."
+										: "No enviaremos avisos por correo."
+								}`
+							: "Completa lo que falta y vuelve a revisarlo. Nada se suma a los saldos hasta entonces."}
 					</p>
-				) : null}
-				{ready ? (
-					<Button className="mt-4 w-full" disabled={pending} onClick={publish}>
-						<Send aria-hidden size={17} />
-						{pending && action === "publish" ? "Publicando gasto…" : "Publicar gasto"}
-					</Button>
-				) : (
-					<Link
-						className="bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-accent mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-full px-5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
-						href={`${expenseDraftPath(draft.id)}/edit`}
-					>
-						Completar borrador
-					</Link>
-				)}
-			</section>
+					{error ? (
+						<p
+							className="border-danger/20 bg-danger/8 text-danger mt-4 rounded-xl border px-4 py-3 text-sm leading-6"
+							role="alert"
+						>
+							{error.message}{" "}
+							{error.expenseId ? (
+								<Link className="font-semibold underline" href={`/expenses/${error.expenseId}`}>
+									Ver el gasto
+								</Link>
+							) : null}
+						</p>
+					) : null}
+					{ready ? (
+						<Button className="mt-4 w-full" disabled={pending} onClick={publish}>
+							<Send aria-hidden size={17} />
+							{pending && action === "publish" ? "Publicando gasto…" : "Publicar gasto"}
+						</Button>
+					) : (
+						<Link
+							className="bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-accent mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-full px-5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
+							href={`${expenseDraftPath(draft.id)}/edit`}
+						>
+							Completar borrador
+						</Link>
+					)}
+				</section>
 
-			<section aria-labelledby="share-title" className="p-5">
-				<h2 className="flex items-center gap-2 font-semibold" id="share-title">
-					{shared ? <UsersRound aria-hidden size={17} /> : <LockKeyhole aria-hidden size={17} />}
-					{shared ? "Compartido con la casa" : "Solo tú lo ves"}
-				</h2>
-				<p className="text-ink-muted mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
-					{!shared
-						? `Si lo compartes, todas las personas de ${householdName} podrán verlo, editarlo y publicarlo.`
-						: draft.isCreator
-							? `Todas las personas de ${householdName} pueden verlo, editarlo y publicarlo.`
-							: `${draft.creatorName} lo compartió. Puedes editarlo y publicarlo.`}
-				</p>
-				{draft.isCreator ? (
-					<Button
-						className="mt-4 w-full"
-						disabled={pending}
-						onClick={toggleShared}
-						variant="secondary"
-					>
-						{pending && action === "share"
-							? "Guardando…"
-							: shared
-								? "Dejar de compartir"
-								: "Compartir con la casa"}
-					</Button>
-				) : null}
-				<p aria-live="polite" className="sr-only" role="status">
-					{announcement}
-				</p>
-			</section>
+				<section aria-labelledby="share-title" className="p-5">
+					<h2 className="flex items-center gap-2 font-semibold" id="share-title">
+						{shared ? <UsersRound aria-hidden size={17} /> : <LockKeyhole aria-hidden size={17} />}
+						{shared ? "Compartido con la casa" : "Solo tú lo ves"}
+					</h2>
+					<p className="text-ink-muted mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
+						{!shared
+							? `Si lo compartes, todas las personas de ${householdName} podrán verlo, editarlo y publicarlo.`
+							: draft.isCreator
+								? `Todas las personas de ${householdName} pueden verlo, editarlo y publicarlo.`
+								: `${draft.creatorName} lo compartió. Puedes editarlo y publicarlo.`}
+					</p>
+					{draft.isCreator ? (
+						<Button
+							className="mt-4 w-full"
+							disabled={pending}
+							onClick={toggleShared}
+							variant="secondary"
+						>
+							{pending && action === "share"
+								? "Guardando…"
+								: shared
+									? "Dejar de compartir"
+									: "Compartir con la casa"}
+						</Button>
+					) : null}
+					<p aria-live="polite" className="sr-only" role="status">
+						{announcement}
+					</p>
+				</section>
 
-			{draft.canDiscard ? (
-				<div className="p-3">
-					<Button
-						className="text-danger hover:text-danger-strong w-full"
-						disabled={pending}
-						onClick={() => setConfirming(true)}
-						variant="ghost"
-					>
-						<Trash2 aria-hidden size={16} /> Descartar borrador
-					</Button>
-				</div>
-			) : null}
+				{draft.canDiscard ? (
+					<div className="p-3">
+						<Button
+							className="text-danger hover:text-danger-strong w-full"
+							disabled={pending}
+							onClick={() => setConfirming(true)}
+							variant="ghost"
+						>
+							<Trash2 aria-hidden size={16} /> Descartar borrador
+						</Button>
+					</div>
+				) : null}
+			</div>
 
 			<Dialog
 				description={
@@ -200,6 +202,6 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 					</Button>
 				</div>
 			</Dialog>
-		</div>
+		</>
 	);
 }

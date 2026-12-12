@@ -326,10 +326,15 @@ function DraftForm({
 								: status}
 				</p>
 				<div className="flex flex-col-reverse gap-3 sm:flex-row">
-					<Button disabled={pending || !dirty} onClick={() => save("save")} variant="secondary">
+					{/* After a conflict these would fail again, so the choice above comes first. */}
+					<Button
+						disabled={pending || !dirty || Boolean(latest)}
+						onClick={() => save("save")}
+						variant="secondary"
+					>
 						{pending && busy === "save" ? "Guardando…" : "Guardar"}
 					</Button>
-					<Button disabled={pending} type="submit">
+					<Button disabled={pending || Boolean(latest)} type="submit">
 						<Save aria-hidden size={18} />
 						{pending && busy === "review" ? "Guardando…" : "Guardar y revisar"}
 					</Button>

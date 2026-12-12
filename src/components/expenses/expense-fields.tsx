@@ -444,7 +444,7 @@ export function ExpenseFields({
 					required={!draft}
 					value={fields.amountValue}
 				/>
-				<div className="grid max-w-full min-w-0 gap-2 text-sm font-medium">
+				<div className="grid max-w-full min-w-0 content-start gap-2 text-sm font-medium">
 					<label htmlFor="paidByParticipantId">¿Quién pagó?</label>
 					<select
 						aria-invalid={Boolean(errors.paidByParticipantId)}
