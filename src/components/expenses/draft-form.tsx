@@ -12,11 +12,11 @@ import {
 	changedFields,
 	compareRevisions,
 	type DraftEdit,
-	type DraftField,
+	submittedEdit,
 	draftPatch,
 	fieldValues,
 	hasUnsentReceipt,
-	holdsEdit,
+	confirmedPayments,
 	isLeftOut,
 	losesUnusedReceipt,
 	sameField,
@@ -26,6 +26,7 @@ import {
 import {
 	decidePayments,
 	decisionIds,
+	type PaymentDecision,
 	pendingDecisions,
 } from "@/components/expenses/draft-payments";
 import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
@@ -70,7 +71,6 @@ import { receiptIdentityFields } from "@/lib/types/receipt-identity";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import { amountsByPerson } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
-import { createId } from "@/lib/util/ids";
 
 interface DraftEditorProps {
 	draft: ExpenseDraft;
@@ -201,14 +201,14 @@ function DraftForm({
 		[base, comparison, roster],
 	);
 	/** What is never sent survives any choice about the stored draft: neither version has it. */
-	function onReload(next: LoadedDraft) {
+	function onReload(next: LoadedDraft, settled?: PaymentDecision[]) {
 		const extras = carryExtras(
 			latestExtras.current,
 			latestContent.current,
 			next.content ?? storedContent(next.base),
 			[...people, ...next.base.participants],
 		);
-		if (extras && !next.conflict && !next.unanswered) extras.reviewedPayments = [];
+		if (extras) extras.reviewedPayments = pendingDecisions(extras.reviewedPayments, settled);
 		reload({ extras, ...next, roster: rosterAfterMerge(next.base) });
 	}
 	const fields = useExpenseFields(
@@ -420,13 +420,7 @@ function DraftForm({
 		previous: DraftEdit | undefined,
 		decisions = reviewedPayments,
 	): DraftEdit {
-		const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
-		const edit = {
-			id: previous?.from.version === from.version ? previous.id : createId(),
-			from,
-			reviewedPayments: decisions,
-			fields: [...new Set([...(previous?.fields ?? []), ...changed])],
-		};
+		const edit = submittedEdit(from, sent, decisions, previous);
 		setUnanswered(edit);
 		return edit;
 	}
@@ -452,13 +446,17 @@ function DraftForm({
 		const current = error.code === "DRAFT_VERSION_CONFLICT" ? error.draft : undefined;
 		// A returned editor can already have discarded this edit using the same ID.
 		// Only the active form may issue a follow-up write.
-		if (!current || !mounted.current || !holdsEdit(current, edit)) {
+		const confirmed = current && confirmedPayments(current, edit);
+		if (!current || !mounted.current || !confirmed) {
 			// A refusal rules out this request, but an earlier attempt may have landed.
 			const unresolved = current || error.errors || isClosed(error) ? previous : edit;
 			setUnanswered(unresolved);
 			return Err({ error, unresolved });
 		}
-		if (Object.keys(changedFields(sent, storedContent(current))).length === 0) {
+		if (
+			!pendingDecisions(edit.reviewedPayments, confirmed).length &&
+			Object.keys(changedFields(sent, storedContent(current))).length === 0
+		) {
 			setUnanswered(undefined);
 			return Ok(current);
 		}
@@ -482,6 +480,7 @@ function DraftForm({
 			people,
 		);
 		const asks =
+			latestExtras.current.reviewedPayments.length > 0 ||
 			mine.length > 0 ||
 			overlapping.length > 0 ||
 			losesUnusedReceipt(latestExtras.current, storedContent(error.draft), stored);
@@ -494,8 +493,8 @@ function DraftForm({
 		setComparison({ latest: error.draft, edit: unresolved, members: participants });
 	}
 
-	function acknowledge(saved: ExpenseDraft, edit?: DraftEdit) {
-		fields.draftSaved(edit?.reviewedPayments);
+	function acknowledge(saved: ExpenseDraft, decisions: PaymentDecision[]) {
+		fields.draftSaved(decisions);
 		if (!sameField("shareAllocations", initial, saved.content)) setUnreviewed(null);
 		setUnanswered(undefined);
 		setBase(saved);
@@ -525,7 +524,7 @@ function DraftForm({
 				}
 				const saved = result.val;
 				if (!mounted.current) {
-					settleUnsaved(editor, content, saved, leftOut);
+					settleUnsaved(editor, content, saved, edit.reviewedPayments, leftOut);
 					router.refresh();
 					return;
 				}
@@ -543,7 +542,7 @@ function DraftForm({
 					resume(saved, "Borrador guardado.");
 					return;
 				}
-				acknowledge(saved, edit);
+				acknowledge(saved, edit.reviewedPayments);
 				// The fields stay open while saving. Anything written since then is not stored yet.
 				if (later) {
 					setLaterEdits(true);
@@ -563,23 +562,29 @@ function DraftForm({
 	}
 
 	function load(next: ExpenseDraft, keepUnsent: boolean) {
-		onReload({
-			base: next,
-			status: "Estás viendo la última versión guardada.",
-			...(keepUnsent ? {} : { extras: undefined }),
-		});
+		onReload(
+			{
+				base: next,
+				status: "Estás viendo la última versión guardada.",
+				...(keepUnsent ? {} : { extras: undefined }),
+			},
+			reviewedPayments,
+		);
 		router.refresh();
 	}
 
 	/** Starts the form again from a saved version, keeping what was written while it was saved. */
 	function resume(saved: ExpenseDraft, status: string) {
-		onReload({
-			base: saved,
-			content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
-			invalidAmounts: latestInvalid.current,
-			focusId: document.activeElement?.id,
-			status,
-		});
+		onReload(
+			{
+				base: saved,
+				content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
+				invalidAmounts: latestInvalid.current,
+				focusId: document.activeElement?.id,
+				status,
+			},
+			reviewedPayments,
+		);
 		router.refresh();
 	}
 
@@ -610,13 +615,15 @@ function DraftForm({
 		// payment may have changed again while the comparison was open.
 		if (
 			!attempt &&
-			(discard || !choice.payments.length) &&
+			(discard || (!choice.payments.length && !reviewedPayments.length)) &&
 			Object.keys(changedFields(merged, storedContent(latest))).length === 0
 		)
 			return load(latest, keepUnsent);
 		const extras = carryExtras(fields.extras, content, merged, [...people, ...latest.participants]);
-		if (!discard && extras) {
-			extras.reviewedPayments = decidePayments(extras.reviewedPayments, choice.payments);
+		if (extras) {
+			extras.reviewedPayments = discard
+				? []
+				: decidePayments(extras.reviewedPayments, choice.payments);
 		}
 		// A second conflict and Back must both start from exactly the submitted choice.
 		const selected = { base: latest, content: merged, extras };
@@ -653,7 +660,7 @@ function DraftForm({
 				return;
 			}
 			if (!mounted.current) {
-				settleUnsaved(editor, merged, result.val);
+				settleUnsaved(editor, merged, result.val, edit.reviewedPayments);
 				router.refresh();
 				return;
 			}
@@ -686,8 +693,9 @@ function DraftForm({
 		}
 		const error = result.val;
 		if (error.code === "DRAFT_VERSION_CONFLICT" && error.draft) {
-			if (holdsEdit(error.draft, unanswered)) {
-				acknowledge(error.draft, unanswered);
+			const decisions = confirmedPayments(error.draft, unanswered);
+			if (decisions) {
+				acknowledge(error.draft, decisions);
 				router.refresh();
 				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
 			}

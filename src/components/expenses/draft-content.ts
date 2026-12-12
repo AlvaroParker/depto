@@ -13,6 +13,7 @@ import {
 	manualAmounts,
 	unsettledMarks,
 } from "@/lib/util/expense-shares";
+import { createId } from "@/lib/util/ids";
 import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
@@ -21,6 +22,7 @@ export type DraftField = keyof ExpenseDraftContent;
 export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
+	lineName?: { id: string; name: string };
 	/** Parts of the receipt decided here. Its other lines are decided apart. */
 	receipt?: { lineIds: string[]; order: ReadonlyMap<string, number> } | "discount";
 }
@@ -149,18 +151,53 @@ export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 	);
 }
 
-/** Only one PATCH can win on a version. Retrying from that version keeps the same edit ID. */
+/** Only one PATCH can win on a version. Keep its choices distinct from later decisions. */
 export interface DraftEdit {
 	id: string;
 	from: ExpenseDraft;
-	/** The payment choices this submission would confirm. */
-	reviewedPayments?: PaymentDecision[];
+	reviewedPayments: PaymentDecision[];
+	earlier?: ReadonlyMap<string, PaymentDecision[]>;
+	/** A name restored after submission is no longer an independent rename. */
+	renamedLines: ReadonlySet<string>;
 	/** A field restored to its original value can be an intentional reversal of an uncertain write. */
 	fields: DraftField[];
 }
 
-export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
-	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
+export function submittedEdit(
+	from: ExpenseDraft,
+	sent: ExpenseDraftContent,
+	decisions: PaymentDecision[],
+	previous?: DraftEdit,
+): DraftEdit {
+	const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
+	const renamedLines = new Set(previous?.renamedLines);
+	if (changed.includes("itemization")) {
+		const labels = new Map(sent.itemization?.items.map((item) => [item.id, item.label]));
+		for (const line of from.content.itemization?.items ?? []) {
+			if (line.id && labels.get(line.id) !== line.label) renamedLines.add(line.id);
+		}
+	}
+	// A retry can have different decisions even when the patch is identical.
+	// Only attempts on this version can still win.
+	const retry = previous?.from.version === from.version ? previous : undefined;
+	const reuse = retry && retry.reviewedPayments === decisions;
+	return {
+		id: reuse ? retry.id : createId(),
+		earlier:
+			retry && !reuse
+				? new Map(retry.earlier).set(retry.id, retry.reviewedPayments)
+				: retry?.earlier,
+		from,
+		renamedLines,
+		reviewedPayments: decisions,
+		fields: [...new Set([...(previous?.fields ?? []), ...changed])],
+	};
+}
+
+/** An empty list confirms an edit with no payment choices. Undefined means no matching write. */
+export function confirmedPayments(draft: ExpenseDraft, edit?: DraftEdit) {
+	if (!edit || draft.version !== edit.from.version + 1 || !draft.lastEditId) return;
+	return draft.lastEditId === edit.id ? edit.reviewedPayments : edit.earlier?.get(draft.lastEditId);
 }
 
 const SPLIT = ["itemization", "splitMode", "shareAllocations"] as const satisfies DraftField[];
@@ -281,43 +318,56 @@ function paymentChanges(
 	return changed;
 }
 
-/** A receipt with a payment normally stays together. If the other editor only
- * renamed products, keep those names on the corresponding local lines. Any
- * deletion, reorder, ambiguous identity or competing rename still needs review. */
+/** A rename can travel with a different price or payment in either direction.
+ * Never infer an identity from a position, or change whether a row is blank. */
 function independentNames(
 	base: ExpenseDraftContent,
 	local: ExpenseDraftContent,
 	stored: ExpenseDraftContent,
+	edit?: DraftEdit,
 ) {
-	const before = base.itemization;
-	const after = stored.itemization;
-	if (
-		!before ||
-		!after ||
-		!local.itemization ||
-		before.items.length !== after.items.length ||
-		before.discountMinor !== after.discountMinor ||
-		!sameField("initialPaidParticipantIds", base, stored) ||
-		DEBT_FIELDS.some((field) => field !== "itemization" && !sameField(field, base, stored))
-	)
-		return;
-	const own = new Map(local.itemization.items.map((item) => [item.id, item]));
-	if (own.size !== local.itemization.items.length) return;
-	const changed = new Map<string, string>();
-	for (const [index, line] of before.items.entries()) {
-		const next = after.items[index];
-		if (!line.id || next.id !== line.id || !sameLineContent({ ...line, label: next.label }, next))
-			return;
-		if (line.label === next.label) continue;
-		const item = own.get(line.id);
-		if (!item || (item.label !== line.label && item.label !== next.label)) return;
-		changed.set(line.id, next.label);
-	}
-	if (!changed.size) return;
-	const items = local.itemization.items.map((item) =>
-		item.id && changed.has(item.id) ? { ...item, label: changed.get(item.id)! } : item,
+	const labels = new Map<string, string>();
+	const mine: DraftFieldGroup[] = [];
+	const theirs: DraftFieldGroup[] = [];
+	const receipts = [base, local, stored].map((c) => c.itemization?.items ?? []);
+	const [before, own, latest] = receipts.map(
+		(items) => new Map(items.map((item) => [item.id, item.label])),
 	);
-	return { content: { ...local, itemization: { ...local.itemization, items } }, changed };
+	if (
+		[before, own, latest].some(
+			(lines, i) => lines.has(undefined) || lines.size !== receipts[i].length,
+		)
+	)
+		return { labels, mine, theirs };
+	// Order decides discount pesos. Show the original alternatives for a reorder.
+	const numbers = lineNumbers(base, stored, local);
+	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
+		return { labels, mine, theirs };
+	for (const [id, original] of before) {
+		const left = own.get(id);
+		const right = latest.get(id);
+		if (!id || !original || !left || !right || edit?.renamedLines.has(id)) continue;
+		if (left === right) {
+			if (left !== original) labels.set(id, left);
+			continue;
+		}
+		if (left !== original && right !== original) continue;
+		const changed = left !== original ? mine : theirs;
+		const name = left !== original ? left : right;
+		labels.set(id, name);
+		changed.push({ fields: [], label: "Nombre de la línea", lineName: { id, name } });
+	}
+	return { labels, mine, theirs };
+}
+
+function withNames(content: ExpenseDraftContent, labels: Map<string, string>) {
+	const receipt = content.itemization;
+	if (!receipt || !labels.size) return content;
+	const items = receipt.items.map((item) => {
+		const label = item.id && labels.get(item.id);
+		return label && label !== item.label ? { ...item, label } : item;
+	});
+	return { ...content, itemization: { ...receipt, items } };
 }
 
 /** The open form, conflict choices and Back must agree about which edits need a decision. */
@@ -331,10 +381,11 @@ export function compareRevisions(
 ) {
 	const original = storedContent(opened);
 	const prior = edit && edit.from.version !== opened.version ? storedContent(edit.from) : original;
-	const theirs = storedContent(latest);
-	const names = independentNames(prior, local, theirs);
-	const mine = names?.content ?? local;
-	const base = names ? { ...prior, itemization: theirs.itemization } : prior;
+	const saved = storedContent(latest);
+	const names = independentNames(prior, local, saved, edit);
+	const mine = withNames(local, names.labels);
+	const base = withNames(prior, names.labels);
+	const theirs = withNames(saved, names.labels);
 	// If there are unseen revisions we cannot tell whether a collaborator undid our
 	// edit. With one new revision, only a change since opening or confirming it matters.
 	const disputed =
@@ -382,14 +433,32 @@ export function compareRevisions(
 		)
 			disputed.push("initialPaidParticipantIds");
 	}
-	const comparison = compareDrafts(base, mine, theirs, disputed);
+	let comparison = compareDrafts(base, mine, theirs, disputed);
+	// Even if the other editor didn't change this person's share, their discount
+	// or participant changes may affect the lines we assigned here. Check the
+	// actual combined result before offering to save it or restoring it on Back.
+	if (reviewedPayments.length && !disputed.includes("initialPaidParticipantIds")) {
+		const combined = mergeDrafts(mine, theirs, comparison.mine);
+		const changed = paymentChanges(mine, combined, reviewedPayments, order);
+		// With competing line choices there isn't a single proposed combination.
+		// Keep those alternatives intact so picking a line can't change a reviewed share.
+		const splitChoice = comparison.overlapping.some(
+			(group) => group.receipt || DEBT_FIELDS.some((field) => group.fields.includes(field)),
+		);
+		if (changed.size || splitChoice) {
+			for (const id of splitChoice ? reviewedPayments : changed) payments.add(id);
+			comparison = compareDrafts(base, mine, theirs, [...disputed, "initialPaidParticipantIds"]);
+		}
+	}
+	comparison.mine.push(...names.mine);
+	comparison.theirs.push(...names.theirs);
 	const chosePayments = comparison.overlapping.some((group) =>
 		group.fields.includes("initialPaidParticipantIds"),
 	);
 	return {
 		...comparison,
 		local: mine,
-		renamed: names?.changed,
+		remote: theirs,
 		paymentChoices: chosePayments ? [...payments] : [],
 	};
 }
@@ -617,7 +686,10 @@ export function mergeDrafts(
 				: theirs.itemization.items,
 		};
 	}
-	return merged;
+	const labels = new Map(
+		keepMine.flatMap(({ lineName }) => (lineName ? [[lineName.id, lineName.name] as const] : [])),
+	);
+	return withNames(merged, labels);
 }
 
 /** Puts what was written after `sent` on top of a newer stored version. The latest edit wins. */

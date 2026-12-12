@@ -225,6 +225,11 @@ function describer(
 		splitMode: SPLIT_LABEL,
 	};
 	return (group, content, other) => {
+		if (group.lineName) {
+			return [
+				{ label: `${group.label} ${numbers.get(group.lineName.id)}`, value: group.lineName.name },
+			];
+		}
 		if (group.receipt === "discount") {
 			return [{ label: group.label, value: formatMoney(content.itemization?.discountMinor ?? 0) }];
 		}
@@ -341,13 +346,12 @@ export function DraftConflict({
 	const panel = useRef<HTMLElement>(null);
 	const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
 	const [unanswered, setUnanswered] = useState(false);
-	const theirs = storedContent(latest);
 	const {
 		local: mine,
 		mine: onlyMine,
 		overlapping,
 		paymentChoices,
-		renamed,
+		remote: theirs,
 		theirs: onlyTheirs,
 	} = compareRevisions(base, written, latest, edit, reviewedPayments, participants);
 	// A namesake added in the competing version must not take a number already
@@ -363,7 +367,8 @@ export function DraftConflict({
 		);
 	const numbers = lineNumbers(storedContent(edit?.from ?? base), theirs, mine);
 	const describe = describer(expenseKinds, [...participants, ...others], numbers, paymentChoices);
-	const edited = onlyMine.length > 0 || overlapping.length > 0;
+	const checkingPayment = reviewedPayments.length > 0 && !onlyMine.length && !overlapping.length;
+	const edited = onlyMine.length > 0 || overlapping.length > 0 || checkingPayment;
 	const other = latest.updatedByName;
 
 	useEffect(() => {
@@ -384,10 +389,6 @@ export function DraftConflict({
 	}
 
 	const theirChanges = [
-		...[...(renamed ?? [])].map(([lineId, value]) => ({
-			label: `Nombre de la línea ${numbers.get(lineId)}`,
-			value: value || "Sin nombre",
-		})),
 		...onlyTheirs.flatMap((group) => describe(group, theirs, mine)),
 		...(sameReceipt(latest, base)
 			? []
@@ -416,9 +417,11 @@ export function DraftConflict({
 				<p className="text-ink-muted">
 					{overlapping.length > 0
 						? "Las dos versiones cambian lo mismo. Elige cuál guardar en cada caso."
-						: edited
-							? "Las dos versiones cambian cosas distintas, así que se pueden guardar juntas."
-							: "Carga la versión guardada para seguir."}
+						: checkingPayment
+							? "Tu decisión sobre quién ya pagó sigue sin confirmar. Guárdala con esta versión o descártala."
+							: edited
+								? "Las dos versiones cambian cosas distintas, así que se pueden guardar juntas."
+								: "Carga la versión guardada para seguir."}
 				</p>
 				{note ? <p className="mt-1">{note}</p> : null}
 			</div>

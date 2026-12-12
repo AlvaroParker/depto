@@ -403,6 +403,68 @@ describe("editing a stored draft", () => {
 		expect(within(comparison).getByRole("button", { name: /Guardar mis cambios/ })).toBeVisible();
 	});
 
+	it("keeps a later payment choice when the refused save only meets another description", async () => {
+		const reply = Promise.withResolvers<Response>();
+		const saved = draftWith(2, { description: "Con fruta", initialPaidParticipantIds: [CAMILA] });
+		const saves = serve(reply.promise, { conflict: draftWith(3, { description: "Con fruta" }) });
+		const user = edit(draftWith(1, { initialPaidParticipantIds: [CAMILA] }));
+		await user.type(description(), "Con fruta");
+		await user.click(save());
+		const mark = screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ });
+		await user.click(mark);
+		await user.click(mark);
+		await act(async () =>
+			reply.resolve(
+				Response.json(
+					{ code: "DRAFT_VERSION_CONFLICT", draft: saved, message: "" },
+					{ status: 409 },
+				),
+			),
+		);
+		await user.click(screen.getByRole("button", { name: /Guardar mis cambios/ }));
+		expect(saves[1]).toMatchObject({ version: 2, content: {} });
+		expect(await screen.findByRole("radio", { name: /Tu cambio.*Camila/ })).toBeVisible();
+	});
+
+	it("only acknowledges the payment decisions in the retry that actually reached storage", async () => {
+		const third = { id: "trinidad", name: "Trinidad", slug: "trinidad", sortOrder: 3 };
+		const people = [...participants, third];
+		const split = (version: number, ids: string[]) =>
+			draftWith(version, {
+				amountMinor: 9_000,
+				participantIds: people.map(({ id }) => id),
+				initialPaidParticipantIds: ids,
+			});
+		const reply = Promise.withResolvers<Response>();
+		const saves = serve(null, reply.promise);
+		const user = edit(split(1, []), people);
+		await user.click(screen.getByRole("checkbox", { name: /Camila\s*\$3\.000/ }));
+		await user.click(save());
+		await screen.findByRole("alert");
+		const trinidad = screen.getByRole("checkbox", { name: /Trinidad\s*\$3\.000/ });
+		await user.click(trinidad);
+		await user.click(trinidad);
+		await user.type(description(), "Con fruta");
+		await user.click(save());
+		cleanup();
+		// Back sees the first save. The pending choice for Trinidad only went with the second.
+		const first = { ...split(2, [CAMILA]), lastEditId: saves[0].editId };
+		edit(first, people);
+		await act(async () =>
+			reply.resolve(
+				Response.json(
+					{ code: "DRAFT_VERSION_CONFLICT", draft: first, message: "" },
+					{ status: 409 },
+				),
+			),
+		);
+		serve({ conflict: split(3, [CAMILA, third.id]) });
+		await user.click(save());
+		expect(description()).toHaveValue("Con fruta");
+		expect(await screen.findByRole("radio", { name: /Guardado por.*Trinidad/ })).toBeVisible();
+		expect(screen.getByRole("radio", { name: /Tu cambio.*Camila/ })).toBeVisible();
+	});
+
 	it("retires an interrupted payment choice once a later receipt request confirms it", async () => {
 		const receipt = { contentType: "image/png", filename: "pan.png", sizeBytes: 25 };
 		const other = { ...draftWith(2, { amountMinor: 30_000 }), receipt };
@@ -772,6 +834,132 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("checks a selected pending amount after combining another line and a discount", async () => {
+			const split = (owner: string, tea: number, discountMinor: number) => ({
+				amountMinor: 10_000,
+				itemization: {
+					discountMinor,
+					items: [
+						{ ...bread, participantIds: [owner], netAmountMinor: 6_000 },
+						{ ...meat, label: "Té", netAmountMinor: tea },
+						{ ...bread, id: "fee", label: "Despacho", type: "charge" as const },
+					],
+				},
+			});
+			const base = draftWith(2, split(ALVARO, 4_000, 1_000));
+			const chosen = split(CAMILA, 4_000, 1_000);
+			// The saved share is still $1,000, but mixing both edits would turn $6,400 into $5,909.
+			keepUnsaved({
+				base,
+				content: { ...base.content, ...chosen },
+				extras: {
+					pastedText: "",
+					reopenedMarks: [],
+					reviewedPayments: [{ participantId: CAMILA }],
+				},
+			});
+			const saves = serve(draftWith(4, chosen));
+			const user = edit(draftWith(3, split(ALVARO, 5_000, 2_000)));
+			const mine = screen.getByRole("radio", { name: /Tu cambio.*Pendiente.*Camila \$6\.400/ });
+			expect(
+				screen.getByRole("radio", { name: /Guardado por.*Pendiente.*Camila \$1\.000/ }),
+			).toBeVisible();
+			await user.click(mine);
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			expect(saves[0]).toMatchObject({ version: 3, content: { itemization: chosen.itemization } });
+		});
+
+		it("keeps a pending choice when only the attachment save succeeds after Back", async () => {
+			const receiptFile = { contentType: "image/png", filename: "pan.png", sizeBytes: 25 };
+			const original = draftWith(1, {
+				...receipt([bread, meat]),
+				initialPaidParticipantIds: [CAMILA],
+			});
+			const user = edit({ ...original, receipt: receiptFile });
+			serve(null);
+			await user.click(mark());
+			await user.click(save());
+			await screen.findByRole("alert");
+			const reply = Promise.withResolvers<Response>();
+			vi.stubGlobal("fetch", () => reply.promise);
+			await user.click(screen.getByRole("button", { name: "Quitar comprobante" }));
+			screen.getByRole("button", { name: "Quitar" }).focus();
+			await user.keyboard("{Enter}");
+			cleanup();
+			await act(async () => reply.resolve(Response.json({ draft: { ...original, version: 2 } })));
+			edit(
+				draftWith(
+					3,
+					receipt([
+						{ ...bread, netAmountMinor: 2_000 },
+						{ ...meat, netAmountMinor: 4_000 },
+					]),
+				),
+			);
+			expect(
+				screen.getByRole("radio", { name: /Tu cambio.*Pendiente.*Camila \$1\.000/ }),
+			).toBeVisible();
+			expect(
+				screen.getByRole("radio", { name: /Guardado por.*Pendiente.*Camila \$2\.000/ }),
+			).toBeVisible();
+		});
+
+		it("asks before restoring a product name when an unanswered rename may already be saved", async () => {
+			const original = receipt([bread, meat]);
+			const user = edit(draftWith(1, original));
+			const other = draftWith(3, {
+				...receipt([{ ...bread, label: "Pan integral" }, meat]),
+				description: "Con fruta",
+			});
+			const saves = serve(
+				null,
+				{ conflict: other },
+				draftWith(4, { ...original, description: "Con fruta" }),
+			);
+			const label = screen.getByLabelText("Nombre del producto 1");
+			await user.type(label, " integral");
+			await user.click(save());
+			await screen.findByRole("alert");
+			await user.clear(label);
+			await user.type(label, "Pan");
+			await user.click(save());
+			await user.click(await screen.findByRole("radio", { name: /Tu cambio.*Pan/ }));
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			expect(saves[2]).toMatchObject({
+				version: 3,
+				content: { itemization: original.itemization },
+			});
+			expect(description()).toHaveValue("Con fruta");
+		});
+
+		it("keeps a local product rename with the newer confirmed payment and prices", async () => {
+			const latest = {
+				...receipt([
+					{ ...bread, netAmountMinor: 2_000 },
+					{ ...meat, netAmountMinor: 4_000 },
+				]),
+				initialPaidParticipantIds: [CAMILA],
+			};
+			const expected = receipt([
+				{ ...bread, label: "Pan integral", netAmountMinor: 2_000 },
+				{ ...meat, netAmountMinor: 4_000 },
+			]);
+			const saved = draftWith(2, latest);
+			const saves = serve({ conflict: saved }, draftWith(3, { ...latest, ...expected }));
+			const user = edit(draftWith(1, receipt([bread, meat])));
+			await user.type(screen.getByLabelText("Nombre del producto 1"), " integral");
+			await user.click(save());
+			const panel = await screen.findByRole("region", { name: /guardó cambios/ });
+			expect(within(panel).queryAllByRole("radio")).toHaveLength(0);
+			expect(panel).toHaveTextContent("Pan integral");
+			expect(panel).toHaveTextContent(/Camila \$2\.000/);
+			await user.click(within(panel).getByRole("button", { name: /Guardar mis cambios/ }));
+			expect(saves[1]).toMatchObject({
+				version: 2,
+				content: { itemization: expected.itemization, initialPaidParticipantIds: [CAMILA] },
+			});
+		});
+
 		it("keeps a reconfirmed payment in the comparison when a collaborator also renamed a product", async () => {
 			const original = draftWith(1, {
 				...receipt([bread, meat]),
@@ -790,13 +978,27 @@ describe("editing a stored draft", () => {
 			expect(
 				within(choice).getByRole("radio", { name: /Tu cambio.*Camila.*\$1\.000/ }),
 			).toBeVisible();
-			expect(
-				within(choice).getByRole("radio", { name: /Guardado.*Pan integral.*Nadie/ }),
-			).toBeVisible();
+			expect(within(choice).getByRole("radio", { name: /Guardado.*Nadie/ })).toBeVisible();
+			expect(choice).toHaveTextContent("Nombre de la línea 1: Pan integral");
+			// Keeping our payment must also preserve their independent rename.
+			const saves = serve(
+				draftWith(3, {
+					...original.content,
+					...receipt([{ ...bread, label: "Pan integral" }, meat]),
+					description: "Del sábado",
+				}),
+			);
+			await user.click(within(choice).getByRole("radio", { name: /Tu cambio/ }));
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			expect(saves[0].content).toEqual({
+				description: "Del sábado",
+				initialPaidParticipantIds: [CAMILA],
+			});
 		});
 
 		it.each([
 			"the next conflict",
+			"a rename while still editing",
 			"Back during the save",
 			"Back through an unrelated rename",
 			"Back through a rename without a description",
@@ -806,8 +1008,9 @@ describe("editing a stored draft", () => {
 				initialPaidParticipantIds: [CAMILA],
 			});
 			const pending = draftWith(2, receipt([bread, meat]));
-			const rename = when.startsWith("Back through");
-			const empty = when.endsWith("without a description");
+			const stillEditing = when === "a rename while still editing";
+			const rename = stillEditing || when.startsWith("Back through");
+			const empty = stillEditing || when.endsWith("without a description");
 			const renamed = receipt([{ ...bread, label: "Pan integral" }, meat]);
 			const newer = rename ? draftWith(3, renamed) : { ...paid, version: 3 };
 			const reply = Promise.withResolvers<Response>();
@@ -815,14 +1018,13 @@ describe("editing a stored draft", () => {
 			const user = edit(paid);
 			await user.click(mark());
 			await user.click(mark());
-			if (empty) await user.type(screen.getByLabelText("Nombre del producto 1"), " dulce");
-			else await user.type(description(), "Con fruta");
+			if (!empty) await user.type(description(), "Con fruta");
 			await user.click(save());
 			await user.click(await screen.findByRole("radio", { name: /Guardado por.*Nadie/ }));
 			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
 			expect(saves[1].version).toBe(2);
 			expect(saves[1].content).toEqual(empty ? {} : { description: "Con fruta" });
-			if (when !== "the next conflict") {
+			if (when.startsWith("Back")) {
 				cleanup();
 				edit(newer);
 			}
@@ -834,7 +1036,13 @@ describe("editing a stored draft", () => {
 					),
 				),
 			);
-			if (rename) {
+			if (stillEditing) {
+				const next = serve({
+					conflict: draftWith(4, { ...renamed, initialPaidParticipantIds: [CAMILA] }),
+				});
+				await user.click(screen.getByRole("button", { name: /Guardar mis cambios/ }));
+				expect(next[0]).toMatchObject({ version: 3, content: {} });
+			} else if (rename) {
 				expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
 				expect(screen.getByLabelText("Nombre del producto 1")).toHaveValue("Pan integral");
 				if (empty) {
@@ -844,7 +1052,7 @@ describe("editing a stored draft", () => {
 				serve({ conflict: draftWith(4, { ...renamed, initialPaidParticipantIds: [CAMILA] }) });
 				await user.click(save());
 			}
-			expect(description()).toHaveValue("Con fruta");
+			expect(description()).toHaveValue(stillEditing ? "" : "Con fruta");
 			expect(await screen.findByRole("radio", { name: /Tu cambio.*Nadie/ })).toBeVisible();
 			expect(screen.getByRole("radio", { name: /Guardado por.*Camila.*\$1\.000/ })).toBeVisible();
 		});
@@ -874,11 +1082,8 @@ describe("editing a stored draft", () => {
 					}),
 				);
 				const user = edit(split(1, 1_000, true));
-				if (localPaid) {
-					const label = screen.getByLabelText("Nombre del producto 1");
-					await user.clear(label);
-					await user.type(label, "Pan blanco");
-				} else await user.click(mark());
+				await user.click(mark());
+				if (localPaid) await user.click(mark());
 				if (note) await user.type(description(), note);
 				await user.click(save());
 				await user.click(
@@ -920,7 +1125,8 @@ describe("editing a stored draft", () => {
 					draftWith(4, pending(2_000)),
 				);
 				const user = edit(draftWith(1, { ...pending(1_000), initialPaidParticipantIds: [CAMILA] }));
-				await user.type(screen.getByLabelText("Nombre del producto 1"), " dulce");
+				await user.click(mark());
+				await user.click(mark());
 				await user.click(save());
 				await user.click(await screen.findByRole("radio", { name: /Guardado por.*Nadie/ }));
 				const confirm = () => screen.getByRole("button", { name: /Guardar lo elegido/ });

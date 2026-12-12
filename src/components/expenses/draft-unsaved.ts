@@ -8,13 +8,17 @@ import {
 	compareRevisions,
 	type DraftEdit,
 	hasUnsentReceipt,
-	holdsEdit,
+	confirmedPayments,
 	isLeftOut,
 	losesUnusedReceipt,
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
-import { decisionIds, pendingDecisions } from "@/components/expenses/draft-payments";
+import {
+	decisionIds,
+	type PaymentDecision,
+	pendingDecisions,
+} from "@/components/expenses/draft-payments";
 import type {
 	FormExtras,
 	InvalidAmounts,
@@ -108,11 +112,11 @@ function withoutOverlap(
 }
 
 /** An acknowledgement settles only the choices that went with that request. */
-function acknowledgedExtras({ extras, unanswered }: UnsavedDraft) {
+function acknowledgedExtras({ extras }: UnsavedDraft, confirmed?: PaymentDecision[]) {
 	return (
 		extras && {
 			...extras,
-			reviewedPayments: pendingDecisions(extras.reviewedPayments, unanswered?.reviewedPayments),
+			reviewedPayments: pendingDecisions(extras.reviewedPayments, confirmed),
 		}
 	);
 }
@@ -134,11 +138,12 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	if (conflict && conflict.version > stored.version) stored = conflict;
 	const confirmed = unsaved.unanswered?.from ?? unsaved.base;
 	// An edit reversed after a lost response still needs saving against its committed version.
-	if (holdsEdit(stored, unsaved.unanswered))
+	const decisions = confirmedPayments(stored, unsaved.unanswered);
+	if (decisions)
 		return {
 			base: stored,
 			content: unsaved.content,
-			extras: acknowledgedExtras(unsaved),
+			extras: acknowledgedExtras(unsaved, decisions),
 			roster: unsaved.roster,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
@@ -173,13 +178,15 @@ export function settleUnsaved(
 	editor: symbol,
 	sent: ExpenseDraftContent,
 	stored: ExpenseDraft,
+	/** A file-only write doesn't acknowledge any content decisions. */
+	confirmed?: PaymentDecision[],
 	/** The lines someone agreed to leave out of that save. */
 	leftOut?: UnusedReceipt,
 ): void {
 	const unsaved = readUnsaved(stored.id);
 	if (unsaved?.editor !== editor) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
-	const carried = carryExtras(acknowledgedExtras(unsaved), unsaved.content, content, [
+	const carried = carryExtras(acknowledgedExtras(unsaved, confirmed), unsaved.content, content, [
 		...(unsaved.roster?.people ?? unsaved.base.participants),
 		...stored.participants,
 	]);

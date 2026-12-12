@@ -94,10 +94,11 @@ An answer can be lost after the server did the work. What is safe to repeat depe
 Each successful change answers with the version it wrote, read in the same transaction, so a later
 change by someone else never appears in it.
 
-The web editor sends a random `editId` (UUID) for each version it edits. After a lost response it
-keeps that ID until the save is resolved, even if someone undoes the edit in the form. Only the
-account that wrote the current version can see its `lastEditId`. A retry can continue on the next
-version only when that ID matches. Equal values alone could reflect a decision made in another tab.
+The web editor sends a random `editId` (UUID) with a content save. Retries on the same version
+reuse that ID until someone revisits a payment decision. The tab remembers which choices went
+with each ID until the version is resolved. Only the account that wrote the current version can
+see its `lastEditId`. A retry can continue on the next version only when that ID matches one of
+these attempts. Equal values alone could reflect a decision made in another tab.
 Sharing or changing a receipt clears the ID. If the user reverted everything, the editor sends an
 empty versioned patch. That either supersedes an outstanding request or lets the editor reconcile
 the version already saved. Discarding edits in the form follows the same rule. If a later revision
@@ -110,9 +111,12 @@ If a merge or discard is interrupted, the form shows the submitted choice. Editi
 returning through Back all start from that choice. A payment decision includes the amount and who
 owes whom, even when the person chooses to leave it pending. Choosing the stored option still checks
 the draft version, even if the content patch is empty. A later change to the amount, creditor or
-payment status requires another choice. A description change or an independent product rename keeps
-the decision. The reply confirms each person's submitted choice separately, so changes made while
-waiting remain open. An editor that has already closed can receive a response but cannot send a
+payment status requires another choice. The editor checks the combined amounts too. For example,
+a change to the discount can affect a product assigned in the other version. An independent rename
+on either side stays with the same product. A reorder still needs review when it conflicts with
+another line edit, since the order can move a rounding peso. Only a confirmed content save settles
+the payment choices in that attempt. A file change or a version refusal leaves those choices open.
+An editor that has already closed can receive a response but cannot send a
 follow-up write over the returning editor's decision.
 Discard restores the saved version shown in the editor. If a fresh read has already confirmed
 an earlier save, that confirmed version is the one the user can return to.
