@@ -47,6 +47,7 @@ const obligation = (name: string, remainingMinor: number, expenseVersion = 2) =>
 });
 
 const review = {
+	amountDueToMeMinor: 30_000,
 	confirmationToken: "reviewed",
 	expenseCount: 6,
 	obligations: [
@@ -137,6 +138,7 @@ describe("bulk payment dashboard", () => {
 				message: "No registramos el pago.",
 				preview: {
 					...review,
+					amountDueToMeMinor: 12_000,
 					confirmationToken: "refreshed",
 					expenseCount: 7,
 					obligations: [...review.obligations, obligation("Despacho", 5_000)],
@@ -154,6 +156,7 @@ describe("bulk payment dashboard", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"El total pasó de $100.000 a $105.000",
 		);
+		expect(screen.getByText(/Camila todavía te deberá/)).toHaveTextContent("$12.000");
 		const confirm = screen.getByRole("checkbox", { name: /pagué \$105\.000 y que el comprobante/ });
 		const pay = screen.getByRole("button", { name: "Registrar $105.000 con comprobante" });
 		expect(pay).toBeDisabled();
@@ -162,6 +165,20 @@ describe("bulk payment dashboard", () => {
 		await user.upload(input, new File(["second proof"], "segundo.png", { type: "image/png" }));
 		expect(confirm).not.toBeChecked();
 		expect(pay).toBeDisabled();
+		mocks.payAllDebt.mockResolvedValueOnce(
+			Ok({
+				amountPaidMinor: 105_000,
+				paidExpenseCount: 7,
+				paidToParticipant: debt.participant,
+				proofAttached: true,
+				replayed: true,
+			}),
+		);
+		await user.click(confirm);
+		await user.click(pay);
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"El reintento no modificó los comprobantes.",
+		);
 	});
 
 	it("shows what changed and waits for a new confirmation before paying again", async () => {
@@ -198,10 +215,10 @@ describe("bulk payment dashboard", () => {
 		expect(rows).toEqual([
 			expect.stringContaining("Antes $70.000"),
 			expect.stringContaining("Antes $10.000"),
-			expect.stringContaining("Editado"),
+			expect.stringContaining("Actualizado"),
 			expect.stringContaining("Nuevo"),
-			expect.not.stringMatching(/Antes|Editado|Nuevo/),
-			expect.not.stringMatching(/Antes|Editado|Nuevo/),
+			expect.not.stringMatching(/Antes|Actualizado|Nuevo/),
+			expect.not.stringMatching(/Antes|Actualizado|Nuevo/),
 		]);
 		expect(screen.getByText("Ya no está pendiente: Comida ($2.000).")).toBeVisible();
 

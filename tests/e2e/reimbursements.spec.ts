@@ -104,7 +104,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	await pay.click();
 	await expect(dialog.getByRole("alert")).toContainText("El total sigue siendo");
 	const changedExpense = dialog.getByRole("listitem").filter({ hasText: renamed });
-	await expect(changedExpense).toContainText("Editado");
+	await expect(changedExpense).toContainText("Actualizado");
 	await expect(changedExpense).toContainText(`Antes, ${expenseName} ·`);
 	await expect(pay).toBeDisabled();
 	await dialog.getByRole("checkbox", { name: /Revisé los cambios/ }).check();

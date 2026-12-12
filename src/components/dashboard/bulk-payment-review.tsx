@@ -20,7 +20,7 @@ function changeLabel(
 		return `Antes ${formatMoney(before.remainingMinor)}`;
 	}
 	// Editing an expense can replace its shares, so compare versions rather than share IDs.
-	return before.expenseVersion === obligation.expenseVersion ? null : "Editado · mismo monto";
+	return before.expenseVersion === obligation.expenseVersion ? null : "Actualizado · mismo monto";
 }
 
 interface BulkPaymentReviewProps {

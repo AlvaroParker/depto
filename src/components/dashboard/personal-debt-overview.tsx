@@ -48,13 +48,12 @@ export function PersonalDebtOverview({
 	const [selectedDebt, setSelectedDebt] = useState<PersonalDebtByParticipant | null>(null);
 	const [success, setSuccess] = useState("");
 
-	function showPaid(payment: BulkPaymentResponse, proofRequested: boolean) {
-		const summary = `Pago registrado: ${expenseCountLabel(payment.paidExpenseCount)} por ${formatMoney(payment.amountPaidMinor)} a ${payment.paidToParticipant.name}.`;
-		// An earlier attempt without the proof may be the one that was recorded.
+	function showPaid(payment: BulkPaymentResponse) {
+		const summary = `${expenseCountLabel(payment.paidExpenseCount)} por ${formatMoney(payment.amountPaidMinor)} a ${payment.paidToParticipant.name}.`;
 		setSuccess(
-			proofRequested && !payment.proofAttached
-				? `${summary} Ya estaba registrado sin comprobante; puedes agregarlo desde cada gasto.`
-				: summary,
+			payment.replayed
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary} El reintento no modificó los comprobantes. Puedes revisarlos o cambiarlos en cada gasto.`
+				: `Pago registrado: ${summary}`,
 		);
 		setSelectedDebt(null);
 		router.refresh();

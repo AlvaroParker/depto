@@ -22,7 +22,7 @@ interface BulkPaymentDialogProps {
 	bankTransferDetails: BankTransferDetails | null;
 	debt: PersonalDebtByParticipant;
 	onClose: () => void;
-	onPaid: (payment: BulkPaymentResponse, proofRequested: boolean) => void;
+	onPaid: (payment: BulkPaymentResponse) => void;
 }
 
 /** A payment rejected because the debt changed, with what the person had reviewed before. */
@@ -49,8 +49,10 @@ export function BulkPaymentDialog({
 	onPaid,
 }: BulkPaymentDialogProps) {
 	const router = useRouter();
-	const { id: recipientId, name: recipientName } = debt.participant;
+	const recipientId = debt.participant.id;
 	const [preview, setPreview] = useState<BulkPaymentPreview | null>(null);
+	const recipientName = preview?.paidToParticipant.name ?? debt.participant.name;
+	const attempted = useRef(false);
 	const [loadError, setLoadError] = useState("");
 	const [attempt, setAttempt] = useState(0);
 	const [rejected, setRejected] = useState<RejectedReview | null>(null);
@@ -98,10 +100,13 @@ export function BulkPaymentDialog({
 
 	function close() {
 		if (pending) return;
+		// The payment could have committed even if the browser never received its response.
 		if (
-			preview &&
-			(preview.totalAmountMinor !== debt.amountOwedMinor ||
-				preview.expenseCount !== debt.amountOwedExpenseCount)
+			attempted.current ||
+			(preview &&
+				(preview.totalAmountMinor !== debt.amountOwedMinor ||
+					preview.amountDueToMeMinor !== debt.amountDueToMeMinor ||
+					preview.expenseCount !== debt.amountOwedExpenseCount))
 		) {
 			router.refresh();
 		}
@@ -114,11 +119,12 @@ export function BulkPaymentDialog({
 		const validationError = file ? validateFile(file) : null;
 		setError(validationError ?? "");
 		if (validationError) return;
+		attempted.current = true;
 		startTransition(async () => {
 			const result = await payAllDebt(recipientId, confirmationToken, file, setProgress);
 			setProgress(null);
 			if (result.ok) {
-				onPaid(result.val, file !== null);
+				onPaid(result.val);
 				return;
 			}
 			if (!result.val.preview) {
@@ -177,11 +183,11 @@ export function BulkPaymentDialog({
 							previous={rejected?.previous.obligations ?? null}
 						/>
 						<BankAccountCopyAction details={bankTransferDetails} disabled={!preview || pending} />
-						{debt.amountDueToMeMinor ? (
+						{preview?.amountDueToMeMinor ? (
 							<p className="border-line bg-paper-strong text-ink-muted rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere]">
 								{recipientName} todavía te deberá{" "}
-								<strong className="text-ink">{formatMoney(debt.amountDueToMeMinor)}</strong>. Este
-								pago no compensa esa deuda.
+								<strong className="text-ink">{formatMoney(preview.amountDueToMeMinor)}</strong>.
+								Este pago no compensa esa deuda.
 							</p>
 						) : null}
 						<AttachmentInput
