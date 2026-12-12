@@ -81,10 +81,26 @@ export interface PresetCatalog {
 	rules: PresetRule[];
 }
 
+/** Former members in other divisions must not renumber the people available today. */
+export function presetMemberNames(people: PresetMember[]) {
+	return new Map([
+		...participantNames(people.filter((person) => person.active)),
+		...participantNames(people.filter((person) => !person.active)),
+	]);
+}
+
+export function presetRuleLabel(rules: PresetRule[], key: string) {
+	const rule = rules.find((r) => r.ruleKey === key);
+	if (!rule) return "Regla inactiva";
+	if (!rules.some((r) => r.ruleKey !== key && foldText(r.label) === foldText(rule.label)))
+		return rule.label;
+	return [rule.label, rule.merchantName ?? rule.expenseName, key].filter(Boolean).join(" · ");
+}
+
 export function unavailableMembers(
 	preset: SplitPresetInput,
 	people: PresetMember[],
-	names = participantNames(people),
+	names = presetMemberNames(people),
 ) {
 	return preset.members.flatMap(({ participantId }) => {
 		const person = people.find((p) => p.id === participantId);
@@ -206,7 +222,8 @@ export function suggestSplitPreset({ presets, rules }: PresetCatalog, expense: P
 		.sort((a, b) => (a.ruleKey < b.ruleKey ? -1 : a.ruleKey > b.ruleKey ? 1 : 0));
 	for (const rule of matching) {
 		const preset = presets.find((p) => p.defaults.ruleKey === rule.ruleKey);
-		if (preset) return { preset, reason: `Regla recurrente · ${rule.label}` };
+		if (preset)
+			return { preset, reason: `Regla recurrente · ${presetRuleLabel(rules, rule.ruleKey)}` };
 	}
 	const merchant = foldText(expense.merchantName?.trim() ?? "");
 	const byMerchant =

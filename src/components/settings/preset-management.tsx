@@ -9,13 +9,14 @@ import { Dialog } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/api/client";
 import {
 	type PresetCatalog,
+	presetMemberNames,
+	presetRuleLabel,
 	type SplitPreset,
 	type SplitPresetInput,
 	splitMethods,
 	unavailableMembers,
 } from "@/lib/split-presets";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
-import { participantNames } from "@/lib/util/participant-names";
 
 interface ManagementProps {
 	catalog: PresetCatalog;
@@ -36,7 +37,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const deleteAlert = useRef<HTMLParagraphElement>(null);
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const current = catalog.presets.find((p) => p.id === editor?.preset?.id);
-	const names = participantNames(catalog.people);
+	const names = presetMemberNames(catalog.people);
 
 	// A retry after a lost response can confirm that the deletion already took effect.
 	if (editor?.deleting && !current) {
@@ -159,9 +160,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 					const { defaults } = preset;
 					const missing = unavailableMembers(preset, catalog.people, names);
 					const suggestions = [
-						defaults.ruleKey &&
-							(catalog.rules.find((r) => r.ruleKey === defaults.ruleKey)?.label ??
-								"Regla inactiva"),
+						defaults.ruleKey && presetRuleLabel(catalog.rules, defaults.ruleKey),
 						defaults.merchantName,
 						kinds.find((k) => k.id === defaults.kindId)?.name,
 						defaults.household && "toda la casa",

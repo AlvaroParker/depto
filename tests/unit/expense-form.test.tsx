@@ -304,7 +304,7 @@ describe("expense form with saved divisions", () => {
 	});
 	const food = division("food", "Fruta y verdura", [5_000, 5_000]);
 	const internet = division("internet", "Internet", [7_000, 3_000]);
-	const form = (presets: PresetCatalog, available = participants) => (
+	const form = (presets: PresetCatalog | null, available = participants) => (
 		<ExpenseForm
 			defaultDate="2026-12-01"
 			expenseKinds={expenseKinds}
@@ -352,6 +352,19 @@ describe("expense form with saved divisions", () => {
 		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
 		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
 		expect(marks.getByRole("checkbox", { name: /Camila \(2\).*3\.000/ })).toBeVisible();
+	});
+
+	it("retries the initial list without leaving the expense or applying a suggestion", async () => {
+		const user = userEvent.setup();
+		vi.stubGlobal("fetch", async () => json(200, catalogOf(internet)));
+		render(form(null));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Antes del corte");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.click(screen.getByRole("button", { name: "Reintentar carga" }));
+		expect(await screen.findByText("$7.000")).toBeInTheDocument();
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+		expect(screen.getByLabelText("Nombre del gasto")).toHaveValue("Antes del corte");
 	});
 
 	it("lets a member review a repaired division before copying any amounts", async () => {

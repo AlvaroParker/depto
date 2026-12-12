@@ -224,7 +224,7 @@ export function ExpenseForm({
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished })) return;
 		if (fields.manualAllocationInvalid) {
 			setErrors({
-				shareAllocations: [
+				manualTotal: [
 					fields.allocatedTotal > fields.amountMinor
 						? "Los montos elegidos superan el total del gasto."
 						: "Los montos deben sumar exactamente el total del gasto.",

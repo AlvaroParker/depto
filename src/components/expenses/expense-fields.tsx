@@ -812,6 +812,8 @@ export function ExpenseFields({
 		unusedLineCount,
 	} = fields;
 	const allocationDifference = amountMinor - allocatedTotal;
+	const shareError =
+		errors.shareAllocations?.[0] ?? (manualAllocationInvalid && errors.manualTotal?.[0]);
 	const sharesUnknown =
 		fields.hasAmountErrors ||
 		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
@@ -954,12 +956,7 @@ export function ExpenseFields({
 							value={fields.merchantName}
 						/>
 					</div>
-					{canUsePresets && presets === null ? (
-						<p className="text-ink-muted text-sm sm:col-span-2">
-							No se cargaron las divisiones guardadas. Puedes dividir el gasto manualmente.
-						</p>
-					) : null}
-					{canUsePresets && presets?.presets.length ? (
+					{canUsePresets && (presets === null || presets?.presets.length) ? (
 						<SplitPresetPicker
 							applied={fields.appliedPreset}
 							catalog={presets}
@@ -1241,9 +1238,9 @@ export function ExpenseFields({
 										</>
 									)}
 								</div>
-								{errors.shareAllocations?.[0] && manualAllocationInvalid ? (
+								{shareError ? (
 									<span className="text-danger text-xs" role="alert">
-										{errors.shareAllocations[0]}
+										{shareError}
 									</span>
 								) : null}
 							</div>

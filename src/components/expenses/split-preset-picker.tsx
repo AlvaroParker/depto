@@ -34,7 +34,7 @@ export interface AppliedPreset {
 
 interface PickerProps {
 	applied: AppliedPreset | null;
-	catalog: PresetCatalog;
+	catalog: PresetCatalog | null;
 	context: PresetContext;
 	roster: Participant[];
 	amountMinor: number;
@@ -78,9 +78,11 @@ function copyLabel(applied: AppliedPreset, preset: SplitPreset, snapshot?: Prese
 	return "Aplicada en este gasto";
 }
 
+const emptyCatalog: PresetCatalog = { people: [], presets: [], rules: [] };
+
 export function SplitPresetPicker({
 	applied,
-	catalog: loadedCatalog,
+	catalog: initial,
 	context,
 	roster,
 	amountMinor,
@@ -89,6 +91,7 @@ export function SplitPresetPicker({
 	disabled,
 	openAccount,
 }: PickerProps) {
+	const loadedCatalog = initial ?? emptyCatalog;
 	const [open, setOpen] = useState(false);
 	const [selectedId, setSelectedId] = useState("");
 	const [notice, setNotice] = useState<{
@@ -110,6 +113,7 @@ export function SplitPresetPicker({
 	const focusAfterClose = useRef("");
 
 	const catalog = refreshed?.from === loadedCatalog ? refreshed.catalog : loadedCatalog;
+	const unavailable = catalog === emptyCatalog;
 	const suggestion = suggestSplitPreset(catalog, context);
 	const selected = catalog.presets.find((p) => p.id === selectedId);
 	// Number namesakes against the people the form will show after applying.
@@ -169,6 +173,7 @@ export function SplitPresetPicker({
 		const current = catalog.presets.find((p) => p.id === applied?.id);
 		setSelectedId((current ?? suggestion?.preset ?? catalog.presets[0])?.id ?? "");
 		setOpen(true);
+		if (unavailable) void refresh();
 	}
 
 	function close(focusId = "") {
@@ -205,6 +210,10 @@ export function SplitPresetPicker({
 		}
 		setNotice(null);
 		setCorrected(null);
+		if (!selectedId) {
+			const match = suggestSplitPreset(result.val, context);
+			setSelectedId((match?.preset ?? result.val.presets[0])?.id ?? "");
+		}
 		setRefreshed({ from: loadedCatalog, catalog: result.val });
 	}
 
@@ -267,9 +276,11 @@ export function SplitPresetPicker({
 					</p>
 				) : (
 					<p className="text-ink-muted mt-1">
-						{suggestion
-							? suggestionLabel(suggestion.reason)
-							: "Revisa un reparto antes de aplicarlo."}
+						{unavailable
+							? "No se cargó la lista. Puedes volver a intentarlo o dividir el gasto a mano."
+							: suggestion
+								? suggestionLabel(suggestion.reason)
+								: "Revisa un reparto antes de aplicarlo."}
 					</p>
 				)}
 				{applied && suggestion && suggestion.preset.id !== applied.id ? (
@@ -293,7 +304,7 @@ export function SplitPresetPicker({
 					</Button>
 				) : null}
 				<Button disabled={disabled} variant="secondary" onClick={show}>
-					Ver divisiones
+					{unavailable ? "Reintentar carga" : "Ver divisiones"}
 				</Button>
 			</div>
 			<Dialog open={open} title="Vista previa" onClose={() => close()}>
@@ -323,9 +334,13 @@ export function SplitPresetPicker({
 									]
 										.filter(Boolean)
 										.join(" · ")
-								: catalog.presets.length
-									? "Elige otra para revisar sus montos."
-									: "No quedan divisiones. Puedes dividir el gasto a mano."
+								: unavailable
+									? pending
+										? "Cargando divisiones…"
+										: "Vuelve a intentar con Actualizar lista."
+									: catalog.presets.length
+										? "Elige otra para revisar sus montos."
+										: "No quedan divisiones. Puedes dividir el gasto a mano."
 						}
 					>
 						{selected ? null : (

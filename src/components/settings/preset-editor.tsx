@@ -10,6 +10,8 @@ import {
 	formatBasisPoints,
 	MAX_PRESET_MEMBERS,
 	type PresetCatalog,
+	presetMemberNames,
+	presetRuleLabel,
 	type SplitPreset,
 	type SplitPresetInput,
 	SplitPresetInputSchema,
@@ -19,7 +21,6 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { cn } from "@/lib/util/cn";
 import { parseClpAmount } from "@/lib/util/clp-input";
 import { formatCount, formatMoney } from "@/lib/util/format";
-import { participantNames } from "@/lib/util/participant-names";
 
 type Method = SplitPreset["method"];
 type ValueMethod = Exclude<Method, "equal">;
@@ -184,7 +185,7 @@ export function PresetEditor({
 	const lastField = useRef<HTMLElement>(null);
 
 	const { method } = form;
-	const names = participantNames(catalog.people);
+	const names = presetMemberNames(catalog.people);
 	const people = catalog.people.filter((person) => person.active);
 	const members = people.filter((person) => form.selected.includes(person.id));
 	const gone = form.selected.flatMap((id) => {
@@ -490,7 +491,7 @@ export function PresetEditor({
 								) : null}
 								{catalog.rules.map((r) => (
 									<option key={r.ruleKey} value={r.ruleKey}>
-										{r.label}
+										{presetRuleLabel(catalog.rules, r.ruleKey)}
 									</option>
 								))}
 							</SelectField>

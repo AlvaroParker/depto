@@ -45,9 +45,15 @@ preferencias de la casa.
   enteros positivos. En montos fijos, cada valor entero está en CLP y las personas con valor
   nulo se dividen el saldo por igual. En partes iguales todos los valores son nulos.
   Los pesos sobrantes se asignan por mayor resto fraccional y, en empate, por orden de la casa.
-- Para reutilizar la vista previa, pasa el catálogo y los datos actuales a `SplitPresetPicker`.
+- Para reutilizar la vista previa, pasa el catálogo, las personas del formulario y los datos
+  actuales a `SplitPresetPicker`. Si falla la primera lectura, el usuario puede volver a
+  intentarlo sin salir del gasto. Las personas con el mismo nombre conservan su número al
+  aplicar la división, aunque haya exintegrantes en otras divisiones.
   `GET /api/split-presets` actualiza la lista para la sesión y casa activas sin guardar una copia
-  en caché. La consulta no cambia las partes del gasto.
+  en caché. La consulta no cambia las partes del gasto. Si se pierde la respuesta al crear
+  una división, la misma consulta permite revisar la lista sin recargar la página ni perder
+  los cambios. Si otra persona eliminó la división editada, el formulario indica que al
+  guardar se creará una nueva.
   Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
   antes de copiar los montos. Si ya no puede aplicarse, responde 409 con el `catalog` actual, para
   mostrar los montos nuevos sin recargar el gasto que se está escribiendo. Al persistir, guarda las

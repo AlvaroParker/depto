@@ -64,6 +64,7 @@ describe("saved division editor", () => {
 		const user = userEvent.setup();
 		const sameNames = catalog(preset);
 		sameNames.people[0].name = "Camila";
+		sameNames.people.unshift({ ...sameNames.people[0], active: false, id: "former", sortOrder: 0 });
 		render(<PresetManagement catalog={sameNames} kinds={[]} />);
 		expect(screen.getByText(/Camila \(1\), Camila \(2\)/)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Editar Internet" }));
@@ -195,11 +196,18 @@ describe("saved division editor", () => {
 			payerId: null,
 		};
 		const { rerender } = render(
-			<PresetManagement catalog={{ ...catalog(), rules: [rule] }} kinds={[]} />,
+			<PresetManagement
+				catalog={{
+					...catalog(),
+					rules: [rule, { ...rule, ruleKey: "luz-sur", merchantName: "Sur" }],
+				}}
+				kinds={[]}
+			/>,
 		);
 		await user.click(screen.getByRole("button", { name: "Nueva división" }));
 		await user.type(screen.getByLabelText("Nombre de la división"), "Casa");
 		await user.click(screen.getByRole("checkbox", { name: "Alvaro" }));
+		expect(screen.getByRole("option", { name: "Luz · Sur · luz-sur" })).toBeVisible();
 		await user.selectOptions(screen.getByLabelText("Regla recurrente"), "luz");
 		fetcher.mockImplementationOnce(async () => answer(409, { message: "Revisa la división." }));
 		await user.click(save());
