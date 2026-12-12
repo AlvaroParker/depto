@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { ExpenseShare } from "@/lib/types/expense";
+import { allocateReceipt } from "@/lib/types/itemization";
+import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
+
+const names = { p_ana: "Ana", p_beto: "Beto", p_caro: "Caro" } as const;
+
+function purchase() {
+	const { itemization, shareAllocations } = allocateReceipt({
+		amountMinor: 9_000,
+		participantIds: ["p_ana", "p_beto", "p_caro"],
+		itemization: {
+			discountMinor: 1_001,
+			items: [
+				{ label: "Pan", netAmountMinor: 2_000 },
+				{ label: "Café", netAmountMinor: 5_000, participantIds: ["p_caro", "p_ana"] },
+				{ label: "Té", netAmountMinor: 3_001, participantIds: ["p_beto"] },
+			],
+		},
+	});
+	const owed = new Map(shareAllocations.map((s) => [s.participantId, s.shareAmountMinor]));
+	// Shares arrive in household order, which differs from the stored allocation order.
+	const shares = (["p_caro", "p_beto", "p_ana"] as const).map((id, sortOrder): ExpenseShare => ({
+		id: `share_${id}`,
+		markedByUserId: null,
+		paidAt: null,
+		paidToParticipantId: null,
+		participant: { id, name: names[id], slug: id, sortOrder },
+		paymentProof: null,
+		shareAmountMinor: owed.get(id)!,
+		status: "pending",
+	}));
+	return { expense: { amountMinor: 9_000, shares }, itemization };
+}
+
+const context = {
+	activeParticipantIds: new Set(["p_ana", "p_caro"]),
+	viewerParticipantId: "p_ana",
+};
+
+describe("buildReceiptBreakdown", () => {
+	it("reconciles a discounted purchase and keeps people who left the household", () => {
+		const { expense, itemization } = purchase();
+		const breakdown = buildReceiptBreakdown({ ...context, expense, itemization });
+
+		expect(breakdown).toMatchObject({
+			beforeMinor: 10_001,
+			discountMinor: 1_001,
+			reconciles: true,
+			totalMinor: 9_000,
+		});
+		expect(breakdown.people.map((p) => [p.name, p.itemCount, p.leftHousehold, p.isViewer])).toEqual(
+			[
+				["Caro", 2, false, false],
+				["Beto", 2, true, false],
+				["Ana", 2, false, true],
+			],
+		);
+		expect(breakdown.people.map((p) => p.totalMinor)).toEqual(
+			expense.shares.map((share) => share.shareAmountMinor),
+		);
+		expect(breakdown.lines[1].shares.map((share) => share.person.name)).toEqual(["Caro", "Ana"]);
+	});
+
+	it.each([
+		["the recorded total", { amountMinor: 9_001 }],
+		["a recorded share", { movePesos: 1 }],
+		["a participant without a recorded share", { dropShare: true }],
+	])("reports when the lines disagree with %s", (_, change) => {
+		const { expense, itemization } = purchase();
+		if ("amountMinor" in change) expense.amountMinor = change.amountMinor!;
+		if ("movePesos" in change) {
+			expense.shares[0].shareAmountMinor += 1;
+			expense.shares[1].shareAmountMinor -= 1;
+		}
+		if ("dropShare" in change) expense.shares.pop();
+
+		expect(buildReceiptBreakdown({ ...context, expense, itemization }).reconciles).toBe(false);
+	});
+});
