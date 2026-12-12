@@ -1,5 +1,6 @@
 import { Ok } from "ts-results";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { OAuthAccessTokenPrincipal } from "@/lib/types/oauth";
 
 const mocks = vi.hoisted(() => ({
 	auth: vi.fn(),
@@ -26,6 +27,7 @@ function request(headers: Record<string, string> = {}) {
 
 const principal = {
 	clientId: "client",
+	consentedScopes: ["expenses:read", "drafts:read", "offline_access"],
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household-a",
@@ -36,7 +38,7 @@ const principal = {
 	scopes: ["expenses:read"],
 	userId: "user",
 	username: "alvaro",
-};
+} satisfies OAuthAccessTokenPrincipal;
 
 const membership = (householdId: string, role: "admin" | "member") => ({
 	householdId,
@@ -63,13 +65,19 @@ describe("authenticated actor precedence, scopes, and households", () => {
 		expect(mocks.auth).not.toHaveBeenCalled();
 	});
 
-	it("reports the precise missing scope", async () => {
+	it("requests the missing scope without dropping earlier consent from a narrowed token", async () => {
 		mocks.findAccessTokenPrincipal.mockResolvedValue(Ok(principal));
-		expect(
-			await authenticateRequestActor(request({ authorization: `Bearer ${"a".repeat(43)}` }), {
+		const result = await authenticateRequestActor(
+			request({ authorization: `Bearer ${"a".repeat(43)}` }),
+			{
 				requiredScope: "expenses:write",
-			}),
-		).toEqual({ kind: "forbidden", requiredScope: "expenses:write" });
+			},
+		);
+		expect(result.kind).toBe("forbidden");
+		if (result.kind === "forbidden")
+			expect(new Set(result.requestedScopes)).toEqual(
+				new Set(["expenses:read", "drafts:read", "offline_access", "expenses:write"]),
+			);
 	});
 
 	it("uses the only household of a session without asking", async () => {
