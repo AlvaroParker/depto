@@ -89,7 +89,7 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 	return (
 		<section
 			aria-labelledby="export-title"
-			className="border-line focus-visible:outline-accent mt-10 scroll-mt-2 scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] rounded-sm border-t pt-3 focus-visible:outline-2 focus-visible:outline-offset-4 max-[299px]:scroll-mb-[calc(10rem+env(safe-area-inset-bottom))] sm:scroll-mt-4 sm:pt-6 lg:scroll-mb-0"
+			className="border-line focus-visible:outline-accent mt-10 scroll-mt-2 rounded-sm border-t pt-3 focus-visible:outline-2 focus-visible:outline-offset-4 sm:scroll-mt-4 sm:pt-6"
 			id="exportar"
 			onFocus={(event) => {
 				if (event.target !== event.currentTarget || pending) return;
@@ -153,7 +153,7 @@ export function ExportSettings({ canManage, householdName }: ExportSettingsProps
 				</fieldset>
 				<div className="mt-2 flex justify-end">
 					<Button
-						className="min-w-0 flex-1 scroll-mb-[calc(9rem+env(safe-area-inset-bottom))] max-[299px]:scroll-mb-[calc(13rem+env(safe-area-inset-bottom))] sm:w-60 sm:flex-none lg:scroll-mb-0"
+						className="min-w-0 flex-1 scroll-mb-12 sm:w-60 sm:flex-none"
 						type={pending ? "button" : "submit"}
 						onClick={pending ? () => active.current?.abort() : undefined}
 						variant={pending ? "secondary" : "primary"}

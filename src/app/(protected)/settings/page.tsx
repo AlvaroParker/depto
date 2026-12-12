@@ -32,7 +32,7 @@ function SettingsLink({ description, href, icon: Icon, iconClassName, title }: S
 	const Destination = href.startsWith("#") ? "a" : Link;
 	return (
 		<Destination
-			className="border-line bg-paper hover:border-accent/35 flex min-w-0 scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] flex-wrap items-center gap-3 rounded-2xl border p-4 transition max-[299px]:scroll-mb-[calc(10rem+env(safe-area-inset-bottom))] sm:flex-nowrap sm:gap-4 sm:p-5 lg:scroll-mb-0"
+			className="border-line bg-paper hover:border-accent/35 flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border p-4 transition sm:flex-nowrap sm:gap-4 sm:p-5"
 			href={href}
 		>
 			<span className={`grid size-11 shrink-0 place-items-center rounded-2xl ${iconClassName}`}>
