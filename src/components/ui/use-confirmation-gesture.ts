@@ -15,6 +15,10 @@ export function useConfirmationGesture() {
 		if (detail > 0) lastTap.current = { clientX, clientY, timeStamp };
 	}
 
+	function reset() {
+		lastTap.current = null;
+	}
+
 	function repeatedTap({ timeStamp, clientX, clientY }: MouseEvent) {
 		const previous = lastTap.current;
 		return (
@@ -36,5 +40,5 @@ export function useConfirmationGesture() {
 		return !repeat;
 	}
 
-	return { accept, lastTap, onPointerDown, remember };
+	return { accept, lastTap, onPointerDown, remember, reset };
 }

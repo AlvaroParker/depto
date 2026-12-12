@@ -269,8 +269,7 @@ describe("bulk payment dashboard", () => {
 		const pay = screen.getByRole("button", { name: "Registrar pago de $100.000" });
 		expect(pay).toBeDisabled();
 		await user.click(screen.getByRole("checkbox", { name: /Revisé los cambios/ }));
-		pay.focus();
-		await user.keyboard("{Enter}");
+		await user.click(pay);
 		expect(mocks.payAllDebt.mock.calls.map(([, confirmation]) => confirmation)).toEqual([
 			"reviewed",
 			"refreshed",

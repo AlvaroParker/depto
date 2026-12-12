@@ -241,7 +241,11 @@ export function BulkPaymentDialog({
 							checked={changesReviewed}
 							className="accent-accent mt-0.5 size-4"
 							disabled={pending}
-							onChange={(event) => setChangesReviewed(event.target.checked)}
+							onChange={(event) => {
+								// Checking the revised obligations ends the previous payment gesture.
+								gesture.reset();
+								setChangesReviewed(event.target.checked);
+							}}
 							type="checkbox"
 						/>
 						<span className="leading-5">
