@@ -137,9 +137,8 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 
 	function save(input?: SplitPresetInput) {
 		const action = editor?.deleting ? "delete" : current ? "update" : "create";
-		// A different name can create a second division after an unanswered save.
-		// Check the original name first and let the person decide after seeing the result.
-		if (action === "create" && retry?.attemptedName && retry.attemptedName !== input?.name) {
+		// Even a retry with the same name must resolve the first write before sending another.
+		if (action === "create" && retry?.attemptedName) {
 			onCheck?.();
 			return;
 		}
@@ -156,7 +155,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 				if (uncertain)
 					await checkList({
 						message:
-							"No pudimos confirmar si se guardó. Revisa la lista antes de cambiar el nombre.",
+							"No pudimos confirmar si se guardó. Revisa la lista antes de volver a guardar.",
 						attemptedName: input?.name,
 					});
 				else if (httpStatus === 409) await checkList({ message });

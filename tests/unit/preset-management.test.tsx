@@ -157,9 +157,12 @@ describe("saved division editor", () => {
 			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockRejectedValueOnce(new TypeError("offline"))
 			.mockImplementationOnce(async () => answer(200, catalog(preset)));
 		await user.click(save());
 		const dialog = within(screen.getByRole("dialog"));
+		await user.click(save());
+		expect(writes()).toHaveLength(1);
 		await user.type(field, " y luz");
 		await user.click(save());
 		expect(writes()).toHaveLength(1);

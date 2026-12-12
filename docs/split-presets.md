@@ -54,9 +54,9 @@ preferencias de la casa.
   en caché. La consulta no cambia las partes del gasto. Si se pierde la respuesta al crear
   una división, la misma consulta permite revisar la lista sin recargar la página ni perder
   los cambios. Si también falla la consulta, pulsa «Revisar lista» dentro del formulario
-  para comprobar el nombre original antes de volver a guardar. Si intentas guardar con otro
-  nombre mientras falta esa comprobación, primero se revisa el nombre anterior. Los cambios
-  se conservan hasta que vuelvas a guardar. Si otra persona eliminó la división editada,
+  para comprobar el nombre original. Mientras falte esa comprobación, «Guardar división»
+  solo vuelve a consultar la lista, aunque hayas cambiado el nombre. Los cambios se
+  conservan hasta que vuelvas a guardar. Si otra persona eliminó la división editada,
   usa un nombre disponible y elige «Guardar como nueva división».
   Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
   antes de copiar los montos. Si ya no puede aplicarse, responde 409 con el `catalog` actual, para
