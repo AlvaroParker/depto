@@ -12,6 +12,7 @@ import { findExpenseById } from "@/lib/db/expenses";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
 import { readPresetCatalog } from "@/lib/db/split-presets";
 import { expenseFacts } from "@/lib/util/expense-review";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const metadata: Metadata = { title: "Editar gasto" };
 
@@ -51,7 +52,13 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 						<DeleteExpenseButton
 							expenseId={id}
 							householdName={membership.householdName}
-							initial={{ before: expenseFacts(expense.val), version: expense.val.version! }}
+							initial={{
+								before: expenseFacts(
+									expense.val,
+									participantNames([...payers.val, ...participants.val]),
+								),
+								version: expense.val.version!,
+							}}
 							key={id}
 						/>
 					) : null}

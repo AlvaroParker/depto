@@ -170,7 +170,7 @@ export function ExpenseForm({
 		router.refresh();
 	}
 
-	const correction = useCorrectionReview(expense);
+	const correction = useCorrectionReview(expense, fields.names);
 	const duplicates = useDuplicateReview();
 	const receiptUpload = useReceiptUpload();
 	/** The expense holds what is written here, and only its file is left to decide. */

@@ -8,6 +8,7 @@ import type {
 	ReceiptLineFacts,
 } from "@/lib/types/expense-review";
 import { formatCount, formatExpenseDate, formatFileSize, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 import { type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
 
 const SPLIT_LABELS: Record<ExpenseSplitMode, string> = {
@@ -35,7 +36,13 @@ export function receiptLineFacts(version: ReceiptVersion): ExpenseFacts["receipt
 	};
 }
 
-export function expenseFacts(expense: ExpenseDetail): ExpenseFacts {
+export function expenseFacts(
+	expense: ExpenseDetail,
+	names: ReadonlyMap<string, string> = participantNames([
+		expense.payer,
+		...expense.shares.map(({ participant }) => participant),
+	]),
+): ExpenseFacts {
 	const receipt = receiptVersion(expense);
 	return {
 		amountMinor: expense.amountMinor,
@@ -48,10 +55,10 @@ export function expenseFacts(expense: ExpenseDetail): ExpenseFacts {
 		kindName: expense.kind.name,
 		merchantName: expense.merchantName ?? null,
 		name: expense.name,
-		payerName: expense.payer.name,
+		payerName: names.get(expense.payer.id) ?? expense.payer.name,
 		people: expense.shares.map((share) => ({
 			id: share.participant.id,
-			name: share.participant.name,
+			name: names.get(share.participant.id) ?? share.participant.name,
 			paidMinor: share.reimbursedMinor ?? 0,
 			shareMinor: share.shareAmountMinor,
 		})),

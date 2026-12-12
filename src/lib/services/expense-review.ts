@@ -201,12 +201,14 @@ function describeImpact(
 		[...changes].map(([id, change]) => [id, change.remainingAfterMinor]),
 	);
 	const payerAfter = household.find((person) => person.id === payerAfterId);
+	const payerBefore =
+		household.find((person) => person.id === expense.payer.id)?.name ?? expense.payer.name;
 	return household.flatMap(({ active, balanceMinor, id, name }) => {
 		const change = changes.get(id);
 		const balanceAfterMinor = balanceMinor - (before.get(id) ?? 0) + (after.get(id) ?? 0);
 		const creditorChange =
 			payerAfter && payerAfterId !== expense.payer.id && change && change.remainingAfterMinor > 0
-				? { after: payerAfter.name, before: id === expense.payer.id ? null : expense.payer.name }
+				? { after: payerAfter.name, before: id === expense.payer.id ? null : payerBefore }
 				: null;
 		if (
 			balanceAfterMinor === balanceMinor &&
@@ -290,18 +292,19 @@ function applyCorrection(
 	});
 }
 
+function factsBefore(expense: ExpenseDetail, household: HouseholdBalance[]) {
+	return expenseFacts(expense, new Map(household.map(({ id, name }) => [id, name])));
+}
+
 function factsAfter(
-	expense: ExpenseDetail,
+	before: ExpenseFacts,
 	input: ExpensePatch,
 	changes: Map<string, PersonChange>,
 	kindName: string,
 	household: HouseholdBalance[],
 ): ExpenseFacts {
-	const names = new Map(household.map((person) => [person.id, person.name]));
-	const paid = new Map(
-		expense.shares.map((share) => [share.participant.id, share.reimbursedMinor ?? 0]),
-	);
-	const { attachment, receiptLines } = expenseFacts(expense);
+	const paid = new Map(before.people.map(({ id, paidMinor }) => [id, paidMinor]));
+	const { attachment, receiptLines } = before;
 	return {
 		amountMinor: input.amountMinor,
 		attachment,
@@ -311,7 +314,8 @@ function factsAfter(
 		kindName,
 		merchantName: input.merchantName ?? null,
 		name: input.name,
-		payerName: names.get(input.paidByParticipantId) ?? expense.payer.name,
+		payerName:
+			household.find(({ id }) => id === input.paidByParticipantId)?.name ?? before.payerName,
 		people: household.flatMap(({ id, name }) => {
 			const change = changes.get(id);
 			return change?.shareAfterMinor === null || !change
@@ -331,10 +335,10 @@ function factsAfter(
 					participantIds: input.participantIds,
 				})
 			: receiptLines,
-		splitLabel: splitLabel(
-			input.splitMode ?? expense.splitMode,
-			Boolean(input.itemization ?? expense.itemization),
-		),
+		splitLabel:
+			input.splitMode || input.itemization
+				? splitLabel(input.splitMode ?? "custom", Boolean(input.itemization ?? receiptLines))
+				: before.splitLabel,
 	};
 }
 
@@ -373,7 +377,21 @@ export async function reviewExpenseCorrection(
 	const attachment = await findStoredReceipt(actor.householdId, expenseId, database);
 	if (attachment.err) return { kind: "storage_error" };
 	const stale = openedVersion !== undefined && openedVersion !== expense.version;
-	const planned = await planCorrection(actor, expense, attachment.val, correction, stale, database);
+	let household: HouseholdBalance[];
+	try {
+		household = await listHouseholdBalances(actor.householdId, expense, database);
+	} catch {
+		return { kind: "storage_error" };
+	}
+	const planned = await planCorrection(
+		actor,
+		expense,
+		attachment.val,
+		correction,
+		stale,
+		household,
+		database,
+	);
 	if (
 		stale &&
 		(planned.kind === "forbidden" ||
@@ -381,7 +399,7 @@ export async function reviewExpenseCorrection(
 			planned.kind === "itemization_required")
 	)
 		return {
-			before: expenseFacts(expense),
+			before: factsBefore(expense, household),
 			kind: "version_conflict",
 			refusal: planned,
 			version: expense.version!,
@@ -395,6 +413,7 @@ async function planCorrection(
 	attachment: StoredReceipt | null,
 	correction: ExpenseCorrection,
 	stale: boolean,
+	household: HouseholdBalance[],
 	database: D1Database,
 ): Promise<PlannedCorrection> {
 	const { householdId } = actor;
@@ -407,12 +426,6 @@ async function planCorrection(
 	}
 	const input = parsed.data;
 
-	let household: HouseholdBalance[];
-	try {
-		household = await listHouseholdBalances(householdId, database);
-	} catch {
-		return { kind: "storage_error" };
-	}
 	// Someone who left keeps their place in past expenses, but cannot be added to one.
 	const available = new Set(household.filter((person) => person.active).map((person) => person.id));
 	const missing = (ids: string[], present: string[]) =>
@@ -480,12 +493,13 @@ async function planCorrection(
 		JSON.stringify(identityBefore) === JSON.stringify(identityAfter) &&
 		!preview.itemizationChanged &&
 		preview.changes.every((change) => change.beforeAmountMinor === change.afterAmountMinor);
+	const before = factsBefore(expense, household);
 	return {
 		kind: "review",
 		review: {
-			after: factsAfter(expense, input, changes, kind?.val?.name ?? expense.kind.name, household),
+			after: factsAfter(before, input, changes, kind?.val?.name ?? expense.kind.name, household),
 			attachment,
-			before: expenseFacts(expense),
+			before,
 			input: { ...input, resetPaidReimbursements: preview.requiresPaidReset },
 			people: describeImpact(
 				expense,
@@ -519,7 +533,7 @@ export async function reviewExpenseDeletion(
 	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
 	let household: HouseholdBalance[];
 	try {
-		household = await listHouseholdBalances(actor.householdId, database);
+		household = await listHouseholdBalances(actor.householdId, expense, database);
 	} catch {
 		return { kind: "storage_error" };
 	}
@@ -538,7 +552,7 @@ export async function reviewExpenseDeletion(
 	return {
 		kind: "review",
 		review: {
-			before: expenseFacts(expense),
+			before: factsBefore(expense, household),
 			people: describeImpact(expense, expense.payer.id, changes, household, actor.participantId),
 			version: expense.version!,
 		},

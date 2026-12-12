@@ -523,6 +523,10 @@ describe("expense reviews", () => {
 			]);
 
 		it("keeps equally priced lines that someone else reassigned while a product was renamed", async () => {
+			await bindings.database
+				.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+				.bind(TRINIDAD)
+				.run();
 			// Every total stays the same, so only the lines themselves show the difference.
 			const opened = await openThenCorrect(
 				withLines([
@@ -537,13 +541,29 @@ describe("expense reviews", () => {
 				withLines([{ ...pan, label: "Pan integral" }, ...others]),
 			);
 			const outside = describeOutsideChanges(expenseFacts(opened), review.before);
-			expect(outside.map(({ key }) => key)).toEqual(["line:leche", "line:queso"]);
+			expect(outside).toMatchObject([
+				{ key: "line:leche", before: "Camila (1)", after: "Camila (2)" },
+				{ key: "line:queso", before: "Camila (2)", after: "Camila (1)" },
+			]);
 			expect((await save(opened.id, review)).status).toBe(200);
 			expect(await storedLines(opened.id)).toEqual([
 				["pan", "Pan integral", [ALVARO]],
 				["leche", "Leche", [TRINIDAD]],
 				["queso", "Queso", [CAMILA]],
 			]);
+		});
+
+		it("restores an edited product in its original position when a discount peso depends on it", async () => {
+			const [pan, ...others] = bought;
+			const opened = await openThenCorrect(withLines(others));
+			const { body: review } = await reviewCorrection(opened, {
+				...withLines(bought),
+				amountMinor: 8_999,
+				itemization: { discountMinor: 1, items: [{ ...pan, label: "Pan integral" }, ...others] },
+			});
+			expect(review.after.people.find(({ id }) => id === ALVARO)?.shareMinor).toBe(2_999);
+			expect((await save(opened.id, review)).status).toBe(200);
+			expect((await storedLines(opened.id))?.map(([id]) => id)).toEqual(["pan", "leche", "queso"]);
 		});
 
 		it("names the line it would put back when both changed it, and only that one", async () => {

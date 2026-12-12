@@ -938,7 +938,7 @@ describe("expense form with receipt lines", () => {
 				);
 			const user = await renameWithFile(request);
 			await screen.findByText(/No pudimos confirmar si los cambios se guardaron/);
-			const submit = screen.getByRole("button", { name: "Guardar cambios" });
+			const submit = await screen.findByRole("button", { name: "Guardar cambios" });
 			await waitFor(() => expect(submit).toBeEnabled());
 			await user.click(submit);
 

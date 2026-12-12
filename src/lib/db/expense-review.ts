@@ -1,4 +1,7 @@
 import "server-only";
+import type { ExpenseDetail } from "@/lib/types/expense";
+import type { Participant } from "@/lib/types/participant";
+import { participantNames } from "@/lib/util/participant-names";
 
 export interface HouseholdBalance {
 	active: boolean;
@@ -14,6 +17,7 @@ export interface HouseholdBalance {
  */
 export async function listHouseholdBalances(
 	householdId: string,
+	expense: ExpenseDetail,
 	database: D1Database,
 ): Promise<HouseholdBalance[]> {
 	const rows = await database
@@ -30,7 +34,7 @@ export async function listHouseholdBalances(
 			   UNION ALL
 			   SELECT debtor, -amount FROM pending
 			 )
-			 SELECT p.id, p.name, p.active, COALESCE(SUM(m.amount), 0) AS balance
+			 SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active, COALESCE(SUM(m.amount), 0) AS balance
 			 FROM participants p
 			 LEFT JOIN movements m ON m.participant_id = p.id
 			 WHERE p.household_id = ?1
@@ -38,11 +42,19 @@ export async function listHouseholdBalances(
 			 ORDER BY p.sort_order, p.id`,
 		)
 		.bind(householdId)
-		.all<{ active: number; balance: number; id: string; name: string }>();
+		.all<Participant & { active: number; balance: number }>();
+	// Use the same roster as the editor, even when the payer has no share.
+	const names = participantNames([
+		expense.payer,
+		...expense.shares.map(({ participant }) => participant),
+		...rows.results
+			.filter(({ active }) => active === 1)
+			.map(({ id, name, slug, sortOrder }) => ({ id, name, slug, sortOrder })),
+	]);
 	return rows.results.map(({ active, balance, id, name }) => ({
 		active: active === 1,
 		balanceMinor: balance,
 		id,
-		name,
+		name: names.get(id) ?? name,
 	}));
 }

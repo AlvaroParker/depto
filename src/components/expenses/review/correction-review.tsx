@@ -64,7 +64,10 @@ function changesMoney({ after, before, people }: ExpenseCorrectionReview): boole
  * replaced, or when someone else changed the expense in the meantime, it stops and shows the
  * current figures first.
  */
-export function useCorrectionReview(expense: ExpenseDetail | undefined) {
+export function useCorrectionReview(
+	expense: ExpenseDetail | undefined,
+	names: ReadonlyMap<string, string>,
+) {
 	const correction = useRef<{ changes: ExpenseCorrection; file: File | null }>({
 		changes: { details: {} },
 		file: null,
@@ -100,7 +103,7 @@ export function useCorrectionReview(expense: ExpenseDetail | undefined) {
 		const { changes, file } = correction.current;
 		const result = await reviewCorrection(id, changes, expense?.version);
 		const outside = (before: ExpenseFacts) =>
-			describeOutsideChanges(expenseFacts(expense!), before);
+			describeOutsideChanges(expenseFacts(expense!, names), before);
 		if (result.err) {
 			const { before, code, message } = result.val;
 			if (code !== "VERSION_CONFLICT" || !before) return { error: result.val, kind: "failed" };

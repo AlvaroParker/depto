@@ -343,12 +343,12 @@ export function mergeReceiptLines<Line extends { id?: string }>(
 	mine: Line[],
 	theirs: Line[],
 	chosen: Set<string>,
-	order: ReadonlyMap<string, number>,
+	order: Iterable<string>,
 ): Line[] {
 	const own = new Map(mine.map((item) => [item.id, item]));
 	const saved = new Map(theirs.map((item) => [item.id, item]));
 	const merged: Line[] = [];
-	for (const id of order.keys()) {
+	for (const id of order) {
 		const item = (chosen.has(id) ? own : saved).get(id);
 		if (item) merged.push(item);
 	}
@@ -399,7 +399,18 @@ export function applyReceiptEdits(
 			id && line(opened.itemization, id) !== line(mine.itemization, id) ? [id] : [],
 		),
 	);
-	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed);
+	// The saved order breaks rounding ties. Restore a deleted line before its next
+	// surviving neighbour, and append genuinely new products after the saved ones.
+	const order = stored.itemization.items.flatMap(({ id }) => (id ? [id] : []));
+	const original = opened.itemization.items.map(({ id }) => id);
+	for (const { id } of mine.itemization.items) {
+		if (!id || !changed.has(id) || order.includes(id)) continue;
+		const was = original.indexOf(id);
+		const next =
+			was < 0 ? undefined : original.slice(was + 1).find((key) => key && order.includes(key));
+		order.splice(next ? order.indexOf(next) : order.length, 0, id);
+	}
+	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed, order);
 	const discount = (version: ReceiptVersion) => version.itemization.discountMinor ?? 0;
 	const discountMinor = discount(discount(mine) === discount(opened) ? stored : mine);
 	const samePeople = String(people(mine.participantIds)) === String(people(opened.participantIds));
