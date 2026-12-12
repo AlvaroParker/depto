@@ -130,6 +130,14 @@ function draftRoster(
 	return { page, members, referenced, people };
 }
 
+/** A saved version can confirm that someone left or rejoined after Apply.
+ * It only knows about the people named on that draft. */
+function rosterAfterMerge(roster: DraftRoster, latest: ExpenseDraft): DraftRoster {
+	const members = new Map(roster.members.map((person) => [person.id, person]));
+	for (const person of latest.participants) members.set(person.id, person);
+	return { ...roster, members: [...members.values()] };
+}
+
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
 function isClosed({ code }: ExpenseDraftApiError): boolean {
 	return ["DRAFT_ALREADY_PUBLISHED", "DRAFT_DISCARDED", "DRAFT_NOT_FOUND"].includes(code ?? "");
@@ -177,7 +185,7 @@ function DraftForm({
 			latestContent.current,
 			next.content ?? storedContent(next.base),
 		);
-		reload({ extras, ...next, roster });
+		reload({ extras, ...next, roster: rosterAfterMerge(roster, next.base) });
 	}
 	const fields = useExpenseFields(
 		{
@@ -275,7 +283,12 @@ function DraftForm({
 		const kept = merging
 			? { ...merging, extras: carryExtras(current.extras, current.content, merging.content) }
 			: { base, ...current };
-		keepUnsaved({ ...kept, editor, roster, unanswered });
+		keepUnsaved({
+			...kept,
+			editor,
+			roster: merging ? rosterAfterMerge(roster, merging.base) : roster,
+			unanswered,
+		});
 	}, [base, dirty, editor, hasUnsent, roster, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
@@ -678,7 +691,7 @@ function DraftForm({
 						note={conflictNote}
 						onDiscard={() => saveMerged(storedContent(conflict), conflict, "edits")}
 						onSave={(merged) => saveMerged(merged, conflict)}
-						participants={[...conflict.participants, ...people]}
+						participants={people}
 						pending={Boolean(merging) || receiptPending}
 						saving={Boolean(merging)}
 					/>
