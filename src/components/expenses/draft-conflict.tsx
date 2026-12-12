@@ -22,7 +22,13 @@ import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { comparableName, participantNames } from "@/lib/util/participant-names";
-import { isCharge, itemizationProblem, linePrice, withLineIds } from "@/lib/util/receipt-lines";
+import {
+	isCharge,
+	itemizationProblem,
+	linePrice,
+	lineProblems,
+	withLineIds,
+} from "@/lib/util/receipt-lines";
 
 interface Change {
 	label: string;
@@ -78,8 +84,10 @@ function describer(
 	function split({ itemization, shareAllocations, splitMode }: ExpenseDraftContent): string {
 		if (itemization) {
 			const { discountMinor, items } = itemization;
-			const total = items.reduce((sum, item) => sum + (item.netAmountMinor ?? 0), 0);
-			return `Boleta con ${items.length} ${items.length === 1 ? "línea" : "líneas"} por ${formatMoney(total - (discountMinor ?? 0))}`;
+			if (itemizationProblem(itemization))
+				return `Boleta sin terminar con ${items.length} ${items.length === 1 ? "línea" : "líneas"}`;
+			const total = items.reduce((sum, item) => sum + BigInt(item.netAmountMinor ?? 0), 0n);
+			return `Boleta con ${items.length} ${items.length === 1 ? "línea" : "líneas"} por ${formatMoney(total - BigInt(discountMinor ?? 0))}`;
 		}
 		if (splitMode === "equal") return "Partes iguales";
 		const amounts = shareAllocations
@@ -90,7 +98,17 @@ function describer(
 
 	const priceOf = (item: DraftItem) => {
 		const price = linePrice(item);
-		return price == null ? "Sin precio" : formatMoney(price);
+		const amounts = [price == null ? "Sin precio" : formatMoney(price)];
+		if (item.originalAmountMinor != null || item.lineDiscountMinor != null) {
+			amounts.push(
+				item.lineDiscountMinor == null
+					? "Falta el descuento"
+					: `Descuento de ${formatMoney(item.lineDiscountMinor)}`,
+				item.netAmountMinor == null ? "Falta el neto" : `Neto ${formatMoney(item.netAmountMinor)}`,
+			);
+		}
+		if (lineProblems(item).length) amounts.push("Sin terminar");
+		return amounts.join(" · ");
 	};
 
 	function line(item: DraftItem, { participantIds }: ExpenseDraftContent): string {
@@ -98,7 +116,6 @@ function describer(
 			item.label || "Sin nombre",
 			isCharge(item) ? "Cargo" : "Producto",
 			priceOf(item),
-			item.lineDiscountMinor ? `Descuento de ${formatMoney(item.lineDiscountMinor)}` : null,
 			item.participantIds ? people(item.participantIds) : `Todos (${people(participantIds)})`,
 		];
 		return detail.filter(Boolean).join(" · ");

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
+	amountsByPerson,
 	carryExtras,
 	carryLaterEdits,
 	changedFields,
@@ -19,6 +20,7 @@ import {
 	holdsEdit,
 	isLeftOut,
 	losesUnusedReceipt,
+	sameField,
 	sameReceipt,
 	storedContent,
 } from "@/components/expenses/draft-content";
@@ -62,6 +64,7 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import { receiptIdentityFields } from "@/lib/types/receipt-identity";
 import { FORM_COLUMN } from "@/lib/const/layout";
+import { formatMoney } from "@/lib/util/format";
 import { createId } from "@/lib/util/ids";
 
 interface DraftEditorProps {
@@ -220,7 +223,7 @@ function DraftForm({
 	const confirmed = unanswered?.from ?? base;
 	const stored = storedContent(confirmed);
 	const written = draftContentFromFields(fields);
-	const content = {
+	const projected = {
 		// A recovered choice can have different lines and split details from the stored version.
 		...initial,
 		...written,
@@ -230,6 +233,35 @@ function DraftForm({
 		// A category that was deleted looks empty here, but nobody chose to clear it.
 		kindId: written.kindId ?? initial.kindId,
 	} as ExpenseDraftContent;
+	// Opening a manual split can hide conflicting entries, drop a former selection
+	// or calculate a missing remainder. Never save that projection with an unrelated edit.
+	const [unreviewed, setUnreviewed] = useState(() =>
+		!initial.itemization &&
+		initial.splitMode !== "equal" &&
+		!sameField("shareAllocations", initial, projected)
+			? projected
+			: null,
+	);
+	const keepAmounts =
+		unreviewed &&
+		!fields.appliedPreset &&
+		sameField("shareAllocations", initial, stored) &&
+		!projected.itemization &&
+		projected.splitMode === unreviewed.splitMode &&
+		(projected.splitMode !== "open" ||
+			projected.paidByParticipantId === unreviewed.paidByParticipantId) &&
+		sameField("participantIds", projected, unreviewed) &&
+		sameField("shareAllocations", projected, unreviewed);
+	const amountIssues = keepAmounts ? [...amountsByPerson(initial)] : [];
+	const conflicting = amountIssues.filter(
+		([id, values]) =>
+			values.length > 1 &&
+			fields.participantIds.includes(id) &&
+			!(fields.splitMode === "open" && fields.payerId === id),
+	);
+	const content = keepAmounts
+		? { ...projected, shareAllocations: initial.shareAllocations }
+		: projected;
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
 	if (participants !== roster.members || referenced !== roster.referenced)
@@ -654,6 +686,39 @@ function DraftForm({
 			) : null}
 
 			<ExpenseFields
+				allocationNotice={
+					keepAmounts ? (
+						<div className="text-pending-strong grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
+							{conflicting.length > 0 ? (
+								conflicting.map(([id, amounts]) => (
+									<p key={id}>
+										Hay más de un monto para {fields.names.get(id)} (
+										{amounts.map((value) => formatMoney(value)).join(", ")}). Escribe un solo monto
+										en el campo en blanco.
+									</p>
+								))
+							) : (
+								<>
+									<p>
+										Los montos guardados no coinciden con esta división. Revisa la diferencia antes
+										de cambiarlos. Guardados:{" "}
+										{amountIssues
+											.map(([id, amounts]) =>
+												[fields.names.get(id), ...amounts.map((value) => formatMoney(value))].join(
+													" ",
+												),
+											)
+											.join(", ") || "sin montos"}
+										.
+									</p>
+									<Button onClick={() => setUnreviewed(null)} variant="secondary">
+										Usar los montos de abajo
+									</Button>
+								</>
+							)}
+						</div>
+					) : null
+				}
 				draft
 				disabled={Boolean(merging)}
 				documentFields={
@@ -703,7 +768,7 @@ function DraftForm({
 				expenseKinds={expenseKinds}
 				fields={fields}
 				isNew
-				onAttachReceipt={(file) => attachToDraft.current?.(file)}
+				onAttachReceipt={locked || conflict ? undefined : (file) => attachToDraft.current?.(file)}
 				onPresetApplied={(members) => {
 					include(members);
 					setErrors({});

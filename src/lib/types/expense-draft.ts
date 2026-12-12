@@ -76,7 +76,14 @@ export const ExpenseDraftPatchSchema = z
 		participantIds,
 		receiptType: optionalText(50),
 		sendEmailNotifications: z.boolean(),
-		shareAllocations: z.array(ExpenseShareAllocationSchema).max(MAX_DRAFT_PARTICIPANTS),
+		shareAllocations: z
+			.array(ExpenseShareAllocationSchema)
+			.max(MAX_DRAFT_PARTICIPANTS)
+			.refine(
+				(shares) =>
+					new Set(shares.map(({ participantId }) => participantId)).size === shares.length,
+				"Indica un solo monto por persona.",
+			),
 		splitMode: ExpenseSplitModeSchema,
 	})
 	.partial();

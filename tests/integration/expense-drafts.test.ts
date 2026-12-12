@@ -638,6 +638,25 @@ describe("expense drafts", () => {
 		}
 	});
 
+	it("rejects a second amount for the same person without replacing the stored division", async () => {
+		const draft = await create(COMPLETE);
+		const share = { participantId: CAMILA, shareAmountMinor: 0 };
+		const response = await saveDraft(
+			call("PATCH", {
+				content: {
+					splitMode: "custom",
+					shareAllocations: [share, { ...share, shareAmountMinor: 3_000 }],
+				},
+				version: draft.version,
+			}),
+			at(draft.id),
+		);
+		expect(response.status).toBe(400);
+		expect(await (await getDraft(call("GET"), at(draft.id))).json()).toMatchObject({
+			draft: { version: draft.version, content: { splitMode: "equal", shareAllocations: [] } },
+		});
+	});
+
 	it("keeps a draft upload readable if the database commits after a timeout", async () => {
 		const draft = await create(COMPLETE);
 		let pending: D1PreparedStatement[] = [];

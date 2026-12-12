@@ -459,6 +459,35 @@ describe("editing a stored draft", () => {
 		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*\$/ });
 		const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
 
+		it("keeps an independently supplied net amount while replacing the discount before the price", async () => {
+			const item = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
+			const corrected = { ...item, lineDiscountMinor: 900 };
+			const saves = serve(draftWith(2, receipt([corrected])));
+			const user = edit(draftWith(1, receipt([item])));
+			const discount = screen.getByLabelText("Descuento del producto 1");
+			expect(screen.getByText(/Neto informado de \$4\.000/)).toBeVisible();
+			await user.clear(discount);
+			await user.type(discount, "900");
+			expect(screen.getByLabelText("Precio del producto 1")).toHaveValue("");
+			await user.click(save());
+			expect(saves[0]?.content.itemization?.items[0]).toMatchObject(corrected);
+		});
+
+		it("distinguishes the net amounts of two versions of the same discounted line", async () => {
+			const printed = { ...bread, originalAmountMinor: 4_900, lineDiscountMinor: 900 };
+			const withNet = (netAmountMinor: number | null) => ({
+				itemization: { discountMinor: null, items: [{ ...printed, netAmountMinor }] },
+			});
+			const base = draftWith(1, withNet(null));
+			keepUnsaved({ base, content: draftWith(1, withNet(4_000)).content });
+			edit(draftWith(2, withNet(3_900)));
+			const choices = within(await screen.findByRole("group", { name: "Línea 1" }));
+			expect(choices.getByRole("radio", { name: /Tu cambio/ })).toHaveAccessibleName(/\$4\.000/);
+			expect(choices.getByRole("radio", { name: /Guardado por/ })).toHaveAccessibleName(
+				/\$3\.900.*sin terminar/i,
+			);
+		});
+
 		it("never moves a paid mark to another amount, even after saving without the person", async () => {
 			const saves = serve(
 				draftWith(2, receipt([meat])),
@@ -1017,6 +1046,67 @@ describe("editing a stored draft", () => {
 		await user.type(share, "0");
 		await user.click(save());
 		expect(saves[0]?.content).toEqual({ shareAllocations: allocations });
+	});
+
+	it.each(["custom", "open"] as const)(
+		"keeps a saved zero in a split of type %s when adding the total",
+		async (splitMode) => {
+			const user = edit(
+				draftWith(1, {
+					amountMinor: null,
+					splitMode,
+					shareAllocations: [{ participantId: CAMILA, shareAmountMinor: 0 }],
+				}),
+			);
+			await user.type(total(), "6000");
+			expect(screen.getByLabelText("Monto de Camila")).toHaveValue("0");
+			expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue(
+				splitMode === "open" ? "6000" : "",
+			);
+		},
+	);
+
+	it("leaves conflicting saved amounts undecided until the person supplies a single share", async () => {
+		const first = { participantId: ALVARO, shareAmountMinor: 3_000 };
+		const other = { participantId: CAMILA, shareAmountMinor: 3_000 };
+		const draft = draftWith(1, {
+			amountMinor: 6_000,
+			splitMode: "custom",
+			shareAllocations: [first, { ...other, shareAmountMinor: 0 }, other],
+		});
+		const revised = draftWith(2, { ...draft.content, description: "Del sábado" });
+		const saves = serve(
+			revised,
+			draftWith(3, { ...revised.content, shareAllocations: [first, other] }),
+		);
+		const user = edit(draft);
+		const amount = screen.getByLabelText("Monto de Camila");
+		expect(amount).toHaveValue("");
+		expect(screen.getByText(/más de un monto para Camila/i)).toHaveTextContent(/\$0.*\$3\.000/);
+		await user.type(description(), "Del sábado");
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves[0]?.content).toEqual({ description: "Del sábado" });
+		await user.type(screen.getByLabelText("Monto de Camila"), "3000");
+		await user.click(save());
+		expect(saves[1]?.content).toEqual({ shareAllocations: [first, other] });
+	});
+
+	it("waits for the calculated remainder to be accepted when the draft omitted the payer's share", async () => {
+		const other = { participantId: CAMILA, shareAmountMinor: 3_000 };
+		const draft = draftWith(1, { splitMode: "open", shareAllocations: [other] });
+		const revised = draftWith(2, { ...draft.content, description: "Del sábado" });
+		const both = [{ participantId: ALVARO, shareAmountMinor: 17_000 }, other];
+		const saves = serve(revised, draftWith(3, { ...revised.content, shareAllocations: both }));
+		const user = edit(draft);
+		await user.type(description(), "Del sábado");
+		await user.click(save());
+		await screen.findByText("Borrador guardado.");
+		expect(saves[0]?.content).toEqual({ description: "Del sábado" });
+		expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue("17000");
+		await user.click(screen.getByRole("button", { name: /Usar los montos de abajo/ }));
+		await user.click(save());
+		expect(saves[1]?.content).toEqual({ shareAllocations: both });
 	});
 
 	it("keeps a newly selected manual share when the active roster refreshes after a save", async () => {

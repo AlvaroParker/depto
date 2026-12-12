@@ -6,6 +6,7 @@ import {
 	allocateReceipt,
 	type ItemizationInput,
 } from "@/lib/types/itemization";
+import { formatMoney } from "@/lib/util/format";
 import { createId } from "@/lib/util/ids";
 
 export const MAX_RECEIPT_LINES = 300;
@@ -140,6 +141,10 @@ export function withLineAmounts(
 	price: number | null,
 	discount: number | null,
 ): DraftItem {
+	// A supplied net cannot become the printed price when a discount is cleared
+	// and retyped. An explicit zero keeps the missing price visible in between.
+	if (price === null && linePrice(item) === null && item.netAmountMinor !== null)
+		return { ...item, lineDiscountMinor: discount ?? 0 };
 	if (!discount)
 		return {
 			...item,
@@ -224,16 +229,25 @@ export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts 
 			return LINE_PROBLEM_MESSAGES[problem];
 		})
 		.join(", ");
-	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+	const reported =
+		item.netAmountMinor != null &&
+		(item.originalAmountMinor != null || item.lineDiscountMinor != null)
+			? ` Neto informado de ${formatMoney(item.netAmountMinor)}.`
+			: "";
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.${reported}`;
+}
+
+/** A draft can hold each of these three amounts independently. */
+export function unfinishedDiscount(item: DraftItem): boolean {
+	const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = item;
+	if (originalAmountMinor == null) return lineDiscountMinor != null;
+	return lineDiscountMinor == null || originalAmountMinor - lineDiscountMinor !== netAmountMinor;
 }
 
 export function lineProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): LineProblem[] {
 	const price = linePrice(item);
 	const unreadableDiscount = unreadable[amountFieldId(item.id!, "discount")] !== undefined;
-	const inconsistentDiscount =
-		item.originalAmountMinor != null &&
-		(item.lineDiscountMinor == null ||
-			item.originalAmountMinor - item.lineDiscountMinor !== item.netAmountMinor);
+	const inconsistentDiscount = item.originalAmountMinor != null && unfinishedDiscount(item);
 	return [
 		...(item.label.trim() ? [] : (["label"] as const)),
 		...(price === null ? (["price"] as const) : []),

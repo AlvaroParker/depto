@@ -53,6 +53,7 @@ import {
 	MAX_RECEIPT_LINES,
 	RECEIPT_DISCOUNT_ID,
 	type ReceiptTotals,
+	unfinishedDiscount,
 	type UnreadableAmounts,
 	unreadableFields,
 } from "@/lib/util/receipt-lines";
@@ -131,7 +132,7 @@ interface ReceiptEditorProps {
 	error?: string;
 	itemization: DraftItemization;
 	onAmountChange: (amountMinor: number) => void;
-	onAttach: (file: File) => void;
+	onAttach?: (file: File) => void;
 	onChange: (update: (current: DraftItemization) => DraftItemization) => void;
 	onPasteChange: Dispatch<SetStateAction<PendingPaste>>;
 	onUnreadable: (field: string, text: string | undefined) => void;
@@ -174,7 +175,12 @@ export function ReceiptEditor({
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	// Amounts recovered from before are already known to be wrong.
 	const [flagged, setFlagged] = useState<ReadonlySet<string>>(
-		() => new Set(items.filter((item) => hasUnreadable(item.id!, unreadable)).map(({ id }) => id!)),
+		() =>
+			new Set(
+				items
+					.filter((item) => hasUnreadable(item.id!, unreadable) || unfinishedDiscount(item))
+					.map(({ id }) => id!),
+			),
 	);
 	const [focus, setFocus] = useState<FocusRequest | null>(null);
 	const [removed, setRemoved] = useState<Array<{ index: number; item: DraftItem }>>([]);
@@ -207,7 +213,8 @@ export function ReceiptEditor({
 	const nobodyShares = written.length > 0 && participantIds.length === 0;
 	// Dividing without this discount would contradict the receipt.
 	const discountInvalid = totals.discountExceedsProducts || unreadableDiscount !== undefined;
-	const sharesUnknown = discountInvalid || totals.exceedsLimit;
+	const checkPrices = unfinished.some(unfinishedDiscount);
+	const sharesUnknown = discountInvalid || totals.exceedsLimit || checkPrices;
 	const discountMistaken = discountLeft && unreadableDiscount !== undefined;
 	const balanced =
 		written.length > 0 &&
@@ -220,23 +227,25 @@ export function ReceiptEditor({
 	const status =
 		written.length === 0
 			? "Agrega la primera línea"
-			: totals.exceedsLimit
-				? "La suma supera el máximo por gasto"
-				: totals.discountExceedsProducts
-					? "El descuento supera los productos"
-					: amountMinor === 0
-						? "Falta el total de la boleta"
-						: difference > 0
-							? `Faltan ${formatMoney(difference)} por anotar`
-							: difference < 0
-								? `Las líneas superan el total por ${formatMoney(-difference)}`
-								: unreadableAmount
-									? "Hay montos por corregir"
-									: nobodyShares
-										? "Falta elegir a las personas"
-										: unfinished.length > 0
-											? "Hay líneas por corregir"
-											: "Cuadra con el total";
+			: checkPrices
+				? "Revisa los precios y descuentos"
+				: totals.exceedsLimit
+					? "La suma supera el máximo por gasto"
+					: totals.discountExceedsProducts
+						? "El descuento supera los productos"
+						: amountMinor === 0
+							? "Falta el total de la boleta"
+							: difference > 0
+								? `Faltan ${formatMoney(difference)} por anotar`
+								: difference < 0
+									? `Las líneas superan el total por ${formatMoney(-difference)}`
+									: unreadableAmount
+										? "Hay montos por corregir"
+										: nobodyShares
+											? "Falta elegir a las personas"
+											: unfinished.length > 0
+												? "Hay líneas por corregir"
+												: "Cuadra con el total";
 
 	// Read out the result once the person pauses, not on every digit.
 	const spoken = sharesUnknown
@@ -528,7 +537,15 @@ export function ReceiptEditor({
 		);
 		if (text || !image) return;
 		event.preventDefault();
-		onAttach(image);
+		if (onAttach) {
+			setBlocked(null);
+			onAttach(image);
+		} else
+			setBlocked({
+				message:
+					"No se adjuntó la imagen. Termina el guardado o resuelve los cambios pendientes y vuelve a pegarla.",
+				situation,
+			});
 	}
 
 	function handleKeys(event: KeyboardEvent<HTMLElement>) {
@@ -1160,7 +1177,7 @@ function PeopleTotals({
 }
 
 /** Beside the lines on wide screens, where the original will be. */
-function AttachOriginal({ onAttach }: { onAttach: (file: File) => void }) {
+function AttachOriginal({ onAttach }: { onAttach?: (file: File) => void }) {
 	const input = useRef<HTMLInputElement>(null);
 	return (
 		<div className="border-line-strong grid h-64 place-content-center justify-items-center gap-4 rounded-[1.75rem] border border-dashed p-6 text-center">
@@ -1171,16 +1188,17 @@ function AttachOriginal({ onAttach }: { onAttach: (file: File) => void }) {
 				accept={RECEIPT_CONTENT_TYPES.join(",")}
 				aria-hidden
 				className="hidden"
+				disabled={!onAttach}
 				onChange={(event) => {
 					const file = event.target.files?.[0];
 					event.target.value = "";
-					if (file) onAttach(file);
+					if (file) onAttach?.(file);
 				}}
 				ref={input}
 				tabIndex={-1}
 				type="file"
 			/>
-			<Button onClick={() => input.current?.click()} variant="secondary">
+			<Button disabled={!onAttach} onClick={() => input.current?.click()} variant="secondary">
 				<FileUp aria-hidden size={17} /> Elegir boleta
 			</Button>
 		</div>

@@ -221,12 +221,7 @@ export function useExpenseFields(
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
 	// A stored manual amount can coincide with an equal split. Only rebalance amounts
 	// this form generated itself, never a payment someone may already have recorded.
-	const [sharesEdited, setSharesEdited] = useState(
-		() =>
-			initial.splitMode !== "equal" &&
-			(Object.values(initial.shareAmounts).some((amount) => amount > 0) ||
-				Object.keys(initial.invalidAmounts?.shares ?? {}).length > 0),
-	);
+	const [sharesEdited, setSharesEdited] = useState(initial.splitMode !== "equal");
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
 	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
 		...initial.shareAmounts,
@@ -713,7 +708,7 @@ export function useExpenseFields(
 export type ExpenseFieldState = ReturnType<typeof useExpenseFields>;
 
 function hasDraftAmount(fields: ExpenseFieldState, id: string) {
-	if (fields.splitMode === "open" && id === fields.payerId) return true;
+	if (fields.splitMode === "open" && id === fields.payerId) return fields.amountMinor > 0;
 	const value = fields.shareValues[id];
 	return typeof value === "number" || Boolean(value?.trim());
 }
@@ -755,6 +750,7 @@ const card =
 	"border-line bg-paper shadow-card rounded-[1.75rem] border p-5 max-[330px]:px-1.5 max-[330px]:[overflow-wrap:anywhere] sm:p-8";
 
 interface ExpenseFieldsProps {
+	allocationNotice?: ReactNode;
 	autoFocusName?: boolean;
 	/** Messages and buttons that close the form. */
 	children?: ReactNode;
@@ -769,7 +765,7 @@ interface ExpenseFieldsProps {
 	isNew: boolean;
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
-	onAttachReceipt: (file: File) => void;
+	onAttachReceipt?: (file: File) => void;
 	onPresetApplied: (people: Participant[], verifiedIds: string[]) => void;
 	payers: Participant[];
 	presets?: PresetCatalog | null;
@@ -783,6 +779,7 @@ interface ExpenseFieldsProps {
 
 /** The whole form in one card, or in two with the lines of the receipt between them. */
 export function ExpenseFields({
+	allocationNotice,
 	autoFocusName = false,
 	children,
 	disabled = false,
@@ -1154,6 +1151,7 @@ export function ExpenseFields({
 							<legend className="px-1 text-sm font-semibold">
 								{splitMode === "custom" ? "Montos por persona" : "Montos iniciales"}
 							</legend>
+							{allocationNotice}
 							{fields.appliedPreset ? (
 								<p
 									className="text-ink-muted -mt-1 text-xs leading-5 text-pretty [overflow-wrap:anywhere]"

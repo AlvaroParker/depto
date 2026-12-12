@@ -167,7 +167,10 @@ amounts.
 The editor shows the merchant RUT, document type and folio when provided. You can correct or clear
 them under “Datos de la boleta o factura”. They help identify duplicate expenses. An invalid RUT
 can be saved in a draft but prevents publication. In a manual split an empty amount is unfinished.
-Enter zero explicitly for a person who owes nothing.
+Enter zero explicitly for a person who owes nothing. Entering the total later preserves those
+zeros. Supply at most one amount per person. If an older draft has conflicting amounts, the
+editor shows the saved values and leaves that person's amount blank for an explicit choice.
+Saving unrelated fields keeps the stored division.
 
 `itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
 When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each

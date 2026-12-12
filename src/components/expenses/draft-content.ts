@@ -30,7 +30,7 @@ export interface DraftComparison {
 const manualSplit = ({ itemization, splitMode }: ExpenseDraftContent) =>
 	!itemization && splitMode !== "equal";
 
-/** A stored draft the way the form shows it, so opening one never looks like a change. */
+/** Keep the stored manual amounts intact, including partial or conflicting older entries. */
 export function storedContent({ content }: ExpenseDraft): ExpenseDraftContent {
 	return {
 		...content,
@@ -38,6 +38,16 @@ export function storedContent({ content }: ExpenseDraft): ExpenseDraftContent {
 		// An unfinished allocation needs an explicit amount, even when it will be zero.
 		shareAllocations: content.splitMode === "equal" ? [] : content.shareAllocations,
 	};
+}
+
+export function amountsByPerson(content: ExpenseDraftContent) {
+	const amounts = new Map<string, number[]>();
+	for (const { participantId, shareAmountMinor } of content.shareAllocations) {
+		const values = amounts.get(participantId) ?? [];
+		values.push(shareAmountMinor);
+		amounts.set(participantId, values);
+	}
+	return amounts;
 }
 
 export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
@@ -53,8 +63,11 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",
 		sendEmailNotifications: content.sendEmailNotifications,
+		// A previous client could send two answers. Neither is a safe default.
 		shareAmounts: Object.fromEntries(
-			content.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
+			[...amountsByPerson(content)].flatMap(([id, values]) =>
+				values.length === 1 ? [[id, values[0]]] : [],
+			),
 		),
 		splitMode: content.splitMode,
 	};
