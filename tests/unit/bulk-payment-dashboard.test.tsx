@@ -141,6 +141,7 @@ describe("bulk payment dashboard", () => {
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		await user.click(await screen.findByRole("button", { name: "Registrar pago de $100.000" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Hay gastos en otra moneda.");
+		expect(screen.getByRole("alert")).toHaveFocus();
 		expect(screen.queryByText("Arriendo")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
 	});

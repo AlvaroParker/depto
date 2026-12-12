@@ -41,8 +41,12 @@ export function BulkPaymentReview({
 	previous,
 }: BulkPaymentReviewProps) {
 	const headingId = useId();
+	const failure = useRef<HTMLParagraphElement>(null);
 	const list = useRef<HTMLUListElement>(null);
 	const [moreBelow, setMoreBelow] = useState(false);
+	useEffect(() => {
+		if (error) failure.current?.focus();
+	}, [error]);
 	useEffect(() => {
 		const node = list.current;
 		if (!node) return;
@@ -91,7 +95,12 @@ export function BulkPaymentReview({
 			</div>
 			{error ? (
 				<div className="border-line grid justify-items-start gap-3 rounded-2xl border p-4">
-					<p className="text-danger text-sm" role="alert">
+					<p
+						className="text-danger focus-visible:outline-accent text-sm focus-visible:outline-2 focus-visible:outline-offset-4"
+						ref={failure}
+						role="alert"
+						tabIndex={-1}
+					>
 						{error}
 					</p>
 					<Button onClick={onRetry} variant="secondary">
