@@ -354,13 +354,12 @@ export function useExpenseFields(
 		return shareAmounts;
 	})();
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
-	// Whatever moved the amount, the payer or the person out of the receipt, the mark never follows it.
+	// A saved mark can precede the person's first line. Keep it visible until the
+	// amount or payer changes, including when a previously assigned share disappears.
 	const staleMarks = itemization
 		? paidMarks.filter(
 				({ amountMinor: paid, participantId: id, payerId: to }) =>
-					to !== payerId ||
-					paid !== (resolvedShareAmounts[id] ?? 0) ||
-					!(participantIds.includes(id) || linePeople.includes(id)),
+					to !== payerId || paid !== (resolvedShareAmounts[id] ?? 0),
 			)
 		: [];
 	if (staleMarks.length > 0) reopenMarks(staleMarks);
@@ -371,7 +370,7 @@ export function useExpenseFields(
 					({ id }) =>
 						id !== payerId &&
 						initialPaidParticipantIds.includes(id) &&
-						resolvedShareAmounts[id] === 0,
+						(resolvedShareAmounts[id] ?? 0) === 0,
 				);
 	const allocatedTotal = selectedParticipants.reduce(
 		(sum, participant) => sum + (resolvedShareAmounts[participant.id] ?? 0),
@@ -489,7 +488,6 @@ export function useExpenseFields(
 				setShareAmounts((current) => ({
 					...current,
 					[payerId]: openPayerAmount(readableTotal),
-					...(nextPayerId ? { [nextPayerId]: current[nextPayerId] ?? 0 } : {}),
 				}));
 			}
 		}
@@ -505,7 +503,6 @@ export function useExpenseFields(
 			? [...participantIds, participantId]
 			: participantIds.filter((id) => id !== participantId);
 		setParticipantIds(next);
-		if (selected) setShareAmounts((current) => ({ ...current, [participantId]: 0 }));
 		if (!itemization)
 			setPaidMarks((current) => current.filter((mark) => next.includes(mark.participantId)));
 	}
@@ -1006,7 +1003,7 @@ export function ExpenseFields({
 								const selected = participantIds.includes(participant.id);
 								const requiredOpenPayer =
 									!itemization && splitMode === "open" && participant.id === payerId;
-								const selectionLocked = financialFieldsLocked || requiredOpenPayer;
+								const selectionLocked = financialFieldsLocked || (requiredOpenPayer && selected);
 								return (
 									<label
 										className={`focus-within:outline-accent relative flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 transition-colors focus-within:outline-2 focus-within:outline-offset-2 ${
@@ -1231,6 +1228,10 @@ export function ExpenseFields({
 										<span className="text-pending-strong">
 											Completa los montos en blanco. Si alguien no paga, escribe 0.
 										</span>
+									) : allocationNotice ? (
+										<span className="text-pending-strong">
+											Revisa y confirma los montos propuestos.
+										</span>
 									) : !amountMinor ? (
 										<span className="text-ink-muted">
 											Indica el monto del gasto para revisar la división.
@@ -1299,7 +1300,7 @@ export function ExpenseFields({
 												checked={paid}
 												// Leaves room for the messages below when focus scrolls here.
 												className="accent-positive size-4 scroll-mb-28"
-												disabled={sharesUnknown || (shareAmount === 0 && !paid)}
+												disabled={!paid && (sharesUnknown || shareAmount === 0)}
 												id={paidInputId(participant.id)}
 												onChange={(event) =>
 													fields.togglePaid(participant.id, event.target.checked)

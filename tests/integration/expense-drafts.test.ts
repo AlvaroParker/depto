@@ -581,6 +581,35 @@ describe("expense drafts", () => {
 		expect((await send({ ...marked, itemization: lines(8_000) })).status).toBe(200);
 	});
 
+	it("never picks a previously paid amount by the order of contradictory manual entries", async () => {
+		const draft = await create({
+			...COMPLETE,
+			participantIds: [ALVARO, CAMILA],
+			splitMode: "custom",
+			initialPaidParticipantIds: [CAMILA],
+		});
+		// Older clients could supply several amounts for the same participant.
+		for (const amounts of [[0, 5_000], [5_000, 0], [], [5_000]]) {
+			const shareAllocations = [
+				{ participantId: ALVARO, shareAmountMinor: 5_000 },
+				...amounts.map((shareAmountMinor) => ({ participantId: CAMILA, shareAmountMinor })),
+			];
+			await bindings.database
+				.prepare("UPDATE expense_drafts SET content = ? WHERE id = ?")
+				.bind(JSON.stringify({ ...draft.content, shareAllocations }), draft.id)
+				.run();
+			const content = { itemization: { items: [{ label: "Pan", netAmountMinor: 10_000 }] } };
+			const result = await saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+			if (amounts.length === 1) expect(result.status).toBe(200);
+			else
+				expect(await result.json()).toMatchObject({
+					code: "PAYMENT_CONFIRMATION_REQUIRED",
+					draft: { version: 1 },
+					errors: { initialPaidParticipantIds: [expect.stringContaining("Camila")] },
+				});
+		}
+	});
+
 	it("names who would start as paid with nothing to pay, instead of failing", async () => {
 		await bindings.database
 			.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")

@@ -35,6 +35,27 @@ export function receiptShares(
 	}
 }
 
+/** Older drafts can contain several answers for one person. None takes precedence. */
+export function amountsByPerson({
+	shareAllocations,
+}: Pick<ExpenseDraftContent, "shareAllocations">) {
+	const amounts = new Map<string, number[]>();
+	for (const { participantId, shareAmountMinor } of shareAllocations) {
+		const values = amounts.get(participantId) ?? [];
+		values.push(shareAmountMinor);
+		amounts.set(participantId, values);
+	}
+	return amounts;
+}
+
+export function manualAmounts(content: Pick<ExpenseDraftContent, "shareAllocations">): Shares {
+	return Object.fromEntries(
+		[...amountsByPerson(content)].flatMap(([id, values]) =>
+			values.length === 1 ? [[id, values[0]]] : [],
+		),
+	);
+}
+
 /** What each person owes in a draft as it stands. `order` lists people in the household's order. */
 export function draftShares(
 	{
@@ -55,9 +76,11 @@ export function draftShares(
 			amountMinor ?? 0,
 			order.filter((id) => participantIds.includes(id)),
 		);
-	return Object.fromEntries(
-		shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-	);
+	return manualAmounts({
+		shareAllocations: shareAllocations.filter((share) =>
+			participantIds.includes(share.participantId),
+		),
+	});
 }
 
 /** What decides how much each person owes, and to whom. */
@@ -93,12 +116,14 @@ export function unsettledMarks(
 ): UnsettledMark[] {
 	if (!current.itemization && !next.itemization) return [];
 	const payerChanged = current.paidByParticipantId !== next.paidByParticipantId;
-	const [previousShares, nextShares] = [current, next].map((content) => {
+	const [previousAmount, nextAmount] = [current, next].map((content) => {
 		const shares = draftShares(content, order);
+		// A missing or ambiguous manual amount is not a confirmed zero.
+		const manual = !content.itemization && content.splitMode !== "equal";
 		const resolved = content.itemization
 			? Object.keys(shares).length > 0
-			: content.splitMode !== "equal" || Boolean(content.amountMinor);
-		return resolved ? shares : null;
+			: Boolean(content.amountMinor);
+		return (id: string) => (manual ? (shares[id] ?? null) : resolved ? (shares[id] ?? 0) : null);
 	});
 	const key = ({ amountMinor, itemization, participantIds }: Debt) =>
 		itemization &&
@@ -112,8 +137,8 @@ export function unsettledMarks(
 		});
 	const sameLines = key(current) === key(next);
 	return current.initialPaidParticipantIds.flatMap((participantId) => {
-		const previousAmountMinor = previousShares && (previousShares[participantId] ?? 0);
-		const nextAmountMinor = nextShares && (nextShares[participantId] ?? 0);
+		const previousAmountMinor = previousAmount(participantId);
+		const nextAmountMinor = nextAmount(participantId);
 		// Parts that cannot be calculated are the same only when what decides them is.
 		const samePart =
 			previousAmountMinor === null || nextAmountMinor === null

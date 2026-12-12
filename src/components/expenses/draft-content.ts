@@ -5,7 +5,7 @@ import type {
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
-import { DEBT_FIELDS } from "@/lib/util/expense-shares";
+import { DEBT_FIELDS, manualAmounts } from "@/lib/util/expense-shares";
 import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
@@ -40,16 +40,6 @@ export function storedContent({ content }: ExpenseDraft): ExpenseDraftContent {
 	};
 }
 
-export function amountsByPerson(content: ExpenseDraftContent) {
-	const amounts = new Map<string, number[]>();
-	for (const { participantId, shareAmountMinor } of content.shareAllocations) {
-		const values = amounts.get(participantId) ?? [];
-		values.push(shareAmountMinor);
-		amounts.set(participantId, values);
-	}
-	return amounts;
-}
-
 export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 	return {
 		amountMinor: content.amountMinor,
@@ -63,12 +53,7 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",
 		sendEmailNotifications: content.sendEmailNotifications,
-		// A previous client could send two answers. Neither is a safe default.
-		shareAmounts: Object.fromEntries(
-			[...amountsByPerson(content)].flatMap(([id, values]) =>
-				values.length === 1 ? [[id, values[0]]] : [],
-			),
-		),
+		shareAmounts: manualAmounts(content),
 		splitMode: content.splitMode,
 	};
 }

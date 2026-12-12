@@ -99,7 +99,7 @@ function describer(
 	const priceOf = (item: DraftItem) => {
 		const price = linePrice(item);
 		const amounts = [price == null ? "Sin precio" : formatMoney(price)];
-		if (item.originalAmountMinor != null || item.lineDiscountMinor != null) {
+		if (item.originalAmountMinor !== undefined || item.lineDiscountMinor != null) {
 			amounts.push(
 				item.lineDiscountMinor == null
 					? "Falta el descuento"

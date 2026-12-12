@@ -473,6 +473,48 @@ describe("editing a stored draft", () => {
 			expect(saves[0]?.content.itemization?.items[0]).toMatchObject(corrected);
 		});
 
+		it("does not answer a missing discount when retyping the printed price", async () => {
+			const item = { ...bread, netAmountMinor: 4_000, originalAmountMinor: 4_900 };
+			const corrected = { ...item, originalAmountMinor: 6_000 };
+			const saves = serve(
+				draftWith(2, receipt([corrected])),
+				draftWith(3, receipt([{ ...bread, netAmountMinor: 6_000 }])),
+			);
+			const user = edit(draftWith(1, receipt([item])));
+			const price = screen.getByLabelText("Precio del producto 1");
+			await user.clear(price);
+			await user.type(price, "6000");
+			expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
+			await user.type(screen.getByLabelText("Descuento del producto 1"), "0");
+			await user.click(save());
+			expect(saves[1].content.itemization?.items[0].netAmountMinor).toBe(6_000);
+		});
+
+		it("keeps an unassigned payment through an unrelated save until explicitly unchecked", async () => {
+			const draft = draftWith(1, {
+				...receipt([{ ...meat, netAmountMinor: 6_000 }]),
+				initialPaidParticipantIds: [CAMILA],
+			});
+			const revised = draftWith(2, { ...draft.content, description: "Del sábado" });
+			const saves = serve(
+				revised,
+				draftWith(3, { ...revised.content, initialPaidParticipantIds: [] }),
+			);
+			const user = edit(draft);
+			expect(mark()).toBeChecked();
+			expect(mark()).toHaveAccessibleDescription(/Quita la marca/);
+			await user.type(description(), "Del sábado");
+			await user.click(save());
+			await screen.findByText("Borrador guardado.");
+			expect(saves[0].content).toEqual({ description: "Del sábado" });
+			await user.click(mark());
+			await user.click(save());
+			expect(saves[1].content).toEqual({ initialPaidParticipantIds: [] });
+		});
+
 		it("distinguishes the net amounts of two versions of the same discounted line", async () => {
 			const printed = { ...bread, originalAmountMinor: 4_900, lineDiscountMinor: 900 };
 			const withNet = (netAmountMinor: number | null) => ({
@@ -1037,6 +1079,9 @@ describe("editing a stored draft", () => {
 		const allocations = [first, { participantId: CAMILA, shareAmountMinor: 0 }];
 		const saves = serve(draftWith(2, { splitMode: "custom", shareAllocations: allocations }));
 		const user = edit(draft);
+		const camila = screen.getByRole("checkbox", { name: "Camila" });
+		await user.click(camila);
+		await user.click(camila);
 		const share = screen.getByLabelText("Monto de Camila");
 		expect(share).toHaveValue("");
 		expect(save()).toBeDisabled();
@@ -1087,9 +1132,30 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves[0]?.content).toEqual({ description: "Del sábado" });
+		const firstAmount = screen.getByLabelText("Monto de Alvaro");
+		await user.clear(firstAmount);
+		await user.type(firstAmount, "2500");
+		expect(screen.getByText(/más de un monto para Camila/i)).toHaveTextContent(/\$0.*\$3\.000/);
+		expect(save()).toBeDisabled();
+		await user.clear(firstAmount);
+		await user.type(firstAmount, "3000");
 		await user.type(screen.getByLabelText("Monto de Camila"), "3000");
 		await user.click(save());
 		expect(saves[1]?.content).toEqual({ shareAllocations: [first, other] });
+	});
+
+	it("lets the payer join an incomplete open split without replacing a saved amount", async () => {
+		const share = { participantId: CAMILA, shareAmountMinor: 3_000 };
+		const user = edit(
+			draftWith(1, { splitMode: "open", participantIds: [], shareAllocations: [share] }),
+		);
+		const payer = screen.getByRole("checkbox", { name: "Alvaro" });
+		await user.click(payer);
+		expect(payer).toBeChecked();
+		expect(payer).toBeDisabled();
+		await user.click(screen.getByRole("checkbox", { name: "Camila" }));
+		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("3000");
+		expect(screen.getByLabelText("Monto de Alvaro")).toHaveValue("17000");
 	});
 
 	it("waits for the calculated remainder to be accepted when the draft omitted the payer's share", async () => {

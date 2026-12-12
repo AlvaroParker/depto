@@ -7,7 +7,6 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
-	amountsByPerson,
 	carryExtras,
 	carryLaterEdits,
 	changedFields,
@@ -64,6 +63,7 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import { receiptIdentityFields } from "@/lib/types/receipt-identity";
 import { FORM_COLUMN } from "@/lib/const/layout";
+import { amountsByPerson } from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
 import { createId } from "@/lib/util/ids";
 
@@ -252,16 +252,31 @@ function DraftForm({
 			projected.paidByParticipantId === unreviewed.paidByParticipantId) &&
 		sameField("participantIds", projected, unreviewed) &&
 		sameField("shareAllocations", projected, unreviewed);
-	const amountIssues = keepAmounts ? [...amountsByPerson(initial)] : [];
+	// A change to one amount must not discard another person's conflicting answers.
+	const amountIssues =
+		unreviewed && !fields.appliedPreset && !projected.itemization && projected.splitMode !== "equal"
+			? [...amountsByPerson(initial)]
+			: [];
 	const conflicting = amountIssues.filter(
 		([id, values]) =>
 			values.length > 1 &&
 			fields.participantIds.includes(id) &&
+			!projected.shareAllocations.some((share) => share.participantId === id) &&
 			!(fields.splitMode === "open" && fields.payerId === id),
 	);
 	const content = keepAmounts
 		? { ...projected, shareAllocations: initial.shareAllocations }
-		: projected;
+		: {
+				...projected,
+				shareAllocations: [
+					...projected.shareAllocations,
+					...conflicting.flatMap(([participantId, values]) =>
+						values.map((shareAmountMinor) => ({ participantId, shareAmountMinor })),
+					),
+				],
+			};
+	// PATCH replaces the entire list. Other edits can still be saved on their own.
+	const mustResolve = conflicting.length > 0 && !sameField("shareAllocations", content, stored);
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
 	if (participants !== roster.members || referenced !== roster.referenced)
@@ -447,7 +462,7 @@ function DraftForm({
 	}
 
 	function save(next: "review" | "save") {
-		if (fields.focusAmountError() || locked || conflict) return;
+		if (fields.focusAmountError() || locked || conflict || mustResolve) return;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
 		// Reviewing leaves this page, and the pasted text with it. Saving alone keeps it here.
 		if (!fields.confirmWithoutReceipt({ paste: next === "review" })) return;
@@ -687,14 +702,14 @@ function DraftForm({
 
 			<ExpenseFields
 				allocationNotice={
-					keepAmounts ? (
+					keepAmounts || conflicting.length > 0 ? (
 						<div className="text-pending-strong grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
 							{conflicting.length > 0 ? (
 								conflicting.map(([id, amounts]) => (
 									<p key={id}>
 										Hay más de un monto para {fields.names.get(id)} (
 										{amounts.map((value) => formatMoney(value)).join(", ")}). Escribe un solo monto
-										en el campo en blanco.
+										en el campo en blanco antes de guardar cambios en los montos.
 									</p>
 								))
 							) : (
@@ -797,8 +812,13 @@ function DraftForm({
 					/>
 				}
 			>
-				{conflict && fields.hasAmountErrors ? (
-					<Button onClick={fields.focusAmountError} variant="secondary">
+				{conflict && (fields.hasAmountErrors || mustResolve) ? (
+					<Button
+						onClick={() => {
+							if (!fields.focusAmountError()) document.getElementById("shareAllocations")?.focus();
+						}}
+						variant="secondary"
+					>
 						Revisa los montos para comparar los cambios
 					</Button>
 				) : conflict ? (
@@ -871,13 +891,13 @@ function DraftForm({
 						<div className="flex flex-col gap-3 sm:flex-row">
 							{/* After a conflict these would fail again, so the choice above comes first. */}
 							<Button
-								disabled={locked || !dirty || conflict !== null}
+								disabled={locked || !dirty || conflict !== null || mustResolve}
 								onClick={() => save("save")}
 								variant="secondary"
 							>
 								<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
 							</Button>
-							<Button disabled={locked || conflict !== null} type="submit">
+							<Button disabled={locked || conflict !== null || mustResolve} type="submit">
 								<SavingLabel saving={pending && busy === "review"}>
 									<Save aria-hidden size={18} /> Guardar y revisar
 								</SavingLabel>

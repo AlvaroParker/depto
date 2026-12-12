@@ -128,8 +128,10 @@ export function reviseReceipt(
 
 /** The printed price: before the line's own discount when it has one. */
 export function linePrice(item: DraftItem): number | null {
-	// An assistant can supply the printed price before the discount or net amount is known.
-	return item.originalAmountMinor ?? (item.lineDiscountMinor == null ? item.netAmountMinor : null);
+	// An omitted printed price is normal on an undiscounted line. An explicitly
+	// cleared price stays blank even when we have an independently reported net.
+	if (item.originalAmountMinor !== undefined) return item.originalAmountMinor;
+	return item.lineDiscountMinor == null ? item.netAmountMinor : null;
 }
 
 /**
@@ -141,6 +143,10 @@ export function withLineAmounts(
 	price: number | null,
 	discount: number | null,
 ): DraftItem {
+	// Editing the price on an unfinished line does not answer the missing discount.
+	// Only an explicit value, including zero, authorizes recalculating the net.
+	if (item.originalAmountMinor !== undefined && item.lineDiscountMinor == null && discount == null)
+		return { ...item, originalAmountMinor: price };
 	// A supplied net cannot become the printed price when a discount is cleared
 	// and retyped. An explicit zero keeps the missing price visible in between.
 	if (price === null && linePrice(item) === null && item.netAmountMinor !== null)
@@ -231,7 +237,7 @@ export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts 
 		.join(", ");
 	const reported =
 		item.netAmountMinor != null &&
-		(item.originalAmountMinor != null || item.lineDiscountMinor != null)
+		(item.originalAmountMinor !== undefined || item.lineDiscountMinor != null)
 			? ` Neto informado de ${formatMoney(item.netAmountMinor)}.`
 			: "";
 	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.${reported}`;
@@ -240,7 +246,8 @@ export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts 
 /** A draft can hold each of these three amounts independently. */
 export function unfinishedDiscount(item: DraftItem): boolean {
 	const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = item;
-	if (originalAmountMinor == null) return lineDiscountMinor != null;
+	if (originalAmountMinor == null)
+		return lineDiscountMinor != null || (originalAmountMinor === null && netAmountMinor !== null);
 	return lineDiscountMinor == null || originalAmountMinor - lineDiscountMinor !== netAmountMinor;
 }
 
