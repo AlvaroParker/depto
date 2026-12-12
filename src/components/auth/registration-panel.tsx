@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { auth } from "@/auth";
 import { AccountCreationForm } from "@/components/auth/account-creation-form";
+import { SessionUnavailable } from "@/components/auth/auth-card";
 import { registrationAccess } from "@/lib/const/registration";
 import { getRegistrationMode } from "@/lib/db/bindings";
 import { findUsableCreationInvitation } from "@/lib/db/household-registration";
@@ -68,6 +69,7 @@ export async function RegistrationPanel({ token }: { token?: string }) {
 	if (!configured.val) redirect("/setup");
 
 	const session = await auth();
+	if (session?.storageUnavailable) return <SessionUnavailable />;
 	if (session?.user) {
 		return (
 			<Panel

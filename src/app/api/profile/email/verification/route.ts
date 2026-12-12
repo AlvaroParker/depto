@@ -30,6 +30,7 @@ const FAILURES = {
 
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
+	if (authenticated.kind === "storage_error") return databaseErrorResponse();
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
 	const parsed = z
 		.object({ email: emailSchema.optional() })

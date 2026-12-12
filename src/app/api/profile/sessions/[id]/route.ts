@@ -9,6 +9,7 @@ interface SessionRouteContext {
 /** Repeating the request, or ending a session that just expired, also succeeds: it is closed. */
 export async function DELETE(request: Request, { params }: SessionRouteContext): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
+	if (authenticated.kind === "storage_error") return databaseErrorResponse();
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
 	const ended = await endAccountSession(authenticated.account.id, (await params).id);
 	if (ended.err) return databaseErrorResponse();

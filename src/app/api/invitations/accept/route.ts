@@ -11,6 +11,7 @@ import { InvitationAcceptSchema } from "@/lib/types/household";
 
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
+	if (authenticated.kind === "storage_error") return databaseErrorResponse();
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
 	const body: unknown = await request.json().catch(() => null);
 	const parsed = InvitationAcceptSchema.safeParse(body);

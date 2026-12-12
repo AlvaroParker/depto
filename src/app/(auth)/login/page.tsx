@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { SessionUnavailable } from "@/components/auth/auth-card";
 import { LoginForm } from "@/components/auth/login-form";
 import { getSessionPolicy } from "@/lib/auth/session-policy";
 import { getRegistrationMode } from "@/lib/db/bindings";
@@ -20,6 +21,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 	if (configured.err) throw new Error("Could not check bootstrap status.");
 	if (!configured.val) redirect("/setup");
 	const session = await auth();
+	if (session?.storageUnavailable) return <SessionUnavailable />;
 	if (session?.user) redirect("/");
 	const callbackUrl = safeLocalPath((await searchParams).callbackUrl);
 

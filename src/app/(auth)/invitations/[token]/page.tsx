@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@/auth";
+import { SessionUnavailable } from "@/components/auth/auth-card";
 import { InvitationResponse } from "@/components/households/invitation-response";
 import { HOUSEHOLD_ROLE_LABELS } from "@/lib/const/roles";
 import { findActiveMembership, previewInvitation } from "@/lib/db/households";
@@ -19,6 +20,7 @@ export default async function InvitationPage({ params }: InvitationPageProps) {
 	if (preview?.err) throw new Error("Could not load the invitation.");
 	const invitation = preview?.val ?? null;
 	const session = await auth();
+	if (session?.storageUnavailable) return <SessionUnavailable />;
 	const existing =
 		session?.user && invitation
 			? await findActiveMembership(session.user.id, invitation.householdId)

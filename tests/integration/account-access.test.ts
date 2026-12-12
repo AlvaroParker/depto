@@ -3,6 +3,7 @@ import { POST as requestRecovery } from "@/app/api/account/recovery/route";
 import { POST as checkReset } from "@/app/api/account/reset-password/check/route";
 import { POST as resetPassword } from "@/app/api/account/reset-password/route";
 import { POST as verifyEmail } from "@/app/api/account/verify-email/route";
+import { GET as participants } from "@/app/api/participants/route";
 import { PUT as changeEmail } from "@/app/api/profile/email/route";
 import { POST as sendVerification } from "@/app/api/profile/email/verification/route";
 import { DELETE as endSession } from "@/app/api/profile/sessions/[id]/route";
@@ -208,12 +209,15 @@ describe("account access", () => {
 				storageUnavailable: true,
 				user: undefined,
 			});
+			(auth as unknown as Mock).mockResolvedValue(view);
+			const detail = { params: Promise.resolve({ id: device.id }) };
+			expect((await endSession(request(), detail)).status).toBe(503);
+			expect((await participants(request())).status).toBe(503);
 			const restored = await accountSessionToken({ token: unavailable! });
 			expect(accountSessionView({ token: restored!, session }).user?.id).toBe("ana");
 			actAs("ana", "another-device");
-			expect(
-				(await endSession(request(), { params: Promise.resolve({ id: device.id }) })).status,
-			).toBe(204);
+			expect((await participants(request())).status).toBe(200);
+			expect((await endSession(request(), detail)).status).toBe(204);
 			expect(await accountSessionToken({ token: unavailable! })).toBeNull();
 		});
 

@@ -16,6 +16,9 @@ export async function POST(request: Request) {
 		return oauthErrorResponse("invalid_request", "The consent origin is invalid.", 403);
 	}
 	const session = await auth();
+	if (session?.storageUnavailable) {
+		return oauthErrorResponse("temporarily_unavailable", "Authorization is unavailable.", 503);
+	}
 	if (!session?.user) {
 		return oauthErrorResponse("access_denied", "A signed-in household member is required.", 403);
 	}

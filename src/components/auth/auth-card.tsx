@@ -39,3 +39,15 @@ export const authLinkClassName =
 
 export const authPrimaryLinkClassName =
 	"bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-accent mt-7 inline-flex min-h-11 w-full items-center justify-center rounded-full px-5 text-center text-sm font-semibold transition duration-200 focus-visible:outline-2 focus-visible:outline-offset-2";
+
+/** Reload this exact URL so sign-in and invitation links keep their destination. */
+export function SessionUnavailable() {
+	return (
+		<AuthCard title="No pudimos comprobar tu sesión">
+			<AuthText>Espera unos segundos y vuelve a intentarlo.</AuthText>
+			<a className={authPrimaryLinkClassName} href="">
+				Volver a intentar
+			</a>
+		</AuthCard>
+	);
+}
