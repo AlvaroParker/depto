@@ -198,6 +198,10 @@ test("pays chosen expenses in order and asks again when the debt changes", async
 		await creditor.goto(`${urls[1]}/edit`);
 		await creditor.getByLabel("Monto (CLP)").fill("14000");
 		await creditor.getByRole("button", { name: "Guardar cambios" }).click();
+		await creditor
+			.getByRole("dialog", { name: "Revisa la corrección" })
+			.getByRole("button", { name: "Guardar cambios" })
+			.click();
 		await creditor.waitForURL((url) => url.pathname === urls[1]);
 	});
 
