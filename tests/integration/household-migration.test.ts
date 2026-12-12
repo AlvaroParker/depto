@@ -335,15 +335,23 @@ describe("household migrations from a legacy installation", () => {
 		});
 	});
 
-	it("adds drafts to an installation with history without changing its ledger", async () => {
+	it("adds drafts and split presets without changing history, then publishes after upgrade", async () => {
 		await applyMigrations(
 			database,
 			(await migrationFiles()).filter((file) => file >= "0024" && file < "0027"),
 		);
 		await applyMigrations(database, ["0027_expense_drafts.sql"]);
 		expect(await snapshot(database)).toEqual(before);
+		await applyMigrations(database, ["0028_split_presets.sql"]);
+		expect(await snapshot(database)).toEqual(before);
 		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 
+		// The current Worker reads the ledger. Finish upgrading before exercising its draft APIs.
+		await applyMigrations(
+			database,
+			(await migrationFiles()).filter((file) => file > "0028_split_presets.sql"),
+		);
+		const upgraded = await snapshot(database);
 		const ana: SessionActor = {
 			displayName: "Ana",
 			householdId: INITIAL,
@@ -378,7 +386,7 @@ describe("household migrations from a legacy installation", () => {
 			kind: "invalid",
 		});
 		await saveDraftForActor(ana, created.draft.id, { participantIds: ["p-ana"] }, 1, { database });
-		expect(await snapshot(database)).toEqual(before);
+		expect(await snapshot(database)).toEqual(upgraded);
 		expect(await publishDraftForActor(ana, created.draft.id, 2, services)).toMatchObject({
 			expense: { amountMinor: 6000 },
 			kind: "published",
