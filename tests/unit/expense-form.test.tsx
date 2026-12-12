@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { putReceiptFile } from "@/lib/api/receipts";
+import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import { allocateReceipt } from "@/lib/types/itemization";
 import type { Participant } from "@/lib/types/participant";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -126,6 +128,15 @@ describe("expense form amounts", () => {
 		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
 		expect(within(paid).getByRole("checkbox", { name: /Camila/ })).toHaveFocus();
 		expect(fetcher).not.toHaveBeenCalled();
+	});
+
+	it("returns to the total when zero cannot be saved", async () => {
+		const user = await startSplit();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(total(), "0");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		expect(total()).toHaveAccessibleDescription(/Ingresa un monto válido/);
+		expect(total()).toHaveFocus();
 	});
 });
 
@@ -268,8 +279,288 @@ describe("saving a new draft", () => {
 	});
 });
 
+describe("expense form with saved divisions", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const [alvaro, camila] = participants;
+	const division = (id: string, name: string, values: number[], version = 1): SplitPreset => ({
+		defaults: id === "food" ? { household: true } : {},
+		id,
+		members: [alvaro, camila].map((person, i) => ({
+			participantId: person.id,
+			value: values[i],
+		})),
+		method: "percentage",
+		name,
+		version,
+	});
+	const catalogOf = (...presets: SplitPreset[]): PresetCatalog => ({
+		people: participants.map((person) => ({ ...person, active: true })),
+		presets,
+		rules: [],
+	});
+	const food = division("food", "Fruta y verdura", [5_000, 5_000]);
+	const internet = division("internet", "Internet", [7_000, 3_000]);
+	const form = (presets: PresetCatalog | null, available = participants) => (
+		<ExpenseForm
+			defaultDate="2026-12-01"
+			expenseKinds={expenseKinds}
+			participants={available}
+			payers={available}
+			presets={presets}
+		/>
+	);
+	const json = (status: number, body: unknown) =>
+		new Response(JSON.stringify(body), {
+			headers: { "content-type": "application/json" },
+			status,
+		});
+	const part = (person: Participant) => screen.getByLabelText(`Monto de ${person.name}`);
+
+	async function reviewInternet(fetcher: typeof fetch) {
+		vi.stubGlobal("fetch", fetcher);
+		const user = userEvent.setup();
+		const view = render(form(catalogOf(food, internet)));
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10.000");
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.selectOptions(screen.getByLabelText("División guardada"), "internet");
+		return { user, ...view };
+	}
+	const applyButton = () => screen.getByRole("button", { name: "Aplicar división" });
+
+	it("keeps each namesake's amount from preview through confirmation even with an unrelated former member", async () => {
+		const available = [{ ...alvaro, name: "Camila" }, camila, participants[2]];
+		const catalog = catalogOf(internet);
+		catalog.people[0].name = "Camila";
+		catalog.people.unshift({ ...camila, active: false, id: "former", sortOrder: 0 });
+		vi.stubGlobal("fetch", async () =>
+			json(200, allocateSplitPreset(internet, 10_000, catalog.people)),
+		);
+		const user = userEvent.setup();
+		render(form(catalog, available));
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), participants[2].id);
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
+			/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
+		);
+		await user.click(applyButton());
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
+		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
+		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		expect(marks.getByRole("checkbox", { name: /Camila \(2\).*3\.000/ })).toBeVisible();
+	});
+
+	it("retries the initial list without leaving the expense or applying a suggestion", async () => {
+		const user = userEvent.setup();
+		vi.stubGlobal("fetch", async () => json(200, catalogOf(internet)));
+		render(form(null));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Antes del corte");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.click(screen.getByRole("button", { name: "Reintentar carga" }));
+		expect(await screen.findByText("$7.000")).toBeInTheDocument();
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+		expect(screen.getByLabelText("Nombre del gasto")).toHaveValue("Antes del corte");
+	});
+
+	it("lets a member review a repaired division before copying any amounts", async () => {
+		const broken = catalogOf(food);
+		broken.people[1].active = false;
+		const repaired = division("food", food.name, [6_000, 4_000], 2);
+		const fetcher = vi
+			.fn()
+			.mockResolvedValueOnce(json(200, catalogOf(repaired)))
+			.mockResolvedValueOnce(json(200, allocateSplitPreset(repaired, 10_000, catalogOf().people)));
+		vi.stubGlobal("fetch", fetcher);
+		const user = userEvent.setup();
+		render(form(broken, [alvaro, participants[2]]));
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Pan");
+		await user.type(screen.getByLabelText("Monto (CLP)"), "10000");
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByRole("alert")).toHaveTextContent(/Camila.*administra/);
+		expect(applyButton()).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Actualizar lista" }));
+		expect(screen.getByLabelText("División guardada")).toHaveFocus();
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+		expect(screen.queryByRole("checkbox", { name: "Camila" })).not.toBeInTheDocument();
+		await user.click(applyButton());
+		expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ version: 2 });
+		expect(part(camila)).toHaveValue("4000");
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), camila.id);
+		expect(screen.getByLabelText("¿Quién pagó?")).toHaveValue(camila.id);
+		expect(screen.getByLabelText("Nombre del gasto")).toHaveValue("Pan");
+	});
+
+	it("ignores an old refresh after switching divisions and keeps an empty list refreshable", async () => {
+		const late = Promise.withResolvers<Response>();
+		const fetcher = vi
+			.fn()
+			.mockReturnValueOnce(late.promise)
+			.mockResolvedValueOnce(json(200, catalogOf()));
+		const { user } = await reviewInternet(fetcher);
+		const refresh = screen.getByRole("button", { name: "Actualizar lista" });
+		const selector = screen.getByLabelText("División guardada");
+		await user.click(refresh);
+		await user.selectOptions(selector, "food");
+		await user.click(refresh);
+		await act(async () => late.resolve(json(200, catalogOf(food))));
+		expect(selector).toHaveAccessibleDescription(/No quedan divisiones/);
+		expect(refresh).toHaveFocus();
+		expect(applyButton()).toBeDisabled();
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+		expect(screen.getByRole("button", { name: "Ver divisiones" })).toHaveFocus();
+	});
+
+	it("keeps receipt payment reminders but clears current marks when applying a division", async () => {
+		vi.stubGlobal("fetch", async () =>
+			json(200, allocateSplitPreset(food, 9_000, catalogOf().people)),
+		);
+		const user = userEvent.setup();
+		render(form(catalogOf(food)));
+		await user.selectOptions(screen.getByLabelText("¿Quién pagó?"), participants[2].id);
+		await user.type(screen.getByLabelText("Monto (CLP)"), "9000");
+		await user.click(screen.getByRole("radio", { name: /Por productos/ }));
+		await user.type(screen.getByLabelText("Precio del producto 1"), "9000");
+		const paid = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		const mark = () => paid.getByRole("checkbox", { name: /Camila/ });
+		await user.click(mark());
+		await user.click(screen.getByRole("radio", { name: /Partes iguales/ }));
+		expect(mark()).toHaveAccessibleDescription(/había pagado \$3\.000/);
+		await user.click(paid.getByRole("checkbox", { name: /Alvaro/ }));
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		await user.click(applyButton());
+		expect(paid.getByRole("checkbox", { name: /Alvaro/ })).not.toBeChecked();
+		expect(mark()).toHaveAccessibleDescription(/había pagado \$3\.000/);
+		await user.click(mark());
+		expect(mark()).not.toHaveAccessibleDescription();
+	});
+
+	it("keeps naming the applied copy, whatever is suggested, adjusted or renamed later", async () => {
+		const { rerender, user } = await reviewInternet(async () =>
+			json(200, allocateSplitPreset(internet, 10_000, catalogOf().people)),
+		);
+		await user.click(applyButton());
+		const amounts = await screen.findByRole("group", { name: "Montos por persona" });
+		await waitFor(() => expect(amounts).toHaveFocus());
+		expect(amounts).toHaveAccessibleDescription("Copiados de «Internet».");
+		expect(part(alvaro)).toHaveValue("7000");
+		expect(screen.getByText("Sugerida para la casa: Fruta y verdura")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByLabelText("División guardada")).toHaveValue("internet");
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/Aplicada en este gasto/,
+		);
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("button", { name: "Ajustar montos" }));
+		expect(part(alvaro)).toHaveFocus();
+
+		const total = screen.getByLabelText("Monto (CLP)");
+		await user.clear(total);
+		await user.type(total, "12.000");
+		expect(screen.getByText(/Se aplicó sobre \$10\.000/)).toBeInTheDocument();
+		await user.clear(part(alvaro));
+		await user.type(part(alvaro), "9.000");
+		expect(screen.getByText("Aplicada y ajustada a mano.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/ajustaste los montos/i,
+		);
+
+		rerender(form(catalogOf(food, division("internet", "Wifi", [1_000, 9_000], 2))));
+		expect(screen.getByLabelText("División guardada")).toHaveAccessibleDescription(
+			/división guardada cambió/i,
+		);
+		await user.keyboard("{Escape}");
+		expect(amounts).toHaveAccessibleDescription("Copiados de «Internet» y ajustados a mano.");
+		expect(part(alvaro)).toHaveValue("9.000");
+		expect(part(camila)).toHaveValue("3000");
+	});
+
+	it("shows the current amounts when the division changed, without touching the expense", async () => {
+		const changed = division("internet", "Internet", [2_000, 8_000], 2);
+		const fetcher = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockResolvedValueOnce(
+				json(409, { catalog: catalogOf(food, changed), message: "La división cambió." }),
+			)
+			.mockResolvedValueOnce(json(200, allocateSplitPreset(changed, 10_000, catalogOf().people)));
+		const { user } = await reviewInternet(fetcher);
+		await user.click(applyButton());
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("La división cambió."));
+		expect(screen.getByRole("alert")).toHaveFocus();
+		const shares = within(screen.getByRole("region", { name: "Reparto por persona" }));
+		expect(shares.getByText("Alvaro").parentElement).toHaveTextContent(/20 %.*\$2\.000/);
+		expect(screen.getByRole("radio", { name: /Partes iguales/ })).toBeChecked();
+
+		await user.click(applyButton());
+		await waitFor(() => expect(part(alvaro)).toHaveValue("2000"));
+		expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ version: 2 });
+	});
+});
+
 describe("expense form payer and share recipients", () => {
 	afterEach(cleanup);
+
+	it("keeps receipt line allocations out of preset replacement", () => {
+		const participantIds = participants.slice(0, 2).map((p) => p.id);
+		const { itemization } = allocateReceipt({
+			amountMinor: 100,
+			participantIds,
+			itemization: { items: [{ label: "Pan", netAmountMinor: 100 }] },
+		});
+		render(
+			<ExpenseForm
+				defaultDate="2026-12-01"
+				expenseKinds={expenseKinds}
+				participants={participants}
+				expense={{
+					id: "receipt",
+					name: "Compra",
+					amountMinor: 100,
+					currency: "CLP",
+					description: null,
+					hasReceipt: true,
+					receiptContentType: "image/jpeg",
+					receiptFilename: "pan.jpg",
+					receiptSizeBytes: 100,
+					createdByUserId: "a",
+					createdAt: "2026-12-01",
+					updatedAt: "2026-12-01",
+					expenseDate: "2026-12-01",
+					kind: expenseKinds[0],
+					payer: participants[0],
+					shares: [share(participants[0], 50), share(participants[1], 50)],
+					splitMode: "custom",
+					itemization,
+				}}
+				presets={{
+					people: participants.map((p) => ({ ...p, active: true })),
+					rules: [],
+					presets: [
+						{
+							name: "Solo una persona",
+							id: "solo",
+							version: 1,
+							method: "equal",
+							members: [{ participantId: participantIds[0], value: null }],
+							defaults: { household: true },
+						},
+					],
+				}}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Ver divisiones" })).not.toBeInTheDocument();
+		const totals = within(screen.getByLabelText("Lo que le toca a cada persona"));
+		expect(totals.getByRole("term", { name: "Camila" }).parentElement).toHaveTextContent("$50");
+	});
 
 	it("keeps an equal-split payer outside the recipients and auto-adds them for an open split", () => {
 		renderForm();

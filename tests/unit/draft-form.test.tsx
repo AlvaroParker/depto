@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftEditor } from "@/components/expenses/draft-form";
 import { DraftSummary } from "@/components/expenses/draft-summary";
 import { forgetUnsaved, keepUnsaved } from "@/components/expenses/draft-unsaved";
+import { allocateSplitPreset, type SplitPreset } from "@/lib/split-presets";
 import {
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
@@ -111,6 +112,31 @@ describe("editing a stored draft", () => {
 			{ content: { name: "Feria libre" }, version: 1 },
 			{ content: { description: "Con frutas" }, version: 2 },
 		]);
+	});
+
+	it("keeps another editor's receipt details when choosing my merchant", async () => {
+		const other = draftWith(2, {
+			merchantName: "Feria norte",
+			merchantRut: "12345678-5",
+			folio: "321",
+			receiptType: "Factura",
+		});
+		const saves = serve(
+			{ conflict: other },
+			draftWith(3, { ...other.content, merchantName: "Sur" }),
+		);
+		const user = edit(draftWith(1));
+		await user.type(screen.getByLabelText("Comercio (opcional)"), "Sur");
+		await user.click(save());
+		const choice = within(await screen.findByRole("group", { name: "Comercio" }));
+		expect(choice.getByRole("radio", { name: /Feria norte/ })).toBeVisible();
+		const panel = screen.getByRole("region", { name: /guardó cambios/ });
+		expect(panel).toHaveTextContent("Folio: 321");
+		expect(panel).toHaveTextContent("RUT del comercio: 12345678-5");
+		expect(panel).toHaveTextContent("Tipo de documento: Factura");
+		await user.click(choice.getByRole("radio", { name: /Tu cambio.*Sur/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await waitFor(() => expect(saves[1]?.content).toEqual({ merchantName: "Sur" }));
 	});
 
 	it("continues after a save that landed without an answer, keeping what came later", async () => {
@@ -581,6 +607,18 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("distinguishes a former and a current namesake on the receipt buttons without opening the picker", () => {
+			const draft = draftWith(1, receipt([bread, { ...meat, participantIds: [TRINIDAD] }]));
+			draft.participants.push({ ...trinidad, name: "Camila", active: false });
+			edit(draft);
+			expect(screen.getByRole("button", { name: /Personas del producto 1/ })).toHaveTextContent(
+				/^Camila$/,
+			);
+			const former = screen.getByRole("button", { name: /Personas del producto 2/ });
+			expect(former).toHaveAccessibleName(/Camila .*ya no está/);
+			expect(former).toHaveTextContent(/Camila .*salió/);
+		});
+
 		it("identifies namesakes consistently in the picker and both sides of a line conflict", async () => {
 			const people = [...participants, { ...trinidad, name: "Camila" }];
 			const latest = draftWith(2, {
@@ -882,6 +920,37 @@ describe("editing a stored draft", () => {
 		expect(saves.at(-1)?.content.shareAllocations).toEqual(chosen.shareAllocations);
 	});
 
+	it("keeps a member who joined since opening the page eligible to pay after an interrupted merge", async () => {
+		const earlier = draftWith(1, { participantIds: [ALVARO] });
+		earlier.participants = earlier.participants.slice(0, 1);
+		const newer = draftWith(2, {
+			name: "Otra compra",
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: ALVARO, shareAmountMinor: 8_000 },
+				{ participantId: CAMILA, shareAmountMinor: 12_000 },
+			],
+		});
+		serve({ conflict: newer }, null);
+		const active = participants.slice(0, 1);
+		const user = edit(earlier, active);
+		await user.type(name(), " libre");
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Tu cambio.*Feria libre/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await screen.findByRole("alert");
+		const checkMember = () => {
+			expect(screen.getByLabelText("Monto de Camila")).toHaveValue("12000");
+			expect(
+				within(screen.getByLabelText("¿Quién pagó?")).getByRole("option", { name: "Camila" }),
+			).toBeInTheDocument();
+		};
+		checkMember();
+		cleanup();
+		edit(earlier, active);
+		checkMember();
+	});
+
 	it("keeps a newly selected manual share when the active roster refreshes after a save", async () => {
 		const draft = draftWith(1, {
 			participantIds: [ALVARO],
@@ -935,6 +1004,166 @@ describe("editing a stored draft", () => {
 		await user.type(total(), "30.000");
 		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("10000");
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
+	});
+
+	async function applyAfterDeparture(source: "stored" | "unsaved" | "catalog refresh") {
+		const other = { id: "other", name: "Camila", slug: "other", sortOrder: 3 };
+		const former = { id: "former", name: "Camila", slug: "former", sortOrder: 0, active: false };
+		const active = [...participants, other];
+		const draft = draftWith(1, {
+			amountMinor: 10_000,
+			participantIds: source === "unsaved" ? [CAMILA] : [CAMILA, former.id],
+		});
+		if (source === "stored") draft.participants.push(former);
+		if (source === "catalog refresh") {
+			draft.content.participantIds.push(other.id);
+			draft.participants.push({ ...former, active: true }, { ...other, active: true });
+		}
+		const split: SplitPreset = {
+			id: "internet",
+			version: 1,
+			name: "Internet",
+			method: "percentage",
+			defaults: {},
+			members: [
+				{ participantId: CAMILA, value: 7000 },
+				{ participantId: other.id, value: 3000 },
+			],
+		};
+		const people = active.map((person) => ({ ...person, active: true }));
+		const broken = {
+			...split,
+			id: "old",
+			name: "Anterior",
+			method: "equal" as const,
+			members: [former.id, CAMILA, other.id].map((participantId) => ({
+				participantId,
+				value: null,
+			})),
+		};
+		vi.stubGlobal("fetch", async (path: string) =>
+			Response.json(
+				path === "/api/split-presets"
+					? { people: [former, ...people], presets: [broken, split], rules: [] }
+					: allocateSplitPreset(split, 10_000, people),
+			),
+		);
+		const user = userEvent.setup();
+		const editor = (roster: Participant[]) => (
+			<DraftEditor
+				draft={draft}
+				participants={roster}
+				expenseKinds={[]}
+				presets={{
+					people: roster.map((p) => ({ ...p, active: true })),
+					presets: [split],
+					rules: [],
+				}}
+			/>
+		);
+		const beforeDeparture = [{ ...former, active: true }, ...active];
+		const page = render(editor(source === "stored" ? active : beforeDeparture));
+		if (source === "unsaved") {
+			const options = within(screen.getByRole("group", { name: "¿Entre quiénes se divide?" }));
+			await user.click(options.getByRole("checkbox", { name: "Camila (1)" }));
+			page.rerender(editor(active));
+		}
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		if (source === "catalog refresh") {
+			await user.click(screen.getByRole("button", { name: "Actualizar lista" }));
+			const selector = screen.getByLabelText("División guardada");
+			await user.selectOptions(selector, broken.id);
+			expect(screen.getByRole("button", { name: "Aplicar división" })).toBeDisabled();
+			await user.selectOptions(selector, split.id);
+		}
+		expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
+			/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
+		);
+		await user.click(screen.getByRole("button", { name: "Aplicar división" }));
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
+		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
+		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		const paid = marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ });
+		return { user, paid, page, editor, beforeDeparture, other, former };
+	}
+
+	it.each(["stored", "unsaved"] as const)(
+		"keeps the same names and amounts when Apply replaces a former namesake in the %s split",
+		async (source) => {
+			const { paid } = await applyAfterDeparture(source);
+			expect(paid).toBeVisible();
+		},
+	);
+
+	it("keeps the catalog refresh split through a conflict and a cached return", async () => {
+		const { user, paid, page, editor, beforeDeparture, other } =
+			await applyAfterDeparture("catalog refresh");
+		await user.click(paid);
+		const newer = draftWith(2, {
+			amountMinor: 10_000,
+			participantIds: [CAMILA, other.id],
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: CAMILA, shareAmountMinor: 6_000 },
+				{ participantId: other.id, shareAmountMinor: 4_000 },
+			],
+		});
+		newer.participants.push({ ...other, active: true });
+		serve({ conflict: newer });
+		await user.click(save());
+		const panel = await screen.findByRole("region", { name: /guardó cambios/ });
+		expect(panel).toHaveTextContent(/Ya pagó su parte:\s*Camila \(1\) \$7\.000/);
+
+		// Forward can restore the page from before the list was refreshed.
+		page.unmount();
+		const returned = render(editor(beforeDeparture));
+		expect(screen.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeChecked();
+		// A fresh page now includes the first Camila again. The mark stays with the same ID.
+		returned.unmount();
+		render(editor([...beforeDeparture]));
+		expect(screen.getByRole("checkbox", { name: /Camila \(2\).*7\.000/ })).toBeChecked();
+	});
+
+	it("discards the recovered amounts without restoring outdated payer eligibility", async () => {
+		const { user, page, editor, beforeDeparture } = await applyAfterDeparture("catalog refresh");
+		page.unmount();
+		render(editor(beforeDeparture));
+		await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+		const payers = within(screen.getByLabelText("¿Quién pagó?"));
+		expect(payers.getByRole("option", { name: "Camila (1)" })).toHaveValue(CAMILA);
+	});
+
+	it("distinguishes a returning namesake with the same paid amount and keeps her eligible after an interrupted merge", async () => {
+		const { user, paid, former, other } = await applyAfterDeparture("catalog refresh");
+		await user.click(paid);
+		await user.type(description(), "Fruta");
+		const returned = { ...former, active: true };
+		const newer = draftWith(2, {
+			amountMinor: 10_000,
+			participantIds: [returned.id, other.id],
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: returned.id, shareAmountMinor: 7_000 },
+				{ participantId: other.id, shareAmountMinor: 3_000 },
+			],
+			initialPaidParticipantIds: [returned.id],
+		});
+		newer.participants = [newer.participants[0], returned, { ...other, active: true }];
+		serve({ conflict: newer }, null);
+		await user.click(save());
+		const mine = await screen.findByRole("radio", { name: /Tu cambio/ });
+		const theirs = screen.getByRole("radio", { name: /Guardado por/ });
+		expect(mine).toHaveAccessibleName(/Ya pagó su parte:\s*Camila \(1\) \$7\.000/);
+		expect(theirs).toHaveAccessibleName(
+			/Ya pagó su parte:\s*Camila \(solo en la versión guardada\) \$7\.000/,
+		);
+		await user.click(theirs);
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		await screen.findByRole("alert");
+		const payers = within(screen.getByLabelText("¿Quién pagó?"));
+		expect(payers.getByRole("option", { name: "Camila (1)" })).toHaveValue(returned.id);
+		expect(screen.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeChecked();
+		expect(description()).toHaveValue("Fruta");
 	});
 
 	it("keeps the household namesake numbers when only some people are on a draft", () => {

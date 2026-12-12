@@ -3,7 +3,7 @@
 import { LockKeyhole, Save, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Err, Ok, type Result } from "ts-results";
 import { DRAFT_CONFLICT_ID, DraftConflict } from "@/components/expenses/draft-conflict";
 import {
@@ -24,6 +24,7 @@ import {
 import { DraftReceipt, firstControl } from "@/components/expenses/draft-receipt";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import {
+	type DraftRoster,
 	forgetUnsaved,
 	keepUnsaved,
 	recoverUnsaved,
@@ -37,6 +38,7 @@ import {
 	type InvalidAmounts,
 	type UnusedReceipt,
 	useExpenseFields,
+	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
@@ -46,6 +48,7 @@ import {
 	saveDraft,
 	uploadDraftReceipt,
 } from "@/lib/api/expense-drafts";
+import type { PresetCatalog } from "@/lib/split-presets";
 import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
@@ -63,13 +66,13 @@ interface DraftEditorProps {
 	expenseKinds: ExpenseKind[];
 	/** Current members. Former members the draft still names are added so they can be removed. */
 	participants: Participant[];
+	presets?: PresetCatalog | null;
 }
 
 interface LoadedDraft {
 	/** The stored draft shown when this form opened. Discard restores its contents. */
 	base: ExpenseDraft;
-	/** Names from the version a selected split came from, even after a later version removed them. */
-	knownPeople?: Participant[];
+	roster?: DraftRoster;
 	/** A newer stored draft whose changes clash with these edits. */
 	conflict?: ExpenseDraft;
 	/** A submitted choice that could not be confirmed. The fields now show that choice. */
@@ -106,7 +109,8 @@ export function DraftEditor({ draft, ...props }: DraftEditorProps) {
 
 /** A member leaving the house must not remove their share from a split already being edited. */
 function draftRoster(
-	active: Participant[],
+	page: Participant[],
+	members: DraftRoster["members"],
 	referenced: ExpenseDraft["participants"],
 	content: ExpenseDraftContent,
 	previous: Participant[] = [],
@@ -114,11 +118,16 @@ function draftRoster(
 ) {
 	const needed = new Set(draftParticipantIds(content));
 	if (unused) for (const id of draftParticipantIds(unused)) needed.add(id);
-	const known = new Map([...previous, ...referenced].map((person) => [person.id, person]));
-	for (const person of active) known.delete(person.id);
-	const retained = [...known.values()].filter((person) => needed.has(person.id));
-	const people = [...active, ...retained].sort((left, right) => left.sortOrder - right.sortOrder);
-	return { active, referenced, people, knownPeople: people };
+	// Only rely on the cached name when neither the roster nor the latest
+	// server response mentions this person. The draft can be newer than the page.
+	const known = new Map<string, Participant & { active?: boolean }>();
+	for (const person of previous) known.set(person.id, { ...person, active: false });
+	for (const person of referenced) known.set(person.id, person);
+	for (const person of members) known.set(person.id, person);
+	const people = [...known.values()]
+		.filter((person) => person.active !== false || needed.has(person.id))
+		.sort((left, right) => left.sortOrder - right.sortOrder);
+	return { page, members, referenced, people };
 }
 
 /** The draft was published, discarded, or is no longer shared, so saving again cannot work. */
@@ -131,7 +140,8 @@ function DraftForm({
 	expenseKinds,
 	loaded,
 	onReload: reload,
-	participants,
+	participants: page,
+	presets,
 	reloaded,
 }: DraftEditorProps & {
 	loaded: LoadedDraft;
@@ -142,19 +152,43 @@ function DraftForm({
 	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
+	// A conflict or Forward can remount the form with the page from before Apply.
+	const { participants, include } = usePresetRoster(
+		loaded.roster?.page === page ? loaded.roster.members : page,
+	);
 	// Membership can change without changing the draft version. Refresh names and
 	// membership on return without replacing the financial revision under edit.
 	const referenced = draft.version >= base.version ? draft.participants : base.participants;
 	const [roster, setRoster] = useState(() =>
 		draftRoster(
+			page,
 			participants,
 			referenced,
 			initial,
-			[...(loaded.knownPeople ?? []), ...base.participants],
+			[...(loaded.roster?.people ?? []), ...base.participants],
 			loaded.extras?.unusedReceipt,
 		),
 	);
-	const { people, knownPeople } = roster;
+	const { people } = roster;
+	// Keep the comparison visible while its save is pending. Remember which
+	// roster it arrived against, since Apply can refresh membership afterwards.
+	const [comparison, setComparison] = useState(() =>
+		loaded.conflict
+			? { latest: loaded.conflict, edit: loaded.unanswered, members: participants }
+			: null,
+	);
+	const conflict = comparison?.latest ?? null;
+	const rosterAfterMerge = useCallback(
+		(next: ExpenseDraft): DraftRoster => {
+			// Keep the most recently reviewed membership when discarding edits.
+			if (next === base || (next === comparison?.latest && comparison.members !== roster.members))
+				return roster;
+			const members = new Map(roster.members.map((person) => [person.id, person]));
+			for (const person of next.participants) members.set(person.id, person);
+			return { ...roster, members: [...members.values()] };
+		},
+		[base, comparison, roster],
+	);
 	/** What is never sent survives any choice about the stored draft: neither version has it. */
 	function onReload(next: LoadedDraft) {
 		const extras = carryExtras(
@@ -162,7 +196,7 @@ function DraftForm({
 			latestContent.current,
 			next.content ?? storedContent(next.base),
 		);
-		reload({ extras, ...next, knownPeople });
+		reload({ extras, ...next, roster: rosterAfterMerge(next.base) });
 	}
 	const fields = useExpenseFields(
 		{
@@ -189,9 +223,9 @@ function DraftForm({
 	} as ExpenseDraftContent;
 	// Read the selection with the previous roster before using a refreshed one. Otherwise
 	// someone who left while this form was open would vanish from the manual amounts.
-	if (participants !== roster.active || referenced !== roster.referenced)
+	if (participants !== roster.members || referenced !== roster.referenced)
 		setRoster(
-			draftRoster(participants, referenced, content, knownPeople, fields.extras.unusedReceipt),
+			draftRoster(page, participants, referenced, content, people, fields.extras.unusedReceipt),
 		);
 	const dirty =
 		Boolean(unanswered) ||
@@ -202,12 +236,6 @@ function DraftForm({
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(loaded.interrupted ?? null);
-	// The request in flight is based on the newer version. It must not replace
-	// the comparison the person is looking at while their choice is being saved.
-	const [comparison, setComparison] = useState(() =>
-		loaded.conflict ? { latest: loaded.conflict, edit: loaded.unanswered } : null,
-	);
-	const conflict = comparison?.latest ?? null;
 	const [conflictNote, setConflictNote] = useState("");
 	const [status, setStatus] = useState(loaded.status ?? "");
 	const [laterEdits, setLaterEdits] = useState(false);
@@ -260,8 +288,13 @@ function DraftForm({
 		const kept = merging
 			? { ...merging, extras: carryExtras(current.extras, current.content, merging.content) }
 			: { base, ...current };
-		keepUnsaved({ ...kept, editor, knownPeople, unanswered });
-	}, [base, dirty, editor, hasUnsent, knownPeople, merging, snapshot, unanswered]);
+		keepUnsaved({
+			...kept,
+			editor,
+			roster: merging ? rosterAfterMerge(merging.base) : roster,
+			unanswered,
+		});
+	}, [base, dirty, editor, hasUnsent, roster, rosterAfterMerge, merging, snapshot, unanswered]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -369,7 +402,7 @@ function DraftForm({
 			return;
 		}
 		setConflictNote("");
-		setComparison({ latest: error.draft, edit: unresolved });
+		setComparison({ latest: error.draft, edit: unresolved, members: participants });
 	}
 
 	function save(next: "review" | "save") {
@@ -545,7 +578,7 @@ function DraftForm({
 				router.refresh();
 				return "Se guardó la edición anterior. Vuelve a intentar el cambio de comprobante.";
 			}
-			setComparison({ latest: error.draft, edit: unanswered });
+			setComparison({ latest: error.draft, edit: unanswered, members: participants });
 			// It may be this same change, from an attempt that landed without an answer. A name and a
 			// size cannot prove it, so the person looks at the stored file before deciding.
 			if (!sameReceipt(error.draft, confirmed)) {
@@ -619,6 +652,13 @@ function DraftForm({
 				fields={fields}
 				isNew
 				onAttachReceipt={(file) => attachToDraft.current?.(file)}
+				onPresetApplied={(members) => {
+					include(members);
+					setErrors({});
+					setStatus("");
+				}}
+				presets={presets}
+				presetsDisabled={locked}
 				receiptEditorRef={receiptEditor}
 				receiptOriginal={
 					current.receipt && {
@@ -627,11 +667,7 @@ function DraftForm({
 						source: `${draftReceiptUrl(base.id)}?v=${current.version}`,
 					}
 				}
-				payers={people.filter(
-					(person) =>
-						participants.some((participant) => participant.id === person.id) ||
-						person.id === fields.payerId,
-				)}
+				payers={people.filter((person) => person.active !== false || person.id === fields.payerId)}
 				receipt={
 					<DraftReceipt
 						attachRef={attachToDraft}
@@ -660,7 +696,7 @@ function DraftForm({
 						note={conflictNote}
 						onDiscard={() => saveMerged(storedContent(conflict), conflict, "edits")}
 						onSave={(merged) => saveMerged(merged, conflict)}
-						participants={[...base.participants, ...conflict.participants, ...people]}
+						participants={people}
 						pending={Boolean(merging) || receiptPending}
 						saving={Boolean(merging)}
 					/>

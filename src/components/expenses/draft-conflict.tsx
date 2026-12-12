@@ -21,7 +21,7 @@ import type { Participant } from "@/lib/types/participant";
 import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
-import { participantNames } from "@/lib/util/participant-names";
+import { comparableName, participantNames } from "@/lib/util/participant-names";
 import { isCharge, itemizationProblem, linePrice, withLineIds } from "@/lib/util/receipt-lines";
 
 interface Change {
@@ -208,10 +208,14 @@ function describer(
 	// Only a group that joins several decisions needs to name each one.
 	const labels: Partial<Record<DraftField, string>> = {
 		amountMinor: "Monto",
+		currency: "Moneda",
+		folio: "Folio",
 		initialPaidParticipantIds: "Ya pagó su parte",
 		itemization: SPLIT_LABEL,
+		merchantRut: "RUT del comercio",
 		paidByParticipantId: "Pagó",
 		participantIds: "Participan",
+		receiptType: "Tipo de documento",
 		shareAllocations: SPLIT_LABEL,
 		splitMode: SPLIT_LABEL,
 	};
@@ -287,7 +291,7 @@ interface DraftConflictProps {
 	note?: string;
 	onDiscard: () => void;
 	onSave: (merged: ExpenseDraftContent) => void;
-	/** Everyone either version names. */
+	/** The roster whose labels the person has already reviewed in the form. */
 	participants: Participant[];
 	pending: boolean;
 	saving: boolean;
@@ -321,9 +325,20 @@ export function DraftConflict({
 		overlapping,
 		theirs: onlyTheirs,
 	} = compareRevisions(base, mine, latest, edit);
+	// A namesake added in the competing version must not take a number already
+	// shown in the form. Keep household order for remainder pesos in both splits.
+	const known = new Set(participants.map(({ id }) => id));
+	const seen = new Set(participants.map(({ name }) => comparableName(name)));
+	const others = latest.participants
+		.filter((person) => !known.has(person.id))
+		.map((person) =>
+			seen.has(comparableName(person.name))
+				? { ...person, name: `${person.name} (solo en la versión guardada)` }
+				: person,
+		);
 	const describe = describer(
 		expenseKinds,
-		participants,
+		[...participants, ...others],
 		lineNumbers(storedContent(edit?.from ?? base), theirs, mine),
 	);
 	const edited = onlyMine.length > 0 || overlapping.length > 0;

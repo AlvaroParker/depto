@@ -8,6 +8,7 @@ import {
 	draftContentFromFields,
 	ExpenseFields,
 	useExpenseFields,
+	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { AttachmentInput } from "@/components/ui/attachment-input";
@@ -18,6 +19,7 @@ import { uploadReceipt } from "@/lib/api/receipts";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
+import type { PresetCatalog } from "@/lib/split-presets";
 import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -33,6 +35,7 @@ interface ExpenseFormProps {
 	expenseKinds: ExpenseKind[];
 	participants: Participant[];
 	payers?: Participant[];
+	presets?: PresetCatalog | null;
 }
 
 interface SavedRecord {
@@ -80,10 +83,12 @@ export function ExpenseForm({
 	defaultDate,
 	expense: initialExpense,
 	expenseKinds,
-	participants,
-	payers = participants,
+	participants: loaded,
+	payers: eligiblePayers,
+	presets,
 }: ExpenseFormProps) {
 	const router = useRouter();
+	const { participants, payers, include } = usePresetRoster(loaded, eligiblePayers);
 	// The editable fields and the version used to save them must come from the same read.
 	const [expense] = useState(initialExpense);
 	const recordedShares =
@@ -105,6 +110,7 @@ export function ExpenseForm({
 				expenseKinds.find((kind) => kind.iconKey === "other")?.id ??
 				expenseKinds[0]?.id ??
 				"",
+			merchantName: expense?.merchantName ?? "",
 			name: expense?.name ?? "",
 			participantIds: expense
 				? (expense.itemization?.defaultParticipantIds ??
@@ -208,17 +214,23 @@ export function ExpenseForm({
 
 	function submit(formData: FormData) {
 		if (!resetErrors()) return;
+		if (!Number.isSafeInteger(fields.amountMinor) || fields.amountMinor <= 0) {
+			setErrors({ amountMinor: ["Ingresa un monto válido en pesos enteros."] });
+			document.getElementById("amountMinor")?.focus();
+			return;
+		}
 		// Lines nobody touched are not sent, so an older receipt that does not add up can be renamed.
 		const allowUnfinished = Boolean(expense?.itemization) && !linesChanged;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished })) return;
 		if (fields.manualAllocationInvalid) {
 			setErrors({
-				shareAllocations: [
+				manualTotal: [
 					fields.allocatedTotal > fields.amountMinor
 						? "Los montos elegidos superan el total del gasto."
 						: "Los montos deben sumar exactamente el total del gasto.",
 				],
 			});
+			document.getElementById("shareAllocations")?.focus();
 			return;
 		}
 		if (fields.focusPaidError()) return;
@@ -229,6 +241,7 @@ export function ExpenseForm({
 			description: fields.description.trim() || null,
 			expenseDate: fields.expenseDate,
 			kindId: fields.kindId,
+			merchantName: fields.merchantName.trim() || null,
 			name: fields.name,
 			paidByParticipantId: fields.payerId,
 			...divisionInput(),
@@ -347,7 +360,19 @@ export function ExpenseForm({
 				isNew={!expense}
 				linesRequired={Boolean(expense?.itemization)}
 				onAttachReceipt={attachReceipt}
-				payers={payers}
+				onPresetApplied={(people) => {
+					include(people);
+					setErrors({});
+					setFormError("");
+				}}
+				payers={payers.filter(
+					(person) =>
+						person.active !== false ||
+						person.id === fields.payerId ||
+						person.id === expense?.payer.id,
+				)}
+				presets={presets}
+				presetsDisabled={pending || Boolean(saved)}
 				previousShares={recordedShares}
 				receiptEditorRef={receiptEditor}
 				receiptOriginal={

@@ -81,6 +81,11 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 							Pagó <strong className="text-ink">{payerName}</strong>
 							{expense.description ? ` · ${expense.description}` : ""}
 						</p>
+						{!breakdown && expense.merchantName ? (
+							<p className="text-ink-muted mt-1 [overflow-wrap:anywhere]">
+								Comercio: {expense.merchantName}
+							</p>
+						) : null}
 					</div>
 				</div>
 				<strong className="font-display max-w-full text-[clamp(1.75rem,8vw,2.25rem)] leading-none [overflow-wrap:anywhere]">

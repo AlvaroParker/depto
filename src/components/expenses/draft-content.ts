@@ -55,6 +55,7 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		initialPaidParticipantIds: content.initialPaidParticipantIds,
 		itemization: content.itemization,
 		kindId: content.kindId ?? "",
+		merchantName: content.merchantName ?? "",
 		name: content.name ?? "",
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",
@@ -222,8 +223,9 @@ function fieldGroups(
 		{ fields: ["expenseDate"], label: "Fecha" },
 		{ fields: ["description"], label: "Descripción" },
 		{ fields: ["sendEmailNotifications"], label: "Notificaciones por correo" },
+		{ fields: ["merchantName"], label: "Comercio" },
 		{
-			fields: ["currency", "folio", "merchantName", "merchantRut", "receiptType"],
+			fields: ["currency", "folio", "merchantRut", "receiptType"],
 			label: "Datos de la boleta",
 		},
 	];

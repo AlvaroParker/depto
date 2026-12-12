@@ -7,6 +7,7 @@ import { FORM_COLUMN } from "@/lib/const/layout";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findActiveParticipants } from "@/lib/db/participants";
+import { readPresetCatalog } from "@/lib/db/split-presets";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 
 export const metadata: Metadata = { title: "Editar borrador" };
@@ -17,10 +18,11 @@ export default async function EditExpenseDraftPage({
 	params: Promise<{ id: string }>;
 }) {
 	const { actor } = await requireHouseholdPage();
-	const [found, participants, expenseKinds] = await Promise.all([
+	const [found, participants, expenseKinds, presets] = await Promise.all([
 		findExpenseDraft(actor, (await params).id),
 		findActiveParticipants(actor.householdId),
 		listExpenseKinds(actor.householdId),
+		readPresetCatalog(actor),
 	]);
 	if (found.err || participants.err || expenseKinds.err)
 		throw new Error("Could not load draft editor.");
@@ -37,7 +39,12 @@ export default async function EditExpenseDraftPage({
 					← Volver al borrador
 				</Link>
 			</div>
-			<DraftEditor draft={draft} expenseKinds={expenseKinds.val} participants={participants.val} />
+			<DraftEditor
+				draft={draft}
+				expenseKinds={expenseKinds.val}
+				participants={participants.val}
+				presets={presets.ok ? presets.val : null}
+			/>
 		</main>
 	);
 }

@@ -21,8 +21,10 @@ import {
 import type { ReceiptOriginal } from "@/components/expenses/receipt-original";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { type AppliedPreset, SplitPresetPicker } from "@/components/expenses/split-preset-picker";
 import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
+import type { PresetAllocation, PresetCatalog, SplitPreset } from "@/lib/split-presets";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
 import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
@@ -133,6 +135,7 @@ export interface ExpenseFieldValues {
 	/** Receipt lines decide the split themselves, so they replace the split controls. */
 	itemization?: DraftItemization | null;
 	kindId: string;
+	merchantName: string;
 	name: string;
 	participantIds: string[];
 	payerId: string;
@@ -146,6 +149,35 @@ function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
 	return Object.fromEntries(
 		Object.entries(current).map(([id, amount]) => [id, recorded[id] ?? amount]),
 	);
+}
+
+type RosterMember = Participant & { active?: boolean };
+
+/** Only Apply replaces the membership snapshot. Retain each role's historical
+ * participants, including names on receipt lines hidden behind another split. */
+export function usePresetRoster(loaded: RosterMember[], eligiblePayers = loaded) {
+	const [extended, setExtended] = useState<{
+		from: Participant[];
+		participants: RosterMember[];
+		payers: RosterMember[];
+	}>();
+	const participants = extended?.from === loaded ? extended.participants : loaded;
+	const payers = extended?.from === loaded ? extended.payers : eligiblePayers;
+	function include(people: Participant[]) {
+		const current = new Set(people.map(({ id }) => id));
+		function withReviewedMembers(roster: Participant[]) {
+			const former = roster
+				.filter((person) => !current.has(person.id))
+				.map((person) => ({ ...person, active: false }));
+			return [...people, ...former].sort((a, b) => a.sortOrder - b.sortOrder);
+		}
+		setExtended({
+			from: loaded,
+			participants: withReviewedMembers(participants),
+			payers: withReviewedMembers(payers),
+		});
+	}
+	return { participants, payers, include };
 }
 
 /** State and rules shared by every form that describes an expense. */
@@ -169,6 +201,7 @@ export function useExpenseFields(
 		[members, names],
 	);
 	const [name, setName] = useState(initial.name);
+	const [merchantName, setMerchantName] = useState(initial.merchantName);
 	const [description, setDescription] = useState(initial.description);
 	const [expenseDate, setExpenseDate] = useState(initial.expenseDate);
 	const [kindId, setKindId] = useState(initial.kindId);
@@ -235,6 +268,8 @@ export function useExpenseFields(
 			payerId: initial.payerId,
 		})),
 	);
+	// Only says where the amounts came from. The amounts themselves are the ones in the fields.
+	const [appliedCopy, setAppliedCopy] = useState<Omit<AppliedPreset, "state"> | null>(null);
 	/** Marks taken back because what they settled changed. The person decides again. */
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
 	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
@@ -351,6 +386,18 @@ export function useExpenseFields(
 		!itemization &&
 		splitMode !== "equal" &&
 		(hasAmountErrors || amountMinor <= 0 || allocatedTotal !== amountMinor);
+	const appliedPreset: AppliedPreset | null = appliedCopy && {
+		...appliedCopy,
+		state:
+			appliedCopy.amountMinor !== amountMinor && manualAllocationInvalid
+				? "stale"
+				: !manualAllocationInvalid &&
+					  appliedCopy.amountMinor === amountMinor &&
+					  selectedParticipantIds.length === Object.keys(appliedCopy.shares).length &&
+					  selectedParticipantIds.every((id) => shareAmounts[id] === appliedCopy.shares[id])
+					? "exact"
+					: "adjusted",
+	};
 	const eligibleInitialPaidParticipants = participants.filter(
 		(participant) =>
 			// Someone already marked stays in the list, so the mark can always be removed.
@@ -434,6 +481,7 @@ export function useExpenseFields(
 		} else if (splitMode === "open" && nextMode === "custom" && payerId) {
 			setShareAmounts((current) => ({ ...current, [payerId]: openPayerAmount(readableTotal) }));
 		}
+		if (nextMode !== "custom") setAppliedCopy(null);
 		setSplitMode(nextMode);
 	}
 
@@ -471,6 +519,21 @@ export function useExpenseFields(
 		setSharesEdited(true);
 		setShareAmounts((current) => ({ ...current, [participantId]: value }));
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
+	}
+
+	function applyPreset(snapshot: PresetAllocation, { id, name, version }: SplitPreset) {
+		const shares = Object.fromEntries(
+			snapshot.shareAllocations.map(({ participantId, shareAmountMinor }) => [
+				participantId,
+				shareAmountMinor,
+			]),
+		);
+		changeSplitChoice(snapshot.splitMode);
+		setAppliedCopy({ amountMinor, id, name, shares, version });
+		setParticipantIds(snapshot.participantIds);
+		setShareAmounts(shares);
+		setSharesEdited(true);
+		setPaidMarks([]);
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
@@ -591,6 +654,8 @@ export function useExpenseFields(
 		amountInvalid,
 		amountMinor,
 		amountValue,
+		appliedPreset,
+		applyPreset,
 		changeAmount,
 		changeItemization,
 		changePayer,
@@ -615,6 +680,7 @@ export function useExpenseFields(
 		itemization,
 		kindId,
 		manualAllocationInvalid,
+		merchantName,
 		name,
 		names,
 		paidWithoutAmount,
@@ -630,6 +696,7 @@ export function useExpenseFields(
 		setDescription,
 		setExpenseDate,
 		setKindId,
+		setMerchantName,
 		setName,
 		setPendingPaste,
 		setSendEmailNotifications,
@@ -653,6 +720,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 		expenseDate: fields.expenseDate || null,
 		initialPaidParticipantIds: fields.initialPaidParticipantIds,
 		kindId: fields.kindId || null,
+		merchantName: fields.merchantName.trim() || null,
 		name: fields.name.trim() || null,
 		paidByParticipantId: fields.payerId || null,
 		participantIds: fields.participantIds,
@@ -675,7 +743,8 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 	};
 }
 
-const card = "border-line bg-paper shadow-card rounded-[1.75rem] border p-5 sm:p-8";
+const card =
+	"border-line bg-paper shadow-card rounded-[1.75rem] border p-5 max-[330px]:px-1.5 max-[330px]:[overflow-wrap:anywhere] sm:p-8";
 
 interface ExpenseFieldsProps {
 	autoFocusName?: boolean;
@@ -692,7 +761,10 @@ interface ExpenseFieldsProps {
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
 	onAttachReceipt: (file: File) => void;
+	onPresetApplied: (people: Participant[]) => void;
 	payers: Participant[];
+	presets?: PresetCatalog | null;
+	presetsDisabled?: boolean;
 	/** What each person owed before this edit. */
 	previousShares?: Record<string, number>;
 	receipt: ReactNode;
@@ -712,7 +784,10 @@ export function ExpenseFields({
 	isNew,
 	linesRequired = false,
 	onAttachReceipt,
+	onPresetApplied,
 	payers,
+	presets,
+	presetsDisabled = false,
 	previousShares,
 	receipt,
 	receiptEditorRef,
@@ -738,9 +813,12 @@ export function ExpenseFields({
 		unusedLineCount,
 	} = fields;
 	const allocationDifference = amountMinor - allocatedTotal;
+	const shareError =
+		errors.shareAllocations?.[0] ?? (manualAllocationInvalid && errors.manualTotal?.[0]);
 	const sharesUnknown =
 		fields.hasAmountErrors ||
 		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
+	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -825,7 +903,7 @@ export function ExpenseFields({
 						) : null}
 					</div>
 					<Field
-						className="disabled:opacity-60"
+						className="disabled:opacity-60 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
 						disabled={financialFieldsLocked}
 						error={fields.amountInvalid ? CLP_INPUT_ERROR : errors.amountMinor?.[0]}
 						hint={
@@ -867,6 +945,39 @@ export function ExpenseFields({
 							<span className="text-danger text-xs">{errors.paidByParticipantId[0]}</span>
 						) : null}
 					</div>
+
+					<div className="min-w-0 sm:col-span-2">
+						<Field
+							error={errors.merchantName?.[0]}
+							id="merchantName"
+							label="Comercio (opcional)"
+							maxLength={150}
+							name="merchantName"
+							onChange={(event) => fields.setMerchantName(event.target.value)}
+							value={fields.merchantName}
+						/>
+					</div>
+					{canUsePresets && (presets === null || presets?.presets.length) ? (
+						<SplitPresetPicker
+							applied={fields.appliedPreset}
+							catalog={presets}
+							amountMinor={amountMinor}
+							disabled={presetsDisabled}
+							openAccount={splitMode === "open"}
+							context={{
+								name: fields.name,
+								kindId,
+								merchantName: fields.merchantName,
+								expenseDate: fields.expenseDate,
+								paidByParticipantId: payerId,
+							}}
+							clearPayments={initialPaidParticipantIds.length > 0}
+							onApply={(snapshot, preset, people) => {
+								fields.applyPreset(snapshot, preset);
+								onPresetApplied(people);
+							}}
+						/>
+					) : null}
 
 					<fieldset
 						className="border-line bg-paper-strong/45 grid max-w-full min-w-0 scroll-mt-4 gap-3 rounded-2xl border p-4 sm:col-span-2"
@@ -1023,12 +1134,26 @@ export function ExpenseFields({
 				<fieldset className="contents" disabled={disabled}>
 					{splitMode !== "equal" && !itemization ? (
 						<fieldset
-							className="border-accent/20 bg-accent/5 grid max-w-full min-w-0 scroll-mt-4 gap-4 rounded-2xl border p-4 sm:col-span-2"
+							aria-describedby={fields.appliedPreset ? "shareAllocations-source" : undefined}
+							className="border-accent/20 bg-accent/5 focus-visible:outline-accent grid max-w-full min-w-0 scroll-mt-4 gap-4 rounded-2xl border p-4 focus-visible:outline-2 focus-visible:outline-offset-2 max-[330px]:px-1 sm:col-span-2"
 							id="shareAllocations"
+							tabIndex={-1}
 						>
 							<legend className="px-1 text-sm font-semibold">
 								{splitMode === "custom" ? "Montos por persona" : "Montos iniciales"}
 							</legend>
+							{fields.appliedPreset ? (
+								<p
+									className="text-ink-muted -mt-1 text-xs leading-5 text-pretty [overflow-wrap:anywhere]"
+									id="shareAllocations-source"
+								>
+									{fields.appliedPreset.state === "stale"
+										? `Copiados de «${fields.appliedPreset.name}» cuando el gasto era de ${formatMoney(fields.appliedPreset.amountMinor)}.`
+										: fields.appliedPreset.state === "adjusted"
+											? `Copiados de «${fields.appliedPreset.name}» y ajustados a mano.`
+											: `Copiados de «${fields.appliedPreset.name}».`}
+								</p>
+							) : null}
 							<div className="grid min-w-0 gap-3">
 								{selectedParticipants.map((participant) => {
 									const isOpenPayer = splitMode === "open" && participant.id === payerId;
@@ -1036,7 +1161,7 @@ export function ExpenseFields({
 									const messageId = `share-${participant.id}-message`;
 									return (
 										<label
-											className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_min(100%,16rem)] sm:items-center"
+											className="border-line bg-paper grid min-w-0 gap-2 rounded-xl border p-3 max-[330px]:px-1 sm:grid-cols-[minmax(0,1fr)_min(100%,16rem)] sm:items-center"
 											htmlFor={`share-${participant.id}`}
 											key={participant.id}
 										>
@@ -1052,12 +1177,19 @@ export function ExpenseFields({
 												aria-describedby={invalid ? messageId : undefined}
 												aria-invalid={invalid}
 												aria-label={`Monto de ${participant.name}`}
-												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60"
+												className="border-line-strong bg-paper-strong text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full max-w-full min-w-0 scroll-mt-12 scroll-mb-24 rounded-xl border px-3 text-right text-base font-semibold tabular-nums outline-none focus:ring-3 disabled:opacity-60 max-[300px]:scroll-mb-40 max-[255px]:px-1 max-[255px]:text-xs max-[255px]:tracking-tight"
 												disabled={financialFieldsLocked || isOpenPayer}
 												id={`share-${participant.id}`}
 												inputMode="numeric"
 												onChange={(event) =>
 													fields.changeShareAmount(participant.id, event.target.value)
+												}
+												// A browser can consider the field visible underneath the sticky total.
+												onFocus={(event) =>
+													event.currentTarget.scrollIntoView?.({
+														block: "nearest",
+														behavior: "instant",
+													})
 												}
 												value={
 													isOpenPayer
@@ -1076,38 +1208,42 @@ export function ExpenseFields({
 									);
 								})}
 							</div>
-							<div
-								className="border-line flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm tabular-nums"
-								aria-live="polite"
-							>
-								{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
-									<span className="text-danger">Revisa los montos antes de continuar.</span>
-								) : !amountMinor ? (
-									<span className="text-ink-muted">
-										Indica el monto del gasto para revisar la división.
-									</span>
-								) : (
-									<>
+							{/* It stays above the navigation while the parts are edited, so the difference is never
+							    hidden behind it. */}
+							<div className="border-line-strong bg-paper sticky bottom-[var(--mobile-navigation-offset,0px)] z-10 -mx-4 -mb-4 grid min-w-0 gap-1 rounded-b-2xl border-t px-4 py-3 text-sm [overflow-wrap:anywhere] tabular-nums max-[330px]:-mx-1 max-[330px]:px-1 [@media(max-height:30rem)]:static">
+								<div
+									className="flex flex-wrap items-center justify-between gap-x-2 max-[255px]:text-xs max-[255px]:tracking-tight"
+									aria-live="polite"
+								>
+									{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
+										<span className="text-danger">Revisa los montos antes de continuar.</span>
+									) : !amountMinor ? (
 										<span className="text-ink-muted">
-											Asignado {formatMoney(allocatedTotal)} de {formatMoney(amountMinor)}
+											Indica el monto del gasto para revisar la división.
 										</span>
-										<strong
-											className={manualAllocationInvalid ? "text-danger" : "text-positive-strong"}
-										>
-											{allocationDifference < 0
-												? `Excede por ${formatMoney(-allocationDifference)}`
-												: allocationDifference === 0
-													? "Total completo"
-													: `Faltan ${formatMoney(allocationDifference)}`}
-										</strong>
-									</>
-								)}
+									) : (
+										<>
+											<span className="text-ink-muted">
+												Asignado {formatMoney(allocatedTotal)} de {formatMoney(amountMinor)}
+											</span>
+											<strong
+												className={manualAllocationInvalid ? "text-danger" : "text-positive-strong"}
+											>
+												{allocationDifference < 0
+													? `Excede por ${formatMoney(-allocationDifference)}`
+													: allocationDifference === 0
+														? "Total completo"
+														: `Faltan ${formatMoney(allocationDifference)}`}
+											</strong>
+										</>
+									)}
+								</div>
+								{shareError ? (
+									<span className="text-danger text-xs" role="alert">
+										{shareError}
+									</span>
+								) : null}
 							</div>
-							{errors.shareAllocations?.[0] ? (
-								<span className="text-danger text-xs" role="alert">
-									{errors.shareAllocations[0]}
-								</span>
-							) : null}
 						</fieldset>
 					) : null}
 
@@ -1227,7 +1363,7 @@ export function ExpenseFields({
 					</div>
 					{isNew ? (
 						<label
-							className={`border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 sm:col-span-2 ${CLOSED_OPTION}`}
+							className={`border-line bg-paper-strong/55 focus-within:ring-accent/20 flex min-w-0 cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 transition focus-within:ring-3 max-[300px]:flex-col max-[300px]:px-2 sm:col-span-2 ${CLOSED_OPTION}`}
 						>
 							<span className="flex min-w-0 items-start gap-3">
 								<span className="bg-accent/10 text-accent-strong mt-0.5 grid size-9 shrink-0 place-items-center rounded-full">

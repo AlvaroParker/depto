@@ -6,14 +6,16 @@ import { requireHouseholdPage } from "@/lib/auth/page";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findActiveParticipants } from "@/lib/db/participants";
+import { readPresetCatalog } from "@/lib/db/split-presets";
 
 export const metadata: Metadata = { title: "Agregar gasto" };
 
 export default async function NewExpensePage() {
 	const { actor } = await requireHouseholdPage();
-	const [participants, expenseKinds] = await Promise.all([
+	const [participants, expenseKinds, presets] = await Promise.all([
 		findActiveParticipants(actor.householdId),
 		listExpenseKinds(actor.householdId),
+		readPresetCatalog(actor),
 	]);
 	if (participants.err || expenseKinds.err || expenseKinds.val.length === 0) notFound();
 	const defaultDate = new Intl.DateTimeFormat("en-CA", {
@@ -44,6 +46,7 @@ export default async function NewExpensePage() {
 				defaultDate={defaultDate}
 				expenseKinds={expenseKinds.val}
 				participants={participants.val}
+				presets={presets.ok ? presets.val : null}
 			/>
 		</main>
 	);

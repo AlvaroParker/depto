@@ -230,7 +230,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					title={peopleNames}
 					type="button"
 				>
-					<span className="min-w-0 flex-1 truncate">{peopleSummary}</span>
+					<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{peopleSummary}</span>
 					<ChevronDown aria-hidden className="shrink-0 opacity-70" size={14} />
 				</button>
 				<button

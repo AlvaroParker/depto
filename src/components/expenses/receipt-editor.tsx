@@ -78,8 +78,9 @@ function summarizePeople(ids: string[] | undefined, participants: Participant[])
 	const people = participants.filter((person) => ids.includes(person.id));
 	if (people.length === 0) return "Nadie";
 	if (people.length > 1) return `${people.length} personas`;
-	const [{ id, name: fullName }] = people;
-	const name = fullName.replace(/ \(ya no está en la casa\)$/, "");
+	const [{ id, name }] = people;
+	const shortName = name.replace(/ \(ya no está en la casa\)$/, " (salió)");
+	if (shortName !== name) return shortName;
 	if (/\(\d+\)$/.test(name)) return name;
 	const others = participants.filter((other) => other.id !== id);
 	const words = name.split(/\s+/);

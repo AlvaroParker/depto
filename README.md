@@ -102,6 +102,10 @@ Un borrador no cambia saldos, pagos ni historial hasta que lo publicas. Al princ
 lo creó. Si lo comparte, cualquier integrante de la casa puede verlo, editarlo y publicarlo.
 [Detalles técnicos](docs/expense-drafts.md)
 
+Un administrador puede configurar [divisiones guardadas](docs/split-presets.md) en Ajustes.
+Cualquier integrante puede revisar y aplicar una división. El gasto o borrador conserva los
+montos que guardaste aunque después cambie la división.
+
 Cualquier integrante puede corregir un gasto dividido en partes iguales o con montos específicos.
 Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Si la corrección
 afecta partes con pagos registrados, Depto pide confirmación antes de revertir los pagos aplicados
