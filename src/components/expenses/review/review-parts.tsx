@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
+import { cn } from "@/lib/util/cn";
 import type { FactChange } from "@/lib/util/expense-review";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { withoutDepartureNote } from "@/lib/util/participant-names";
