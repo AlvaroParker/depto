@@ -14,7 +14,9 @@ export async function POST(request: Request) {
 		return NextResponse.json(
 			{
 				message:
-					"Revisa si el nombre o la sugerencia ya están en uso. Si cambió la casa o la división, recarga la página.",
+					command.data.action === "delete"
+						? "No se eliminó. Otra persona cambió la división. Revísala e inténtalo de nuevo."
+						: "No se guardó. Cambió algo en la casa o en las divisiones. Revisa los avisos e inténtalo de nuevo.",
 			},
 			{ status: 409 },
 		);

@@ -2,16 +2,15 @@
 
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useTransition } from "react";
+import { PresetEditor } from "@/components/settings/preset-editor";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, SelectField } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
 import {
 	type PresetCatalog,
 	type SplitPreset,
 	type SplitPresetInput,
-	SplitPresetInputSchema,
 	splitMethods,
 	unavailableMembers,
 } from "@/lib/split-presets";
@@ -22,259 +21,93 @@ interface ManagementProps {
 	kinds: ExpenseKind[];
 }
 
-const hints = {
-	equal: "El resto se distribuye de a un peso según el orden de la casa.",
-	percentage: "Usa hasta dos decimales. El total debe ser 100 %.",
-	weight: "Usa números enteros. Por ejemplo, 2 y 1 reparten dos tercios y un tercio.",
-	fixed: "Escribe los montos en CLP. Deja en blanco a quienes se reparten el resto por igual.",
-};
-
-function parseValue(method: SplitPreset["method"], text: string) {
-	if (method === "equal" || (method === "fixed" && !text)) return null;
-	if (method === "percentage") {
-		if (!/^\d{1,3}([,.]\d{1,2})?$/.test(text)) return NaN;
-		const [whole, fraction = ""] = text.split(/[,.]/);
-		return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-	}
-	return /^\d+$/.test(text) ? Number(text) : NaN;
-}
-
-function PresetEditor({
-	catalog,
-	kinds,
-	preset,
-	onSave,
-	pending,
-	error,
-}: ManagementProps & {
-	preset?: SplitPreset;
-	onSave: (input: SplitPresetInput) => void;
-	pending: boolean;
-	error: string;
-}) {
-	const [method, setMethod] = useState<SplitPreset["method"]>(preset?.method ?? "equal");
-	const [selected, setSelected] = useState(() => preset?.members.map((m) => m.participantId) ?? []);
-	const [validation, setValidation] = useState("");
-	const defaults = preset?.defaults;
-	const unavailable = preset && unavailableMembers(preset, catalog.people);
-	const people = catalog.people.filter((p) => p.active);
-	const unit = method === "percentage" ? "%" : method === "fixed" ? "CLP" : "Peso";
-	function submit(data: FormData) {
-		const members = people
-			.filter((p) => selected.includes(p.id))
-			.map((p) => ({
-				participantId: p.id,
-				value: parseValue(method, String(data.get("part-" + p.id) ?? "").trim()),
-			}));
-		if (members.some((m) => m.value !== null && !Number.isSafeInteger(m.value))) {
-			setValidation(
-				method === "percentage"
-					? "Indica cada porcentaje con hasta dos decimales."
-					: "Usa solo números enteros sin separadores.",
-			);
-			return;
-		}
-		const result = SplitPresetInputSchema.safeParse({
-			name: data.get("presetName"),
-			method,
-			members,
-			defaults: {
-				household: data.has("household"),
-				kindId: data.get("kind") || undefined,
-				merchantName: String(data.get("merchant") ?? "").trim() || undefined,
-				ruleKey: data.get("rule") || undefined,
-			},
-		});
-		if (!result.success) {
-			setValidation(result.error.issues[0].message);
-			return;
-		}
-		setValidation("");
-		onSave(result.data);
-	}
-	return (
-		<form
-			onSubmit={(e) => {
-				e.preventDefault();
-				submit(new FormData(e.currentTarget));
-			}}
-		>
-			<fieldset disabled={pending} className="grid min-w-0 gap-5">
-				<Field
-					id="presetName"
-					name="presetName"
-					label="Nombre de la división"
-					defaultValue={preset?.name}
-					required
-					maxLength={80}
-					placeholder="Ej. Compras de la semana"
-				/>
-				<SelectField
-					id="method"
-					label="Cómo se divide"
-					value={method}
-					onChange={(e) => setMethod(e.target.value as SplitPreset["method"])}
-					hint={hints[method]}
-				>
-					{Object.entries(splitMethods).map(([value, label]) => (
-						<option value={value} key={value}>
-							{label}
-						</option>
-					))}
-				</SelectField>
-				<fieldset className="min-w-0">
-					<legend className="mb-2 text-sm font-semibold">Participantes</legend>
-					{unavailable?.length ? (
-						<p className="text-danger mb-2 text-sm [overflow-wrap:anywhere]" role="alert">
-							Al guardar se quitarán las personas sin acceso a la casa ({unavailable.join(", ")}).
-							Revisa los montos.
-						</p>
-					) : null}
-					{people.map((person) => {
-						const checked = selected.includes(person.id);
-						const previous = preset?.members.find((m) => m.participantId === person.id)?.value;
-						return (
-							<div
-								key={person.id}
-								className="border-line flex min-w-0 items-center gap-2 border-t py-1.5"
-							>
-								<label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm font-medium [overflow-wrap:anywhere]">
-									<input
-										type="checkbox"
-										className="accent-accent size-5 shrink-0"
-										checked={checked}
-										onChange={(e) =>
-											setSelected(
-												e.target.checked
-													? [...selected, person.id]
-													: selected.filter((id) => id !== person.id),
-											)
-										}
-									/>
-									{person.name}
-								</label>
-								{method !== "equal" ? (
-									<label className="text-ink-muted flex max-w-[53%] items-center gap-2 text-xs">
-										<input
-											aria-label={unit + " de " + person.name}
-											name={"part-" + person.id}
-											key={method}
-											className="border-line-strong bg-paper text-ink placeholder:text-ink-faint focus:ring-accent/25 min-h-11 w-28 min-w-0 rounded-xl border px-3 text-right text-base tabular-nums focus:ring-3 disabled:opacity-40"
-											inputMode={method === "percentage" ? "decimal" : "numeric"}
-											disabled={!checked}
-											placeholder={method === "fixed" && checked ? "Resto" : ""}
-											defaultValue={
-												method === preset?.method && previous != null
-													? method === "percentage"
-														? previous / 100
-														: previous
-													: ""
-											}
-										/>
-										{unit}
-									</label>
-								) : null}
-							</div>
-						);
-					})}
-				</fieldset>
-				<fieldset className="border-line grid min-w-0 gap-4 border-t pt-3">
-					<legend className="pr-2 text-sm font-semibold">Sugerir esta división (opcional)</legend>
-					<p className="text-ink-muted text-sm leading-5">
-						Cada criterio funciona por separado. Tiene prioridad la regla recurrente, luego el
-						comercio, la categoría y por último la casa.
-					</p>
-					{catalog.rules.length || defaults?.ruleKey ? (
-						<SelectField
-							id="rule"
-							name="rule"
-							label="Regla recurrente"
-							defaultValue={defaults?.ruleKey ?? ""}
-						>
-							<option value="">Ninguna</option>
-							{defaults?.ruleKey && !catalog.rules.some((r) => r.ruleKey === defaults.ruleKey) ? (
-								<option value={defaults.ruleKey}>Regla inactiva · elige otra o ninguna</option>
-							) : null}
-							{catalog.rules.map((r) => (
-								<option key={r.ruleKey} value={r.ruleKey}>
-									{r.label}
-								</option>
-							))}
-						</SelectField>
-					) : null}
-					<Field
-						id="merchant"
-						name="merchant"
-						label="Comercio"
-						maxLength={150}
-						defaultValue={defaults?.merchantName}
-						placeholder="Nombre exacto"
-					/>
-					<SelectField
-						id="kind"
-						name="kind"
-						label="Categoría"
-						defaultValue={defaults?.kindId ?? ""}
-					>
-						<option value="">Ninguna</option>
-						{kinds.map((k) => (
-							<option key={k.id} value={k.id}>
-								{k.name}
-							</option>
-						))}
-					</SelectField>
-					<label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-						<input
-							type="checkbox"
-							name="household"
-							className="accent-accent size-5 shrink-0"
-							defaultChecked={defaults?.household}
-						/>
-						Sugerir para toda la casa
-					</label>
-				</fieldset>
-				<div className="grid gap-2">
-					<p role="alert" className="text-danger min-h-10 text-sm">
-						{validation || error}
-					</p>
-					<Button type="submit" disabled={pending}>
-						{pending ? "Guardando…" : "Guardar división"}
-					</Button>
-				</div>
-			</fieldset>
-		</form>
-	);
-}
-
 export function PresetManagement({ catalog, kinds }: ManagementProps) {
 	const router = useRouter();
 	const [editor, setEditor] = useState<{ preset?: SplitPreset; deleting?: boolean } | null>(null);
 	const [pending, startTransition] = useTransition();
-	const [error, setError] = useState("");
+	const [error, setError] = useState<{ message: string } | null>(null);
 	const [status, setStatus] = useState("");
+	const [confirming, setConfirming] = useState(false);
+	const dirty = useRef(false);
+	const content = useRef<HTMLDivElement>(null);
+	const deleteAlert = useRef<HTMLParagraphElement>(null);
+	const statusRef = useRef<HTMLParagraphElement>(null);
+	const current = catalog.presets.find((p) => p.id === editor?.preset?.id);
+
 	function show(next: typeof editor) {
 		if (pending) return;
+		dirty.current = false;
+		setConfirming(false);
 		setEditor(next);
-		setError("");
+		setError(null);
 		setStatus("");
 	}
+
+	/** Escape, the backdrop and the close button. Only an explicit choice discards what was written. */
+	function dismiss() {
+		if (pending) return;
+		if (dirty.current) setConfirming(true);
+		else show(null);
+	}
+
+	const onEscape = useEffectEvent(() => (confirming ? setConfirming(false) : dismiss()));
+	const onForcedClose = useEffectEvent((dialog: HTMLDialogElement) => {
+		if (dialog.open) return;
+		dialog.showModal();
+		dismiss();
+	});
+	const open = Boolean(editor);
+	useEffect(() => {
+		const dialog = content.current?.closest("dialog");
+		if (!open || !dialog) return;
+		// Cancelling the key itself keeps the browser from closing the dialog on a second Escape.
+		function onKeyDown(event: KeyboardEvent) {
+			if (event.key !== "Escape" || event.isComposing) return;
+			event.preventDefault();
+			onEscape();
+		}
+		// A phone's Back gesture can still close it without asking. The edits are kept, so ask then.
+		const onClose = () => onForcedClose(dialog);
+		dialog.addEventListener("keydown", onKeyDown);
+		dialog.addEventListener("close", onClose);
+		return () => {
+			dialog.removeEventListener("keydown", onKeyDown);
+			dialog.removeEventListener("close", onClose);
+		};
+	}, [open]);
+
+	useEffect(() => {
+		if (error) deleteAlert.current?.focus();
+	}, [error]);
+
+	// Deleting also removes the button that opened the dialog.
+	useEffect(() => {
+		if (status && document.activeElement === document.body) statusRef.current?.focus();
+	}, [catalog, status]);
+
 	function save(input?: SplitPresetInput) {
 		const preset = editor?.preset;
-		const action = editor?.deleting ? "delete" : preset ? "update" : "create";
+		// After a refusal the page is refreshed and the editor explains what saving now replaces.
+		const target = current ?? (editor?.deleting ? preset : undefined);
+		const action = editor?.deleting ? "delete" : target ? "update" : "create";
+		setError(null);
 		startTransition(async () => {
 			const result = await apiRequest("/api/admin/split-presets", {
 				method: "POST",
-				body: JSON.stringify({ action, id: preset?.id, version: preset?.version, input }),
+				body: JSON.stringify({ action, id: target?.id, version: target?.version, input }),
 			});
 			if (result.err) {
-				setError(result.val.message);
+				setError({ message: result.val.message });
+				if (result.val.httpStatus === 409) router.refresh();
 				return;
 			}
-			setStatus(editor?.deleting ? "División eliminada." : "División guardada.");
+			setStatus(action === "delete" ? "División eliminada." : "División guardada.");
+			dirty.current = false;
 			setEditor(null);
 			router.refresh();
 		});
 	}
+
 	return (
 		<section className="mt-7 min-w-0">
 			<div className="flex flex-wrap items-center justify-between gap-3">
@@ -282,12 +115,17 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 					<Plus size={18} aria-hidden />
 					Nueva división
 				</Button>
-				<p role="status" className="text-positive-strong text-sm">
+				<p
+					className="text-positive-strong text-sm outline-none"
+					ref={statusRef}
+					role="status"
+					tabIndex={-1}
+				>
 					{status}
 				</p>
 			</div>
 			{!catalog.presets.length ? (
-				<p className="border-line text-ink-muted mt-6 border-t pt-6 text-sm leading-6">
+				<p className="border-line text-ink-muted mt-6 border-t pt-6 text-sm leading-6 text-pretty">
 					Aún no hay divisiones. Guarda un grupo para repartir gastos en partes iguales, por
 					porcentaje, por peso relativo o con montos fijos.
 				</p>
@@ -351,8 +189,8 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 				})}
 			</ul>
 			<Dialog
-				open={Boolean(editor)}
-				onClose={() => show(null)}
+				open={open}
+				onClose={dismiss}
 				title={
 					editor?.deleting
 						? "Eliminar división"
@@ -361,36 +199,47 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 							: "Nueva división"
 				}
 			>
-				{editor?.deleting ? (
-					<div className="grid gap-5 text-sm">
-						<p className="[overflow-wrap:anywhere]">
-							Se eliminará «{editor.preset?.name}» y sus sugerencias. Los gastos anteriores
-							conservarán sus montos.
-						</p>
-						{error ? (
-							<p role="alert" className="text-danger">
-								{error}
+				<div ref={content}>
+					{editor?.deleting ? (
+						<div className="grid gap-5 text-sm">
+							<p className="leading-5 text-pretty [overflow-wrap:anywhere]">
+								Se eliminará «{(current ?? editor.preset)?.name}» y sus sugerencias. Los gastos
+								anteriores conservarán sus montos.
 							</p>
-						) : null}
-						<div className="flex flex-wrap justify-end gap-2">
-							<Button variant="secondary" disabled={pending} onClick={() => show(null)}>
-								Cancelar
-							</Button>
-							<Button variant="danger" disabled={pending} onClick={() => save()}>
-								Eliminar división
-							</Button>
+							{error ? (
+								<p
+									className="text-danger leading-5 outline-none"
+									ref={deleteAlert}
+									role="alert"
+									tabIndex={-1}
+								>
+									{error.message}
+								</p>
+							) : null}
+							<div className="flex flex-wrap justify-end gap-2">
+								<Button variant="secondary" disabled={pending} onClick={() => show(null)}>
+									Cancelar
+								</Button>
+								<Button variant="danger" disabled={pending} onClick={() => save()}>
+									{pending ? "Eliminando…" : "Eliminar división"}
+								</Button>
+							</div>
 						</div>
-					</div>
-				) : (
-					<PresetEditor
-						catalog={catalog}
-						kinds={kinds}
-						preset={editor?.preset}
-						pending={pending}
-						error={error}
-						onSave={save}
-					/>
-				)}
+					) : (
+						<PresetEditor
+							catalog={catalog}
+							confirming={confirming}
+							dirtyRef={dirty}
+							error={error}
+							kinds={kinds}
+							onDiscard={() => show(null)}
+							onResume={() => setConfirming(false)}
+							onSave={save}
+							pending={pending}
+							preset={editor?.preset}
+						/>
+					)}
+				</div>
 			</Dialog>
 		</section>
 	);

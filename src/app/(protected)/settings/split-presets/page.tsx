@@ -28,9 +28,9 @@ export default async function PresetsPage() {
 			<h1 className="font-display mt-5 text-4xl font-semibold tracking-[-0.03em]">
 				Divisiones guardadas
 			</h1>
-			<p className="text-ink-muted mt-3 leading-6">
-				Cualquier integrante puede revisar y aplicar una división al agregar o editar un gasto.
-				Cambiarla aquí conserva los gastos anteriores.
+			<p className="text-ink-muted mt-3 leading-6 text-pretty">
+				Toda la casa puede aplicarlas al agregar o editar un gasto. Cambiarlas no modifica los
+				gastos anteriores.
 			</p>
 			<PresetManagement catalog={catalog.val} kinds={kinds.val} />
 		</main>

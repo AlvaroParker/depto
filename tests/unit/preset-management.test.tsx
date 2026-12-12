@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PresetManagement } from "@/components/settings/preset-management";
+import type { PresetCatalog, SplitPreset } from "@/lib/split-presets";
+
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
+const preset: SplitPreset = {
+	defaults: { merchantName: "Feria" },
+	id: "internet",
+	members: [
+		{ participantId: "a", value: 6_000 },
+		{ participantId: "c", value: 4_000 },
+	],
+	method: "percentage",
+	name: "Internet",
+	version: 1,
+};
+const catalog = (...presets: SplitPreset[]): PresetCatalog => ({
+	people: [
+		{ active: true, id: "a", name: "Alvaro" },
+		{ active: true, id: "c", name: "Camila" },
+	],
+	presets,
+	rules: [],
+});
+
+const answer = (status: number, body: unknown) =>
+	new Response(JSON.stringify(body), {
+		headers: { "content-type": "application/json" },
+		status,
+	});
+const fetcher = vi.fn();
+const sent = () => JSON.parse(fetcher.mock.lastCall![1].body);
+
+describe("saved division editor", () => {
+	beforeEach(() => {
+		fetcher.mockReset().mockImplementation(async () => answer(200, { id: "x", version: 1 }));
+		vi.stubGlobal("fetch", fetcher);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const method = () => screen.getByLabelText("Cómo se divide");
+	const save = () => screen.getByRole("button", { name: "Guardar división" });
+	const part = (person: string) =>
+		screen.getByRole("textbox", { name: new RegExp(`de ${person}`) });
+
+	async function edit(...presets: SplitPreset[]) {
+		const user = userEvent.setup();
+		const view = render(<PresetManagement catalog={catalog(...presets)} kinds={[]} />);
+		const opener = screen.getByRole("button", { name: "Editar Internet" });
+		await user.click(opener);
+		return { opener, user, ...view };
+	}
+
+	it("keeps what was written for each method and sends only the one chosen", async () => {
+		const { user } = await edit(preset);
+		await user.clear(part("Alvaro"));
+		await user.type(part("Alvaro"), "62,");
+		await user.selectOptions(method(), "fixed");
+		await user.type(part("Alvaro"), "15.000");
+		await user.selectOptions(method(), "percentage");
+		expect(part("Alvaro")).toHaveValue("62,");
+		expect(part("Camila")).toHaveValue("40");
+		await user.selectOptions(method(), "fixed");
+		await user.click(save());
+		await waitFor(() => expect(fetcher).toHaveBeenCalled());
+		expect(sent().input).toMatchObject({
+			members: [
+				{ participantId: "a", value: 15_000 },
+				{ participantId: "c", value: null },
+			],
+			method: "fixed",
+		});
+	});
+
+	it.each([
+		["percentage", "62,5", "40", "Alvaro", "Excede por 2,5 %"],
+		["weight", "2", "0", "Camila", "Entero mayor que 0"],
+		["fixed", "15.000", "8.000", "Alvaro", "Nadie recibe el resto"],
+		["fixed", "15,5", "", "Alvaro", "Pesos enteros. Ej. 15.000"],
+	])(
+		"explains an impossible %s split of %s and %s and goes to its field",
+		async (chosen, first, second, focused, message) => {
+			const { user } = await edit(preset);
+			await user.selectOptions(method(), chosen);
+			for (const [person, text] of [
+				["Alvaro", first],
+				["Camila", second],
+			]) {
+				await user.clear(part(person));
+				if (text) await user.type(part(person), text);
+			}
+			await user.tab();
+			// Shown before trying to save.
+			expect(screen.getByText(message)).toBeInTheDocument();
+			await user.click(save());
+			expect(part(focused)).toHaveFocus();
+			expect(fetcher).not.toHaveBeenCalled();
+		},
+	);
+
+	it("asks before losing changes, and returns to the field or to the button that opened it", async () => {
+		const { opener, user } = await edit(preset);
+		await user.type(part("Camila"), ",5");
+		await user.keyboard("{Escape}");
+		const resume = screen.getByRole("button", { name: "Seguir editando" });
+		await waitFor(() => expect(resume).toHaveFocus());
+		await user.click(resume);
+		expect(part("Camila")).toHaveFocus();
+		expect(part("Camila")).toHaveValue("40,5");
+
+		await user.click(screen.getByRole("button", { name: "Cerrar" }));
+		await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(opener).toHaveFocus();
+
+		await user.click(opener);
+		expect(part("Camila")).toHaveValue("40");
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("keeps the edits when someone else changed the division, and only then replaces it", async () => {
+		const { rerender, user } = await edit(preset);
+		await user.clear(screen.getByLabelText("Nombre de la división"));
+		await user.type(screen.getByLabelText("Nombre de la división"), "Internet y luz");
+		fetcher.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }));
+		await user.click(save());
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
+		expect(sent()).toMatchObject({ action: "update", version: 1 });
+		expect(refresh).toHaveBeenCalled();
+
+		rerender(
+			<PresetManagement catalog={catalog({ ...preset, name: "Wifi", version: 2 })} kinds={[]} />,
+		);
+		const dialog = within(screen.getByRole("dialog"));
+		expect(dialog.getByText(/Ahora dice «Wifi»/)).toBeInTheDocument();
+		expect(dialog.getByLabelText("Nombre de la división")).toHaveValue("Internet y luz");
+		await user.click(dialog.getByRole("button", { name: "Reemplazar y guardar" }));
+		await waitFor(() => expect(sent()).toMatchObject({ action: "update", version: 2 }));
+	});
+
+	it("names the division that already has a suggestion", async () => {
+		const { user } = await edit(preset, {
+			...preset,
+			defaults: { merchantName: "Café" },
+			id: "o",
+			name: "Otra",
+		});
+		const merchant = screen.getByLabelText("Comercio");
+		await user.clear(merchant);
+		await user.type(merchant, "CAFÉ");
+		await user.click(save());
+		expect(merchant).toHaveFocus();
+		expect(merchant).toHaveAccessibleDescription(/ya se sugiere «Otra»/);
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
