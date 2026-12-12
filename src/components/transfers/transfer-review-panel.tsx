@@ -22,6 +22,15 @@ interface TransferReviewPanelProps {
 	unreached: { expenseId: string; name: string }[];
 }
 
+function Balance({ amountMinor, label }: { amountMinor: number; label: string }) {
+	return (
+		<div className="flex items-baseline justify-between gap-4 py-1.5">
+			<dt className="min-w-0">{label}</dt>
+			<dd className="shrink-0 font-semibold tabular-nums">{formatMoney(amountMinor)}</dd>
+		</div>
+	);
+}
+
 /** Everything the person should know before the transfer is recorded. */
 export function TransferReviewPanel({
 	error,
@@ -42,6 +51,9 @@ export function TransferReviewPanel({
 	const total = formatMoney(amountMinor);
 	const possibleDuplicate = similar.length > 0 || unapplied !== null;
 	const needsConfirmation = possibleDuplicate || rejected !== null;
+	// A debt cannot go down before its purchase exists, whatever the day of the transfer.
+	const later = lines.filter(({ expenseDate }) => expenseDate > paidOn);
+	const laterMinor = later.reduce((sum, line) => sum + line.amountMinor, 0);
 
 	useEffect(() => {
 		if (rejected) notice.current?.focus();
@@ -65,8 +77,8 @@ export function TransferReviewPanel({
 				<Notice>
 					<p>
 						{similar.length === 1
-							? `Ya registraste una transferencia de ${total} a ${name}. Revisa que no sea la misma.`
-							: `Ya registraste ${similar.length} transferencias de ${total} a ${name}. Revisa que no sea una de ellas.`}
+							? `Ya registraste una transferencia de ${total} a esta persona. Revisa que no sea la misma.`
+							: `Ya registraste ${similar.length} transferencias de ${total} a esta persona. Revisa que no sea una de ellas.`}
 					</p>
 					<ul>
 						{similar.map((transfer) => (
@@ -77,48 +89,47 @@ export function TransferReviewPanel({
 								>
 									{transfer.paidOn
 										? `Ver la del ${formatExpenseDate(transfer.paidOn)}`
-										: `Ver la registrada el ${formatDateTime(transfer.recordedAt)}`}
+										: `Ver la que no tiene fecha de pago, registrada el ${formatDateTime(transfer.recordedAt)}`}
 								</Link>
 							</li>
 						))}
 					</ul>
 				</Notice>
 			) : null}
-			{unapplied ? <UnappliedMoneyNotice money={unapplied} recipientName={name} /> : null}
+			{unapplied ? <UnappliedMoneyNotice money={unapplied} /> : null}
 			<section aria-labelledby="transfer-lines-heading" className="min-w-0">
 				<h3 className="mb-2 text-sm font-medium" id="transfer-lines-heading">
 					{lines.length === 1 ? "Paga este gasto" : "Paga estos gastos, en este orden"}
 				</h3>
-				<TransferLines lines={lines} previous={rejected?.lines ?? null} />
+				<TransferLines lines={lines} paidOn={paidOn} previous={rejected?.lines ?? null} />
 				{unreached.length ? (
 					<p className="text-pending-strong mt-2 text-sm leading-5 [overflow-wrap:anywhere]">
 						El monto no alcanza para: {unreached.map((expense) => expense.name).join(", ")}.
 					</p>
 				) : null}
-				<p className="mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
-					{review.remainingDebtMinor ? (
-						<>
-							Después le seguirás debiendo{" "}
-							<strong className="tabular-nums">{formatMoney(review.remainingDebtMinor)}</strong> a{" "}
-							{name}.
-						</>
-					) : (
-						<>Con esto quedas al día con {name}.</>
-					)}
-					{review.amountDueToMeMinor ? (
-						<span className="text-ink-muted">
-							{" "}
-							Lo que {name} te debe a ti, {formatMoney(review.amountDueToMeMinor)}, no cambia.
-						</span>
-					) : null}
-				</p>
-				{lines.every(({ expenseDate }) => expenseDate > paidOn) ? (
+				{later.length ? (
 					<p className="text-pending-strong mt-2 text-sm leading-5">
-						La fecha de la transferencia es anterior a{" "}
-						{lines.length === 1 ? "la del gasto" : "la de todos estos gastos"}. Revisa que esté
+						{formatMoney(laterMinor)}{" "}
+						{later.length === 1
+							? "son para una compra posterior a esta transferencia. Esa deuda baja desde el día de la compra"
+							: "son para compras posteriores a esta transferencia. Cada deuda baja desde el día de su compra"}
+						, aunque el pago quede con fecha {formatExpenseDate(paidOn)}. Revisa que la fecha esté
 						bien.
 					</p>
 				) : null}
+				<dl className="mt-4 text-sm leading-5">
+					<Balance
+						amountMinor={review.remainingDebtMinor + amountMinor}
+						label="Le debes antes de registrarla"
+					/>
+					<Balance amountMinor={review.remainingDebtMinor} label="Le deberás después" />
+					{review.amountDueToMeMinor ? (
+						<Balance
+							amountMinor={review.amountDueToMeMinor}
+							label="Te debe por separado, no cambia"
+						/>
+					) : null}
+				</dl>
 			</section>
 			<div className="border-line grid gap-4 border-t pt-5">
 				{needsConfirmation ? (

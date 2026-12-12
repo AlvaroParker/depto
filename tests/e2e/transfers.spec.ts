@@ -1,5 +1,5 @@
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
+import { pressHistoryButton, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 import { PNG_BYTES } from "../fixtures/files";
 
@@ -84,6 +84,10 @@ async function acknowledgeRepeatedAmount(page: Page): Promise<void> {
 	if (await confirmation(page).count()) await confirmation(page).check();
 }
 
+/** An amount in the review, by its label. */
+const balance = (page: Page, label: string) =>
+	page.getByRole("term").filter({ hasText: label }).locator("xpath=following-sibling::dd");
+
 /** Where an element is in the page, however far it is scrolled. */
 const pageTop = (locator: Locator) =>
 	locator.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
@@ -119,7 +123,8 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	const lines = page.getByRole("listitem");
 	await expect(lines.filter({ hasText: names[0] })).toContainText("queda al día");
 	await expect(lines.filter({ hasText: names[1] })).toContainText("quedan $6.000");
-	await expect(page.getByText("Después le seguirás debiendo $6.000 a Trinidad.")).toBeVisible();
+	await expect(balance(page, "Le debes antes de registrarla")).toHaveText("$13.000");
+	await expect(balance(page, "Le deberás después")).toHaveText("$6.000");
 	await expectNoAccessibilityViolations(page, "transfer review");
 
 	// The server records the transfer, but the browser never hears back.
@@ -232,6 +237,89 @@ test("pays chosen expenses in order and asks again when the debt changes", async
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	await page.goto(urls[0]);
 	await expect(page.getByRole("button", { name: "Marcar pagado: Alvaro" })).toBeVisible();
+});
+
+test("keeps the entries through Back and a duplicate link, and dates debts from their purchase", async ({
+	page,
+}) => {
+	// Purchases on January 10, February 10 and March 10.
+	const { names } = await startDebt(page, [5_000, 8_000, 3_000]);
+	const amountMinor = 1_000 + Math.floor(Math.random() * 3_000);
+	const amount = new Intl.NumberFormat("es-CL").format(amountMinor);
+	const write = async (value: string) => {
+		await page.getByLabel("Monto transferido").fill(value);
+		await page.getByLabel("Fecha de la transferencia").fill("2026-01-31");
+		await page.getByRole("button", { name: "Revisar transferencia" }).click();
+		await acknowledgeRepeatedAmount(page);
+	};
+	await openForm(page);
+	await write(amount);
+	await page.getByRole("button", { name: `Registrar $${amount}` }).click();
+	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
+	const recorded = new URL(page.url()).pathname;
+
+	await openForm(page);
+	await expect(page.getByLabel("Monto transferido")).toHaveValue("");
+	await page.getByRole("radio", { name: /Elegir los gastos/ }).check();
+	for (const name of names) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
+	await page.setViewportSize({ height: 640, width: 360 });
+	const order = page.getByRole("list", { name: "Orden en que se pagan" });
+	const lower = order.getByRole("button", { name: `Bajar ${names[0]}` });
+	await lower.focus();
+	for (const position of [1, 2]) {
+		await page.keyboard.press("Enter");
+		await expect(order.getByRole("listitem").nth(position)).toContainText(names[0]);
+		await expect(lower).toBeFocused();
+		// Clear of the navigation fixed at the bottom.
+		await expect
+			.poll(async () => {
+				const button = (await lower.boundingBox())!;
+				const navigation = (await page
+					.getByRole("navigation", { name: "Principal" })
+					.boundingBox())!;
+				return button.y >= 0 && button.y + button.height <= navigation.y;
+			})
+			.toBe(true);
+	}
+	await write(amount);
+	await page
+		.getByRole("link", { name: /Ver la del 31/ })
+		.first()
+		.click();
+	await page.waitForURL((url) => url.pathname === recorded);
+	await pressHistoryButton(page, -1);
+
+	const restored = page.getByRole("button", { name: "Empezar de nuevo" });
+	await expect(restored).toBeVisible();
+	await expect(page.getByLabel("Monto transferido")).toHaveValue(amount);
+	await expect(page.getByLabel("Fecha de la transferencia")).toHaveValue("2026-01-31");
+	await expect(order.getByRole("listitem").last()).toContainText(names[0]);
+	await expectNoHorizontalOverflow(page, "recovered transfer at 360px");
+	await expectNoAccessibilityViolations(page, "recovered transfer");
+	// The amount no longer fits the remaining debt, whatever is chosen.
+	await page.getByLabel("Monto transferido").fill("16.000");
+	await page.getByRole("button", { name: "Revisar transferencia" }).click();
+	await expect(page.getByLabel("Monto transferido")).toBeFocused();
+	await expect(
+		page.getByText(`lo supera en $${new Intl.NumberFormat("es-CL").format(amountMinor)}`),
+	).toBeVisible();
+
+	// Going back from the review keeps the same entries, and only part of the money is for later.
+	await page.getByRole("radio", { name: /Los más antiguos primero/ }).check();
+	await write("6.000");
+	await expect(page.getByRole("listitem").filter({ hasText: names[0] })).not.toContainText(
+		"Compra posterior",
+	);
+	await expect(page.getByRole("listitem").filter({ hasText: names[1] })).toContainText(
+		"Compra posterior",
+	);
+	const later = new Intl.NumberFormat("es-CL").format(1_000 + amountMinor);
+	await expect(page.getByText(`$${later} son para una compra posterior`)).toBeVisible();
+	await pressHistoryButton(page, -1);
+	await page.waitForURL((url) => url.pathname !== "/transfers/new");
+	await pressHistoryButton(page, 1);
+	await expect(page.getByLabel("Monto transferido")).toHaveValue("6.000");
+	await expect(page.getByRole("button", { name: /^Registrar \$/ })).toHaveCount(0);
 });
 
 test("reuses released money instead of paying twice, and voids with its consequences", async ({

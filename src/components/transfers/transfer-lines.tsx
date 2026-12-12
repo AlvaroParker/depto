@@ -12,7 +12,16 @@ function changeLabel(line: TransferLine, before: TransferLine | undefined): stri
 		: "Actualizado";
 }
 
-function Line({ change, line }: { change: string | null; line: TransferLine }) {
+function Line({
+	change,
+	later,
+	line,
+}: {
+	change: string | null;
+	/** The purchase is dated after the transfer. */
+	later: boolean;
+	line: TransferLine;
+}) {
 	return (
 		<li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 py-3">
 			<div className="min-w-0">
@@ -20,6 +29,7 @@ function Line({ change, line }: { change: string | null; line: TransferLine }) {
 				<p className="text-ink-muted text-xs leading-5 tabular-nums">
 					{formatExpenseDate(line.expenseDate)} · debes {formatMoney(line.owedMinor)}
 				</p>
+				{later ? <p className="text-pending-strong text-xs leading-5">Compra posterior</p> : null}
 				{change ? <p className="text-warning-strong text-xs font-semibold">{change}</p> : null}
 			</div>
 			<div className="text-right tabular-nums">
@@ -41,9 +51,12 @@ function Line({ change, line }: { change: string | null; line: TransferLine }) {
 /** What a transfer pays, expense by expense, in order. */
 export function TransferLines({
 	lines,
+	paidOn,
 	previous = null,
 }: {
 	lines: TransferLine[];
+	/** The day of the transfer, to point out purchases made after it. */
+	paidOn?: string;
 	/** The review that was rejected, to point out what is different now. */
 	previous?: TransferLine[] | null;
 }) {
@@ -52,6 +65,7 @@ export function TransferLines({
 		<Line
 			change={previous && changeLabel(line, before.get(line.expenseId))}
 			key={line.expenseId}
+			later={paidOn !== undefined && line.expenseDate > paidOn}
 			line={line}
 		/>
 	));

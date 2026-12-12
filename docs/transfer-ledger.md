@@ -62,7 +62,14 @@ abrirla ahí. Ser administrador no da acceso.
 2. La revisión muestra cuánto paga de cada gasto y cuánto sigue pendiente. Si la deuda cambia antes
    de confirmar, Depto no guarda nada y muestra la revisión nueva.
 3. Si se corta la conexión, vuelve a intentarlo desde el mismo formulario. No se registra dos veces.
-4. En el detalle puedes agregar un comprobante, dejar de aplicar dinero a un gasto, aplicar el que
+4. Si sales del formulario con Atrás o con un enlace, al volver encuentras lo que escribiste, también
+   después de un corte. Depto pide revisarlo otra vez o te deja empezar de nuevo. Solo queda en la
+   memoria de esa pestaña: se borra al registrar, recargar, cambiar de casa o cerrar sesión.
+5. No se puede registrar más de lo que debes. Si el monto lo supera, Depto muestra por cuánto y pide
+   comprobarlo en el banco, sin proponer un monto menor.
+6. Si el pago cubre una compra posterior a la transferencia, la revisión lo señala. La transferencia
+   conserva su fecha, pero esa deuda baja desde el día de la compra.
+7. En el detalle puedes agregar un comprobante, dejar de aplicar dinero a un gasto, aplicar el que
    quedó libre o anular una transferencia que nunca se hizo.
 
 Si ya transferiste dinero que no paga ningún gasto, Depto lo avisa en todas las formas de pagar. En
@@ -231,6 +238,9 @@ y no acepta tokens. El contrato está en
 
 - `HeldMoneyNotice` es el único lugar que explica cómo recuperar dinero retenido. Cuando exista una
   pantalla para restaurar gastos, enlázala ahí y en esta guía.
+- `transfer-draft.ts` guarda las transferencias en curso, con su clave de reintento, por cuenta, casa y
+  destinatario. `TransferDraftScope`, en el layout con sesión, las borra al cambiar de casa o de
+  cuenta. No las guardes en el navegador ni en la dirección.
 - Toda forma nueva de registrar un pago debe mostrar `UnappliedMoneyNotice`. **Marcar pagado** solo
   reutiliza una transferencia si la parte se reabrió y debe el mismo monto. **Registrar pago total**
   nunca reutiliza dinero: siempre crea otra transferencia.

@@ -88,9 +88,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					</span>
 				</h1>
 				<p className="text-ink-muted mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
-					{transfer.paidOn
-						? `Hecha el ${formatExpenseDate(transfer.paidOn)}`
-						: "No se indicó qué día se hizo"}
+					{transfer.paidOn ? `Hecha el ${formatExpenseDate(transfer.paidOn)}` : "Sin fecha de pago"}
 					{" · "}Registrada el {formatDateTime(transfer.recordedAt)}
 					{userNames[transfer.recordedByUserId] &&
 					userNames[transfer.recordedByUserId] !== debtor.name
@@ -191,6 +189,16 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 															? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
 															: " · Pagado por completo"}
 											</p>
+											{share &&
+											!allocation.held &&
+											!allocation.appliedAt &&
+											transfer.paidOn &&
+											share.expenseDate > transfer.paidOn ? (
+												<p className="text-ink-muted text-xs leading-5">
+													Compra posterior a la transferencia. La deuda baja desde el día de la
+													compra.
+												</p>
+											) : null}
 										</div>
 										<p className="text-right text-sm leading-5 font-semibold tabular-nums">
 											{unsupportedCurrency ? null : formatMoney(allocation.amountMinor)}

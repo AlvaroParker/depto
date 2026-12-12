@@ -55,7 +55,7 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 							<span className="text-ink-muted col-span-2 min-w-0 pl-6 text-xs leading-5 [overflow-wrap:anywhere]">
 								{paidOn
 									? formatExpenseDate(paidOn)
-									: `Registrada el ${formatExpenseDate(santiagoDate(recordedAt))}`}
+									: `Sin fecha de pago · registrada el ${formatExpenseDate(santiagoDate(recordedAt))}`}
 								{voided ? null : ` · ${expensesLabel(transfer)}`}
 								{transfer.hasProof ? (
 									<>
