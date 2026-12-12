@@ -356,6 +356,51 @@ components:
               default: []
               description: Selected non-payer share recipients whose shares start paid.
               items: { type: string }
+            idempotencyKey:
+              type: string
+              minLength: 1
+              maxLength: 128
+              description: >-
+                Repeating the request with this key returns the expense already created. Sending it, or
+                acknowledgedDuplicateIds, also checks for similar expenses.
+            acknowledgedDuplicateIds:
+              type: array
+              maxItems: 500
+              description: Similar expenses the person reviewed and considers other purchases.
+              items: { type: string }
+    PossibleDuplicate:
+      type: object
+      required:
+        [
+          expenseId,
+          name,
+          amountMinor,
+          expenseDate,
+          merchantName,
+          payerName,
+          registeredByName,
+          confidence,
+          matched,
+          different,
+        ]
+      properties:
+        expenseId: { type: string }
+        name: { type: string }
+        amountMinor: { type: integer }
+        expenseDate: { type: string, format: date }
+        merchantName: { type: [string, "null"] }
+        payerName: { type: string }
+        registeredByName: { type: [string, "null"] }
+        confidence: { type: string, enum: [high, medium, low] }
+        matched:
+          type: array
+          items: { $ref: "#/components/schemas/DuplicateField" }
+        different:
+          type: array
+          items: { $ref: "#/components/schemas/DuplicateField" }
+    DuplicateField:
+      type: string
+      enum: [amount, date, documentType, folio, merchant, name, rut]
     Dashboard:
       type: object
       required:
@@ -715,6 +760,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ExpenseCreateInput" }
       responses:
+        "200":
+          description: The idempotency key already created this expense
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpenseDetail" }
         "201":
           description: Expense created
           content:
@@ -726,6 +776,20 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ApiError" }
         "401": { description: Unauthenticated }
+        "409":
+          description: >-
+            Nothing was saved. POSSIBLE_DUPLICATE lists similar expenses to review, and
+            IDEMPOTENCY_CONFLICT means the key was used with other content.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ApiError" }
+                  - type: object
+                    properties:
+                      duplicates:
+                        type: array
+                        items: { $ref: "#/components/schemas/PossibleDuplicate" }
   /expenses/{expenseId}:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }
@@ -786,10 +850,65 @@ paths:
       security:
         - sessionCookie: []
         - expenseOAuth: [expenses:write]
+      parameters:
+        - in: query
+          name: version
+          required: false
+          description: >-
+            Deletes only this reviewed version. Repeating a deletion that went through returns 204.
+          schema: { type: integer, minimum: 1 }
       responses:
         "204": { description: Expense deleted }
+        "400": { description: Invalid version }
         "401": { description: Unauthenticated }
         "404": { description: Expense not found }
+        "409": { description: VERSION_CONFLICT; the expense changed since it was reviewed }
+  /expenses/{expenseId}/review:
+    parameters:
+      - { in: path, name: expenseId, required: true, schema: { type: string } }
+    post:
+      operationId: reviewExpenseChange
+      summary: Preview a correction or a deletion without writing anything
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, changes]
+                  properties:
+                    action: { type: string, const: correct }
+                    changes:
+                      type: object
+                      additionalProperties: false
+                      required: [details]
+                      properties:
+                        details:
+                          type: object
+                          description: Only the descriptive fields the person changed.
+                        division:
+                          type: object
+                          description: >-
+                            Total, payer, participants, and split, sent whole when any of them changed.
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action: { type: string, const: delete }
+      responses:
+        "200":
+          description: >-
+            The reviewed version and everyone affected, with their share, net balance, and recorded
+            payments. A correction also returns the exact input to send back with that version.
+        "400": { description: Validation failed }
+        "401": { description: Unauthenticated }
+        "403": { description: Only an admin may recalculate an open expense }
+        "404": { description: Expense not found }
+        "409": { description: The receipt lines must change to change its shares }
   /expenses/{expenseId}/receipt:
     parameters:
       - { in: path, name: expenseId, required: true, schema: { type: string } }

@@ -275,7 +275,9 @@ previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su 
 `create_expense`, `get_expense` y `update_expense` admiten `merchantName`, `merchantRut`,
 `receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad
 fiscal normalizada, por comercio/fecha/total o solo por fecha/total. Devuelve el motivo y el ID
-para revisar cada candidato. Los candidatos débiles requieren comprobación humana.
+para revisar cada candidato. Los candidatos débiles requieren comprobación humana. Un gasto que no
+registra comercio no se descarta: si su nombre no coincide, aparece como coincidencia de
+fecha/total.
 
 `search_expense_items` busca texto literal en etiquetas de líneas guardadas. Admite filtros por
 fecha, comercio y participante, y paginación. Devuelve el ID del gasto y de la línea, sus

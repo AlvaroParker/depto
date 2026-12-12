@@ -18,6 +18,8 @@ a normal expense exactly once.
   in one D1 batch. It uses the same validation, allocation, and idempotency record as any new
   expense. Repeating the request with the same version returns the same expense. Notification emails
   are sent only by the attempt that created it.
+- **Similar expenses.** A draft that looks like a purchase already recorded stays open until the
+  person reviews the match. See [expense reviews](expense-review.md).
 - **Closed drafts.** A published or discarded draft never changes again. Database triggers enforce
   this.
 - **People.** A draft keeps naming someone who left the household, but cannot be published until that
@@ -127,17 +129,20 @@ These routes require a browser session. Bearer tokens are refused.
 | `PUT /api/expense-drafts/:id/receipt?version=`                     | `{ draft }`; same body and headers as expense files    |
 | `DELETE /api/expense-drafts/:id/receipt?version=`                  | `{ draft }`                                            |
 
+Publishing also accepts `acknowledgedDuplicateIds`, the similar expenses the person has reviewed.
+
 `review` is either `{ ready: true, shares }`, with the exact amounts publishing would record, or
 `{ ready: false, errors }`, with Spanish messages by field.
 
-| Status | Code                      | Extra field | Meaning                                              |
-| ------ | ------------------------- | ----------- | ---------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`        | `errors`    | Invalid content, or not ready to publish             |
-| 404    | `DRAFT_NOT_FOUND`         |             | Missing, or not visible to this person               |
-| 409    | `DRAFT_VERSION_CONFLICT`  | `draft`     | Someone changed it; the current draft is attached    |
-| 409    | `DRAFT_ALREADY_PUBLISHED` | `expenseId` | Published from another version                       |
-| 409    | `DRAFT_DISCARDED`         |             | Discarded                                            |
-| 409    | `IDEMPOTENCY_CONFLICT`    | `draft`     | The creation key was already used with other content |
+| Status | Code                      | Extra field  | Meaning                                              |
+| ------ | ------------------------- | ------------ | ---------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`        | `errors`     | Invalid content, or not ready to publish             |
+| 404    | `DRAFT_NOT_FOUND`         |              | Missing, or not visible to this person               |
+| 409    | `DRAFT_VERSION_CONFLICT`  | `draft`      | Someone changed it; the current draft is attached    |
+| 409    | `DRAFT_ALREADY_PUBLISHED` | `expenseId`  | Published from another version                       |
+| 409    | `DRAFT_DISCARDED`         |              | Discarded                                            |
+| 409    | `IDEMPOTENCY_CONFLICT`    | `draft`      | The creation key was already used with other content |
+| 409    | `POSSIBLE_DUPLICATE`      | `duplicates` | Similar expenses nobody has reviewed; still open     |
 
 ## Content
 
