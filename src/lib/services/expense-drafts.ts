@@ -153,18 +153,23 @@ async function findPaymentDoubt(
 	const payerChanged = draft.content.paidByParticipantId !== next.paidByParticipantId;
 	const messages = marks.map(({ nextAmountMinor, participantId, previousAmountMinor }) => {
 		const paid = previousAmountMinor === null ? "" : ` (${formatMoney(previousAmountMinor)})`;
-		const before = `La parte de ${names.get(participantId)}${paid} estaba marcada como pagada`;
-		if (payerChanged) {
-			const to = previousPayer ? ` a ${previousPayer}` : "";
-			if (next.paidByParticipantId === participantId)
-				return `${before}${to}, pero ahora esa misma persona pagó el gasto. Quita su marca.`;
-			return payer
-				? `${before}${to}, pero ahora el gasto lo pagó ${payer}. Confirma si ya le pagó.`
-				: `${before}${to}, pero ahora falta indicar quién pagó el gasto. Confirma si ya pagó.`;
-		}
-		return nextAmountMinor === null
-			? `${before}, y la nueva aún no se puede calcular. Confirma si ya pagó.`
-			: `${before}, y ahora es de ${formatMoney(nextAmountMinor)}. Confirma si ya la pagó.`;
+		const to = payerChanged && previousPayer ? ` a ${previousPayer}` : "";
+		const before = `La parte de ${names.get(participantId)}${paid} estaba marcada como pagada${to}.`;
+		if (next.paidByParticipantId === participantId)
+			return `${before} Ahora esa misma persona pagó el gasto. Quita su marca.`;
+		const creditor = !payer
+			? " Falta indicar quién pagó el gasto."
+			: payerChanged
+				? ` Ahora el gasto lo pagó ${payer}.`
+				: "";
+		const change = `${before}${creditor}`;
+		if (nextAmountMinor === null)
+			return `${change} La nueva parte aún no se puede calcular. Completa la división o quita su marca.`;
+		const amount = `La nueva parte es de ${formatMoney(nextAmountMinor)}.`;
+		if (nextAmountMinor === 0) return `${change} ${amount} Quita su marca.`;
+		return payer
+			? `${change} ${amount} Confirma si ya le pagó a ${payer}.`
+			: `${change} ${amount} Indica a quién le pagó o quita su marca.`;
 	});
 	return {
 		draft,

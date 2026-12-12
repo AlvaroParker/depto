@@ -825,6 +825,18 @@ describe("MCP expense drafts and split presets", () => {
 			expect.stringMatching(/Camila.*Alvaro \(1\).*Alvaro \(2\)/),
 			expect.stringContaining("Alvaro (2)"),
 		]);
+		for (const [amount, guidance] of [
+			[3_600, /\$3\.600.*Confirma/],
+			[null, /no se puede calcular/],
+			[0, /\$0.*Quita su marca/],
+		] as const) {
+			const next = receipt(amount);
+			if (amount === 0) next.items.shift();
+			const [message, payer] = await refused({ paidByParticipantId: TRINIDAD, itemization: next });
+			expect(message).toMatch(/Camila.*\$2\.000.*Alvaro \(1\).*Alvaro \(2\)/);
+			expect(message).toMatch(guidance);
+			expect(payer).toMatch(/Alvaro \(2\).*Quita su marca/);
+		}
 		// Leaving the lines splits the total equally.
 		expect(await refused({ itemization: null })).toHaveLength(2);
 		expect(await call(camila, "get_expense_draft", { draftId: created.id })).toEqual(before);
