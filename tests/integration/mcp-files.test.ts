@@ -24,6 +24,7 @@ import { findExpenseReceipt } from "@/lib/db/receipts";
 import { findShareByExpenseAndParticipant } from "@/lib/db/expense-shares";
 import * as context from "@/lib/mcp/context";
 import { acquireMcpFile } from "@/lib/mcp/files";
+import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachMcpReceipt, attachPaymentProofToShare } from "@/lib/services/files";
 import type { OAuthActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
@@ -34,6 +35,7 @@ import {
 	attachReceiptTool,
 	createExpenseTool,
 	markMyPaymentPaidWithProofTool,
+	payAllMyDebtTool,
 	recordReimbursementTool,
 	updateExpenseTool,
 } from "@/lib/mcp/tools";
@@ -226,6 +228,7 @@ describe("MCP private file services", () => {
 		["correction", null],
 		["receipt", "SELECT receipt_object_key AS object_key FROM expenses WHERE id = ?"],
 		["payment", "SELECT object_key FROM expense_share_payment_proofs"],
+		["bulk payment", "SELECT object_key FROM expense_share_payment_proofs"],
 		["transfer", "SELECT proof_key AS object_key FROM reimbursements"],
 	] as const)(
 		"reports an unconfirmed %s and preserves any file if D1 commits after the reply",
@@ -241,11 +244,12 @@ describe("MCP private file services", () => {
 				throw new Error("Expected a pending write");
 			};
 			const interrupt = async (commit: () => Promise<unknown>) => {
+				state.database = db;
 				finish = commit;
 				throw new Error("Lost write response");
 			};
 			// A receipt uses one conditional update. Payments store the proof and the money together.
-			state.database = {
+			const delayed = {
 				batch: (statements: D1PreparedStatement[]) => interrupt(() => db.batch(statements)),
 				prepare: (query: string) => {
 					const statement = db.prepare(query);
@@ -257,6 +261,15 @@ describe("MCP private file services", () => {
 					};
 				},
 			} as unknown as D1Database;
+			// The bulk preview also reads in a batch. Delay only the write, after proof acquisition.
+			if (kind === "bulk payment") {
+				const acquire = context.acquireFile;
+				vi.spyOn(context, "acquireFile").mockImplementationOnce(async (...args) => {
+					const proof = await acquire(...args);
+					state.database = delayed;
+					return proof;
+				});
+			} else state.database = delayed;
 			const creation = {
 				idempotencyKey: "feria-demorada",
 				amountMinor: 3_000,
@@ -272,11 +285,23 @@ describe("MCP private file services", () => {
 				correction: () => updateExpenseTool(expenseId, { amountMinor: 8_000 }, actor),
 				receipt: () => attachReceiptTool(expenseId, file, actor),
 				payment: () => markMyPaymentPaidWithProofTool(expenseId, file, actor),
+				"bulk payment": async () => {
+					const { paidToParticipantId } = transfer;
+					const review = (await previewActorBulkPayment(paidToParticipantId, actor)).unwrap();
+					if (review.kind !== "preview" || !review.preview.confirmationToken)
+						throw new Error("Expected a payment to confirm");
+					return payAllMyDebtTool(
+						{ paidToParticipantId, confirmationToken: review.preview.confirmationToken },
+						file,
+						actor,
+					);
+				},
 				transfer: () => recordReimbursementTool(transfer, file, actor),
 			};
 			const response = await operations[kind]();
-			state.database = db;
 			await finish();
+			if (kind === "bulk payment")
+				expect(response.structuredContent?.message).toMatch(/mismo confirmationToken/);
 			expect(response.structuredContent).toMatchObject({
 				code: "TEMPORARILY_UNAVAILABLE",
 				message: expect.stringMatching(

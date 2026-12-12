@@ -819,7 +819,8 @@ export async function payAllMyDebtTool(
 		return result.val.kind === "invalid_proof"
 			? mcpBusinessError("No pudimos leer el comprobante de pago.", "INVALID_FILE")
 			: mcpBusinessError(
-					"No pudimos marcar los pagos. Reintenta con el mismo confirmationToken; el pago no se duplicará.",
+					"No pudimos confirmar si se marcaron los pagos. Revisa el pago en Depto. Si reintentas, usa el mismo confirmationToken para no duplicarlo.",
+					"TEMPORARILY_UNAVAILABLE",
 				);
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "changed") {
