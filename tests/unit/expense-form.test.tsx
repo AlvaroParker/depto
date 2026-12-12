@@ -1193,7 +1193,7 @@ describe("expense form with receipt lines", () => {
 				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
 			const user = await renameWithFile(request);
 			await screen.findByText(/No pudimos conectarnos/);
-			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			(await screen.findByRole("button", { name: "Guardar cambios" })).focus();
 			await user.keyboard("{Enter}");
 			expect(uploadReceipt).not.toHaveBeenCalled();
 			const dialog = await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" });
@@ -1216,7 +1216,7 @@ describe("expense form with receipt lines", () => {
 				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
 			const user = await renameWithFile(request);
 			await screen.findByText(/No pudimos confirmar si los cambios/);
-			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			(await screen.findByRole("button", { name: "Guardar cambios" })).focus();
 			await user.keyboard("{Enter}");
 			const dialog = within(
 				await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" }),
