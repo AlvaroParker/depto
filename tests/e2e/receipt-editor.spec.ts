@@ -59,7 +59,7 @@ test("turns a pasted supermarket receipt into exact shares, through a draft", as
 
 	// One line cannot be read. The rest goes in and that one stays to be corrected.
 	await editor(page).getByRole("button", { name: "Pegar líneas" }).click();
-	const paste = page.getByLabel("Pega o escribe una línea por producto");
+	const paste = page.getByRole("textbox", { name: "Pega o escribe una línea por producto" });
 	await paste.fill([...groceries, "Pan sin precio"].join("\n"));
 	await expect(page.getByText("Falta el precio al final, como 1.290.")).toBeVisible();
 	await checkPage(page, "paste preview");

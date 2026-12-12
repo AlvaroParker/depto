@@ -142,7 +142,9 @@ export function ReceiptPaste({
 			{entries.length > 0 ? (
 				<ul
 					aria-label="Vista previa de lo pegado"
-					className="divide-line border-line max-h-64 divide-y overflow-y-auto overscroll-contain border-y text-sm"
+					className="divide-line border-line focus-visible:outline-accent max-h-64 divide-y overflow-y-auto overscroll-contain border-y text-sm focus-visible:outline-2"
+					// A long receipt scrolls here, and the keyboard needs a way in.
+					tabIndex={0}
 				>
 					{/* What needs attention goes first. A long receipt would hide it at the end. */}
 					{[...entries.filter((entry) => entry.kind === "error"), ...valid].map((entry, index) => {

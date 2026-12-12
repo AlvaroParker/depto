@@ -698,11 +698,14 @@ export function ReceiptEditor({
 				>
 					{peopleOpen ? (
 						<div
+							aria-label="Total por persona"
 							className={cn(
-								"border-line-strong bg-paper shadow-card absolute right-2 bottom-full z-10 mb-2 max-h-[50dvh] w-[min(22rem,calc(100%-1rem))] overflow-y-auto rounded-2xl border p-4",
+								"border-line-strong bg-paper shadow-card focus-visible:outline-accent absolute right-2 bottom-full z-10 mb-2 max-h-[50dvh] w-[min(22rem,calc(100%-1rem))] overflow-y-auto rounded-2xl border p-4 focus-visible:outline-2",
 								showInline && "@xl:hidden",
 							)}
 							id="receipt-people"
+							role="region"
+							tabIndex={0}
 						>
 							<PeopleTotals
 								people={sharing}
