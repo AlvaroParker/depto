@@ -217,7 +217,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 		<>
 			<p className="text-ink-muted mt-4 max-w-[70ch] text-xs leading-5">
 				{hasDiscount
-					? "«Antes» ya incluye las ofertas de cada producto. El descuento global se reparte según ese precio. Al redondear, dos productos del mismo precio pueden recibir un peso de diferencia."
+					? `«Antes» ya incluye las ofertas de cada producto. El descuento global se reparte según ese precio. Al redondear, el descuento de dos productos del mismo precio puede variar en ${formatMoney(1, currency)}.`
 					: "Sin descuento global. Los precios guardados ya incluyen las ofertas propias de cada producto."}
 				{appliedDiscount !== breakdown.discountMinor ? (
 					<span className="text-danger mt-1 block">

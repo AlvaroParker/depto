@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,7 +78,10 @@ describe("reimbursement actions", () => {
 			});
 		const { rerender } = render(payment("2026-12-01T10:00:00Z"));
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
-		expect(screen.getByRole("dialog", { name: "Quitar comprobante" })).toBeVisible();
+		const dialog = screen.getByRole("dialog", { name: "Quitar comprobante" });
+		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
+		await user.click(within(dialog).getByRole("button", { name: /Quitar comprobante y marcar/ }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("Cambió el comprobante");
