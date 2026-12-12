@@ -594,6 +594,44 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("keeps foreign debts and the transfers behind them out of peso balances", async () => {
+		const client = await connect();
+		await call(client, "create_expense", expenseInput());
+		const foreign = z
+			.object({ expense: ExpenseSchema })
+			.parse(
+				(await call(client, "create_expense", { ...expenseInput(), name: "Hotel" }))
+					.structuredContent,
+			).expense.id;
+		// Paid and reopened, so its transfer has money that no expense uses.
+		for (const status of ["paid", "pending"])
+			await call(client, "set_my_payment_status", { expenseId: foreign, status });
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+			.bind(foreign)
+			.run();
+
+		const breakdown = await call(client, "get_my_debt_breakdown", {
+			counterpartyId: "participant_camila",
+			direction: "owed_by_caller",
+		});
+		expect(breakdown.structuredContent).toMatchObject({
+			debt: {
+				expenses: [{ name: "SDK expense" }],
+				totalAmountMinor: 1500,
+				totalExpenseCount: 1,
+				unappliedMinor: 0,
+				unsupportedCurrency: true,
+			},
+		});
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: {
+				amountOwedMinor: 1500,
+				debtsByParticipant: [{ amountOwedMinor: 1500, unsupportedCurrency: true }],
+			},
+		});
+	});
+
 	it("limits transfer files to the parties while keeping share files in the household", async () => {
 		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
 		await insertTestUser(bindings.database, {

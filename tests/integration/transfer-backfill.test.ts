@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findRecordedBulkPayment } from "@/lib/db/bulk-payments";
+import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import { updateExpense } from "@/lib/db/expenses";
 import { expenseReimbursements, findReimbursementProof } from "@/lib/db/reimbursements";
+import { findUnappliedMoney } from "@/lib/db/transfer-history";
 import {
 	applyTransfer,
 	findTransfer,
@@ -25,6 +28,8 @@ const LEDGER = "0030_reimbursement_ledger.sql";
 const confirmation = (count: number, total: number) => `v1.${count}.${total}.${"a".repeat(43)}`;
 const COMPLETE_BULK = confirmation(2, 700);
 const PARTIAL_BULK = confirmation(3, 900);
+/** Workers before the peso-only checks could pay expenses in two currencies together. */
+const MIXED_BULK = confirmation(2, 250);
 const ALVARO: MemberActor = {
 	householdId: TEST_HOUSEHOLD_ID,
 	participantId: "participant_alvaro",
@@ -33,6 +38,7 @@ const ALVARO: MemberActor = {
 
 interface LegacyShare {
 	bulkPaymentId?: string;
+	currency?: string;
 	debtor?: string;
 	deletedAt?: string;
 	/** Whoever created an expense could record shares that someone else had already paid. */
@@ -49,6 +55,8 @@ const LEGACY: Record<string, LegacyShare> = {
 	"bulk-left": { bulkPaymentId: PARTIAL_BULK, paidAt: PAID, shareMinor: 500 },
 	"bulk-old": { bulkPaymentId: "6f1c7a2e", paidAt: PAID, shareMinor: 150 },
 	deleted: { deletedAt: LATER, paidAt: PAID, shareMinor: 600 },
+	"foreign-clp": { bulkPaymentId: MIXED_BULK, paidAt: PAID, shareMinor: 200 },
+	"foreign-usd": { bulkPaymentId: MIXED_BULK, currency: "USD", paidAt: PAID, shareMinor: 50 },
 	former: { debtor: "participant_old", paidAt: PAID, shareMinor: 250 },
 	initial: { markedBy: "user_camila", paidAt: CREATED, shareMinor: 800 },
 	marked: { paidAt: PAID, shareMinor: 1_000 },
@@ -128,13 +136,14 @@ describe("backfill of payments made before the transfer ledger", () => {
 			database
 				.prepare(
 					`INSERT INTO expenses (id, household_id, name, amount_minor, currency, expense_date, kind_id, split_mode, paid_by_participant_id, created_by_user_id, created_at, updated_at, deleted_at)
-					 VALUES (?, ?, ?, ?, 'CLP', '2026-02-01', 'kind-other', 'custom', 'participant_camila', 'user_camila', ?, ?, ?)`,
+					 VALUES (?, ?, ?, ?, ?, '2026-02-01', 'kind-other', 'custom', 'participant_camila', 'user_camila', ?, ?, ?)`,
 				)
 				.bind(
 					id,
 					TEST_HOUSEHOLD_ID,
 					id,
 					share.shareMinor,
+					share.currency ?? "CLP",
 					CREATED,
 					CREATED,
 					share.deletedAt ?? null,
@@ -224,6 +233,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			transfer("bulk-left", 500, "bulk", unverified),
 			transfer("bulk-old", 150, "bulk", unverified),
 			transfer("deleted", 600, "mark"),
+			transfer("foreign-clp,foreign-usd", 250, "bulk"),
 			transfer("former", 250, "mark", { debtor: "participant_old" }),
 			transfer("initial", 800, "initial", { at: CREATED }),
 			transfer("marked", 1_000, "mark"),
@@ -333,6 +343,65 @@ describe("backfill of payments made before the transfer ledger", () => {
 		expect(await rows("SELECT * FROM expense_share_coverage WHERE uncovered_minor <> 0")).toEqual(
 			[],
 		);
+	});
+
+	it("never treats an older payment in two currencies as pesos to use elsewhere", async () => {
+		const [{ id }] = await rows(
+			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'foreign-usd'`,
+		);
+		const transferId = String(id);
+		const original = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
+		const unsupported = { kind: "unsupported_currency" };
+
+		expect(await setStatus("share-foreign-usd", "pending", LATER)).toEqual(unsupported);
+		const relabeled = await updateExpense(
+			TEST_HOUSEHOLD_ID,
+			"foreign-usd",
+			{
+				amountMinor: 50,
+				currency: "CLP",
+				expenseDate: "2026-02-01",
+				kindId: "kind-other",
+				name: "foreign-usd",
+				paidByParticipantId: "participant_camila",
+				participantIds: ["participant_alvaro"],
+				resetPaidReimbursements: true,
+			},
+			{ householdRole: "admin", source: "session", userId: "user_camila" },
+			database,
+		);
+		expect(relabeled.unwrap()).toEqual(unsupported);
+		expect((await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()).toEqual(
+			original,
+		);
+
+		// The peso share can be reopened. What it frees is not offered for any other expense.
+		await setStatus("share-foreign-clp", "pending", LATER);
+		const released = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
+		expect(released).toMatchObject({ unappliedMinor: 200, unsupportedCurrency: true });
+		expect((await findUnappliedMoney(ALVARO, database)).unwrap()).toEqual({});
+		const breakdown = await findDebtBreakdown(
+			{
+				callerParticipantId: ALVARO.participantId,
+				counterpartyId: "participant_camila",
+				direction: "owed_by_caller",
+				householdId: TEST_HOUSEHOLD_ID,
+				page: 1,
+				pageSize: 25,
+			},
+			database,
+		);
+		expect(breakdown.unwrap()).toMatchObject({ totalAmountMinor: 1_100, unappliedMinor: 0 });
+		expect((await previewTransferApplication(ALVARO, { transferId }, database)).unwrap()).toEqual(
+			unsupported,
+		);
+
+		// Paying that same share again is still the same payment.
+		await setStatus("share-foreign-clp", "paid", "2026-03-01T10:00:00.000Z");
+		expect((await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()).toMatchObject({
+			appliedMinor: 250,
+			unappliedMinor: 0,
+		});
 	});
 
 	it("still recognizes an older bulk payment after all of it is reopened", async () => {

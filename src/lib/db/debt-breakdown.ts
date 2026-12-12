@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 
 interface DebtAggregateRow {
@@ -23,6 +24,8 @@ export interface DebtBreakdown {
 	totalExpenseCount: number;
 	/** Transfers in this direction that no expense uses now. The total above does not subtract it. */
 	unappliedMinor: number;
+	/** The amounts include only CLP. Another currency in either direction blocks transfers. */
+	unsupportedCurrency?: boolean;
 }
 
 interface DebtExpense {
@@ -47,6 +50,7 @@ const DEBT_FILTER = `FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
 				 WHERE e.household_id = ?
 				   AND e.deleted_at IS NULL
+				   AND e.currency = 'CLP'
 				   AND s.status = 'pending'
 				   AND s.share_amount_minor > 0
 				   AND s.participant_id = ?
@@ -82,13 +86,18 @@ export async function findDebtBreakdown(
 				.bind(input.householdId, debtorId, creditorId, input.pageSize, offset),
 			database
 				.prepare(
-					`SELECT COALESCE(SUM(t.unapplied_minor), 0) AS unapplied_minor
+					`SELECT COALESCE(SUM(t.unapplied_minor), 0) AS unapplied_minor,
+					        ${HAS_FOREIGN_DEBT} AS unsupported_currency
 					 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
-					 WHERE r.household_id = ? AND r.debtor_id = ? AND r.creditor_id = ?`,
+					 WHERE r.household_id = ?1 AND r.debtor_id = ?2 AND r.creditor_id = ?3
+					   AND NOT ${HAS_FOREIGN_ALLOCATION}`,
 				)
 				.bind(input.householdId, debtorId, creditorId),
 		]);
-		const unapplied = unappliedResult.results[0] as unknown as { unapplied_minor: number };
+		const unapplied = unappliedResult.results[0] as unknown as {
+			unapplied_minor: number;
+			unsupported_currency: number;
+		};
 		if (!Number.isSafeInteger(unapplied.unapplied_minor)) {
 			throw new Error("The unapplied amount is unsafe.");
 		}
@@ -121,6 +130,7 @@ export async function findDebtBreakdown(
 			totalAmountMinor: aggregate.total_amount_minor,
 			totalExpenseCount: aggregate.total_expense_count,
 			unappliedMinor: unapplied.unapplied_minor,
+			...(unapplied.unsupported_currency ? { unsupportedCurrency: true } : {}),
 		};
 	});
 }

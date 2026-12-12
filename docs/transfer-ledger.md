@@ -214,7 +214,9 @@ y no acepta tokens. El contrato está en
   aunque se hayan elegido solo gastos en CLP. Los reintentos de operaciones ya confirmadas siguen
   devolviendo el resultado original.
 - Una transferencia vinculada a un gasto en otra moneda queda disponible solo para consulta.
-  Sus montos quedan fuera del dinero en pesos que se puede aplicar a otros gastos.
+  Sus montos quedan fuera del dinero en pesos que se puede aplicar a otros gastos, también si la
+  migración la reconstruyó a partir de un pago completo en dos monedas. Si se reabre su parte en
+  CLP y se vuelve a marcar como pagada por el mismo monto, sigue siendo la misma transferencia.
 - `changed` significa que algo cambió desde la revisión y no se escribió nada. Muestra los datos
   nuevos y pide otra confirmación.
 - `held` significa que un gasto eliminado retiene el dinero. Hay que restaurarlo primero.

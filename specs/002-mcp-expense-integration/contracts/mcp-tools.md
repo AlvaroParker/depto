@@ -27,6 +27,10 @@ older payments where possible and marks their `evidence` separately from `record
   older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`.
 - `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
   now. It is informational and never subtracted from the debt.
+- `get_my_balance` and `get_my_debt_breakdown` count only CLP. When two people also have a pending
+  debt in another currency, in either direction, they add `unsupportedCurrency: true`. Transfers
+  linked to an expense in another currency are left out of `unappliedMinor`. See
+  [payment currency](#payment-currency).
 
 ## Upgrade to 2.2.0
 

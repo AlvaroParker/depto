@@ -87,6 +87,12 @@ export const PageSchema = z.object({
 	pageSize: z.number().int(),
 	total: money,
 });
+const UnsupportedCurrencySchema = z
+	.boolean()
+	.optional()
+	.describe(
+		"true si hay una deuda pendiente en otra moneda entre ambas personas. Los montos solo incluyen CLP, y los pagos completos y exactos se rechazan con UNSUPPORTED_CURRENCY.",
+	);
 export const BalanceSchema = z.object({
 	view: z.literal("personal"),
 	participantId: z.string(),
@@ -103,6 +109,7 @@ export const BalanceSchema = z.object({
 			amountDueToMeMinor: money,
 			amountOwedExpenseCount: money,
 			amountDueToMeExpenseCount: money,
+			unsupportedCurrency: UnsupportedCurrencySchema,
 		}),
 	),
 	recentExpenses: z.array(ExpenseSummarySchema),
@@ -124,6 +131,7 @@ export const DebtSchema = z.object({
 	unappliedMinor: money.describe(
 		"Pagos en la misma dirección que hoy no cubren ningún gasto, por ejemplo tras reabrirlo. Es informativo: no está descontado de totalAmountMinor.",
 	),
+	unsupportedCurrency: UnsupportedCurrencySchema,
 	expenses: z.array(
 		z.object({
 			id: z.string(),
