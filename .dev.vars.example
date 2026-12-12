@@ -8,6 +8,8 @@ APP_BASE_URL=http://localhost:3000
 # Optional comma-separated trusted download DNS zones. Default: oaiusercontent.com.
 # Restrict additional entries to file providers whose DNS you trust; base64 needs no remote host.
 MCP_FILE_ALLOWED_HOSTS=oaiusercontent.com
+# Who can create a household without an account: private, invite_only or public.
+REGISTRATION_MODE=private
 RESEND_FROM_EMAIL=La cuenta <info@depto.parker.ci>
 # Leave empty to skip email delivery in local development.
 RESEND_API_KEY=

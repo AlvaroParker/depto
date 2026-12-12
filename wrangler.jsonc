@@ -62,6 +62,9 @@
 	"upload_source_maps": true,
 	"vars": {
 		"APP_BASE_URL": "https://depto.parker.ci",
+		// Who can create a household without an account: "private", "invite_only" or "public".
+		// Any other value means "private". See docs/household-registration.md.
+		"REGISTRATION_MODE": "private",
 		"RESEND_FROM_EMAIL": "La cuenta <info@depto.parker.ci>",
 	},
 	"secrets": {

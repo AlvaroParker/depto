@@ -5,6 +5,7 @@ import type {
 	HouseholdMembership,
 	HouseholdSummary,
 } from "@/lib/types/household";
+import type { HouseholdRegistrationInput } from "@/lib/types/user";
 
 export function createHousehold(
 	name: string,
@@ -53,6 +54,12 @@ export function registerWithInvitation(input: {
 	username: string;
 }): Promise<ApiResult<{ household: HouseholdMembership }>> {
 	return apiRequest("/api/invitations/register", { body: JSON.stringify(input), method: "POST" });
+}
+
+export function registerHousehold(
+	input: HouseholdRegistrationInput,
+): Promise<ApiResult<{ householdId: string }>> {
+	return apiRequest("/api/register", { body: JSON.stringify(input), method: "POST" });
 }
 
 export function createInvitation(

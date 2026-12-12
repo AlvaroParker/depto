@@ -27,7 +27,7 @@ export type ActorAuthenticationResult =
  * Session cookies ride along on cross-site requests, so a browser write must come from this
  * application's own origin. Requests without an Origin header are not from a cross-site page.
  */
-function isCrossOriginWrite(request: Request): boolean {
+export function isCrossOriginWrite(request: Request): boolean {
 	if (request.method === "GET" || request.method === "HEAD") return false;
 	const origin = request.headers.get("origin");
 	if (origin === null) return false;

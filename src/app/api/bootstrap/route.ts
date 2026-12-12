@@ -3,7 +3,7 @@ import { rememberHousehold } from "@/lib/api/household-responses";
 import { databaseErrorResponse, validationErrorResponse } from "@/lib/api/server";
 import { bootstrapInstallation } from "@/lib/db/households";
 import { hasAnyAccount } from "@/lib/db/users";
-import { BootstrapInputSchema, type BootstrapStatus } from "@/lib/types/user";
+import { NewHouseholdInputSchema, type BootstrapStatus } from "@/lib/types/user";
 
 function alreadyCompletedResponse() {
 	return NextResponse.json(
@@ -28,7 +28,7 @@ export async function POST(request: Request): Promise<Response> {
 	if (configured.val) return alreadyCompletedResponse();
 
 	const body: unknown = await request.json().catch(() => null);
-	const parsed = BootstrapInputSchema.safeParse(body);
+	const parsed = NewHouseholdInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 
 	const created = await bootstrapInstallation(parsed.data);
