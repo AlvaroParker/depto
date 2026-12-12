@@ -22,6 +22,11 @@ export function paymentReview(share: ExpenseShare) {
 		]),
 	);
 }
+/** This request stopped before storing a payment or changing its proof. */
+export const PAYMENT_PROOF_NOT_SAVED = {
+	code: "PAYMENT_PROOF_NOT_SAVED",
+	message: "Este intento no guardó el comprobante. Puedes volver a intentarlo.",
+};
 export const PAYMENT_PROOF_UNCONFIRMED = {
 	code: "PAYMENT_PROOF_UNCONFIRMED",
 	message:

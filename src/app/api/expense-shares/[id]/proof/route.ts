@@ -9,6 +9,7 @@ import {
 import { getBindings } from "@/lib/db/bindings";
 import {
 	PAYMENT_CHANGED,
+	PAYMENT_PROOF_NOT_SAVED,
 	PAYMENT_PROOF_UNCONFIRMED,
 	PAYMENT_REVIEW_HEADER,
 	paymentReview,
@@ -56,7 +57,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		id: actor.userId,
 		participantId: actor.participantId,
 	});
-	if (access.err) return databaseErrorResponse();
+	if (access.err) return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
 	const reviewed = request.headers.get(PAYMENT_REVIEW_HEADER);
 	if (reviewed !== null && access.val.kind === "not_found")
 		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
@@ -94,12 +95,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		{ bytes, contentType: metadata.contentType, filename: metadata.filename },
 		actor,
 	);
-	if (!attached) {
-		return NextResponse.json(
-			{ message: "No pudimos guardar el comprobante. Inténtalo nuevamente." },
-			{ status: 503 },
-		);
-	}
+	if (!attached) return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
 	if ("kind" in attached) {
 		if (attached.kind === "changed") return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 		if (attached.kind === "unconfirmed")

@@ -48,7 +48,23 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 		page.getByRole("link", { name: /Ver compra\.png/i, includeHidden: true }),
 	).toBeAttached();
 	await expect(page.getByRole("dialog").getByText("transferencia.png")).toBeVisible();
+	// A definite storage refusal lets the person retry with the same selection.
+	await page.route(
+		"**/api/expense-shares/*/proof",
+		(route) =>
+			route.fulfill({
+				status: 503,
+				json: {
+					code: "PAYMENT_PROOF_NOT_SAVED",
+					message: "Este intento no guardó el comprobante.",
+				},
+			}),
+		{ times: 1 },
+	);
 	await page.getByRole("button", { name: "Marcar pagado y subir comprobante" }).click();
+	await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Este intento no guardó");
+	await expect(page.getByRole("dialog").getByText("transferencia.png")).toBeVisible();
+	await page.getByRole("button", { name: "Marcar pagado y subir comprobante" }).press("Enter");
 
 	const proofLink = page.getByRole("link", { name: "Ver comprobante de pago de Camila" });
 	await expect(proofLink).toBeVisible();
@@ -66,11 +82,17 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await anonymous.close();
 
 	await page.getByRole("button", { name: "Reemplazar comprobante: Camila" }).click();
-	await page.getByLabel("Comprobante de pago (opcional)").setInputFiles({
-		buffer: Buffer.from(PNG_BYTES),
-		mimeType: "image/png",
-		name: "transferencia-final.png",
-	});
+	await expect(page.getByRole("dialog")).toHaveAccessibleDescription(
+		/La parte de Camila .*figura pagada a Alvaro/,
+	);
+	await page
+		.getByRole("dialog")
+		.getByLabel("Comprobante de pago", { exact: true })
+		.setInputFiles({
+			buffer: Buffer.from(PNG_BYTES),
+			mimeType: "image/png",
+			name: "transferencia-final.png",
+		});
 	await page.getByRole("button", { exact: true, name: "Reemplazar comprobante" }).click();
 	await expect(page.getByRole("button", { name: "Reemplazar comprobante: Camila" })).toBeFocused();
 	await expect(page.getByText("transferencia-final.png")).toBeVisible();

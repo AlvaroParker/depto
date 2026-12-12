@@ -105,7 +105,7 @@ export function ReimbursementList({
 				: proofChanged
 					? "Cambió el comprobante de pago. Revísalo antes de continuar."
 					: selected && selected.paidAt !== dialog.share.paidAt
-						? "Cambió el pago. Revisa la nueva fecha antes de continuar."
+						? "Cambió el pago. Revisa su estado antes de continuar."
 						: "Cambió la división. Revisa los montos antes de continuar.",
 		);
 	}
@@ -431,7 +431,9 @@ export function ReimbursementList({
 			<Dialog
 				description={
 					paymentShare
-						? `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
+						? paymentShare.status === "paid"
+							? `La parte de ${paymentShare.participant.name} (${formatMoney(paymentShare.shareAmountMinor, currency)}) figura pagada a ${payeeName}.`
+							: `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
 						: undefined
 				}
 				onClose={() => !pending && setDialog(null)}
@@ -447,7 +449,11 @@ export function ReimbursementList({
 						hint="JPG, PNG o WebP · máximo 10 MB"
 						id="payment-proof"
 						onReadingChange={setReadingProof}
-						label="Comprobante de pago (opcional)"
+						label={
+							paymentShare?.status === "paid"
+								? "Comprobante de pago"
+								: "Comprobante de pago (opcional)"
+						}
 						onChange={(file) => {
 							gesture.reset();
 							setError("");

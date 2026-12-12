@@ -1306,8 +1306,9 @@ paths:
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503":
           description: >
-            Storage unavailable. On PAYMENT_PROOF_UNCONFIRMED, reload the payment and check its
-            proof before trying again. The earlier attempt may have committed.
+            PAYMENT_PROOF_NOT_SAVED means this attempt made no change. Otherwise, including
+            PAYMENT_PROOF_UNCONFIRMED, reload the payment and check its proof before trying
+            again. The earlier attempt may have committed.
     get:
       operationId: getExpenseSharePaymentProof
       summary: Stream current proof for an active expense share to an authenticated household user
