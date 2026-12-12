@@ -145,7 +145,7 @@ export function ConnectedApplications({
 											no tiene renovación automática.
 										</p>
 									) : null}
-									<p className="text-ink-muted mt-1 text-xs">
+									<p className="text-ink-muted mt-1 text-xs" id={`connected-${grant.id}`}>
 										Conectada el <LocalDateTime value={grant.createdAt} />
 									</p>
 									<p className="text-ink-muted mt-1 text-xs">
@@ -160,6 +160,7 @@ export function ConnectedApplications({
 										{grant.scopes.map((scope) => (
 											<li
 												className="bg-accent/10 text-accent-strong rounded-full px-3 py-1 text-xs"
+												id={`permission-${grant.id}-${scope}`}
 												key={scope}
 											>
 												{scopeLabels[scope] ?? scope}
@@ -168,6 +169,10 @@ export function ConnectedApplications({
 									</ul>
 								</div>
 								<Button
+									aria-describedby={[
+										`connected-${grant.id}`,
+										...grant.scopes.map((scope) => `permission-${grant.id}-${scope}`),
+									].join(" ")}
 									aria-label={`Desconectar aplicación ${grant.clientName} de ${grant.householdName}`}
 									disabled={pending}
 									onClick={() => {
@@ -196,6 +201,12 @@ export function ConnectedApplications({
 				open={Boolean(disconnectingGrant)}
 				title="Desconectar aplicación"
 			>
+				{disconnectingGrant ? (
+					<p className="text-ink-muted mb-4 text-sm break-words">
+						Conectada el <LocalDateTime value={disconnectingGrant.createdAt} />.{" "}
+						{disconnectingGrant.scopes.map((scope) => scopeLabels[scope] ?? scope).join(" · ")}
+					</p>
+				) : null}
 				{error ? (
 					<p className="text-danger mb-4 text-sm" role="alert">
 						{error}

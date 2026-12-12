@@ -64,10 +64,17 @@ describe("disconnecting an application grant", () => {
 		const requests = serve(new Response(null, { status: 204 }));
 		const user = userEvent.setup();
 		render(<ConnectedApplications initialGrants={[earlier, replacement]} />);
-		const grant = screen.getAllByRole("button", { name: /Desconectar aplicación Asistente/ })[0];
+		const [grant, other] = screen.getAllByRole("button", {
+			name: /Desconectar aplicación Asistente/,
+		});
+		expect(grant).toHaveAccessibleDescription(/Lectura de gastos/);
+		expect(grant).not.toHaveAccessibleDescription(/Lectura de borradores/);
+		expect(other).toHaveAccessibleDescription(/Lectura de borradores/);
 		await user.click(grant);
 		const dialog = within(screen.getByRole("dialog"));
 		expect(dialog.getByText(/otras conexiones/i)).toBeVisible();
+		expect(dialog.getByText(/Lectura de gastos/)).toBeVisible();
+		expect(dialog.queryByText(/Lectura de borradores/)).toBeNull();
 		await user.click(dialog.getByRole("button", { name: "Desconectar aplicación" }));
 		const notice = await screen.findByText("Se cerró esta conexión de Asistente con Casa Ñuñoa.");
 		await waitFor(() => expect(notice).toHaveFocus());
