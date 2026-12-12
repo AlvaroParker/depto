@@ -8,6 +8,7 @@ type Snapshot = Event["before"];
 
 /** Names for the IDs that the audit trail stores. */
 export interface HistoryNames {
+	actors: ReadonlyMap<string, string>;
 	kinds: ReadonlyMap<string, string>;
 	participants: ReadonlyMap<string, string>;
 	/** Share ID to participant ID, including shares that a correction replaced. */
@@ -57,7 +58,7 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 	const person = (id: string | null) => (id && names.participants.get(id)) || UNKNOWN_PERSON;
 	const { kind, title } = describeOperation(events);
 	const entry: HistoryEntry = {
-		actorName: events[0].actorName,
+		actorName: names.actors.get(events[0].actorUserId ?? "") ?? events[0].actorName,
 		at: events[0].at,
 		changes: [],
 		id: events[0].eventId,
@@ -129,12 +130,13 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 		const total = (share: Snapshot) => money(amount(share, "shareAmountMinor"));
 		const nextState = after && describeShareState(after, person, money);
 		const previousState = before && describeShareState(before, person, money);
-		if (before && after && nextState === previousState && total(before) === total(after)) continue;
+		const sameCreditor = text(before, "paidToParticipantId") === text(after, "paidToParticipantId");
+		const sameState = sameCreditor && nextState === previousState;
+		if (before && after && sameState && total(before) === total(after)) continue;
 		const next = after ? `${total(after)}, ${nextState}` : "Ya no participa";
 		let previous = kind === "registered" ? null : "No participaba";
 		// When only the amount changed, the new value already says who is owed.
-		if (before)
-			previous = nextState === previousState ? total(before) : `${total(before)}, ${previousState}`;
+		if (before) previous = sameState ? total(before) : `${total(before)}, ${previousState}`;
 		// A payment marked by hand leaves no transfer to reverse, so it is only visible here.
 		const reverted =
 			amount(before, "reimbursedMinor") -
@@ -184,11 +186,12 @@ function describeFields(
 	names: HistoryNames,
 	money: (minor: number) => string,
 ): HistoryChange[] {
-	const fields: [string, (snapshot: Snapshot) => string | null][] = [
+	// Compare IDs before formatting. A change of payer can leave every share amount unchanged.
+	const fields: [string, (snapshot: Snapshot) => string | null, ((value: string) => string)?][] = [
 		["Nombre", (value) => text(value, "name")],
 		["Descripción", (value) => text(value, "description")],
 		["Monto", (value) => money(amount(value, "amountMinor"))],
-		["Quién pagó", (value) => person(text(value, "paidByParticipantId"))],
+		["Quién pagó", (value) => text(value, "paidByParticipantId"), person],
 		[
 			"Fecha",
 			(value) => {
@@ -196,20 +199,24 @@ function describeFields(
 				return date && formatExpenseDate(date);
 			},
 		],
-		["Categoría", (value) => names.kinds.get(text(value, "kindId") ?? "") ?? "Categoría eliminada"],
+		[
+			"Categoría",
+			(value) => text(value, "kindId"),
+			(id) => names.kinds.get(id) ?? "Categoría eliminada",
+		],
 		["División", (value) => SPLIT_MODES[text(value, "splitMode") ?? ""] ?? null],
 		["Comercio", (value) => text(value, "merchantName")],
 		["RUT del comercio", (value) => text(value, "merchantRut")],
 		["Tipo de documento", (value) => text(value, "receiptType")],
 		["Folio", (value) => text(value, "folio")],
 	];
-	return fields.flatMap(([label, read]): HistoryChange[] => {
+	return fields.flatMap(([label, read, format = (value) => value]): HistoryChange[] => {
 		const next = read(after);
-		if (!before) return next ? [{ after: next, before: null, label }] : [];
+		if (!before) return next ? [{ after: format(next), before: null, label }] : [];
 		const previous = read(before);
-		return next === previous
-			? []
-			: [{ after: next ?? "Sin dato", before: previous ?? "Sin dato", label }];
+		if (next === previous) return [];
+		const show = (value: string | null) => (value ? format(value) : "Sin dato");
+		return [{ after: show(next), before: show(previous), label }];
 	});
 }
 
@@ -236,39 +243,38 @@ function describeItemChange(
 	money: (minor: number) => string,
 ): HistoryChange {
 	const label = text(after ?? before, "label") ?? "Línea del recibo";
-	const changes: [string, string][] = [];
-	function compare(field: string, previous: string, next: string) {
-		if (previous !== next) changes.push([`${field} ${previous}`, `${field} ${next}`]);
+	const price = (key: string) => (item: Snapshot) =>
+		typeof item?.[key] === "number" ? money(item[key]) : null;
+	const fields: [string, (item: Snapshot) => string | null][] = [
+		["Tipo", (item) => (text(item, "type") === "charge" ? "Cargo" : "Producto")],
+		["Precio impreso", price("originalAmountMinor")],
+		["Oferta del producto", price("lineDiscountMinor")],
+		["Importe de la línea", price("netAmountMinor")],
+		["Descuento de la boleta", price("discountMinor")],
+		[
+			"Personas",
+			(item) =>
+				Array.isArray(item?.participantIds)
+					? item.participantIds.map(person).join(", ")
+					: "División predeterminada",
+		],
+		["Total", (item) => describeItemTotal(item, person, money)],
+	];
+	// For a single snapshot, show every recorded detail. For an edit, only show differences.
+	if (before && after) fields.unshift(["Nombre", (item) => text(item, "label")]);
+	const previous: string[] = [];
+	const next: string[] = [];
+	for (const [title, read] of fields) {
+		const oldValue = before && read(before);
+		const newValue = after && read(after);
+		if (oldValue === newValue) continue;
+		previous.push(`${title} ${oldValue ?? "sin desglose"}`);
+		next.push(`${title} ${newValue ?? "sin desglose"}`);
 	}
-	if (before && after) {
-		compare("Nombre", text(before, "label") ?? "Sin nombre", label);
-		const kind = (line: Snapshot) => (text(line, "type") === "charge" ? "Cargo" : "Producto");
-		compare("Tipo", kind(before), kind(after));
-		const fields = [
-			["Precio impreso", "originalAmountMinor"],
-			["Oferta del producto", "lineDiscountMinor"],
-			["Importe de la línea", "netAmountMinor"],
-			["Descuento de la boleta", "discountMinor"],
-		] as const;
-		for (const [title, field] of fields) {
-			const price = (line: Snapshot) =>
-				typeof line?.[field] === "number" ? money(line[field]) : "sin desglose";
-			compare(title, price(before), price(after));
-		}
-		const recipients = (line: Snapshot) =>
-			Array.isArray(line?.participantIds)
-				? line.participantIds.map(person).join(", ")
-				: "División predeterminada";
-		compare("Personas", recipients(before), recipients(after));
-	}
-	const previous = before ? describeItemTotal(before, person, money) : "No estaba";
-	const next = after ? describeItemTotal(after, person, money) : "Quitada";
-	if (!changes.length) return { label, before: previous, after: next };
-	compare("Total", previous, next);
 	return {
 		label,
-		before: changes.map(([value]) => value).join("\n"),
-		after: changes.map(([, value]) => value).join("\n"),
+		before: before ? previous.join("\n") || describeItemTotal(before, person, money) : "No estaba",
+		after: after ? next.join("\n") || describeItemTotal(after, person, money) : "Quitada",
 	};
 }
 
@@ -283,6 +289,7 @@ function describeItemTotal(
 	const split = allocations
 		.map((share) => `${person(share.participantId)} ${money(share.shareAmountMinor)}`)
 		.join(", ");
-	const total = money(amount(item, "finalAmountMinor"));
+	const total =
+		typeof item?.finalAmountMinor === "number" ? money(item.finalAmountMinor) : "sin desglose";
 	return split ? `${total} (${split})` : total;
 }

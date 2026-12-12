@@ -1,7 +1,9 @@
 import "server-only";
 
 import type { ExpenseKindIconKey } from "@/lib/const/expense-kinds";
+import type { Participant } from "@/lib/types/participant";
 import type { HistoryNames } from "@/lib/util/expense-history";
+import { participantNames } from "@/lib/util/participant-names";
 
 /** An expense that may be deleted, with only what its history and restoration need. */
 export interface AuditedExpense {
@@ -13,7 +15,7 @@ export interface AuditedExpense {
 	kindIconKey: ExpenseKindIconKey;
 	kindName: string;
 	name: string;
-	payerName: string;
+	payerId: string;
 	version: number;
 }
 
@@ -21,10 +23,9 @@ export function readAuditedExpense(database: D1Database, householdId: string, id
 	return database
 		.prepare(
 			`SELECT e.id, e.name, e.amount_minor AS amountMinor, e.currency, e.expense_date AS expenseDate,
-			        e.deleted_at AS deletedAt, e.version, p.name AS payerName, k.name AS kindName,
+			        e.deleted_at AS deletedAt, e.version, e.paid_by_participant_id AS payerId, k.name AS kindName,
 			        k.icon_key AS kindIconKey
 			 FROM expenses e
-			 JOIN participants p ON p.id = e.paid_by_participant_id
 			 JOIN expense_kinds k ON k.id = e.kind_id
 			 WHERE e.household_id = ? AND e.id = ?`,
 		)
@@ -35,10 +36,18 @@ export function readAuditedExpense(database: D1Database, householdId: string, id
 /** Everyone who ever took part in the household, so old values keep their names. */
 export async function readParticipantNames(database: D1Database, householdId: string) {
 	const rows = await database
-		.prepare("SELECT id, name FROM participants WHERE household_id = ?")
+		.prepare(
+			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId
+			 FROM participants WHERE household_id = ?`,
+		)
 		.bind(householdId)
-		.all<{ id: string; name: string }>();
-	return new Map(rows.results.map(({ id, name }) => [id, name]));
+		.all<Participant & { userId: string | null }>();
+	const participants = participantNames(rows.results);
+	const actors = new Map<string, string>();
+	for (const { id, userId } of rows.results) {
+		if (userId) actors.set(userId, participants.get(id)!);
+	}
+	return { actors, participants };
 }
 
 export async function readHistoryNames(
@@ -46,7 +55,7 @@ export async function readHistoryNames(
 	householdId: string,
 	expenseId: string,
 ): Promise<HistoryNames> {
-	const [participants, kinds, shares, transfers] = await Promise.all([
+	const [people, kinds, shares, transfers] = await Promise.all([
 		readParticipantNames(database, householdId),
 		database
 			.prepare("SELECT id, name FROM expense_kinds WHERE household_id = ?")
@@ -73,7 +82,7 @@ export async function readHistoryNames(
 	]);
 	return {
 		kinds: new Map(kinds.results.map(({ id, name }) => [id, name])),
-		participants,
+		...people,
 		shares: new Map(shares.results.map((share) => [share.shareId, share.participantId])),
 		transfers: new Map(transfers.results.map((transfer) => [transfer.id, transfer])),
 	};
@@ -84,24 +93,25 @@ export async function readDeletionActors(
 	database: D1Database,
 	householdId: string,
 	expenseIds: string[],
+	actors: ReadonlyMap<string, string>,
 ) {
 	if (expenseIds.length === 0) return new Map<string, string>();
 	const rows = await database
 		.prepare(
-			`SELECT h.expense_id AS expenseId, p.name, MAX(h.id)
+			`SELECT h.expense_id AS expenseId, h.actor_user_id AS userId, MAX(h.id)
 			 FROM expense_history h
 			 JOIN expenses e ON e.id = h.expense_id AND e.household_id = ?1
-			 LEFT JOIN participants p ON p.household_id = ?1 AND p.user_id = h.actor_user_id
 			 WHERE h.action = 'deleted' AND h.expense_id IN (${expenseIds.map(() => "?").join(",")})
 			 GROUP BY h.expense_id`,
 		)
 		.bind(householdId, ...expenseIds)
-		.all<{ expenseId: string; name: string | null }>();
-	return new Map(
-		rows.results.flatMap(({ expenseId, name }) =>
-			name ? [[expenseId, name] as [string, string]] : [],
-		),
-	);
+		.all<{ expenseId: string; userId: string | null }>();
+	const deletedBy = new Map<string, string>();
+	for (const { expenseId, userId } of rows.results) {
+		const name = userId && actors.get(userId);
+		if (name) deletedBy.set(expenseId, name);
+	}
+	return deletedBy;
 }
 
 /** Only active CLP obligations contribute to the peso figures in a restoration review. */

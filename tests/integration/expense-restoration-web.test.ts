@@ -304,6 +304,39 @@ describe("web expense history and restoration", () => {
 		});
 	});
 
+	it("distinguishes two payers with the same name outside the split, even after one leaves", async () => {
+		await database
+			.prepare("UPDATE participants SET name='Alex' WHERE id IN (?, ?)")
+			.bind(ALVARO.participantId, CAMILA.participantId)
+			.run();
+		const details = { ...DETAILS, amountMinor: 900, participantIds: ["participant_trinidad"] };
+		const expense = (await createExpense(HOME, details, "alvaro", database)).unwrap();
+		const result = await updateExpense(
+			HOME,
+			expense.id,
+			{ ...details, paidByParticipantId: CAMILA.participantId, resetPaidReimbursements: false },
+			{ householdRole: "admin", source: "session", userId: "alvaro" },
+			database,
+		);
+		expect(result.unwrap().kind).toBe("updated");
+		await remove(expense.id);
+		expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe("updated");
+
+		const history = await view(expense.id);
+		expect(history.deletedBy).toBe("Alex (2)");
+		expect(history.expense.payerName).toBe("Alex (2)");
+		expect(history.entries[1].actorName).toBe("Alex (1)");
+		expect(history.entries[1].changes).toContainEqual({
+			label: "Quién pagó",
+			before: "Alex (1)",
+			after: "Alex (2)",
+		});
+		expect(history.restoration).toMatchObject({
+			debts: [{ to: { name: "Alex (2)" } }],
+			inactiveNames: ["Alex (2)"],
+		});
+	});
+
 	it("shows the previous label, price and offer even when the final shares stay the same", async () => {
 		const receipt = (label: string, price: number) => ({
 			...DETAILS,

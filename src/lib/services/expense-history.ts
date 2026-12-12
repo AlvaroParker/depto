@@ -32,7 +32,7 @@ type HistoryActor = Pick<MemberActor, "householdId" | "userId">;
 export interface ExpenseHistoryView {
 	deletedBy: string | null;
 	entries: HistoryEntry[];
-	expense: AuditedExpense;
+	expense: AuditedExpense & { payerName: string };
 	nextBeforeEventId: number | null;
 	/** Only deleted expenses can be restored. */
 	restoration: RestorationReview | null;
@@ -51,16 +51,18 @@ export function getExpenseHistoryView(
 		// carries an old version and its confirmation is rejected instead of applying unseen changes.
 		const expense = await readAuditedExpense(database, householdId, expenseId);
 		if (!expense) return null;
-		const [history, names, deletionActors, restoration] = await Promise.all([
+		const [history, names] = await Promise.all([
 			readWholeOperations(householdId, expenseId, beforeEventId, database),
 			readHistoryNames(database, householdId, expenseId),
-			readDeletionActors(database, householdId, [expenseId]),
-			expense.deletedAt ? reviewRestoration(actor, expense, database) : null,
+		]);
+		const [deletionActors, restoration] = await Promise.all([
+			readDeletionActors(database, householdId, [expenseId], names.actors),
+			expense.deletedAt ? reviewRestoration(actor, expense, database, names.participants) : null,
 		]);
 		return {
 			deletedBy: deletionActors.get(expenseId) ?? null,
 			entries: buildHistoryEntries(history.events, names, expense.currency),
-			expense,
+			expense: { ...expense, payerName: names.participants.get(expense.payerId) ?? "Sin dato" },
 			nextBeforeEventId: history.nextBeforeEventId,
 			restoration,
 		};
@@ -107,15 +109,13 @@ async function reviewRestoration(
 	actor: HistoryActor,
 	expense: AuditedExpense,
 	database: D1Database,
+	names: ReadonlyMap<string, string>,
 ): Promise<RestorationReview | null> {
 	const preview = await restoreExpense(actor.householdId, expense.id, actor.userId, true, database);
 	if (preview.err) throw preview.val.cause;
 	if (preview.val?.status !== "preview") return null;
 	const { expenseTotalMinor, inactiveParticipantIds, obligations } = preview.val.balanceImpact;
-	const [names, outstanding] = await Promise.all([
-		readParticipantNames(database, actor.householdId),
-		readOutstandingDebts(database, actor.householdId),
-	]);
+	const outstanding = await readOutstandingDebts(database, actor.householdId);
 	const debts = describeDebts(obligations, outstanding, names);
 	return {
 		// The deleted expense is not in the outstanding debts yet.
@@ -180,7 +180,7 @@ export async function restoreExpenseForActor(
 		describeDebts(
 			balanceImpact.obligations,
 			await readOutstandingDebts(database, householdId),
-			await readParticipantNames(database, householdId),
+			(await readParticipantNames(database, householdId)).participants,
 		),
 	);
 	// The restoration is already committed, so a failed read here must not look like a failure.
@@ -207,13 +207,21 @@ export function listDeletedExpenses(
 		);
 		if (result.err) throw result.val.cause;
 		const { expenses, total } = result.val;
+		const { actors, participants } = await readParticipantNames(database, actor.householdId);
 		return {
 			deletedBy: await readDeletionActors(
 				database,
 				actor.householdId,
 				expenses.map(({ id }) => id),
+				actors,
 			),
-			expenses,
+			expenses: expenses.map((expense) => ({
+				...expense,
+				payer: {
+					...expense.payer,
+					name: participants.get(expense.payer.id) ?? expense.payer.name,
+				},
+			})),
 			page,
 			total,
 			totalPages: Math.max(1, Math.ceil(total / DELETED_PAGE_SIZE)),
