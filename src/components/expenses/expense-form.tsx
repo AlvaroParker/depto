@@ -171,6 +171,7 @@ export function ExpenseForm({
 		message || (invalidSelection ? "Revisa quién pagó y las personas que siguen en la casa." : "");
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
+	const [readingReceipt, setReadingReceipt] = useState(false);
 	/** The record already exists, so this form must not save it a second time. */
 	const [saved, setSaved] = useState<SavedRecord | null>(null);
 	const [leaving, setLeaving] = useState(false);
@@ -222,6 +223,7 @@ export function ExpenseForm({
 	}
 
 	function resetErrors(): boolean {
+		if (readingReceipt) return false;
 		setErrors({});
 		setFormError("");
 		if (fields.focusAmountError()) return false;
@@ -518,6 +520,7 @@ export function ExpenseForm({
 						file={receipt}
 						hint="JPG, PNG, WebP o PDF · máximo 10 MB"
 						id="receipt"
+						onReadingChange={setReadingReceipt}
 						label="Comprobante (opcional)"
 						onChange={attachReceipt}
 						onClear={() => {
@@ -581,7 +584,7 @@ export function ExpenseForm({
 					{expense ? null : (
 						<Button
 							className="sm:min-w-52"
-							disabled={saved?.another ? pending : locked}
+							disabled={readingReceipt || (saved?.another ? pending : locked)}
 							onClick={saveAsDraft}
 							variant="secondary"
 						>
@@ -597,7 +600,7 @@ export function ExpenseForm({
 					<Button
 						aria-disabled={pending}
 						className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55 sm:min-w-48"
-						disabled={leaving || Boolean(saved)}
+						disabled={leaving || Boolean(saved) || readingReceipt}
 						onClick={trigger.remember}
 						type="submit"
 					>

@@ -59,6 +59,7 @@ export function BulkPaymentDialog({
 	const [rejected, setRejected] = useState<RejectedReview | null>(null);
 	const [changesReviewed, setChangesReviewed] = useState(false);
 	const [file, setFile] = useState<File | null>(null);
+	const [readingProof, setReadingProof] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -115,7 +116,7 @@ export function BulkPaymentDialog({
 	}
 
 	function submitPayment() {
-		if (!preview?.confirmationToken) return;
+		if (readingProof || !preview?.confirmationToken) return;
 		const { confirmationToken } = preview;
 		const validationError = file ? validateFile(file) : null;
 		setError(validationError ?? "");
@@ -207,6 +208,7 @@ export function BulkPaymentDialog({
 							file={file}
 							hint="JPG, PNG o WebP · máximo 10 MB · privado"
 							id="bulk-payment-proof"
+							onReadingChange={setReadingProof}
 							label="Comprobante de pago (opcional)"
 							onChange={(selected) => {
 								setError("");
@@ -258,7 +260,9 @@ export function BulkPaymentDialog({
 					{nothingPending ? null : (
 						<Button
 							className="min-w-0 py-1 max-sm:px-3"
-							disabled={pending || !preview || (rejected !== null && !changesReviewed)}
+							disabled={
+								pending || readingProof || !preview || (rejected !== null && !changesReviewed)
+							}
 							onClick={submitPayment}
 						>
 							{pending ? (

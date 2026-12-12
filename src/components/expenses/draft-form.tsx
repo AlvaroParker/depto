@@ -218,6 +218,7 @@ function DraftForm({
 	const [folio, setFolio] = useState(initial.folio ?? "");
 	const rut = receiptIdentityFields.merchantRut.safeParse(merchantRut.trim() || null);
 	const [unanswered, setUnanswered] = useState(loaded.unanswered);
+	const [readingReceipt, setReadingReceipt] = useState(false);
 	// A retry can confirm our own write before its follow-up request is interrupted.
 	// Further writes and comparisons start there. Discard still restores the original choice.
 	const confirmed = unanswered?.from ?? base;
@@ -462,7 +463,7 @@ function DraftForm({
 	}
 
 	function save(next: "review" | "save") {
-		if (fields.focusAmountError() || locked || conflict || mustResolve) return;
+		if (fields.focusAmountError() || locked || conflict || mustResolve || readingReceipt) return;
 		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
 		// Reviewing leaves this page, and the pasted text with it. Saving alone keeps it here.
 		if (!fields.confirmWithoutReceipt({ paste: next === "review" })) return;
@@ -806,6 +807,7 @@ function DraftForm({
 						disabled={locked || conflict !== null}
 						draftId={base.id}
 						onChange={changeReceipt}
+						onReadingChange={setReadingReceipt}
 						receipt={current.receipt}
 						shared={shared}
 						unsavedFields={dirty}
@@ -891,13 +893,16 @@ function DraftForm({
 						<div className="flex flex-col gap-3 sm:flex-row">
 							{/* After a conflict these would fail again, so the choice above comes first. */}
 							<Button
-								disabled={locked || !dirty || conflict !== null || mustResolve}
+								disabled={locked || !dirty || conflict !== null || mustResolve || readingReceipt}
 								onClick={() => save("save")}
 								variant="secondary"
 							>
 								<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
 							</Button>
-							<Button disabled={locked || conflict !== null || mustResolve} type="submit">
+							<Button
+								disabled={locked || conflict !== null || mustResolve || readingReceipt}
+								type="submit"
+							>
 								<SavingLabel saving={pending && busy === "review"}>
 									<Save aria-hidden size={18} /> Guardar y revisar
 								</SavingLabel>

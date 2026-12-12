@@ -93,6 +93,28 @@ describe("editing a stored draft", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("keeps an open removal decision when an earlier image paste finally returns", async () => {
+		const user = edit({
+			...draftWith(1),
+			receipt: { contentType: "image/png", filename: "pan.png", sizeBytes: 25 },
+		});
+		const image = Promise.withResolvers<Blob>();
+		vi.spyOn(navigator.clipboard, "read").mockResolvedValueOnce([
+			{
+				types: ["image/png"],
+				getType: () => image.promise,
+			} as unknown as ClipboardItem,
+		]);
+		await user.click(screen.getByRole("button", { name: "Pegar imagen" }));
+		await user.click(screen.getByRole("button", { name: "Quitar comprobante" }));
+		const removal = () => screen.getByRole("dialog", { name: "¿Quitar el comprobante?" });
+		expect(removal()).toBeVisible();
+		await act(async () => image.resolve(new Blob(["image"], { type: "image/png" })));
+		expect(removal()).toBeVisible();
+		await user.click(within(removal()).getByRole("button", { name: "Conservar comprobante" }));
+		expect(screen.getByRole("button", { name: "Pegar imagen" })).toBeEnabled();
+	});
+
 	it("picks up what another tab saved along with the same edit", async () => {
 		const other = draftWith(2, { amountMinor: 45_000, name: "Feria libre" });
 		const saves = serve(

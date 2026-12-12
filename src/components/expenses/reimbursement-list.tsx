@@ -72,6 +72,7 @@ export function ReimbursementList({
 	const [amountValue, setAmountValue] = useState("");
 	const openShareAmount = parseClpAmount(amountValue);
 	const [file, setFile] = useState<File | null>(null);
+	const [readingProof, setReadingProof] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -171,7 +172,7 @@ export function ReimbursementList({
 	}
 
 	function submitPayment() {
-		if (!paymentShare) return;
+		if (!paymentShare || readingProof) return;
 		setError("");
 		if (file) {
 			const validationError = validateFile(file);
@@ -417,6 +418,7 @@ export function ReimbursementList({
 						file={file}
 						hint="JPG, PNG o WebP · máximo 10 MB"
 						id="payment-proof"
+						onReadingChange={setReadingProof}
 						label="Comprobante de pago (opcional)"
 						onChange={(file) => {
 							setError("");
@@ -442,7 +444,7 @@ export function ReimbursementList({
 							Cancelar
 						</Button>
 						<Button
-							disabled={pending || (paymentShare?.status === "paid" && !file)}
+							disabled={pending || readingProof || (paymentShare?.status === "paid" && !file)}
 							onClick={submitPayment}
 						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}

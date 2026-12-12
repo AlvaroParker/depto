@@ -19,6 +19,7 @@ export function firstControl(container: Element): HTMLElement | null {
 
 interface DraftReceiptProps {
 	attachRef: Ref<(file: File) => void>;
+	onReadingChange: (reading: boolean) => void;
 	/** Something else is being saved, or the draft must be reconciled first. */
 	disabled: boolean;
 	draftId: string;
@@ -35,6 +36,7 @@ interface DraftReceiptProps {
 /** The file is saved on its own, right away, so it reports its own progress and result. */
 export function DraftReceipt({
 	attachRef,
+	onReadingChange,
 	disabled,
 	draftId,
 	onChange,
@@ -88,7 +90,8 @@ export function DraftReceipt({
 			<AttachmentInput
 				accept={RECEIPT_CONTENT_TYPES}
 				chooseLabel={receipt ? "Reemplazar archivo" : "Elegir archivo"}
-				disabled={disabled || saving !== null}
+				disabled={disabled || saving !== null || confirming !== null}
+				onReadingChange={onReadingChange}
 				hint={`JPG, PNG, WebP o PDF · máximo 10 MB. Se guarda de inmediato${shared ? " para toda la casa" : ""}, sin esperar al resto del borrador.`}
 				label="Comprobante (opcional)"
 				onChange={start}

@@ -102,6 +102,26 @@ describe("bulk payment dashboard", () => {
 		expect(screen.getByText(/Este pago no compensa esa deuda/)).toBeVisible();
 	});
 
+	it("waits for the requested payment proof before enabling confirmation", async () => {
+		const user = userEvent.setup();
+		const image = Promise.withResolvers<Blob>();
+		vi.spyOn(navigator.clipboard, "read").mockResolvedValueOnce([
+			{
+				types: ["image/png"],
+				getType: () => image.promise,
+			} as unknown as ClipboardItem,
+		]);
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await user.click(await screen.findByRole("button", { name: "Pegar imagen" }));
+		const confirm = screen.getByRole("button", { name: "Registrar pago de $100.000" });
+		expect(confirm).toBeDisabled();
+		image.resolve(new Blob(["image"], { type: "image/png" }));
+		expect(await screen.findByText(/Archivo seleccionado: imagen-pegada.png/)).toBeVisible();
+		expect(confirm).toBeEnabled();
+		expect(mocks.payAllDebt).not.toHaveBeenCalled();
+	});
+
 	it("announces the server aggregate and refreshes after success", async () => {
 		mocks.payAllDebt.mockResolvedValue(
 			Ok({
