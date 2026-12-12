@@ -27,7 +27,9 @@ y solo existe si alguien lo indicó. Depto nunca lo estima.
   a ningún gasto, y no se puede deshacer.
 
 El dinero sin aplicar no reduce ninguna deuda por sí solo. Si vuelves a marcar como pagada la misma
-parte por el mismo monto, Depto vuelve a aplicar la transferencia liberada en vez de crear otra.
+parte por el mismo monto, Depto reutiliza las transferencias que se liberaron al volverla a pendiente
+si todo ese dinero sigue disponible. Si después o en ese mismo instante hubo una liberación manual,
+una corrección del gasto o una anulación, Depto registra un pago nuevo.
 
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
 si el gasto se restaura.

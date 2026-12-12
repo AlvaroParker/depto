@@ -185,6 +185,37 @@ describe("transfer ledger", () => {
 		]);
 	});
 
+	it("reuses all transfers released by the same reopening", async () => {
+		const id = await owe(3_000);
+		await pay(1_000, "partial");
+		await pay(2_000, "rest");
+		await mark(id, "pending");
+		await mark(id, "paid");
+		expect(await transferTotals()).toMatchObject([
+			{ applied: 1_000, unapplied: 0 },
+			{ applied: 2_000, unapplied: 0 },
+		]);
+	});
+
+	it.each(["later", "tied"])("respects a %s release after reusing a payment", async (when) => {
+		const id = await owe(3_000);
+		await mark(id, "paid");
+		await mark(id, "pending");
+		await mark(id, "paid");
+		const { allocations, id: transferId } = await transferOf(id);
+		const releaseAt = when === "tied" ? new Date(allocations[0].releasedAt!) : new Date();
+		const input = { allocationId: allocations[1].id, transferId };
+		expect((await releaseAllocation(ANA, input, database, releaseAt)).unwrap()).toMatchObject({
+			kind: "done",
+		});
+
+		await mark(id, "paid");
+		expect(await transferTotals()).toMatchObject([
+			{ applied: 0, unapplied: 3_000 },
+			{ applied: 3_000, source: "mark", unapplied: 0 },
+		]);
+	});
+
 	it("records shares that a new expense starts with as already paid", async () => {
 		const id = await owe(3_000, true);
 		expect((await detail(id)).transfers).toMatchObject([

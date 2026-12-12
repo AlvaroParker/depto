@@ -99,14 +99,17 @@ SELECT
      WHERE a.share_id = s.id AND a.reversed_at IS NULL) AS uncovered_minor
 FROM expense_shares s;
 
--- What marking each share as pending last released, per transfer.
+-- A single reopening may release several allocations together. Reuse them only if no other
+-- release happened later or at the same instant, including one with an unknown reason.
 CREATE VIEW expense_share_last_reopening AS
 SELECT a.share_id, a.expense_id, a.reimbursement_id, SUM(a.amount_minor) AS amount_minor
 FROM reimbursement_allocations a
-WHERE a.release_reason = 'reopened'
-  AND a.reversed_at = (
-    SELECT MAX(latest.reversed_at) FROM reimbursement_allocations latest
-    WHERE latest.share_id = a.share_id AND latest.release_reason = 'reopened'
+WHERE a.release_reason = 'reopened' AND a.reversed_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM reimbursement_allocations other
+    WHERE other.share_id = a.share_id
+      AND (other.reversed_at > a.reversed_at
+        OR (other.reversed_at = a.reversed_at AND other.release_reason IS NOT 'reopened'))
   )
 GROUP BY a.share_id, a.expense_id, a.reimbursement_id;
 
