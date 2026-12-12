@@ -131,6 +131,8 @@ export function BulkPaymentDialog({
 			if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
 				setPreview(null);
 				setRejected(null);
+				setFile(null);
+				setChangesReviewed(false);
 				setLoadError(result.val.message);
 				return;
 			}

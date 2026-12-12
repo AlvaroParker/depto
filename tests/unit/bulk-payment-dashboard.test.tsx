@@ -139,11 +139,16 @@ describe("bulk payment dashboard", () => {
 		const user = userEvent.setup();
 		render(<PersonalDebtOverview debts={[debt]} />);
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
-		await user.click(await screen.findByRole("button", { name: "Registrar pago de $100.000" }));
+		const input = await screen.findByLabelText("Comprobante de pago (opcional)");
+		await user.upload(input, new File(["proof"], "original.png", { type: "image/png" }));
+		await user.click(screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Hay gastos en otra moneda.");
 		expect(screen.getByRole("alert")).toHaveFocus();
 		expect(screen.queryByText("Arriendo")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		expect(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).toBeEnabled();
+		expect(screen.queryByText("original.png")).not.toBeInTheDocument();
 	});
 
 	it("requires the user to match the actual transfer and its proof to a changed amount", async () => {
