@@ -17,7 +17,7 @@ import {
 	unavailableMembers,
 } from "@/lib/split-presets";
 import type { ApiError } from "@/lib/types/api";
-import { formatMoney } from "@/lib/util/format";
+import { formatCount, formatMoney } from "@/lib/util/format";
 
 /** The copy this form took. It never follows later changes to the saved division. */
 export interface AppliedPreset {
@@ -287,16 +287,16 @@ export function SplitPresetPicker({
 										);
 										return (
 											<div
-												className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-2.5"
+												className="flex flex-wrap items-baseline gap-x-4 py-2.5"
 												key={participantId}
 											>
-												<dt className="min-w-0 leading-5 [overflow-wrap:anywhere]">
+												<dt className="min-w-0 flex-1 basis-24 leading-5 [overflow-wrap:anywhere]">
 													{nameOf(participantId) || "Persona no encontrada"}
 													<span className="text-ink-muted block text-xs">
 														{describeMemberRule(selected, value)}
 													</span>
 												</dt>
-												<dd className="text-right font-semibold whitespace-nowrap tabular-nums">
+												<dd className="ml-auto text-right font-semibold whitespace-nowrap tabular-nums">
 													{share ? formatMoney(share.shareAmountMinor) : "—"}
 												</dd>
 											</div>
@@ -307,9 +307,14 @@ export function SplitPresetPicker({
 					</div>
 					{snapshot ? (
 						<>
-							<p className="flex justify-between gap-4 font-bold">
-								<span>Total en CLP</span>
-								<span className="whitespace-nowrap tabular-nums">{formatMoney(amountMinor)}</span>
+							<p className="flex flex-wrap justify-between gap-x-4 font-bold">
+								{/* On a short screen part of the list is below the fold. */}
+								<span>
+									Total entre {formatCount(snapshot.participantIds.length, "persona", "personas")}
+								</span>
+								<span className="ml-auto whitespace-nowrap tabular-nums">
+									{formatMoney(amountMinor)}
+								</span>
 							</p>
 							<p className="text-ink-muted leading-5 text-pretty">
 								Reemplaza las personas y los montos del formulario.
