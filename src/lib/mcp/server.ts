@@ -6,6 +6,7 @@ import {
 	type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
@@ -49,7 +50,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.0.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.1.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -121,6 +122,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
+	const household = z.object({ id: z.string(), name: z.string() });
 	const write = { mutation: true };
 	const destructive = { mutation: true, destructive: true };
 	const fileInput = {
@@ -134,11 +136,19 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"get_expense_reference_data",
 		"expenses:read",
-		"Obtiene IDs de participantes y categorías, monedas, divisiones y límites de archivo. Consulta antes de crear o editar un gasto.",
+		"Identifica la casa autorizada, tu participante y rol actual, y las operaciones permitidas a la conexión. Incluye participantes, categorías, monedas, divisiones y límites de archivo. Consulta antes de crear o editar un gasto.",
 		{},
 		{
 			callerParticipant: ParticipantSchema.nullable(),
+			capabilities: z.object({
+				canReadExpenses: z.boolean(),
+				canWriteExpenses: z.boolean(),
+				canWriteReimbursements: z.boolean(),
+				canRecalculateOpenSplits: z.boolean(),
+			}),
 			categories: z.array(KindSchema),
+			household,
+			householdRole: z.enum(HOUSEHOLD_ROLES),
 			participants: z.array(ParticipantSchema),
 			currencies: z.array(z.string()),
 			splitModes: z.array(z.string()),
@@ -155,7 +165,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Obtiene cuánto debe el usuario conectado y cuánto le deben, por persona, en pesos CLP.",
 		{},
-		{ balance: BalanceSchema },
+		{ balance: BalanceSchema, household },
 		() => handlers.getMyBalance(actor),
 	);
 	register(
@@ -384,9 +394,9 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"preview_pay_all_my_debt",
 		"expenses:read",
-		"Muestra, sin cambiar nada, todos los gastos que el usuario conectado pagaría a una persona con pay_all_my_debt: monto pendiente y versión de cada uno, total y confirmationToken. Presenta el destinatario, el total y los gastos al usuario antes de confirmar. confirmationToken es null si no debe nada.",
+		"Muestra los gastos pendientes del usuario con una persona, el monto y la versión de cada gasto, el total y el confirmationToken para pay_all_my_debt. Presenta la casa, el destinatario, el total y los gastos antes de confirmar. El token es null si no debe nada.",
 		{ paidToParticipantId },
-		{ preview: BulkPaymentPreviewSchema },
+		{ household, preview: BulkPaymentPreviewSchema },
 		(input) => handlers.previewPayAllMyDebtTool(input.paidToParticipantId, actor),
 	);
 	register(
@@ -405,7 +415,10 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		(input) => handlers.payAllMyDebtTool(input, input.proof ?? input.proofInline, actor),
 		{
 			...write,
-			errorDetails: { preview: BulkPaymentPreviewSchema.optional() },
+			errorDetails: {
+				household: household.optional(),
+				preview: BulkPaymentPreviewSchema.optional(),
+			},
 			fileParams: ["proof"],
 		},
 	);
@@ -414,7 +427,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Lista los gastos pendientes entre el usuario conectado y otra persona, en una dirección, con totales y paginación.",
 		DebtInputSchema.shape,
-		{ debt: DebtSchema },
+		{ debt: DebtSchema, household },
 		(input) => handlers.getMyDebtBreakdownTool(input, actor),
 	);
 	register(
@@ -422,7 +435,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Suma los gastos de toda la casa en un rango de fechas inclusivo, agrupados por categoría y pagador. Los importes son pesos CLP enteros, no deudas ni cuotas personales.",
 		ReportInputSchema.shape,
-		{ report: ReportSchema },
+		{ report: ReportSchema, household },
 		(input) => handlers.getExpenseReportTool(input, actor),
 	);
 	register(
@@ -430,7 +443,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Compara gastos de la casa entre period y baseline: totales, variación en pesos CLP y porcentaje, y aportes por categoría. Resuelve fechas relativas según la zona horaria del usuario y explicita si comparas meses completos o hasta el día actual. Máximo 60 meses por período; revisa coversFullMonths y sameDayCount. Un porcentaje null indica base cero. Consulta categorías con get_expense_reference_data y gastos concretos con list_expenses usando las mismas fechas, kind y payer. Solo refleja gastos registrados.",
 		ExpenseComparisonInputSchema.shape,
-		{ comparison: ExpenseComparisonSchema },
+		{ comparison: ExpenseComparisonSchema, household },
 		(input) => handlers.getExpenseComparisonTool(input, actor),
 	);
 	register(
@@ -438,7 +451,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Obtiene la evolución mensual de gastos de la casa en pesos CLP, con totales y categorías, hasta 60 meses. Incluye meses sin registros con total cero. Las fechas son inclusivas; los meses de los extremos se recortan al rango solicitado y coversFullMonths indica si están completos. Resuelve fechas relativas según la zona horaria del usuario. Cero registros no demuestra que se hayan ingresado todas las cuentas.",
 		ExpenseTrendsInputSchema.shape,
-		{ trends: ExpenseTrendsSchema },
+		{ trends: ExpenseTrendsSchema, household },
 		(input) => handlers.getExpenseTrendsTool(input, actor),
 	);
 	register(
@@ -446,7 +459,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Informa cuánto le correspondió pagar al usuario conectado, cuánto pagó por adelantado y sus reembolsos pagados, recibidos y pendientes, por categoría en pesos CLP. Usa las partes asignadas, incluyendo divisiones abiertas actuales. Filtra por fecha del gasto, no por fecha de transferencia; los reembolsos reflejan el estado actual incluso si ocurrieron después del período. Resuelve fechas relativas según la zona horaria del usuario. Máximo 60 meses; no admite consultar como otra persona.",
 		MySpendingInputSchema.shape,
-		{ report: MySpendingSchema },
+		{ report: MySpendingSchema, household },
 		(input) => handlers.getMySpendingReportTool(input, actor),
 	);
 	server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: definitions }));

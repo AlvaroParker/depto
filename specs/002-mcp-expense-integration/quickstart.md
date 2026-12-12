@@ -22,7 +22,10 @@
 1. Configure MCP Inspector with the public `/mcp` URL.
 2. Complete OAuth discovery and consent.
 3. Initialize and confirm exactly 29 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas.
-4. Call reference data, balance, expense list, and expense detail.
+4. Call `get_expense_reference_data` and verify the consented household ID and name, caller's
+   participant and role, and scope-based capabilities. Switch households in the browser and verify
+   the same connection still reports the consented household. Call balance, expense list, and
+   expense detail.
 5. Create an expense with a unique idempotency key; repeat it and confirm the same expense is returned.
 6. Exercise paid/pending, proof, and open-share tools as the connected participant.
 7. Edit an expense, retry a failed receipt attachment with the original key, read its private file, and remove the receipt. Verify that deletion removes the expense from active balances.

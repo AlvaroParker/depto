@@ -29,6 +29,7 @@ const principal = {
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household-a",
+	householdName: "Casa A",
 	householdRole: "admin",
 	participantId: "participant",
 	resource: "https://expenses.example",

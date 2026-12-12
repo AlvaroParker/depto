@@ -42,6 +42,7 @@ export interface OAuthAccessTokenPrincipal {
 	clientId: string;
 	grantId: string;
 	householdId: string;
+	householdName: string;
 	householdRole: HouseholdRole;
 	participantId: string;
 	resource: string;

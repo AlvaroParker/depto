@@ -60,6 +60,7 @@ describe("MCP Streamable HTTP route", () => {
 				displayName: "Alvaro",
 				grantId: "grant",
 				householdId: "household_test",
+				householdName: "Casa de prueba",
 				householdRole: "member",
 				participantId: "participant_alvaro",
 				scopes: new Set(["expenses:read"]),

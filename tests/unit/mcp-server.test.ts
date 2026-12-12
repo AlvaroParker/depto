@@ -15,6 +15,7 @@ const actor: OAuthActor = {
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household",
+	householdName: "Casa",
 	householdRole: "member",
 	participantId: "participant_alvaro",
 	scopes: new Set(["expenses:read", "expenses:write", "reimbursements:write"]),
@@ -67,7 +68,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.0.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.1.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {

@@ -22,6 +22,7 @@ export interface SessionActor extends HouseholdActor {
 export interface OAuthActor extends HouseholdActor {
 	clientId: string;
 	grantId: string;
+	householdName: string;
 	scopes: ReadonlySet<OAuthScope>;
 	source: "oauth";
 }

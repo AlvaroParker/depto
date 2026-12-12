@@ -75,6 +75,7 @@ export async function authenticateRequestActor(
 				displayName: principal.val.displayName,
 				grantId: principal.val.grantId,
 				householdId: principal.val.householdId,
+				householdName: principal.val.householdName,
 				householdRole: principal.val.householdRole,
 				participantId: principal.val.participantId,
 				scopes: new Set(principal.val.scopes),

@@ -32,6 +32,7 @@ import {
 	listActiveMemberships,
 	previewInvitation,
 	registerWithInvitation,
+	renameHousehold,
 	setHouseholdMemberRole,
 } from "@/lib/db/households";
 import {
@@ -49,6 +50,7 @@ import { createIdempotentExpenseForActor } from "@/lib/services/expenses";
 import { attachPaymentProofToShare } from "@/lib/services/files";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import type { ExpenseCreateInput, ExpenseDetail } from "@/lib/types/expense";
+import type { OAuthScope } from "@/lib/types/oauth";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
 import {
@@ -622,98 +624,127 @@ describe("households, memberships, and roles", () => {
 			},
 			database,
 		);
-		const scopes = ["expenses:read" as const];
+		const cabinScopes: OAuthScope[] = ["expenses:read", "expenses:write"];
+		const homeScopes: OAuthScope[] = ["expenses:read"];
 		const cabinCodeHash = await sha256Base64Url(crypto.randomUUID());
-		const grant = await createGrantAndAuthorizationCode(
-			{
-				clientId: client.unwrap().id,
-				codeChallenge: "a".repeat(43),
-				codeHash: cabinCodeHash,
-				householdId: CABIN,
-				redirectUri: "https://client.example/callback",
-				resource: origin,
-				scopes,
-				userId: "ana",
-			},
-			database,
-		);
-		const token = createOAuthCredential();
-		await insertAccessAndRefreshTokens(
-			{
-				accessTokenHash: await sha256Base64Url(token),
-				clientId: client.unwrap().id,
-				grantId: grant.unwrap()!.grantId,
-				resource: origin,
-				scopes,
-				userId: "ana",
-			},
-			database,
-		);
-		// Bruno is not a cabin member, so a grant for him there is refused outright.
-		const refused = await createGrantAndAuthorizationCode(
-			{
-				clientId: client.unwrap().id,
-				codeChallenge: "a".repeat(43),
-				codeHash: await sha256Base64Url(crypto.randomUUID()),
-				householdId: CABIN,
-				redirectUri: "https://client.example/callback",
-				resource: origin,
-				scopes,
-				userId: "bruno",
-			},
-			database,
+		const grant = (householdId: string, userId: string, scopes: OAuthScope[], codeHash: string) =>
+			createGrantAndAuthorizationCode(
+				{
+					clientId: client.unwrap().id,
+					codeChallenge: "a".repeat(43),
+					codeHash,
+					householdId,
+					redirectUri: "https://client.example/callback",
+					resource: origin,
+					scopes,
+					userId,
+				},
+				database,
+			);
+		const cabinGrant = await grant(CABIN, "ana", cabinScopes, cabinCodeHash);
+		// Bruno has no cabin membership, so a grant for him there is refused outright.
+		const refused = await grant(
+			CABIN,
+			"bruno",
+			homeScopes,
+			await sha256Base64Url(crypto.randomUUID()),
 		);
 		expect(refused.unwrap()).toBeNull();
-		// Consenting for another household leaves this household's pending code usable.
-		await createGrantAndAuthorizationCode(
-			{
-				clientId: client.unwrap().id,
-				codeChallenge: "a".repeat(43),
-				codeHash: await sha256Base64Url(crypto.randomUUID()),
-				householdId: HOME,
-				redirectUri: "https://client.example/callback",
-				resource: origin,
-				scopes,
-				userId: "ana",
-			},
-			database,
+		async function connect(grantId: string, scopes: OAuthScope[], browserHouseholdId: string) {
+			const token = createOAuthCredential();
+			(
+				await insertAccessAndRefreshTokens(
+					{
+						accessTokenHash: await sha256Base64Url(token),
+						clientId: client.unwrap().id,
+						grantId,
+						resource: origin,
+						scopes,
+						userId: "ana",
+					},
+					database,
+				)
+			).unwrap();
+			const mcp = new Client({ name: "household-binding", version: "1" });
+			await mcp.connect(
+				new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+					fetch: async (input, init) => {
+						const forwarded = new Request(input, init);
+						forwarded.headers.set("host", "expenses.example");
+						forwarded.headers.set("cookie", `depto-household=${browserHouseholdId}`);
+						forwarded.headers.set("x-depto-household", browserHouseholdId);
+						return mcpRoute(forwarded);
+					},
+					requestInit: { headers: { authorization: `Bearer ${token}` } },
+				}),
+			);
+			await mcp.listTools(); // Validate results against the published SDK output schemas.
+			return mcp;
+		}
+		const cabinMcp = await connect(cabinGrant.unwrap()!.grantId, cabinScopes, HOME);
+		// A second consent must preserve both the outstanding code and the existing connection.
+		const homeGrant = await grant(
+			HOME,
+			"ana",
+			homeScopes,
+			await sha256Base64Url(crypto.randomUUID()),
 		);
 		expect((await findAuthorizationCode(cabinCodeHash, database)).unwrap()).not.toBeNull();
+		const homeMcp = await connect(homeGrant.unwrap()!.grantId, homeScopes, CABIN);
+		const reference = (mcp: Client) =>
+			mcp.callTool({ arguments: {}, name: "get_expense_reference_data" });
+		try {
+			const listed = await cabinMcp.callTool({ arguments: {}, name: "list_expenses" });
+			const page = (listed.structuredContent as { page: { expenses: { id: string }[] } }).page;
+			expect(page.expenses.map(({ id }) => id)).toEqual([cabin.id]);
 
-		const mcp = new Client({ name: "household-binding", version: "1" });
-		await mcp.connect(
-			new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
-				fetch: async (input, init) => {
-					const forwarded = new Request(input, init);
-					forwarded.headers.set("host", "expenses.example");
-					// A browser selection for another household must not redirect the agent.
-					forwarded.headers.set("cookie", `depto-household=${HOME}`);
-					return mcpRoute(forwarded);
+			const cabinCapabilities = {
+				canReadExpenses: true,
+				canWriteExpenses: true,
+				canWriteReimbursements: false,
+				canRecalculateOpenSplits: false,
+			};
+			expect((await reference(cabinMcp)).structuredContent).toMatchObject({
+				callerParticipant: { id: ACCOUNTS.ana.cabin, name: "Ana" },
+				capabilities: cabinCapabilities,
+				categories: expect.arrayContaining([expect.objectContaining({ id: "cabin-kind-other" })]),
+				household: { id: CABIN, name: "Cabaña" },
+				householdRole: "member",
+				participants: [{ id: ACCOUNTS.ana.cabin }, { id: ACCOUNTS.carla.cabin }],
+			});
+			const homeReference = await reference(homeMcp);
+			expect(homeReference.structuredContent).toMatchObject({
+				callerParticipant: { id: ACCOUNTS.ana.home, name: "Alvaro" },
+				capabilities: {
+					canReadExpenses: true,
+					canWriteExpenses: false,
+					canWriteReimbursements: false,
+					canRecalculateOpenSplits: false,
 				},
-				requestInit: { headers: { authorization: `Bearer ${token}` } },
-			}),
-		);
-		const listed = await mcp.callTool({ arguments: {}, name: "list_expenses" });
-		const page = (listed.structuredContent as { page: { expenses: { id: string }[] } }).page;
-		expect(page.expenses.map(({ id }) => id)).toEqual([cabin.id]);
-		const reference = await mcp.callTool({ arguments: {}, name: "get_expense_reference_data" });
-		expect(reference.structuredContent).toMatchObject({
-			callerParticipant: { id: ACCOUNTS.ana.cabin },
-		});
-		await mcp.close();
+				household: { id: HOME, name: "Casa de prueba" },
+				householdRole: "admin",
+			});
 
-		const tokenHash = await sha256Base64Url(token);
-		expect((await findAccessTokenPrincipal(tokenHash, origin, database)).unwrap()).toMatchObject({
-			householdId: CABIN,
-			householdRole: "member",
-			participantId: ACCOUNTS.ana.cabin,
-		});
-		expect((await endHouseholdMembership(CABIN, "ana", database)).unwrap().kind).toBe("updated");
-		expect((await findAccessTokenPrincipal(tokenHash, origin, database)).unwrap()).toBeNull();
-		// Leaving the cabin does not touch Ana's home membership.
-		expect((await listActiveMemberships("ana", database)).unwrap()).toMatchObject([
-			{ householdId: HOME, role: "admin" },
-		]);
+			expect(
+				(await setHouseholdMemberRole(CABIN, "carla", "ana", "admin", database)).unwrap(),
+			).toEqual({ kind: "updated" });
+			const renamed = await renameHousehold(CABIN, "carla", "Cabaña del Lago", database);
+			expect(renamed.unwrap()).toEqual({ id: CABIN, name: "Cabaña del Lago" });
+			const balance = await cabinMcp.callTool({ arguments: {}, name: "get_my_balance" });
+			expect(balance.structuredContent).toMatchObject({ household: renamed.unwrap() });
+			expect((await reference(cabinMcp)).structuredContent).toMatchObject({
+				callerParticipant: { id: ACCOUNTS.ana.cabin },
+				capabilities: cabinCapabilities,
+				household: { id: CABIN, name: "Cabaña del Lago" },
+				householdRole: "admin",
+			});
+
+			expect((await endHouseholdMembership(CABIN, "ana", database)).unwrap().kind).toBe("updated");
+			await expect(reference(cabinMcp)).rejects.toMatchObject({ code: 401 });
+			expect((await reference(homeMcp)).structuredContent).toEqual(homeReference.structuredContent);
+		} finally {
+			await Promise.all([cabinMcp.close(), homeMcp.close()]);
+		}
 	});
 
 	it("ends connected apps and pending invitations on a password change or account disable", async () => {

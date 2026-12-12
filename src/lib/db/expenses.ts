@@ -679,7 +679,7 @@ export interface ExpenseMutationActor {
 
 // Recalculating an open split can reset other people's recorded payments. Admins do it in the app;
 // connected applications never could, and a migrated role must not hand them that power.
-function canChangeOpenSplitFinancials(actor: ExpenseMutationActor): boolean {
+export function canChangeOpenSplitFinancials(actor: ExpenseMutationActor): boolean {
 	return actor.source === "session" && canManageHousehold(actor.householdRole);
 }
 

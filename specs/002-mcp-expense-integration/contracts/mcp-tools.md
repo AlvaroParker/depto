@@ -1,5 +1,14 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.1.0
+
+Refresh the connector's tool definitions after deployment. Clients validating against cached
+2.0.0 schemas may reject `household` on reference data, balances, payment reviews, debt details
+and reports, or `householdRole` and `capabilities` on reference data. This also affects the
+`household` returned with `BULK_PAYMENT_CHANGED` when the connection has `expenses:read`.
+`initialize` now reports `serverInfo.version` as `2.1.0`. All 29 tools retain their scopes.
+Existing grants keep their consented household and need no migration or new consent.
+
 ## Upgrade to 2.0.0
 
 Version 2.0.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
@@ -34,14 +43,29 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `{}`
-- Output: active participants, categories, currencies, split modes, file type/size limits, and caller participant.
+- Output: `household: {id, name}`, `householdRole` (`admin` or `member`), `callerParticipant`
+  (the caller's participant in that household), active `participants`, `categories`, `currencies`,
+  `splitModes`, `fileLimits`, and `capabilities`.
+- `capabilities.canReadExpenses`, `canWriteExpenses`, and `canWriteReimbursements` reflect the
+  access token's `expenses:read`, `expenses:write`, and `reimbursements:write` scopes, respectively.
+  The flags describe connection permissions. Each tool still checks its expense, share, and payment
+  rules. `canRecalculateOpenSplits` is `false` for MCP because financially recalculating an existing
+  open split requires an administrator signed in to the web app. A connected participant with
+  `reimbursements:write` can still use `update_my_open_share_amount` for their own pending share.
+- The household comes from OAuth consent. Its current name and the caller's active membership role
+  are resolved on each call, so renames and role changes appear on the same connection. Browser
+  household selection only affects the web app. Membership removal ends access to that household.
+- `get_my_balance`, `preview_pay_all_my_debt`, `get_my_debt_breakdown`, `get_expense_report`,
+  `get_expense_comparison`, `get_expense_trends` and `get_my_spending_report` also return the
+  same top-level `household` object alongside the requested figures. Use its ID when several
+  houses have the same name.
 
 ### `get_my_balance`
 
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `{}`
-- Output: personal dashboard totals and per-participant debts.
+- Output: the consented `household`, personal dashboard totals and per-participant debts.
 
 ### `list_expenses`
 
@@ -93,8 +117,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `paidToParticipantId`
-- Output: `{preview}` with `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
-- Show the recipient, total, and expenses to the user before paying.
+- Output: `{household, preview}`. The preview contains `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
+- Show the household, recipient, total, and expenses to the user before paying.
 
 ### `pay_all_my_debt`
 
@@ -103,14 +127,14 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Input: `paidToParticipantId`, `confirmationToken` from the approved preview, and at most one of `proof` or `proofInline`.
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
-- `BULK_PAYMENT_CHANGED` includes a refreshed `preview` when the connection also has `expenses:read`. Show it and ask the user to confirm again before sending its token.
+- `BULK_PAYMENT_CHANGED` includes the consented `household` and a refreshed `preview` when the connection also has `expenses:read`. Show them and ask the user to confirm again before sending the new token.
 - Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. Once every share in the payment has been reopened, the token is stale and requires a new review.
 
 ## Additional tools
 
 | Tool                     | Scope            | Input / behavior                                                                                                                                                                                   |
 | ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_expense`         | `expenses:write` | `expenseId`, complete expense fields, `resetPaidReimbursements=false`. Preserves web rules: regular users cannot financially recalculate open expenses; paid resets require explicit confirmation. |
+| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Paid resets require explicit confirmation. |
 | `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                |
 | `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                               |
 | `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                 |
@@ -123,7 +147,7 @@ Expense edits/deletions and receipt replacement/removal declare destructive beha
 ## Spending insights
 
 The [spending-insights specification](../../003-mcp-spending-insights/spec.md) adds three
-tools, bringing the total to nineteen. All three require `expenses:read` and are read-only,
+tools. All three require `expenses:read` and are read-only,
 non-destructive, and idempotent. Inputs use inclusive `YYYY-MM-DD` **expense dates**,
 with ordered ranges spanning at most 60 calendar months. Monetary values are integer CLP;
 soft-deleted expenses are excluded. Unsafe integer aggregates return a business error.
@@ -137,7 +161,7 @@ been entered. Empty results indicate no recorded expenses; they do not prove no 
 
 - Input: `period: {dateFrom, dateTo}`, `baseline: {dateFrom, dateTo}`, optional `kind` and
   `payer` IDs from `get_expense_reference_data`. Both filters apply to both periods.
-- Output: `{comparison}` containing `currency`, echoed `filters`, both periods with
+- Output: `{household, comparison}`. The comparison contains `currency`, echoed `filters`, both periods with
   `totalAmountMinor` and `expenseCount`, `sameDayCount`, and `change: {amountMinor, percent}`.
 - `amountMinor` is period minus baseline. `percent` is that difference divided by the baseline
   times 100, rounded to two decimal places, or **null whenever the baseline is zero**.
@@ -161,7 +185,7 @@ Example: «¿Cómo variaron los gastos comunes en septiembre respecto a agosto?�
 ### `get_expense_trends`
 
 - Input: `dateFrom`, `dateTo`, optional `kind` and `payer`.
-- Output: `{trends}` with period metadata, `currency`, `filters`, `totalAmountMinor`,
+- Output: `{household, trends}`. Trends include period metadata, `currency`, `filters`, `totalAmountMinor`,
   `expenseCount`, and chronological `months`.
 - Each month contains `month` (`YYYY-MM`), period metadata, totals/counts, and `categories`
   (`kindId`, `kindName`, `amountMinor`, `expenseCount`). Boundary months are clipped to the
@@ -177,7 +201,7 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 
 - Input: `dateFrom`, `dateTo`, optional `kind`. Report identity always comes from the OAuth
   actor, never from a supplied participant ID.
-- Output: `{report}` with period metadata, `participantId`, `currency`, `filters`, totals,
+- Output: `{household, report}`. The report includes period metadata, `participantId`, `currency`, `filters`, totals,
   `expenseCount`, and `categories` containing the same totals/counts by category.
 - `allocatedAmountMinor`: all of the caller's current shares, including settled and unpaid.
 - `paidUpfrontAmountMinor`: full expenses initially paid by the caller, including expenses

@@ -5,7 +5,12 @@ import {
 } from "@/lib/types/expense-update";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
-import { previewExpenseUpdate, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import {
+	canChangeOpenSplitFinancials,
+	previewExpenseUpdate,
+	softDeleteExpense,
+	updateExpense,
+} from "@/lib/db/expenses";
 import { getExpenseReport } from "@/lib/db/expense-reports";
 import {
 	getExpenseComparison,
@@ -159,6 +164,10 @@ export async function listExpectedExpensesTool(input: unknown, actor: OAuthActor
 			);
 }
 
+function connectedHousehold(actor: OAuthActor) {
+	return { id: actor.householdId, name: actor.householdName };
+}
+
 export async function getExpenseReferenceData(actor: OAuthActor) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
@@ -168,9 +177,18 @@ export async function getExpenseReferenceData(actor: OAuthActor) {
 	]);
 	if (participants.err || categories.err)
 		return mcpBusinessError("No pudimos cargar los datos de referencia.");
-	return mcpSuccess("Datos de referencia listos.", {
+	const canWriteExpenses = actor.scopes.has("expenses:write");
+	return mcpSuccess(`Datos de referencia de ${actor.householdName}.`, {
 		callerParticipant: participants.val.find(({ id }) => id === actor.participantId) ?? null,
+		capabilities: {
+			canReadExpenses: actor.scopes.has("expenses:read"),
+			canWriteExpenses,
+			canWriteReimbursements: actor.scopes.has("reimbursements:write"),
+			canRecalculateOpenSplits: canWriteExpenses && canChangeOpenSplitFinancials(actor),
+		},
 		categories: categories.val,
+		household: connectedHousehold(actor),
+		householdRole: actor.householdRole,
 		currencies: ["CLP"],
 		fileLimits: {
 			maxBytes: 10_485_760,
@@ -190,7 +208,10 @@ export async function getMyBalance(actor: OAuthActor) {
 		householdId: actor.householdId,
 	});
 	if (result.err) return mcpBusinessError("No pudimos calcular tu saldo.");
-	return mcpSuccess("Tu saldo está actualizado.", { balance: result.val });
+	return mcpSuccess(`Tu saldo en ${actor.householdName} está actualizado.`, {
+		balance: result.val,
+		household: connectedHousehold(actor),
+	});
 }
 
 export async function listExpenseTool(input: unknown, actor: OAuthActor) {
@@ -446,9 +467,12 @@ export async function updateExpenseTool(
 		return mcpBusinessError("La categoría no existe.", "VALIDATION_ERROR", {
 			issues: [{ path: "kindId", message: "Consulta las categorías disponibles." }],
 		});
+	const openSplitRestriction =
+		"Para recalcular una cuenta abierta, inicia sesión en Depto como administrador de la casa. Si tienes permiso para registrar reembolsos, puedes ajustar tu parte pendiente con update_my_open_share_amount.";
 	if (preview) {
 		const result = await previewExpenseUpdate(actor.householdId, existing.val, parsed.data, actor);
 		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
+		if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 		if (result.val.kind !== "preview")
 			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
 		return mcpSuccess("Impacto del cambio propuesto.", {
@@ -478,11 +502,7 @@ export async function updateExpenseTool(
 			"Confirma con el usuario el reinicio de reembolsos antes de enviar resetPaidReimbursements=true.",
 			"PAID_RESET_REQUIRED",
 		);
-	if (result.val.kind === "forbidden")
-		return mcpBusinessError(
-			"Solo quienes administran la casa pueden recalcular una cuenta abierta. Puedes ajustar tu parte pendiente con update_my_open_share_amount.",
-			"FORBIDDEN",
-		);
+	if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 	await deletePaymentProofObjectsIfUnreferenced(result.val.removedPaymentProofObjectKeys);
 	return mcpSuccess("Gasto actualizado.", { expense: result.val.expense });
 }
@@ -701,9 +721,9 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 	const { preview } = result.val;
 	return mcpSuccess(
 		preview.confirmationToken
-			? "Revisa la persona, el total y los gastos antes de confirmar el pago."
-			: "No tienes deuda pendiente con esa persona.",
-		{ preview },
+			? `Antes de confirmar el pago en ${actor.householdName}, revisa el destinatario, el total y los gastos.`
+			: `No tienes deuda pendiente con esa persona en ${actor.householdName}.`,
+		{ household: connectedHousehold(actor), preview },
 	);
 }
 
@@ -743,7 +763,7 @@ export async function payAllMyDebtTool(
 		return mcpBusinessError(
 			bulkPaymentChangedMessage(preview),
 			BULK_PAYMENT_CHANGED_CODE,
-			preview ? { preview } : undefined,
+			preview ? { household: connectedHousehold(actor), preview } : undefined,
 		);
 	}
 	if (result.val.kind !== "paid") return invalidPaymentTarget();
@@ -767,8 +787,9 @@ export async function getMyDebtBreakdownTool(input: unknown, actor: OAuthActor) 
 		householdId: actor.householdId,
 	});
 	if (result.err) return mcpBusinessError("No pudimos cargar los detalles de deuda.");
-	return mcpSuccess("Detalle de los reembolsos pendientes.", {
+	return mcpSuccess(`Reembolsos pendientes en ${actor.householdName}.`, {
 		debt: { ...result.val, page: parsed.data.page, pageSize: parsed.data.pageSize },
+		household: connectedHousehold(actor),
 	});
 }
 
@@ -779,7 +800,8 @@ export async function getExpenseReportTool(input: unknown, actor: OAuthActor) {
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const report = await getExpenseReport(actor.householdId, parsed.data);
 	if (report.err) return mcpBusinessError("No pudimos calcular el informe.");
-	return mcpSuccess("Informe de gastos de la casa por categoría y pagador.", {
+	return mcpSuccess(`Gastos de ${actor.householdName} por categoría y pagador.`, {
+		household: connectedHousehold(actor),
 		report: report.val,
 	});
 }
@@ -791,7 +813,8 @@ export async function getExpenseComparisonTool(input: unknown, actor: OAuthActor
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const result = await getExpenseComparison(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos comparar los gastos.");
-	return mcpSuccess("Comparación de gastos registrados entre los períodos indicados.", {
+	return mcpSuccess(`Comparación de gastos de ${actor.householdName} entre ambos períodos.`, {
+		household: connectedHousehold(actor),
 		comparison: result.val,
 	});
 }
@@ -804,8 +827,9 @@ export async function getExpenseTrendsTool(input: unknown, actor: OAuthActor) {
 	const result = await getExpenseTrends(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos calcular la evolución de gastos.");
 	return mcpSuccess(
-		"Evolución mensual de gastos registrados; los meses sin registros suman cero.",
+		`Evolución mensual de gastos de ${actor.householdName}. Los meses sin registros suman cero.`,
 		{
+			household: connectedHousehold(actor),
 			trends: result.val,
 		},
 	);
@@ -819,7 +843,7 @@ export async function getMySpendingReportTool(input: unknown, actor: OAuthActor)
 	const result = await getMySpendingReport(actor.householdId, parsed.data, actor.participantId);
 	if (result.err) return mcpBusinessError("No pudimos calcular tu informe de gastos.");
 	return mcpSuccess(
-		"Tus partes y pagos para gastos del período. Los reembolsos reflejan su estado actual, aunque se hayan pagado después.",
-		{ report: result.val },
+		`Tus partes y pagos en ${actor.householdName} para los gastos del período. Los reembolsos reflejan su estado actual, aunque se hayan pagado después.`,
+		{ household: connectedHousehold(actor), report: result.val },
 	);
 }

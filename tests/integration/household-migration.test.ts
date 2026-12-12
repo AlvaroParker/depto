@@ -373,6 +373,7 @@ describe("household migrations from a legacy installation", () => {
 		const principal = await findAccessTokenPrincipal(TOKEN_HASH, ORIGIN, database);
 		expect(principal.unwrap()).toMatchObject({
 			householdId: INITIAL,
+			householdName: "Casa",
 			householdRole: "admin",
 			participantId: "p-ana",
 			scopes: ["expenses:read", "expenses:write"],
