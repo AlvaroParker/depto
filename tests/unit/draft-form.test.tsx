@@ -1014,9 +1014,13 @@ describe("editing a stored draft", () => {
 			const active = [...participants, other];
 			const draft = draftWith(1, {
 				amountMinor: 10_000,
-				participantIds: source === "stored" ? [CAMILA, former.id] : [CAMILA],
+				participantIds: source === "unsaved" ? [CAMILA] : [CAMILA, former.id],
 			});
 			if (source === "stored") draft.participants.push(former);
+			if (source === "catalog refresh") {
+				draft.content.participantIds.push(other.id);
+				draft.participants.push({ ...former, active: true }, { ...other, active: true });
+			}
 			const split: SplitPreset = {
 				id: "internet",
 				version: 1,
@@ -1061,10 +1065,10 @@ describe("editing a stored draft", () => {
 			);
 			const beforeDeparture = [{ ...former, active: true }, ...active];
 			const page = render(editor(source === "stored" ? active : beforeDeparture));
-			if (source !== "stored") {
+			if (source === "unsaved") {
 				const options = within(screen.getByRole("group", { name: "¿Entre quiénes se divide?" }));
 				await user.click(options.getByRole("checkbox", { name: "Camila (1)" }));
-				if (source === "unsaved") page.rerender(editor(active));
+				page.rerender(editor(active));
 			}
 			await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
 			if (source === "catalog refresh") {
@@ -1081,7 +1085,33 @@ describe("editing a stored draft", () => {
 			expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
 			expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
 			const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
-			expect(marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeVisible();
+			const paid = marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ });
+			expect(paid).toBeVisible();
+			if (source !== "catalog refresh") return;
+
+			await user.click(paid);
+			const newer = draftWith(2, {
+				amountMinor: 10_000,
+				participantIds: [CAMILA, other.id],
+				splitMode: "custom",
+				shareAllocations: [
+					{ participantId: CAMILA, shareAmountMinor: 6_000 },
+					{ participantId: other.id, shareAmountMinor: 4_000 },
+				],
+			});
+			newer.participants.push({ ...other, active: true });
+			serve({ conflict: newer });
+			await user.click(save());
+			const panel = await screen.findByRole("region", { name: /guardó cambios/ });
+			expect(panel).toHaveTextContent(/Ya pagó su parte:\s*Camila \(1\) \$7\.000/);
+
+			// Forward can restore the page from before the list was refreshed.
+			page.unmount();
+			const returned = render(editor(beforeDeparture));
+			expect(screen.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeChecked();
+			// A fresh page now includes the first Camila again. The mark stays with the same ID.
+			returned.rerender(editor([...beforeDeparture]));
+			expect(screen.getByRole("checkbox", { name: /Camila \(2\).*7\.000/ })).toBeChecked();
 		},
 	);
 

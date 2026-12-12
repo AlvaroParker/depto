@@ -24,6 +24,14 @@ import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
 
+/** The reviewed membership is valid only while returning to the same cached page.
+ * A fresh page supplies current membership. Keep names for any unsaved shares. */
+export interface DraftRoster {
+	page: Participant[];
+	members: (Participant & { active?: boolean })[];
+	people: Participant[];
+}
+
 interface UnsavedDraft {
 	/** A reopened form can share a version and an edit ID with the form that closed. */
 	editor?: symbol;
@@ -31,7 +39,7 @@ interface UnsavedDraft {
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
 	extras?: FormExtras;
-	knownPeople?: Participant[];
+	roster?: DraftRoster;
 	invalidAmounts?: InvalidAmounts;
 	unanswered?: DraftEdit;
 }
@@ -89,7 +97,7 @@ function withoutOverlap({ base, content, unanswered }: UnsavedDraft, stored: Exp
 /** How to open the form for a stored draft, with any edits left behind on it. */
 export function recoverUnsaved(stored: ExpenseDraft): {
 	base: ExpenseDraft;
-	knownPeople?: Participant[];
+	roster?: DraftRoster;
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
 	extras?: FormExtras;
@@ -106,7 +114,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 			base: stored,
 			content: unsaved.content,
 			extras: unsaved.extras,
-			knownPeople: unsaved.knownPeople,
+			roster: unsaved.roster,
 			invalidAmounts: unsaved.invalidAmounts,
 			recovered: true,
 		};
@@ -127,7 +135,7 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 		hasUnsentReceipt(extras) ||
 		Object.keys(changedFields(content, storedContent(stored))).length > 0;
 	return pending
-		? { base: stored, content, extras, knownPeople: unsaved.knownPeople, recovered: true }
+		? { base: stored, content, extras, roster: unsaved.roster, recovered: true }
 		: { base: stored };
 }
 
@@ -157,7 +165,7 @@ export function settleUnsaved(
 			content,
 			extras,
 			invalidAmounts: unsaved.invalidAmounts,
-			knownPeople: unsaved.knownPeople,
+			roster: unsaved.roster,
 		});
 }
 
