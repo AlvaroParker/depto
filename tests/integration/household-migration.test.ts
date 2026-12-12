@@ -10,6 +10,12 @@ import {
 	listActiveMemberships,
 } from "@/lib/db/households";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
+import {
+	createDraftForActor,
+	publishDraftForActor,
+	saveDraftForActor,
+} from "@/lib/services/expense-drafts";
+import type { SessionActor } from "@/lib/types/actor";
 import { hashPassword } from "@/lib/util/password";
 import {
 	applyMigrations,
@@ -255,6 +261,51 @@ describe("household migrations from a legacy installation", () => {
 				expect.objectContaining({ id: "share-beto", reimbursedMinor: 1000, remainingMinor: 2000 }),
 				expect.objectContaining({ id: "share-old", paymentProof: expect.anything() }),
 			]),
+		});
+	});
+
+	it("adds drafts to an installation with history without changing its ledger", async () => {
+		await applyMigrations(database, ["0028_expense_drafts.sql"]);
+		expect(await snapshot(database)).toEqual(before);
+
+		const ana: SessionActor = {
+			displayName: "Ana",
+			householdId: INITIAL,
+			householdRole: "admin",
+			participantId: "p-ana",
+			source: "session",
+			userId: "ana",
+			username: "ana",
+		};
+		const created = await createDraftForActor(
+			ana,
+			{
+				amountMinor: 6000,
+				expenseDate: "2026-06-02",
+				kindId: "kind-groceries",
+				name: "Compra",
+				paidByParticipantId: "p-ana",
+				participantIds: ["p-ana", "p-old"],
+			},
+			undefined,
+			{ database },
+		);
+		if (!("draft" in created)) throw new Error(`Draft fixture failed: ${created.kind}`);
+		const services = {
+			database,
+			email: { appBaseUrl: ORIGIN, from: "" },
+			receipts: bindings.receipts,
+		};
+		// Someone who only exists in past expenses can be named but not charged again.
+		expect(await publishDraftForActor(ana, created.draft.id, 1, services)).toMatchObject({
+			errors: { participantIds: [expect.stringContaining("Histórico")] },
+			kind: "invalid",
+		});
+		await saveDraftForActor(ana, created.draft.id, { participantIds: ["p-ana"] }, 1, { database });
+		expect(await snapshot(database)).toEqual(before);
+		expect(await publishDraftForActor(ana, created.draft.id, 2, services)).toMatchObject({
+			expense: { amountMinor: 6000 },
+			kind: "published",
 		});
 	});
 
