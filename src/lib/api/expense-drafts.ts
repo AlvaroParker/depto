@@ -1,12 +1,14 @@
-import type { Result } from "ts-results";
+import { Err, Ok, type Result } from "ts-results";
 import { apiRequest } from "@/lib/api/client";
 import { putReceiptFile } from "@/lib/api/receipts";
-import type {
-	ExpenseDraftApiError,
-	ExpenseDraftPatch,
-	ExpenseDraftResponse,
-	ExpenseDraftVisibility,
-	PublishDraftResponse,
+import {
+	EMPTY_DRAFT_CONTENT,
+	type ExpenseDraft,
+	type ExpenseDraftApiError,
+	type ExpenseDraftPatch,
+	type ExpenseDraftResponse,
+	type ExpenseDraftVisibility,
+	type PublishDraftResponse,
 } from "@/lib/types/expense-draft";
 
 type DraftResult<T> = Promise<Result<T, ExpenseDraftApiError>>;
@@ -19,21 +21,53 @@ export function draftReceiptUrl(id: string): string {
 	return draftUrl(id, "/receipt");
 }
 
+export interface CreatedDraft extends ExpenseDraftResponse {
+	/** Nobody has touched it but this form. Only then may a file be attached without asking. */
+	untouched: boolean;
+	/** The draft holds, or once held, what was sent. Otherwise `content` was not saved anywhere. */
+	saved: boolean;
+}
+
+/** As it was created: never edited, shared, closed, or given a file. Any of those adds a version. */
+function isUntouched({ receipt, status, version, visibility }: ExpenseDraft): boolean {
+	return version === 1 && status === "open" && visibility === "private" && !receipt;
+}
+
 /**
  * Creates the draft once per key. When an earlier attempt did reach the server but its answer was
- * lost, the draft it created is updated with what the person has written since.
+ * lost, the draft it created is updated with what the person has written since, as long as it is
+ * still untouched. A draft that changed meanwhile is returned as it is now and never written over.
  */
 export async function createDraft(
 	content: ExpenseDraftPatch,
 	idempotencyKey: string,
-): DraftResult<ExpenseDraftResponse> {
+): DraftResult<CreatedDraft> {
 	const created: Result<ExpenseDraftResponse, ExpenseDraftApiError> = await apiRequest(
 		"/api/expense-drafts",
 		{ body: JSON.stringify({ content, idempotencyKey }), method: "POST" },
 	);
-	if (created.ok || created.val.code !== "IDEMPOTENCY_CONFLICT" || !created.val.draft)
-		return created;
-	return saveDraft(created.val.draft.id, content, 1);
+	if (created.ok) {
+		const { draft } = created.val;
+		return Ok({ draft, saved: true, untouched: isUntouched(draft) });
+	}
+	const { code, draft } = created.val;
+	if (code !== "IDEMPOTENCY_CONFLICT" || !draft) return Err(created.val);
+	if (!isUntouched(draft)) return Ok({ draft, saved: holdsAll(draft, content), untouched: false });
+
+	// The server applies this to version 1 or not at all, so the draft is still only ours after it.
+	const updated = await saveDraft(draft.id, content, draft.version);
+	if (updated.ok) return Ok({ draft: updated.val.draft, saved: true, untouched: true });
+	const latest = updated.val.code === "DRAFT_VERSION_CONFLICT" ? updated.val.draft : undefined;
+	if (!latest) return Err(updated.val);
+	return Ok({ draft: latest, saved: holdsAll(latest, content), untouched: false });
+}
+
+/** Compares the whole draft, so a field that someone else added counts as a difference. */
+function holdsAll(draft: ExpenseDraft, content: ExpenseDraftPatch): boolean {
+	const sent: ExpenseDraftPatch = { ...EMPTY_DRAFT_CONTENT, ...content };
+	return (Object.keys(sent) as Array<keyof ExpenseDraftPatch>).every(
+		(field) => JSON.stringify(sent[field]) === JSON.stringify(draft.content[field]),
+	);
 }
 
 export function saveDraft(

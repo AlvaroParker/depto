@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Ok } from "ts-results";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
+import { putReceiptFile } from "@/lib/api/receipts";
 import type { ExpenseDetail } from "@/lib/types/expense";
+import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
-	useRouter: () => ({ back: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+	useRouter: () => ({ back: vi.fn(), push: navigate, refresh: vi.fn() }),
 }));
+// jsdom cannot send a file. What matters here is whether the form decides to.
+vi.mock("@/lib/api/receipts", () => ({ putReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
 
 const participants: Participant[] = [
 	{ id: "participant_alvaro", name: "Alvaro", slug: "alvaro", sortOrder: 1 },
@@ -119,6 +125,129 @@ describe("expense form amounts", () => {
 		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
 		expect(within(paid).getByRole("checkbox", { name: /Camila/ })).toHaveFocus();
 		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
+
+describe("saving a new draft", () => {
+	const file = new File(["%PDF-1.4"], "boleta.pdf", { type: "application/pdf" });
+	const answer = (status: number, body: unknown) =>
+		Promise.resolve(Response.json(body, { status }));
+
+	/** The draft as the server holds it now, created from a form that only had a name. */
+	function storedDraft(changes: Partial<ExpenseDraft> = {}): ExpenseDraft {
+		return {
+			content: { ...EMPTY_DRAFT_CONTENT, name: "Feria" },
+			id: "draft-1",
+			publishedExpenseId: null,
+			receipt: null,
+			status: "open",
+			version: 1,
+			visibility: "private",
+			...changes,
+		} as ExpenseDraft;
+	}
+
+	async function writeDraft() {
+		const user = userEvent.setup();
+		const { container } = renderForm();
+		await user.type(screen.getByLabelText("Nombre del gasto"), "Feria");
+		await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file);
+		return user;
+	}
+
+	const save = () => screen.getByRole("button", { name: "Guardar borrador" });
+
+	beforeEach(() => {
+		vi.mocked(putReceiptFile)
+			.mockReset()
+			.mockResolvedValue(Ok({ draft: storedDraft() }));
+		navigate.mockReset();
+	});
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("keeps the fields closed until the draft and its file are saved", async () => {
+		let answerCreation: (response: Response) => void = () => {};
+		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answerCreation = resolve)));
+		let finishUpload = () => {};
+		vi.mocked(putReceiptFile).mockReturnValue(
+			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: storedDraft() })))),
+		);
+		const user = await writeDraft();
+		const name = screen.getByLabelText("Nombre del gasto");
+		await user.click(save());
+		expect(name).toBeDisabled();
+		answerCreation(Response.json({ draft: storedDraft() }, { status: 201 }));
+		await waitFor(() => expect(putReceiptFile).toHaveBeenCalled());
+		expect(name).toBeDisabled();
+		finishUpload();
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
+		expect(name).toBeDisabled();
+	});
+
+	it("attaches the file when a retry finds the draft exactly as it was created", async () => {
+		const fetcher = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
+		vi.stubGlobal("fetch", fetcher);
+		const user = await writeDraft();
+		await user.click(save());
+		await screen.findByRole("alert");
+		expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled();
+		await user.click(save());
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
+		expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining("version=1"),
+			file,
+			expect.any(Function),
+		);
+	});
+
+	const newerFile = { contentType: "image/png", filename: "nueva.png", sizeBytes: 9 };
+	it.each<[string, number, Partial<ExpenseDraft>, boolean]>([
+		["shared", 200, { version: 2, visibility: "household" }, false],
+		["given a newer file", 200, { receipt: newerFile, version: 2 }, false],
+		[
+			"edited, with something else written here",
+			409,
+			{ content: { ...EMPTY_DRAFT_CONTENT, name: "Feria libre" }, version: 2 },
+			true,
+		],
+	])("leaves alone a draft that was %s before the retry", async (_c, status, changes, another) => {
+		const fetcher = vi
+			.fn()
+			.mockReturnValue(
+				answer(status, { code: "IDEMPOTENCY_CONFLICT", draft: storedDraft(changes), message: "" }),
+			);
+		vi.stubGlobal("fetch", fetcher);
+		const user = await writeDraft();
+		await user.click(save());
+
+		const explanation = await screen.findByRole("alert");
+		expect(explanation).toHaveTextContent("Conservamos su última versión");
+		expect(explanation).toHaveTextContent("No subimos «boleta.pdf»");
+		expect(screen.getByRole("link", { name: "Abrir el borrador guardado" })).toHaveAttribute(
+			"href",
+			"/expenses/drafts/draft-1/edit#receipt",
+		);
+		// One request: nothing was written over the draft and no file was sent.
+		expect(fetcher).toHaveBeenCalledOnce();
+		expect(putReceiptFile).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+
+		const separate = screen.queryByRole("button", { name: "Guardar como otro borrador" });
+		expect(Boolean(separate)).toBe(another);
+		if (!another) return;
+		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
+		await user.click(separate!);
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-2"));
+		const [first, second] = fetcher.mock.calls.map(
+			([, init]) => (JSON.parse(init.body) as { idempotencyKey: string }).idempotencyKey,
+		);
+		expect(second).not.toBe(first);
 	});
 });
 

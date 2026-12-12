@@ -3,7 +3,7 @@
 import { FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
 	draftContentFromFields,
 	ExpenseFields,
@@ -12,7 +12,7 @@ import {
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/api/client";
-import { createDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
+import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
 import { uploadReceipt } from "@/lib/api/receipts";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
@@ -30,6 +30,46 @@ interface ExpenseFormProps {
 	expenseKinds: ExpenseKind[];
 	participants: Participant[];
 	payers?: Participant[];
+}
+
+interface SavedRecord {
+	/** What is written here is not in that record, so it can still be saved as another draft. */
+	another?: boolean;
+	href?: string;
+	label?: string;
+}
+
+/**
+ * A retry found the draft it had already created, but someone has changed it since. Its latest
+ * version stays as it is, and attaching the chosen file becomes a decision made while looking at it.
+ */
+function changedDraft(
+	{ draft, saved }: CreatedDraft,
+	file: File | null,
+): { message: string; record: SavedRecord } {
+	const path = expenseDraftPath(draft.id);
+	const another = !saved || draft.status === "discarded";
+	const [change, href, label] = draft.publishedExpenseId
+		? ["y ya se publicó como gasto", `/expenses/${draft.publishedExpenseId}`, "Ver el gasto"]
+		: draft.status === "discarded"
+			? ["y después se descartó"]
+			: [
+					"y cambió después. Conservamos su última versión",
+					file ? `${path}/edit#receipt` : path,
+					"Abrir el borrador guardado",
+				];
+	return {
+		message: [
+			`Este borrador ya se había guardado ${change}.`,
+			another ? "Lo que ves aquí no está guardado." : "",
+			file
+				? `No subimos «${file.name}».${href ? " Ábrelo y decide si quieres adjuntarlo." : ""}`
+				: "",
+		]
+			.filter(Boolean)
+			.join(" "),
+		record: { another, href, label },
+	};
 }
 
 export function ExpenseForm({
@@ -76,11 +116,26 @@ export function ExpenseForm({
 	const [formError, setFormError] = useState("");
 	const [receiptProgress, setReceiptProgress] = useState<number | null>(null);
 	const [receipt, setReceipt] = useState<File | null>(null);
-	/** Where the saved record is when only its file failed, so it is never saved a second time. */
-	const [saved, setSaved] = useState<{ href: string; label: string } | null>(null);
+	/** The record already exists, so this form must not save it a second time. */
+	const [saved, setSaved] = useState<SavedRecord | null>(null);
+	const [leaving, setLeaving] = useState(false);
 	const draftKey = useRef("");
 	const [saving, setSaving] = useState<"draft" | "expense">("expense");
 	const [pending, startTransition] = useTransition();
+	// What is sent is fixed when saving starts. Nothing written later would reach the saved record.
+	const locked = pending || leaving || saved !== null;
+	const alert = useRef<HTMLParagraphElement>(null);
+
+	// Saving disables whatever had focus, which would leave a keyboard user nowhere.
+	useEffect(() => {
+		if (!pending && formError && document.activeElement === document.body) alert.current?.focus();
+	}, [formError, pending]);
+
+	function leaveTo(href: string) {
+		setLeaving(true);
+		router.push(href);
+		router.refresh();
+	}
 
 	function resetErrors(): boolean {
 		setErrors({});
@@ -151,14 +206,16 @@ export function ExpenseForm({
 					return;
 				}
 			}
-			router.push(href);
-			router.refresh();
+			leaveTo(href);
 		});
 	}
 
 	function saveAsDraft() {
 		if (!resetErrors()) return;
-		draftKey.current ||= createId();
+		// Keeping the key makes a retry find the draft an earlier attempt created. A new one is a
+		// choice to save what is written here as a separate draft.
+		if (saved?.another || !draftKey.current) draftKey.current = createId();
+		setSaved(null);
 		setSaving("draft");
 		startTransition(async () => {
 			const result = await createDraft(draftContentFromFields(fields), draftKey.current);
@@ -167,21 +224,34 @@ export function ExpenseForm({
 				setFormError(result.val.message);
 				return;
 			}
-			const { id, version } = result.val.draft;
+			const { draft, untouched } = result.val;
+			if (!untouched) {
+				const { message, record } = changedDraft(result.val, receipt);
+				setSaved(record);
+				setFormError(message);
+				return;
+			}
 			if (receipt) {
 				setReceiptProgress(0);
-				const upload = await uploadDraftReceipt(id, receipt, version, setReceiptProgress);
+				const upload = await uploadDraftReceipt(
+					draft.id,
+					receipt,
+					draft.version,
+					setReceiptProgress,
+				);
 				setReceiptProgress(null);
 				if (upload.err) {
-					setSaved({ href: `${expenseDraftPath(id)}/edit`, label: "Ir al borrador para subirlo" });
+					setSaved({
+						href: `${expenseDraftPath(draft.id)}/edit#receipt`,
+						label: "Ir al borrador para revisarlo",
+					});
 					setFormError(
-						"El borrador se guardó sin el comprobante. Ábrelo para volver a subir el archivo.",
+						"El borrador se guardó, pero no pudimos confirmar que el comprobante se subiera. Ábrelo para revisar el archivo.",
 					);
 					return;
 				}
 			}
-			router.push(expenseDraftPath(id));
-			router.refresh();
+			leaveTo(expenseDraftPath(draft.id));
 		});
 	}
 
@@ -193,48 +263,54 @@ export function ExpenseForm({
 				submit(new FormData(event.currentTarget));
 			}}
 		>
-			<ExpenseFields
-				autoFocusName
-				errors={errors}
-				expenseKinds={expenseKinds}
-				fields={fields}
-				isNew={!expense}
-				payers={payers}
-				receipt={
-					<AttachmentInput
-						accept={RECEIPT_CONTENT_TYPES}
-						disabled={pending}
-						file={receipt}
-						hint="JPG, PNG, WebP o PDF · máximo 10 MB"
-						id="receipt"
-						label="Comprobante (opcional)"
-						onChange={(file) => {
-							setReceipt(file);
-							setErrors((current) => ({ ...current, receipt: undefined }));
-						}}
-						onClear={() => {
-							setReceipt(null);
-							setErrors((current) => ({ ...current, receipt: undefined }));
-						}}
-					/>
-				}
-			/>
-			{expense?.shares.some((share) => share.status === "paid") && !fields.financialFieldsLocked ? (
-				<label className="border-warning/25 bg-warning/8 grid grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
-					<input className="mt-1 size-4" name="resetPaidReimbursements" type="checkbox" />
-					<span>
-						<strong className="text-warning-strong block">Confirmar recálculo financiero</strong>
-						<span className="text-ink-muted mt-1 block leading-6">
-							Los cambios financieros reiniciarán reembolsos pagados y eliminarán sus comprobantes.
+			<fieldset className="contents" disabled={locked}>
+				<ExpenseFields
+					autoFocusName
+					errors={errors}
+					expenseKinds={expenseKinds}
+					fields={fields}
+					isNew={!expense}
+					payers={payers}
+					receipt={
+						<AttachmentInput
+							accept={RECEIPT_CONTENT_TYPES}
+							disabled={locked}
+							file={receipt}
+							hint="JPG, PNG, WebP o PDF · máximo 10 MB"
+							id="receipt"
+							label="Comprobante (opcional)"
+							onChange={(file) => {
+								setReceipt(file);
+								setErrors((current) => ({ ...current, receipt: undefined }));
+							}}
+							onClear={() => {
+								setReceipt(null);
+								setErrors((current) => ({ ...current, receipt: undefined }));
+							}}
+						/>
+					}
+				/>
+				{expense?.shares.some((share) => share.status === "paid") &&
+				!fields.financialFieldsLocked ? (
+					<label className="border-warning/25 bg-warning/8 grid grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
+						<input className="mt-1 size-4" name="resetPaidReimbursements" type="checkbox" />
+						<span>
+							<strong className="text-warning-strong block">Confirmar recálculo financiero</strong>
+							<span className="text-ink-muted mt-1 block leading-6">
+								Los cambios financieros reiniciarán reembolsos pagados y eliminarán sus
+								comprobantes.
+							</span>
 						</span>
-					</span>
-				</label>
-			) : null}
+					</label>
+				) : null}
+			</fieldset>
 
 			{formError ? (
 				<p
-					className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm"
+					className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere] outline-none"
+					ref={alert}
 					role="alert"
+					tabIndex={-1}
 				>
 					{formError}
 				</p>
@@ -254,7 +330,7 @@ export function ExpenseForm({
 				>
 					Cancelar
 				</Button>
-				{saved ? (
+				{saved?.href ? (
 					<Link
 						className="bg-accent text-accent-foreground inline-flex min-h-11 items-center justify-center rounded-full px-5 text-sm font-semibold"
 						href={saved.href}
@@ -265,15 +341,19 @@ export function ExpenseForm({
 				{expense ? null : (
 					<Button
 						className="sm:min-w-52"
-						disabled={pending || Boolean(saved)}
+						disabled={saved?.another ? pending : locked}
 						onClick={saveAsDraft}
 						variant="secondary"
 					>
 						<FilePenLine aria-hidden size={18} />{" "}
-						{pending && saving === "draft" ? "Guardando…" : "Guardar borrador"}
+						{pending && saving === "draft"
+							? "Guardando…"
+							: saved?.another
+								? "Guardar como otro borrador"
+								: "Guardar borrador"}
 					</Button>
 				)}
-				<Button className="sm:min-w-48" disabled={pending || Boolean(saved)} type="submit">
+				<Button className="sm:min-w-48" disabled={locked} type="submit">
 					<Save aria-hidden size={18} />{" "}
 					{pending && saving === "expense"
 						? "Guardando…"
