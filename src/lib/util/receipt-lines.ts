@@ -1,10 +1,54 @@
 import type { DraftItem, DraftItemization } from "@/lib/types/expense-draft";
-import { allocateReceipt, type ItemizationInput } from "@/lib/types/itemization";
+import {
+	type AllocatedReceipt,
+	allocateReceipt,
+	type ItemizationInput,
+} from "@/lib/types/itemization";
+import { createId } from "@/lib/util/ids";
 
 export const MAX_RECEIPT_LINES = 300;
 
 export function isCharge(item: DraftItem): boolean {
 	return item.type === "charge";
+}
+
+export function blankLine(charge = false): DraftItem {
+	return {
+		id: createId(),
+		label: "",
+		netAmountMinor: null,
+		...(charge ? { type: "charge" as const } : {}),
+	};
+}
+
+/**
+ * Names the lines that came without an id, which some API clients send. The same stored receipt
+ * always gets the same ids, so two versions of it can still be compared line by line.
+ */
+export function withLineIds(itemization: DraftItemization): DraftItemization {
+	if (itemization.items.every((item) => item.id)) return itemization;
+	return {
+		...itemization,
+		items: itemization.items.map((item, index) =>
+			item.id ? item : { ...item, id: `linea-${index + 1}` },
+		),
+	};
+}
+
+/** A recorded receipt as its editor takes it: what was written, without what was calculated. */
+export function editableReceipt({ discountMinor, items }: AllocatedReceipt): DraftItemization {
+	return {
+		discountMinor: discountMinor || null,
+		items: items.map((item) => ({
+			id: item.id,
+			label: item.label,
+			netAmountMinor: item.netAmountMinor,
+			originalAmountMinor: item.originalAmountMinor,
+			lineDiscountMinor: item.lineDiscountMinor,
+			type: item.type,
+			participantIds: item.participantIds,
+		})),
+	};
 }
 
 /** The printed price: before the line's own discount when it has one. */
@@ -21,10 +65,15 @@ export function withLineAmounts(
 	price: number | null,
 	discount: number | null,
 ): DraftItem {
-	const { lineDiscountMinor: _discount, originalAmountMinor: _original, ...line } = item;
-	if (!discount) return { ...line, netAmountMinor: price };
+	if (!discount)
+		return {
+			...item,
+			lineDiscountMinor: undefined,
+			netAmountMinor: price,
+			originalAmountMinor: undefined,
+		};
 	return {
-		...line,
+		...item,
 		lineDiscountMinor: discount,
 		netAmountMinor: price === null || discount > price ? null : price - discount,
 		originalAmountMinor: price,
@@ -188,12 +237,13 @@ export function mergeItemization(
 	const byId = (items: DraftItem[]) => new Map(items.map((item) => [item.id, item]));
 	const before = byId(base.items);
 	const own = byId(mine.items);
-	const current = byId(theirs.items);
+	const latest = withLineIds(theirs);
+	const current = byId(latest.items);
 	return {
 		discountMinor:
-			mine.discountMinor === base.discountMinor ? theirs.discountMinor : mine.discountMinor,
+			mine.discountMinor === base.discountMinor ? latest.discountMinor : mine.discountMinor,
 		items: [
-			...theirs.items.flatMap((item) => {
+			...latest.items.flatMap((item) => {
 				const original = before.get(item.id);
 				const edited = own.get(item.id);
 				if (!original) return [item];

@@ -2,8 +2,10 @@ import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
 
 export interface ReceiptPerson {
+	chargeCount: number;
 	id: string;
 	isViewer: boolean;
+	/** Products and charges the person shares. */
 	itemCount: number;
 	/** The person kept their history but is no longer a member of the household. */
 	leftHousehold: boolean;
@@ -20,14 +22,19 @@ export interface ReceiptLine {
 	finalMinor: number;
 	hasMissingShares: boolean;
 	id: string;
+	isCharge: boolean;
 	label: string;
+	/** The printed price and the product's own discount, when they were recorded. */
+	offer: { discountMinor: number; originalMinor: number } | null;
 	shares: { amountMinor: number; person: ReceiptPerson }[];
 }
 
 export interface ReceiptBreakdown {
 	/** The sum before the global discount can exceed the safe range of a single amount. */
 	beforeMinor: bigint;
+	chargesMinor: number;
 	discountMinor: number;
+	/** Products first, then charges. */
 	lines: ReceiptLine[];
 	payerName: string;
 	people: ReceiptPerson[];
@@ -90,6 +97,7 @@ export function buildReceiptBreakdown({
 			: name;
 	});
 	const people = expense.shares.map(({ participant }, index): ReceiptPerson => ({
+		chargeCount: 0,
 		id: participant.id,
 		isViewer: participant.id === viewerParticipantId,
 		itemCount: 0,
@@ -101,7 +109,12 @@ export function buildReceiptBreakdown({
 		),
 		totalMinor: 0,
 	}));
-	const lines = itemization.items.map((item): ReceiptLine => {
+	const items = [
+		...itemization.items.filter((item) => item.type !== "charge"),
+		...itemization.items.filter((item) => item.type === "charge"),
+	];
+	const lines = items.map((item): ReceiptLine => {
+		const isCharge = item.type === "charge";
 		const allocations = new Map(
 			item.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
 		);
@@ -112,6 +125,7 @@ export function buildReceiptBreakdown({
 		});
 		for (const { amountMinor, person } of shares) {
 			person.itemCount++;
+			if (isCharge) person.chargeCount++;
 			person.totalMinor += amountMinor;
 		}
 		return {
@@ -120,7 +134,12 @@ export function buildReceiptBreakdown({
 			finalMinor: item.finalAmountMinor,
 			hasMissingShares: !shares.length || shares.length !== item.shareAllocations.length,
 			id: item.id,
+			isCharge,
 			label: item.label,
+			offer:
+				item.lineDiscountMinor && item.originalAmountMinor !== undefined
+					? { discountMinor: item.lineDiscountMinor, originalMinor: item.originalAmountMinor }
+					: null,
 			shares,
 		};
 	});
@@ -129,7 +148,10 @@ export function buildReceiptBreakdown({
 	// Older receipts store the distributed discounts only on the individual products.
 	const discountMinor = itemization.discountMinor ?? lineDiscounts;
 	return {
-		beforeMinor: lines.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
+		beforeMinor: lines
+			.filter((line) => !line.isCharge)
+			.reduce((total, line) => total + BigInt(line.beforeMinor), 0n),
+		chargesMinor: sum(lines.filter((line) => line.isCharge).map((line) => line.beforeMinor)),
 		discountMinor,
 		lines,
 		payerName: names[participants.findIndex(({ id }) => id === expense.payer.id)],

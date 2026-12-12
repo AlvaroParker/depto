@@ -36,9 +36,18 @@ interface ItemizedReceiptProps {
 	source: string | null;
 }
 
-function countProducts(count: number): string {
-	// The non-breaking space keeps the number with its noun when the line wraps.
-	return `${count}\u00a0${count === 1 ? "producto" : "productos"}`;
+/** "40 productos y 1 cargo", from how many lines there are and how many of them are charges. */
+function countItems(count: number, chargeCount: number): string {
+	const products = count - chargeCount;
+	// The non-breaking space keeps each number with its noun when the line wraps.
+	return [
+		...(products ? [`${products}\u00a0${products === 1 ? "producto" : "productos"}`] : []),
+		...(chargeCount ? [`${chargeCount}\u00a0${chargeCount === 1 ? "cargo" : "cargos"}`] : []),
+	].join(" y ");
+}
+
+function countCharges(breakdown: ReceiptBreakdown): number {
+	return breakdown.lines.filter((line) => line.isCharge).length;
 }
 
 function personLabel(person: ReceiptPerson): string {
@@ -110,7 +119,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 			</h2>
 			<p className="text-ink-muted mt-1 text-sm [overflow-wrap:anywhere]">
 				{source ? `${source} · ` : ""}
-				{countProducts(breakdown.lines.length)}
+				{countItems(breakdown.lines.length, countCharges(breakdown))}
 			</p>
 
 			{hasOwnView ? (
@@ -178,7 +187,7 @@ export function ItemizedReceipt({ breakdown, currency, source }: ItemizedReceipt
 
 			<Reconciliation reconciles={breakdown.reconciles}>
 				{hasOwnView && view === "mine"
-					? "Cuadra exacto: tus productos suman lo mismo que tu parte en la división."
+					? "Cuadra exacto: el detalle suma lo mismo que tu parte en la división."
 					: `Cuadra exacto: las partes de todos suman ${formatMoney(breakdown.totalMinor, currency)}.`}
 			</Reconciliation>
 		</section>
@@ -200,6 +209,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 				(amount) => amount < 1_000_000_000,
 			),
 		);
+	const hasCharges = countCharges(breakdown) > 0;
 	const isLong = isLongList(lines);
 	const canOpenAll = lines.length > 1 && breakdown.people.length > 1;
 
@@ -219,6 +229,7 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 				{hasDiscount
 					? `«Antes» ya incluye las ofertas de cada producto. El descuento global se reparte según ese precio. Al redondear, el descuento de dos productos del mismo precio puede variar en ${formatMoney(1, currency)}.`
 					: "Sin descuento global. Los precios guardados ya incluyen las ofertas propias de cada producto."}
+				{hasCharges ? " Los cargos se suman por separado y no reciben el descuento global." : ""}
 				{appliedDiscount !== breakdown.discountMinor ? (
 					<span className="text-danger mt-1 block">
 						Los descuentos de los productos suman {formatMoney(appliedDiscount, currency)}. El
@@ -237,8 +248,8 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 							)}
 						>
 							{isLong
-								? `Abre un producto para ver cada parte, o los ${lines.length} a la vez.`
-								: "Abre un producto para ver cada parte."}
+								? `Abre una línea para ver cada parte, o las ${lines.length} a la vez.`
+								: "Abre una línea para ver cada parte."}
 						</p>
 					) : null}
 					{isLong ? (
@@ -308,15 +319,18 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 			>
 				<div className="min-w-0 md:order-2">
 					<dl className="grid gap-2 text-sm">
+						{hasDiscount || hasCharges ? (
+							<AmountRow label="Suma de productos">
+								{formatMoney(breakdown.beforeMinor, currency)}
+							</AmountRow>
+						) : null}
 						{hasDiscount ? (
-							<>
-								<AmountRow label="Suma de productos">
-									{formatMoney(breakdown.beforeMinor, currency)}
-								</AmountRow>
-								<AmountRow label="Descuento global">
-									−{formatMoney(breakdown.discountMinor, currency)}
-								</AmountRow>
-							</>
+							<AmountRow label="Descuento global">
+								−{formatMoney(breakdown.discountMinor, currency)}
+							</AmountRow>
+						) : null}
+						{hasCharges ? (
+							<AmountRow label="Cargos">{formatMoney(breakdown.chargesMinor, currency)}</AmountRow>
 						) : null}
 						<AmountRow label="Total" strong>
 							{formatMoney(breakdown.totalMinor, currency)}
@@ -331,7 +345,9 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 								key={person.id}
 								label={personLabel(person)}
 								note={[
-									person.itemCount ? countProducts(person.itemCount) : "Sin productos",
+									person.itemCount
+										? countItems(person.itemCount, person.chargeCount)
+										: "Sin productos",
 									...(person.leftHousehold ? ["ya no está en la casa"] : []),
 								].join(" · ")}
 							>
@@ -365,6 +381,7 @@ function LineDetails({
 	return (
 		<ProductDisclosure
 			className={columns ? priceColumns : undefined}
+			currency={currency}
 			line={line}
 			note={describeSharing(line)}
 			onToggle={onToggle}
@@ -416,6 +433,7 @@ function LineDetails({
 function ProductDisclosure({
 	children,
 	className,
+	currency,
 	line,
 	note,
 	onToggle,
@@ -424,6 +442,7 @@ function ProductDisclosure({
 }: {
 	children: ReactNode;
 	className?: string;
+	currency: string;
 	line: ReceiptLine;
 	note: string;
 	onToggle?: (open: boolean) => void;
@@ -458,7 +477,7 @@ function ProductDisclosure({
 					className="text-ink-faint mt-0.5 transition-transform duration-200 group-open:rotate-90"
 					size={16}
 				/>
-				<ProductName note={note}>{line.label}</ProductName>
+				<ProductName currency={currency} line={line} note={note} />
 				{prices}
 			</summary>
 			<div className="pt-1 pb-4 pl-7 text-sm md:ml-auto md:w-[calc(50%-1.5rem)] md:pl-0">
@@ -468,10 +487,27 @@ function ProductDisclosure({
 	);
 }
 
-function ProductName({ children, note }: { children: string; note: string }) {
+function ProductName({
+	currency,
+	line,
+	note,
+}: {
+	currency: string;
+	line: ReceiptLine;
+	note: string;
+}) {
 	return (
 		<span className="min-w-0">
-			<span className="block font-semibold [overflow-wrap:anywhere]">{children}</span>
+			<span className="block font-semibold [overflow-wrap:anywhere]">
+				{line.isCharge ? "Cargo · " : ""}
+				{line.label}
+			</span>
+			{line.offer ? (
+				<span className="text-ink-muted mt-0.5 block text-xs [overflow-wrap:anywhere]">
+					Precio {formatMoney(line.offer.originalMinor, currency)}, oferta −
+					{formatMoney(line.offer.discountMinor, currency)}
+				</span>
+			) : null}
 			<span className="text-ink-muted mt-0.5 block text-xs [overflow-wrap:anywhere]">{note}</span>
 		</span>
 	);
@@ -523,9 +559,11 @@ function OwnShare({
 			) : null}
 			<div className="mt-2 flex min-h-11 flex-wrap items-center justify-between gap-x-4">
 				<p className="text-ink-muted min-w-0 flex-1 basis-32 text-sm">
-					{otherCount === 0
-						? "Participas en todos los productos."
-						: `Participas en ${lines.length} de ${breakdown.lines.length} productos.`}
+					{countCharges(breakdown) > 0
+						? `Tu parte incluye ${countItems(lines.length, viewer.chargeCount)}.`
+						: otherCount === 0
+							? "Participas en todos los productos."
+							: `Participas en ${lines.length} de ${breakdown.lines.length} productos.`}
 					{hasShared ? " Abre uno compartido para ver cada parte." : ""}
 				</p>
 				{isLongList(lines) ? (
@@ -548,11 +586,12 @@ function OwnShare({
 					return line.shares.length === 1 && !line.hasMissingShares ? (
 						<div className={cn(rowGrid, "min-h-14 items-start py-3 text-sm")}>
 							<span aria-hidden />
-							<ProductName note="Solo tú">{line.label}</ProductName>
+							<ProductName currency={currency} line={line} note="Solo tú" />
 							{own}
 						</div>
 					) : (
 						<ProductDisclosure
+							currency={currency}
 							line={line}
 							note={
 								line.hasMissingShares
@@ -638,8 +677,10 @@ function ShortenedList({
 						variant="secondary"
 					>
 						{expanded
-							? "Mostrar menos productos"
-							: `Ver ${lines.length - SHORT_LIST_LENGTH} productos más`}
+							? lines.some((line) => line.isCharge)
+								? "Mostrar menos líneas"
+								: "Mostrar menos productos"
+							: `Ver ${lines.length - SHORT_LIST_LENGTH} ${lines.some((line) => line.isCharge) ? "líneas" : "productos"} más`}
 					</Button>
 					<JumpLink href="#detalle" icon={ArrowUp}>
 						Volver al inicio del detalle

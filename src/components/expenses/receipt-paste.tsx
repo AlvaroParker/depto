@@ -1,0 +1,216 @@
+"use client";
+
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { useEffect, useId, useMemo, useRef } from "react";
+import { Button } from "@/components/ui/button";
+import type { DraftItem } from "@/lib/types/expense-draft";
+import type { Participant } from "@/lib/types/participant";
+import { cn } from "@/lib/util/cn";
+import { formatMoney } from "@/lib/util/format";
+import { isCharge, linePrice } from "@/lib/util/receipt-lines";
+import { parseReceiptText, type ReceiptTextEntry } from "@/lib/util/receipt-text";
+
+const formatGuide = [
+	["Leche entera 1 L 6.540", "Nombre y precio"],
+	["Café 8.990 -2.000", "Con descuento propio"],
+	["Vino 4.990 (Ana)", "Solo para esas personas"],
+	["+ Despacho 2.990", "Cargo"],
+	["Descuento tarjeta -5.000", "Descuento de toda la boleta"],
+] as const;
+
+export interface PastedReceipt {
+	discountMinor: number;
+	items: DraftItem[];
+	totalMinor: number | null;
+}
+
+interface ReceiptPasteProps {
+	/** How many more lines fit in this receipt. */
+	capacity: number;
+	onAdd: (pasted: PastedReceipt) => void;
+	onClose: () => void;
+	onTextChange: (text: string) => void;
+	participants: Participant[];
+	text: string;
+}
+
+function describe(
+	entry: Exclude<ReceiptTextEntry, { kind: "error" }>,
+	participants: Participant[],
+) {
+	if (entry.kind === "total")
+		return { amount: formatMoney(entry.amountMinor), label: "Total de la boleta", note: "" };
+	if (entry.kind === "discount")
+		return {
+			amount: `−${formatMoney(entry.amountMinor)}`,
+			label: entry.label,
+			note: "Descuento de toda la boleta",
+		};
+	const { item } = entry;
+	const people = participants.filter((person) => item.participantIds?.includes(person.id));
+	return {
+		amount: formatMoney(item.netAmountMinor ?? 0),
+		label: item.label,
+		note: [
+			...(isCharge(item) ? ["Cargo"] : []),
+			...(item.lineDiscountMinor
+				? [`${formatMoney(linePrice(item)!)} − ${formatMoney(item.lineDiscountMinor)}`]
+				: []),
+			...(people.length ? [`Solo ${people.map((person) => person.name).join(", ")}`] : []),
+		].join(" · "),
+	};
+}
+
+export function ReceiptPaste({
+	capacity,
+	onAdd,
+	onClose,
+	onTextChange,
+	participants,
+	text,
+}: ReceiptPasteProps) {
+	const id = useId();
+	const textarea = useRef<HTMLTextAreaElement>(null);
+	const entries = useMemo(() => parseReceiptText(text, participants), [text, participants]);
+	const valid = entries.filter((entry) => entry.kind !== "error");
+	const lines = valid.flatMap((entry) => (entry.kind === "line" ? [entry.item] : []));
+	const errorCount = entries.length - valid.length;
+	const tooMany = lines.length > capacity;
+
+	useEffect(() => textarea.current?.focus(), []);
+
+	function add() {
+		if (valid.length === 0 || tooMany) return;
+		onAdd({
+			discountMinor: valid.reduce(
+				(sum, entry) => (entry.kind === "discount" ? sum + entry.amountMinor : sum),
+				0,
+			),
+			items: lines,
+			totalMinor:
+				valid.flatMap((entry) => (entry.kind === "total" ? [entry.amountMinor] : [])).at(-1) ||
+				null,
+		});
+		// What could not be read stays here to be corrected.
+		onTextChange(
+			entries.flatMap((entry) => (entry.kind === "error" ? [entry.source] : [])).join("\n"),
+		);
+		if (errorCount === 0) onClose();
+		else textarea.current?.focus();
+	}
+
+	return (
+		<section
+			aria-labelledby={`${id}-title`}
+			className="bg-paper-strong/55 my-3 grid min-w-0 gap-4 rounded-2xl p-4"
+		>
+			<div className="grid min-w-0 gap-2">
+				<label className="text-sm font-semibold" htmlFor={`${id}-text`} id={`${id}-title`}>
+					Pega o escribe una línea por producto
+				</label>
+				<textarea
+					aria-describedby={`${id}-format`}
+					className="border-line-strong bg-paper text-ink placeholder:text-ink-faint focus:border-accent focus:ring-accent/15 min-h-40 w-full min-w-0 resize-y rounded-xl border px-3 py-2.5 font-mono! text-base leading-6 outline-none focus:ring-3 @xl:text-sm!"
+					data-paste-text
+					id={`${id}-text`}
+					onChange={(event) => onTextChange(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+							event.preventDefault();
+							add();
+						}
+					}}
+					placeholder={"Pan 2.390\nQueso 5.990 -500"}
+					ref={textarea}
+					spellCheck={false}
+					value={text}
+					wrap="off"
+				/>
+				<dl
+					className="text-ink-muted grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 text-xs leading-5"
+					id={`${id}-format`}
+				>
+					{formatGuide.map(([example, meaning]) => (
+						<div className="contents" key={example}>
+							<dt className="text-ink font-mono">{example}</dt>
+							<dd>{meaning}</dd>
+						</div>
+					))}
+				</dl>
+			</div>
+
+			{entries.length > 0 ? (
+				<ul
+					aria-label="Vista previa de lo pegado"
+					className="divide-line border-line max-h-64 divide-y overflow-y-auto overscroll-contain border-y text-sm"
+				>
+					{/* What needs attention goes first. A long receipt would hide it at the end. */}
+					{[...entries.filter((entry) => entry.kind === "error"), ...valid].map((entry, index) => {
+						const failed = entry.kind === "error";
+						const shown = failed
+							? { amount: "", label: entry.source, note: entry.error }
+							: describe(entry, participants);
+						const Icon = failed ? CircleAlert : CircleCheck;
+						return (
+							<li className="flex min-w-0 items-start gap-2.5 py-2" key={index}>
+								<Icon
+									aria-hidden
+									className={cn("mt-0.5 shrink-0", failed ? "text-danger" : "text-positive-strong")}
+									size={16}
+								/>
+								<span className="min-w-0 flex-1">
+									<span className="block [overflow-wrap:anywhere]">{shown.label}</span>
+									{shown.note ? (
+										<span
+											className={cn(
+												"block text-xs [overflow-wrap:anywhere]",
+												failed ? "text-danger" : "text-ink-muted",
+											)}
+										>
+											{shown.note}
+										</span>
+									) : null}
+								</span>
+								<span className="shrink-0">{shown.amount}</span>
+							</li>
+						);
+					})}
+				</ul>
+			) : null}
+
+			<div className="flex flex-col gap-3 @xl:flex-row @xl:items-center">
+				<p
+					className={cn(
+						"min-h-5 flex-1 text-xs leading-5",
+						tooMany || errorCount ? "text-danger" : "text-ink-muted",
+					)}
+					role="status"
+				>
+					{tooMany
+						? `Una boleta admite 300 líneas. Aquí caben ${capacity} más.`
+						: errorCount
+							? `${errorCount === 1 ? "1 línea necesita corrección" : `${errorCount} líneas necesitan corrección`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
+							: ""}
+				</p>
+				<div className="flex flex-col-reverse gap-2 @xl:flex-row">
+					<Button
+						onClick={() => {
+							onTextChange("");
+							onClose();
+						}}
+						variant="ghost"
+					>
+						{text.trim() ? "Descartar" : "Cerrar"}
+					</Button>
+					<Button disabled={valid.length === 0 || tooMany} onClick={add}>
+						{valid.length > lines.length && lines.length === 0
+							? "Aplicar"
+							: lines.length === 1
+								? "Agregar 1 línea"
+								: `Agregar ${lines.length || ""} líneas`.replace("  ", " ")}
+					</Button>
+				</div>
+			</div>
+		</section>
+	);
+}

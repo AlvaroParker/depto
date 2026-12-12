@@ -113,11 +113,17 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 							<span className="block font-medium [overflow-wrap:anywhere]">
 								{item.label || "Línea sin nombre"}
 							</span>
-							<span className="text-ink-muted text-xs [overflow-wrap:anywhere]">
+							<span className="text-ink-muted block text-xs leading-5 [overflow-wrap:anywhere]">
 								{(item.participantIds ?? draft.content.participantIds)
 									.map((id) => names.get(id) ?? "Persona no disponible")
 									.join(", ") || "Nadie asignado"}
 							</span>
+							{item.lineDiscountMinor && item.originalAmountMinor != null ? (
+								<span className="text-ink-muted block text-xs leading-5">
+									Precio {formatMoney(item.originalAmountMinor)}, oferta −
+									{formatMoney(item.lineDiscountMinor)}
+								</span>
+							) : null}
 						</span>
 						<span className="shrink-0 tabular-nums">
 							{item.netAmountMinor === null ? "Sin monto" : formatMoney(item.netAmountMinor)}
@@ -126,7 +132,7 @@ function ReceiptLines({ draft }: { draft: ExpenseDraft }) {
 				))}
 				{itemization.discountMinor ? (
 					<li className="flex justify-between gap-4 py-3 text-sm">
-						<span>Descuento</span>
+						<span>Descuento de la boleta</span>
 						<span className="tabular-nums">−{formatMoney(itemization.discountMinor)}</span>
 					</li>
 				) : null}

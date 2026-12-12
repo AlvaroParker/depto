@@ -1,0 +1,906 @@
+"use client";
+
+import {
+	ChevronUp,
+	CircleAlert,
+	CircleCheck,
+	ClipboardPaste,
+	FileUp,
+	Plus,
+	ScanEye,
+	Trash2,
+	Truck,
+	Undo2,
+	UsersRound,
+} from "lucide-react";
+import {
+	type ClipboardEvent,
+	type KeyboardEvent,
+	type Ref,
+	useCallback,
+	useEffect,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { PeoplePicker } from "@/components/expenses/people-picker";
+import { LINE_GRID, ReceiptLineRow } from "@/components/expenses/receipt-line-row";
+import { type ReceiptOriginal, ReceiptOriginalView } from "@/components/expenses/receipt-original";
+import { type PastedReceipt, ReceiptPaste } from "@/components/expenses/receipt-paste";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { MoneyInput } from "@/components/ui/money-input";
+import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
+import type { DraftItem, DraftItemization } from "@/lib/types/expense-draft";
+import type { Participant } from "@/lib/types/participant";
+import { cn } from "@/lib/util/cn";
+import { formatMoney } from "@/lib/util/format";
+import {
+	blankLine,
+	isBlankLine,
+	isCharge,
+	lineProblems,
+	MAX_RECEIPT_LINES,
+	type ReceiptTotals,
+} from "@/lib/util/receipt-lines";
+
+const WIDE = "(min-width: 80rem)";
+
+function useWideScreen(): boolean {
+	return useSyncExternalStore(
+		(notify) => {
+			const query = window.matchMedia?.(WIDE);
+			query?.addEventListener("change", notify);
+			return () => query?.removeEventListener("change", notify);
+		},
+		() => window.matchMedia?.(WIDE).matches ?? false,
+		() => false,
+	);
+}
+
+/** "Ana", "Ana y Luis", "3 personas": enough to scan a column of lines. */
+function summarizePeople(ids: string[] | undefined, participants: Participant[]): string {
+	if (!ids) return "Todos";
+	const people = participants.filter((person) => ids.includes(person.id));
+	if (people.length === 0) return "Nadie";
+	if (people.length > 2) return `${people.length} personas`;
+	const firstName = ({ id, name }: Participant) => {
+		const [first] = name.split(" ");
+		const shared = participants.some(
+			(other) => other.id !== id && other.name.split(" ")[0] === first,
+		);
+		return shared ? name : first;
+	};
+	return people.map(firstName).join(" y ");
+}
+
+function countLines(count: number): string {
+	return count === 1 ? "1 línea" : `${count} líneas`;
+}
+
+/** Moves to another line by its id once it is on the page. */
+interface FocusRequest {
+	cell: "label" | "price";
+	id: string;
+}
+
+export interface ReceiptEditorHandle {
+	/** `false` when something keeps the receipt from being saved. It says what and goes there. */
+	check: (options?: { allowUnfinished: boolean }) => boolean;
+}
+
+interface ReceiptEditorProps {
+	amountMinor: number;
+	error?: string;
+	itemization: DraftItemization;
+	onAmountChange: (amountMinor: number) => void;
+	onAttach: (file: File) => void;
+	onChange: (update: (current: DraftItemization) => DraftItemization) => void;
+	original: ReceiptOriginal | null;
+	participantIds: string[];
+	participants: Participant[];
+	/** What each person owed before this edit. */
+	previousShares?: Record<string, number>;
+	ref?: Ref<ReceiptEditorHandle>;
+	totals: ReceiptTotals;
+}
+
+export function ReceiptEditor({
+	amountMinor,
+	error,
+	itemization,
+	onAmountChange,
+	onAttach,
+	onChange,
+	original,
+	participantIds,
+	participants,
+	previousShares,
+	ref,
+	totals,
+}: ReceiptEditorProps) {
+	const { discountMinor, items } = itemization;
+	const root = useRef<HTMLDivElement>(null);
+	const current = useRef(items);
+	const rangeStart = useRef<string | null>(null);
+	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+	const [flagged, setFlagged] = useState<ReadonlySet<string>>(new Set());
+	const [focus, setFocus] = useState<FocusRequest | null>(null);
+	const [removed, setRemoved] = useState<Array<{ index: number; item: DraftItem }>>([]);
+	const [picker, setPicker] = useState<{
+		anchor: HTMLElement;
+		bulk: boolean;
+		changed?: boolean;
+		ids: string[];
+	} | null>(null);
+	const [paste, setPaste] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
+	const [originalOpen, setOriginalOpen] = useState(false);
+	const [peopleOpen, setPeopleOpen] = useState(false);
+	const [announcement, setAnnouncement] = useState("");
+	const wide = useWideScreen();
+
+	useEffect(() => {
+		current.current = items;
+	}, [items]);
+
+	const products = items.filter((item) => !isCharge(item));
+	const charges = items.filter(isCharge);
+	const written = items.filter((item) => !isBlankLine(item));
+	const unfinished = written.filter((item) => lineProblems(item).length > 0);
+	const chosen = items.filter((item) => selected.has(item.id!));
+	const difference = amountMinor - totals.sumMinor;
+	const balanced = written.length > 0 && amountMinor > 0 && difference === 0;
+	const status =
+		written.length === 0
+			? "Agrega la primera línea"
+			: totals.discountExceedsProducts
+				? "El descuento supera los productos"
+				: amountMinor === 0
+					? "Falta el total de la boleta"
+					: difference > 0
+						? `Faltan ${formatMoney(difference)} por anotar`
+						: difference < 0
+							? `Las líneas superan el total por ${formatMoney(-difference)}`
+							: "Cuadra con el total";
+
+	// Read out the result once the person pauses, not on every digit.
+	const spoken = `${status}. Las líneas suman ${formatMoney(totals.sumMinor)}.`;
+	const firstStatus = useRef(spoken);
+	useEffect(() => {
+		if (firstStatus.current === spoken) return;
+		firstStatus.current = "";
+		const timer = setTimeout(() => setAnnouncement(spoken), 1500);
+		return () => clearTimeout(timer);
+	}, [spoken]);
+
+	const goToLine = useCallback((id: string, cell: string) => {
+		const control = root.current?.querySelector<HTMLElement>(
+			`[data-line="${CSS.escape(id)}"] [data-cell="${cell}"]`,
+		);
+		control?.focus();
+	}, []);
+
+	useEffect(() => {
+		if (focus) goToLine(focus.id, focus.cell);
+	}, [focus, goToLine]);
+
+	const showProblems = useCallback(() => {
+		const broken = current.current.filter(
+			(item) => !isBlankLine(item) && lineProblems(item).length > 0,
+		);
+		setFlagged(new Set(broken.map((item) => item.id!)));
+		if (broken.length === 0) return false;
+		const [problem] = lineProblems(broken[0]);
+		goToLine(broken[0].id!, problem);
+		return true;
+	}, [goToLine]);
+	const pendingPaste = paste.open && Boolean(paste.text.trim());
+	// What a blocked save reported. Any change to the receipt clears it.
+	const situation = JSON.stringify([amountMinor, discountMinor, items, pendingPaste]);
+	const [blocked, setBlocked] = useState<{ message: string; situation: string } | null>(null);
+	const shownError = blocked?.situation === situation ? blocked.message : error;
+
+	function check({ allowUnfinished } = { allowUnfinished: false }): boolean {
+		const block = (message: string, target?: string) => {
+			setBlocked({ message, situation });
+			if (target) root.current?.querySelector<HTMLElement>(target)?.focus();
+			return false;
+		};
+		setBlocked(null);
+		if (pendingPaste)
+			return block(
+				"Tienes líneas pegadas sin agregar. Agrégalas o descártalas.",
+				"[data-paste-text]",
+			);
+		if (allowUnfinished) return true;
+		if (written.length === 0)
+			return block("Agrega al menos una línea o elige otra división.", '[data-cell="label"]');
+		if (showProblems()) return block("Termina las líneas marcadas antes de guardar.");
+		if (totals.discountExceedsProducts)
+			return block("Revisa el descuento de la boleta.", "#receipt-discount");
+		if (difference !== 0)
+			return block("Las líneas deben sumar el total de la boleta.", "[data-use-sum]");
+		return true;
+	}
+	useImperativeHandle(ref, () => ({ check }));
+
+	// The review page sends people here to finish the lines.
+	useEffect(() => {
+		if (window.location.hash !== "#itemization") return;
+		const timer = setTimeout(() => {
+			if (!showProblems()) root.current?.scrollIntoView({ block: "start" });
+		});
+		return () => clearTimeout(timer);
+	}, [showProblems]);
+
+	const changeItems = useCallback(
+		(update: (items: DraftItem[]) => DraftItem[]) =>
+			onChange((receipt) => ({ ...receipt, items: update(receipt.items) })),
+		[onChange],
+	);
+
+	const editLine = useCallback(
+		(id: string, change: (item: DraftItem) => DraftItem) =>
+			changeItems((lines) => lines.map((line) => (line.id === id ? change(line) : line))),
+		[changeItems],
+	);
+
+	const selectLine = useCallback((id: string, checked: boolean, range: boolean) => {
+		const order = [
+			...current.current.filter((item) => !isCharge(item)),
+			...current.current.filter(isCharge),
+		].map((item) => item.id!);
+		const from = range && rangeStart.current ? order.indexOf(rangeStart.current) : -1;
+		const to = order.indexOf(id);
+		const affected = from < 0 ? [id] : order.slice(Math.min(from, to), Math.max(from, to) + 1);
+		rangeStart.current = id;
+		setRemoved([]);
+		setSelected((before) => {
+			const next = new Set(before);
+			for (const line of affected)
+				if (checked) next.add(line);
+				else next.delete(line);
+			return next;
+		});
+	}, []);
+
+	const removeLines = useCallback(
+		(ids: string[]) => {
+			const gone = current.current.flatMap((item, index) =>
+				ids.includes(item.id!) ? [{ index, item }] : [],
+			);
+			changeItems((lines) => lines.filter((line) => !ids.includes(line.id!)));
+			setSelected(new Set());
+			const worthUndoing = gone.filter(({ item }) => !isBlankLine(item));
+			setRemoved(worthUndoing);
+			if (worthUndoing.length)
+				setAnnouncement(`Quitaste ${countLines(worthUndoing.length)}. Puedes deshacerlo.`);
+			// The button that had the focus is gone. The next one like it does not open a phone keyboard.
+			const next =
+				current.current[gone.at(-1)!.index + 1] ?? current.current[gone[0].index - 1] ?? null;
+			if (ids.length === 1 && next) goToLine(next.id!, "remove");
+			else root.current?.querySelector<HTMLElement>("[data-select-all]")?.focus();
+		},
+		[changeItems, goToLine],
+	);
+	const removeLine = useCallback((id: string) => removeLines([id]), [removeLines]);
+
+	const openPicker = useCallback(
+		(id: string, anchor: HTMLElement) =>
+			setPicker((open) => (open?.anchor === anchor ? null : { anchor, bulk: false, ids: [id] })),
+		[],
+	);
+
+	function undoRemoval() {
+		changeItems((lines) => {
+			const restored = [...lines];
+			for (const { index, item } of removed)
+				restored.splice(Math.min(index, restored.length), 0, item);
+			return restored;
+		});
+		setAnnouncement(
+			removed.length === 1 ? "La línea volvió a la boleta." : "Las líneas volvieron a la boleta.",
+		);
+		setRemoved([]);
+		setFocus({ cell: "label", id: removed[0].item.id! });
+	}
+
+	function addLine(charge: boolean) {
+		const existing = items.findLast((item) => isCharge(item) === charge);
+		if (existing && isBlankLine(existing)) return setFocus({ cell: "label", id: existing.id! });
+		if (items.length >= MAX_RECEIPT_LINES) return;
+		const line = blankLine(charge);
+		changeItems((lines) => [...lines, line]);
+		setRemoved([]);
+		setFocus({ cell: "label", id: line.id! });
+	}
+
+	function changePeople(ids: string[], people: string[] | undefined) {
+		setPicker((open) => open && { ...open, changed: true });
+		changeItems((lines) =>
+			lines.map((line) => (ids.includes(line.id!) ? { ...line, participantIds: people } : line)),
+		);
+	}
+
+	const closePicker = useCallback(
+		(returnFocus: boolean) => {
+			setPicker(null);
+			if (!picker) return;
+			if (!picker.bulk || !picker.changed) {
+				if (returnFocus) picker.anchor.focus();
+				return;
+			}
+			setSelected(new Set());
+			setAnnouncement(`${countLines(picker.ids.length)} con personas asignadas.`);
+			// The toolbar goes back to its first state, without the button that opened this.
+			if (returnFocus) root.current?.querySelector<HTMLElement>("[data-select-all]")?.focus();
+		},
+		[picker],
+	);
+
+	function moveToGroup() {
+		const toCharge = chosen.some((item) => !isCharge(item));
+		const type = toCharge ? ("charge" as const) : undefined;
+		changeItems((lines) =>
+			lines.map((line) => (selected.has(line.id!) ? { ...line, type } : line)),
+		);
+		setSelected(new Set());
+		setAnnouncement(
+			`${countLines(chosen.length)} en ${toCharge ? "los cargos" : "los productos"}.`,
+		);
+		root.current?.querySelector<HTMLElement>("[data-select-all]")?.focus();
+	}
+
+	function addPasted({ discountMinor: discount, items: lines, totalMinor }: PastedReceipt) {
+		onChange((receipt) => ({
+			discountMinor: discount ? (receipt.discountMinor ?? 0) + discount : receipt.discountMinor,
+			items: [...receipt.items.filter((item) => !isBlankLine(item)), ...lines],
+		}));
+		if (totalMinor) onAmountChange(totalMinor);
+		setRemoved([]);
+		setAnnouncement(`Agregaste ${countLines(lines.length)}.`);
+	}
+
+	function pasteInto(event: ClipboardEvent<HTMLElement>) {
+		const target = event.target as HTMLElement;
+		if (target instanceof HTMLTextAreaElement) return;
+		const text = event.clipboardData.getData("text/plain");
+		// A spreadsheet also puts a picture of the cells in the clipboard, so the text goes first.
+		if (/\S[^\n]*\n[^\n]*\S/.test(text) && target.dataset.cell === "label") {
+			event.preventDefault();
+			setPaste((before) => ({ open: true, text: [before.text, text].filter(Boolean).join("\n") }));
+			return;
+		}
+		const image = Array.from(event.clipboardData.files).find((file) =>
+			file.type.startsWith("image/"),
+		);
+		if (text || !image) return;
+		event.preventDefault();
+		onAttach(image);
+	}
+
+	function handleKeys(event: KeyboardEvent<HTMLElement>) {
+		const target = event.target as HTMLElement;
+		if (!(target instanceof HTMLInputElement) || event.nativeEvent.isComposing) return;
+		// Enter moves through the receipt. It never sends the form.
+		if (event.key === "Enter") event.preventDefault();
+		const { cell } = target.dataset;
+		const id = target.closest<HTMLElement>("[data-line]")?.dataset.line;
+		const line = items.find((item) => item.id === id);
+		if (!cell || !line || event.altKey || event.ctrlKey || event.metaKey) return;
+		const group = isCharge(line) ? charges : products;
+		const index = group.indexOf(line);
+		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+			const next = group[index + (event.key === "ArrowDown" ? 1 : -1)];
+			if (!next) return;
+			event.preventDefault();
+			goToLine(next.id!, cell);
+			return;
+		}
+		if (event.key !== "Enter") return;
+		if (cell === "label") goToLine(line.id!, "price");
+		else if (group[index + 1]) goToLine(group[index + 1].id!, "label");
+		else addLine(isCharge(line));
+	}
+
+	const row = (item: DraftItem, index: number) => (
+		<ReceiptLineRow
+			flagged={flagged.has(item.id!)}
+			item={item}
+			key={item.id}
+			number={index + 1}
+			onEdit={editLine}
+			onPeople={openPicker}
+			onRemove={removeLine}
+			onSelect={selectLine}
+			peopleNames={
+				item.participantIds
+					? participants
+							.filter((person) => item.participantIds?.includes(person.id))
+							.map((person) => person.name)
+							.join(", ") || "nadie"
+					: "todos"
+			}
+			peopleSummary={summarizePeople(item.participantIds, participants)}
+			pickerOpen={picker?.bulk === false && picker.ids[0] === item.id}
+			selected={selected.has(item.id!)}
+		/>
+	);
+
+	const sharing = participants.filter(
+		(person) =>
+			participantIds.includes(person.id) ||
+			previousShares?.[person.id] ||
+			items.some((item) => item.participantIds?.includes(person.id)),
+	);
+	const pickerLines = items.filter((item) => picker?.ids.includes(item.id!));
+	const peopleKeys = new Set(
+		pickerLines.map((item) => item.participantIds && [...item.participantIds].sort().join()),
+	);
+	const defaultNames = useMemo(
+		() =>
+			participants
+				.filter((person) => participantIds.includes(person.id))
+				.map((person) => person.name)
+				.join(", ") || "Nadie elegido todavía",
+		[participantIds, participants],
+	);
+	const showInline = sharing.length <= 3;
+	const onlyCharges = chosen.length > 0 && chosen.every(isCharge);
+
+	return (
+		<div
+			className="grid min-w-0 scroll-mt-4 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18.5rem] 2xl:grid-cols-[minmax(0,1fr)_25rem]"
+			id="itemization"
+			onKeyDown={handleKeys}
+			onPaste={pasteInto}
+			ref={root}
+		>
+			<section
+				aria-label="Líneas de la boleta"
+				className="border-line bg-paper shadow-card @container min-w-0 overflow-clip rounded-[1.75rem] border"
+			>
+				<div className="bg-paper border-line-strong sticky top-0 z-20 border-b px-2 pt-1.5 sm:px-4 [@media(max-height:30rem)]:static">
+					<div className="flex min-h-13 items-center gap-1">
+						<label className="grid size-11 shrink-0 cursor-pointer place-items-center @xl:w-9">
+							<input
+								aria-label={chosen.length ? "Quitar la selección" : "Seleccionar todas las líneas"}
+								checked={chosen.length > 0}
+								className="accent-accent size-4.5 cursor-pointer"
+								data-select-all
+								disabled={items.length === 0}
+								onChange={() => {
+									setRemoved([]);
+									setSelected(chosen.length ? new Set() : new Set(items.map((item) => item.id!)));
+								}}
+								ref={(input) => {
+									if (input)
+										input.indeterminate = chosen.length > 0 && chosen.length < items.length;
+								}}
+								type="checkbox"
+							/>
+						</label>
+						<p className="min-w-0 flex-1 truncate px-1 text-sm">
+							{chosen.length ? (
+								<strong>
+									{chosen.length}
+									<span className="@max-md:sr-only">
+										{chosen.length === 1 ? " seleccionada" : " seleccionadas"}
+									</span>
+								</strong>
+							) : removed.length ? (
+								<>Quitaste {removed.length}</>
+							) : (
+								<strong>{countLines(written.length)}</strong>
+							)}
+						</p>
+						{chosen.length ? (
+							<>
+								<Button
+									aria-expanded={Boolean(picker?.bulk)}
+									aria-haspopup="dialog"
+									className="shrink-0 px-4"
+									onClick={(event) => {
+										const anchor = event.currentTarget;
+										setPicker((open) =>
+											open ? null : { anchor, bulk: true, ids: chosen.map((item) => item.id!) },
+										);
+									}}
+								>
+									<UsersRound aria-hidden size={16} />
+									Asignar<span className="-ml-1 @max-xl:sr-only">personas</span>
+								</Button>
+								<Button
+									className="@max-lg:size-11 @max-lg:shrink-0 @max-lg:p-0 @lg:px-3"
+									onClick={moveToGroup}
+									title={onlyCharges ? "Pasar a productos" : "Pasar a cargos"}
+									variant="ghost"
+								>
+									<Truck aria-hidden size={17} />
+									<span className="@max-lg:sr-only">
+										{onlyCharges ? "Es producto" : "Es cargo"}
+									</span>
+								</Button>
+								<Button
+									className="@max-lg:size-11 @max-lg:shrink-0 @max-lg:p-0 @lg:px-3"
+									onClick={() => removeLines(chosen.map((item) => item.id!))}
+									title="Quitar seleccionadas"
+									variant="ghost"
+								>
+									<Trash2 aria-hidden size={17} />
+									<span className="@max-lg:sr-only">Quitar</span>
+								</Button>
+							</>
+						) : (
+							<>
+								{removed.length ? (
+									<Button className="px-3" onClick={undoRemoval} variant="ghost">
+										<Undo2 aria-hidden size={16} /> Deshacer
+									</Button>
+								) : null}
+								{original && !wide ? (
+									<Button
+										className="shrink-0 px-2 @sm:px-3"
+										onClick={() => setOriginalOpen(true)}
+										variant="ghost"
+									>
+										<ScanEye aria-hidden size={17} /> Original
+									</Button>
+								) : null}
+								<Button
+									aria-expanded={paste.open}
+									className={cn("shrink-0 px-2 @sm:px-3", removed.length && "@max-md:hidden")}
+									onClick={() => setPaste((before) => ({ ...before, open: !before.open }))}
+									variant="ghost"
+								>
+									<ClipboardPaste aria-hidden size={17} /> Pegar
+									<span className="-ml-1 @max-md:sr-only">líneas</span>
+								</Button>
+							</>
+						)}
+					</div>
+					<div
+						aria-hidden
+						className={cn(LINE_GRID, "text-ink-muted hidden pb-1.5 text-xs @xl:grid")}
+					>
+						<span className="col-start-2 px-2">Nombre</span>
+						<span className="px-2 text-right">Precio</span>
+						<span className="px-2 text-right">Descuento</span>
+						<span className="px-2">Para</span>
+					</div>
+				</div>
+
+				<div className="px-2 pb-5 sm:px-4">
+					{paste.open ? (
+						<ReceiptPaste
+							capacity={MAX_RECEIPT_LINES - written.length}
+							onAdd={addPasted}
+							onClose={() => setPaste({ open: false, text: "" })}
+							onTextChange={(text) => setPaste((before) => ({ ...before, text }))}
+							participants={participants}
+							text={paste.text}
+						/>
+					) : null}
+
+					{products.length ? (
+						<ol aria-label="Productos">{products.map(row)}</ol>
+					) : (
+						<p className="text-ink-muted px-2 py-5 text-sm leading-6">
+							Escribe cada producto con su precio o pega varias líneas de una vez.
+						</p>
+					)}
+					<div className="border-line border-t pt-1">
+						<Button
+							className="text-accent-strong hover:text-accent-strong px-3"
+							disabled={items.length >= MAX_RECEIPT_LINES}
+							onClick={() => addLine(false)}
+							variant="ghost"
+						>
+							<Plus aria-hidden size={17} /> Agregar producto
+						</Button>
+					</div>
+
+					<h3 className="mt-5 px-2 text-sm font-semibold">Cargos</h3>
+					<p className="text-ink-muted mb-1 px-2 text-xs leading-5">
+						Despacho, propina u otros. No reciben el descuento de la boleta.
+					</p>
+					{charges.length ? (
+						<ol aria-label="Cargos" className="border-line border-t">
+							{charges.map(row)}
+						</ol>
+					) : null}
+					<div className="border-line border-t pt-1">
+						<Button
+							className="text-accent-strong hover:text-accent-strong px-3"
+							disabled={items.length >= MAX_RECEIPT_LINES}
+							onClick={() => addLine(true)}
+							variant="ghost"
+						>
+							<Plus aria-hidden size={17} /> Agregar cargo
+						</Button>
+					</div>
+
+					<dl className="border-line-strong mt-6 grid gap-2 border-t px-2 pt-4 text-sm @xl:ml-auto @xl:max-w-md">
+						<Total label="Productos" value={formatMoney(totals.productsMinor)} />
+						{totals.lineDiscountsMinor ? (
+							<Total
+								label="Descuentos de productos"
+								value={`−${formatMoney(totals.lineDiscountsMinor)}`}
+							/>
+						) : null}
+						<div className="grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-4">
+							<dt>
+								<label htmlFor="receipt-discount">Descuento de la boleta</label>
+							</dt>
+							<dd>
+								<MoneyInput
+									aria-describedby="receipt-discount-hint"
+									aria-invalid={totals.discountExceedsProducts}
+									className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 scroll-mt-28 scroll-mb-40 rounded-xl border px-3 text-base outline-none focus:ring-3"
+									id="receipt-discount"
+									onValueChange={(value) =>
+										onChange((receipt) => ({ ...receipt, discountMinor: value }))
+									}
+									placeholder="0"
+									prefix={discountMinor ? "−" : undefined}
+									value={discountMinor || null}
+								/>
+							</dd>
+							<dd
+								className={cn(
+									"col-span-2 mt-1 text-xs leading-5",
+									totals.discountExceedsProducts ? "text-danger" : "text-ink-muted",
+								)}
+								id="receipt-discount-hint"
+							>
+								{totals.discountExceedsProducts
+									? "Supera lo que suman los productos. Revisa el monto."
+									: "Se reparte entre los productos según su precio."}
+							</dd>
+						</div>
+						<Total label="Cargos" value={formatMoney(totals.chargesMinor)} />
+						<Total label="Suma de las líneas" strong value={formatMoney(totals.sumMinor)} />
+						<Total
+							label="Total de la boleta"
+							strong
+							value={amountMinor ? formatMoney(amountMinor) : "Sin indicar"}
+						/>
+					</dl>
+					<div className="mt-2 flex min-h-11 items-center justify-end px-2">
+						{totals.sumMinor > 0 && difference !== 0 ? (
+							<Button
+								className="px-4"
+								data-use-sum
+								onClick={() => onAmountChange(totals.sumMinor)}
+								variant="secondary"
+							>
+								Usar {formatMoney(totals.sumMinor)} como total
+							</Button>
+						) : null}
+					</div>
+				</div>
+
+				{/* On a phone it rests on the navigation, and the part below hides the lines behind it. */}
+				<div
+					className="bg-paper border-line-strong after:bg-paper sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-20 border-t px-4 py-2 after:absolute after:inset-x-0 after:top-full after:h-40 lg:bottom-0 [@media(max-height:30rem)]:static"
+					onKeyDown={(event) => {
+						if (event.key === "Escape") setPeopleOpen(false);
+					}}
+				>
+					{peopleOpen ? (
+						<div
+							className={cn(
+								"border-line-strong bg-paper shadow-card absolute right-2 bottom-full z-10 mb-2 max-h-[50dvh] w-[min(22rem,calc(100%-1rem))] overflow-y-auto rounded-2xl border p-4",
+								showInline && "@xl:hidden",
+							)}
+							id="receipt-people"
+						>
+							<PeopleTotals
+								people={sharing}
+								previousShares={previousShares}
+								shares={totals.shares}
+							/>
+						</div>
+					) : null}
+					{shownError ? (
+						<p className="text-danger pt-1 pb-1.5 text-sm font-semibold" role="alert">
+							{shownError}
+						</p>
+					) : null}
+					<div className="flex min-h-12 items-center gap-3">
+						<div className="min-w-0 flex-1 text-sm">
+							<p
+								className={cn(
+									"flex min-w-0 items-start gap-1.5 font-semibold",
+									balanced && unfinished.length === 0
+										? "text-positive-strong"
+										: totals.discountExceedsProducts || difference < 0
+											? "text-danger"
+											: "text-ink",
+								)}
+							>
+								{balanced ? (
+									<CircleCheck aria-hidden className="mt-0.5 shrink-0" size={16} />
+								) : null}
+								<span className="min-w-0">{status}</span>
+							</p>
+							{unfinished.length ? (
+								<button
+									className="text-danger focus-visible:outline-danger inline-flex min-h-6 items-center gap-1.5 rounded text-left text-xs font-semibold underline underline-offset-2 focus-visible:outline-2"
+									onClick={showProblems}
+									type="button"
+								>
+									<CircleAlert aria-hidden className="shrink-0" size={14} />
+									{countLines(unfinished.length)} sin terminar
+								</button>
+							) : (
+								<p className="text-ink-muted min-h-6 truncate text-xs leading-6">
+									<span className="@max-sm:sr-only">Suma </span>
+									{formatMoney(totals.sumMinor)}
+									{amountMinor ? ` de ${formatMoney(amountMinor)}` : ""}
+								</p>
+							)}
+						</div>
+						{showInline ? (
+							<div className="hidden max-w-[62%] @xl:block">
+								<PeopleTotals
+									inline
+									people={sharing}
+									previousShares={previousShares}
+									shares={totals.shares}
+								/>
+							</div>
+						) : null}
+						<Button
+							aria-controls={peopleOpen ? "receipt-people" : undefined}
+							aria-expanded={peopleOpen}
+							className={cn("shrink-0 px-3 @sm:px-4", showInline && "@xl:hidden")}
+							onClick={() => setPeopleOpen(!peopleOpen)}
+							variant="secondary"
+						>
+							Por persona
+							<ChevronUp
+								aria-hidden
+								className={cn("transition-transform", peopleOpen && "rotate-180")}
+								size={16}
+							/>
+						</Button>
+					</div>
+				</div>
+				<p className="sr-only" role="status">
+					{announcement}
+				</p>
+			</section>
+
+			<aside
+				aria-label="Boleta original"
+				className="sticky top-4 hidden h-[calc(100dvh-2rem)] max-h-[60rem] min-w-0 xl:block"
+			>
+				{!wide ? null : original ? (
+					<ReceiptOriginalView className="h-full" original={original} />
+				) : (
+					<AttachOriginal onAttach={onAttach} />
+				)}
+			</aside>
+			{original ? (
+				<Dialog
+					onClose={() => setOriginalOpen(false)}
+					open={originalOpen && !wide}
+					title="Boleta original"
+				>
+					<ReceiptOriginalView className="h-[70dvh]" original={original} />
+				</Dialog>
+			) : null}
+
+			{picker && pickerLines.length ? (
+				<PeoplePicker
+					anchor={picker.anchor}
+					defaultNames={defaultNames}
+					key={picker.ids.join()}
+					mixed={peopleKeys.size > 1}
+					onChange={(people) => changePeople(picker.ids, people)}
+					onClose={closePicker}
+					participants={participants}
+					title={
+						picker.bulk
+							? `${countLines(pickerLines.length)} para…`
+							: `${pickerLines[0].label || "Esta línea"} es para…`
+					}
+					value={pickerLines[0].participantIds}
+				/>
+			) : null}
+		</div>
+	);
+}
+
+function Total({
+	label,
+	strong = false,
+	value,
+}: {
+	label: string;
+	strong?: boolean;
+	value: string;
+}) {
+	return (
+		<div className={cn("flex items-baseline justify-between gap-4", strong && "font-semibold")}>
+			<dt className="min-w-0">{label}</dt>
+			<dd className="shrink-0">{value}</dd>
+		</div>
+	);
+}
+
+function PeopleTotals({
+	inline = false,
+	people,
+	previousShares,
+	shares,
+}: {
+	inline?: boolean;
+	people: Participant[];
+	previousShares?: Record<string, number>;
+	shares: Record<string, number>;
+}) {
+	return (
+		<dl
+			aria-label="Lo que le toca a cada persona"
+			className={cn("grid text-sm", inline ? "auto-cols-fr grid-flow-col gap-5" : "gap-2.5")}
+		>
+			{people.map((person) => {
+				const amount = shares[person.id] ?? 0;
+				const before = previousShares?.[person.id] ?? 0;
+				return (
+					<div
+						className={cn("min-w-0", !inline && "flex items-baseline justify-between gap-4")}
+						key={person.id}
+					>
+						<dt
+							className={cn("text-ink-muted min-w-0", inline && "truncate text-xs")}
+							title={person.name}
+						>
+							{person.name}
+						</dt>
+						<dd className={cn("font-semibold", !inline && "shrink-0 text-right")}>
+							{formatMoney(amount)}
+							{previousShares && before !== amount ? (
+								<span className="text-ink-muted block text-xs font-normal">
+									antes {formatMoney(before)}
+								</span>
+							) : null}
+						</dd>
+					</div>
+				);
+			})}
+		</dl>
+	);
+}
+
+/** Beside the lines on wide screens, where the original will be. */
+function AttachOriginal({ onAttach }: { onAttach: (file: File) => void }) {
+	const input = useRef<HTMLInputElement>(null);
+	return (
+		<div className="border-line-strong grid h-64 place-content-center justify-items-center gap-4 rounded-[1.75rem] border border-dashed p-6 text-center">
+			<p className="text-ink-muted max-w-60 text-sm leading-6">
+				Adjunta la boleta para verla aquí mientras copias las líneas.
+			</p>
+			<input
+				accept={RECEIPT_CONTENT_TYPES.join(",")}
+				aria-hidden
+				className="hidden"
+				onChange={(event) => {
+					const file = event.target.files?.[0];
+					event.target.value = "";
+					if (file) onAttach(file);
+				}}
+				ref={input}
+				tabIndex={-1}
+				type="file"
+			/>
+			<Button onClick={() => input.current?.click()} variant="secondary">
+				<FileUp aria-hidden size={17} /> Elegir boleta
+			</Button>
+		</div>
+	);
+}

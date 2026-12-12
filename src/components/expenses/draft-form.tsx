@@ -32,8 +32,14 @@ import {
 	type InvalidAmounts,
 	useExpenseFields,
 } from "@/components/expenses/expense-fields";
+import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
-import { removeDraftReceipt, saveDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
+import {
+	draftReceiptUrl,
+	removeDraftReceipt,
+	saveDraft,
+	uploadDraftReceipt,
+} from "@/lib/api/expense-drafts";
 import {
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
@@ -43,6 +49,7 @@ import {
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { FORM_COLUMN } from "@/lib/const/layout";
 import { createId } from "@/lib/util/ids";
 
 interface DraftEditorProps {
@@ -190,6 +197,8 @@ function DraftForm({
 	const [laterEdits, setLaterEdits] = useState(false);
 	type Action = "review" | "save" | { base: ExpenseDraft; content: ExpenseDraftContent };
 	const [busy, setBusy] = useState<Action | null>(null);
+	const receiptEditor = useRef<ReceiptEditorHandle>(null);
+	const attachToDraft = useRef<(file: File) => void>(null);
 	const [pending, startTransition] = useTransition();
 	const merging = pending && typeof busy === "object" ? busy : null;
 	const [receiptPending, setReceiptPending] = useState(false);
@@ -235,7 +244,7 @@ function DraftForm({
 			return;
 		}
 		const target = document.getElementById(window.location.hash.slice(1));
-		if (!target) return;
+		if (!target || target.id === "itemization") return;
 		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
@@ -331,6 +340,14 @@ function DraftForm({
 
 	function save(next: "review" | "save") {
 		if (fields.focusAmountError() || locked || conflict) return;
+		if (fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true })) return;
+		if (
+			fields.unusedLineCount &&
+			!window.confirm(
+				"Al guardar esta división se quitarán las líneas y sus asignaciones. El comprobante se conserva. ¿Quieres guardar sin las líneas?",
+			)
+		)
+			return;
 		begin(next);
 		const edit = dirty ? startEdit(confirmed, content, unanswered) : undefined;
 		startTransition(async () => {
@@ -389,6 +406,8 @@ function DraftForm({
 
 	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft, discard = false) {
 		if (!discard && fields.focusAmountError()) return;
+		if (!discard && fields.itemization && !receiptEditor.current?.check({ allowUnfinished: true }))
+			return;
 		// Discarding must also resolve a lost merge response. A retry can already have
 		// advanced to our own next revision while the panel still shows the original choice.
 		const attempt =
@@ -483,7 +502,7 @@ function DraftForm({
 	const shared = current.visibility === "household";
 	const form = (
 		<form
-			className="border-line bg-paper shadow-card grid max-w-full min-w-0 gap-7 rounded-[1.75rem] border p-5 sm:p-8"
+			className="grid max-w-full min-w-0 gap-5"
 			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -491,7 +510,9 @@ function DraftForm({
 			}}
 		>
 			{loaded.recovered ? (
-				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between">
+				<div
+					className={`${FORM_COLUMN} border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-6 sm:flex-row sm:items-center sm:justify-between`}
+				>
 					<p role="status">
 						{loaded.interrupted && failure && !conflict
 							? "Conservamos lo que elegiste. Revisa el borrador y vuelve a guardar para confirmar."
@@ -525,125 +546,133 @@ function DraftForm({
 				</div>
 			) : null}
 
-			{/* The chosen version replaces these fields, so nothing can be written while it is saved. */}
-			<fieldset className="contents" disabled={Boolean(merging)}>
-				<ExpenseFields
-					draft
-					errors={errors}
-					expenseKinds={expenseKinds}
-					fields={fields}
-					isNew
-					payers={people.filter(
-						(person) =>
-							participants.some((participant) => participant.id === person.id) ||
-							person.id === fields.payerId,
-					)}
-					receipt={
-						<DraftReceipt
-							disabled={locked || conflict !== null}
-							draftId={base.id}
-							onChange={changeReceipt}
-							receipt={current.receipt}
-							shared={shared}
-							unsavedFields={dirty}
-						/>
+			<ExpenseFields
+				draft
+				disabled={Boolean(merging)}
+				errors={errors}
+				expenseKinds={expenseKinds}
+				fields={fields}
+				isNew
+				onAttachReceipt={(file) => attachToDraft.current?.(file)}
+				receiptEditorRef={receiptEditor}
+				receiptOriginal={
+					current.receipt && {
+						contentType: current.receipt.contentType,
+						filename: current.receipt.filename,
+						source: `${draftReceiptUrl(base.id)}?v=${current.version}`,
 					}
-				/>
-			</fieldset>
+				}
+				payers={people.filter(
+					(person) =>
+						participants.some((participant) => participant.id === person.id) ||
+						person.id === fields.payerId,
+				)}
+				receipt={
+					<DraftReceipt
+						attachRef={attachToDraft}
+						disabled={locked || conflict !== null}
+						draftId={base.id}
+						onChange={changeReceipt}
+						receipt={current.receipt}
+						shared={shared}
+						unsavedFields={dirty}
+					/>
+				}
+			>
+				{conflict && fields.hasAmountErrors ? (
+					<Button onClick={fields.focusAmountError} variant="secondary">
+						Revisa los montos para comparar los cambios
+					</Button>
+				) : conflict ? (
+					<DraftConflict
+						base={base}
+						edit={comparison?.edit}
+						expenseKinds={expenseKinds}
+						focusOnMount={conflict !== loaded.conflict}
+						key={conflict.version}
+						latest={conflict}
+						mine={content}
+						note={conflictNote}
+						onDiscard={() => saveMerged(storedContent(conflict), conflict, true)}
+						onSave={(merged) => saveMerged(merged, conflict)}
+						participants={[...base.participants, ...conflict.participants, ...people]}
+						pending={Boolean(merging) || receiptPending}
+						saving={Boolean(merging)}
+					/>
+				) : null}
 
-			{conflict && fields.hasAmountErrors ? (
-				<Button onClick={fields.focusAmountError} variant="secondary">
-					Revisa los montos para comparar los cambios
-				</Button>
-			) : conflict ? (
-				<DraftConflict
-					base={base}
-					edit={comparison?.edit}
-					expenseKinds={expenseKinds}
-					focusOnMount={conflict !== loaded.conflict}
-					key={conflict.version}
-					latest={conflict}
-					mine={content}
-					note={conflictNote}
-					onDiscard={() => saveMerged(storedContent(conflict), conflict, true)}
-					onSave={(merged) => saveMerged(merged, conflict)}
-					participants={[...base.participants, ...conflict.participants, ...people]}
-					pending={Boolean(merging) || receiptPending}
-					saving={Boolean(merging)}
-				/>
-			) : null}
-
-			{failure ? (
-				<p
-					className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
-					ref={failureRef}
-					role="alert"
-					tabIndex={-1}
-				>
-					{failure.message}{" "}
-					{failure.expenseId ? (
-						<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
-							Ver el gasto
-						</Link>
-					) : isClosed(failure) ? (
-						<Link className="font-semibold underline" href="/expenses/drafts">
-							Ver tus borradores
-						</Link>
-					) : null}
-				</p>
-			) : null}
-
-			<div className="border-line grid gap-4 border-t pt-5">
-				<p className="text-ink-muted flex items-start gap-2 text-sm leading-6">
-					{shared ? (
-						<UsersRound aria-hidden className="mt-1 shrink-0" size={16} />
-					) : (
-						<LockKeyhole aria-hidden className="mt-1 shrink-0" size={16} />
-					)}
-					<span>
-						<strong className="text-ink font-semibold">
-							{shared ? "Toda la casa verá lo que guardes." : "Solo tú verás lo que guardes."}
-						</strong>{" "}
-						No cambia los saldos hasta que se publique.
-					</span>
-				</p>
-				<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+				{failure ? (
 					<p
-						className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
-						ref={statusRef}
-						role="status"
+						className="border-danger/20 bg-danger/8 text-danger rounded-2xl border p-4 text-sm leading-6"
+						ref={failureRef}
+						role="alert"
 						tabIndex={-1}
 					>
-						{pending
-							? ""
-							: !dirty
-								? status
-								: laterEdits
-									? "Borrador guardado. Lo que escribiste después sigue sin guardar."
-									: "Tienes cambios sin guardar."}
+						{failure.message}{" "}
+						{failure.expenseId ? (
+							<Link className="font-semibold underline" href={`/expenses/${failure.expenseId}`}>
+								Ver el gasto
+							</Link>
+						) : isClosed(failure) ? (
+							<Link className="font-semibold underline" href="/expenses/drafts">
+								Ver tus borradores
+							</Link>
+						) : null}
 					</p>
-					<div className="flex flex-col gap-3 sm:flex-row">
-						{/* After a conflict these would fail again, so the choice above comes first. */}
-						<Button
-							disabled={locked || !dirty || conflict !== null}
-							onClick={() => save("save")}
-							variant="secondary"
+				) : null}
+
+				<div className="border-line grid gap-4 border-t pt-5">
+					<p className="text-ink-muted flex items-start gap-2 text-sm leading-6">
+						{shared ? (
+							<UsersRound aria-hidden className="mt-1 shrink-0" size={16} />
+						) : (
+							<LockKeyhole aria-hidden className="mt-1 shrink-0" size={16} />
+						)}
+						<span>
+							<strong className="text-ink font-semibold">
+								{shared ? "Toda la casa verá lo que guardes." : "Solo tú verás lo que guardes."}
+							</strong>{" "}
+							No cambia los saldos hasta que se publique.
+						</span>
+					</p>
+					<div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+						<p
+							className="text-ink-muted min-h-5 flex-1 text-sm outline-none"
+							ref={statusRef}
+							role="status"
+							tabIndex={-1}
 						>
-							<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
-						</Button>
-						<Button disabled={locked || conflict !== null} type="submit">
-							<SavingLabel saving={pending && busy === "review"}>
-								<Save aria-hidden size={18} /> Guardar y revisar
-							</SavingLabel>
-						</Button>
+							{pending
+								? ""
+								: !dirty
+									? status
+									: laterEdits
+										? "Borrador guardado. Lo que escribiste después sigue sin guardar."
+										: "Tienes cambios sin guardar."}
+						</p>
+						<div className="flex flex-col gap-3 sm:flex-row">
+							{/* After a conflict these would fail again, so the choice above comes first. */}
+							<Button
+								disabled={locked || !dirty || conflict !== null}
+								onClick={() => save("save")}
+								variant="secondary"
+							>
+								<SavingLabel saving={pending && busy === "save" && !conflict}>Guardar</SavingLabel>
+							</Button>
+							<Button disabled={locked || conflict !== null} type="submit">
+								<SavingLabel saving={pending && busy === "review"}>
+									<Save aria-hidden size={18} /> Guardar y revisar
+								</SavingLabel>
+							</Button>
+						</div>
 					</div>
 				</div>
-			</div>
+			</ExpenseFields>
 		</form>
 	);
 	return (
 		<>
-			<header className="mt-6 mb-8">
+			<header className={`${FORM_COLUMN} mt-6 mb-8`}>
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 					{shared ? "Borrador compartido" : "Borrador privado"}
 				</p>

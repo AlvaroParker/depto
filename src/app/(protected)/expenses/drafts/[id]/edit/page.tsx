@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { DraftEditor } from "@/components/expenses/draft-form";
 import { requireHouseholdPage } from "@/lib/auth/page";
+import { FORM_COLUMN } from "@/lib/const/layout";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findActiveParticipants } from "@/lib/db/participants";
@@ -27,13 +28,15 @@ export default async function EditExpenseDraftPage({
 	const { draft } = found.val;
 	if (draft.status !== "open") redirect(expenseDraftPath(draft.id));
 	return (
-		<main className="mx-auto max-w-3xl px-4 py-7 sm:px-7 sm:py-10">
-			<Link
-				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
-				href={expenseDraftPath(draft.id)}
-			>
-				← Volver al borrador
-			</Link>
+		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
+			<div className={FORM_COLUMN}>
+				<Link
+					className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
+					href={expenseDraftPath(draft.id)}
+				>
+					← Volver al borrador
+				</Link>
+			</div>
 			<DraftEditor draft={draft} expenseKinds={expenseKinds.val} participants={participants.val} />
 		</main>
 	);
