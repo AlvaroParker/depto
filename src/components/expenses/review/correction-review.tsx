@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { startTransition, useRef, useState } from "react";
 import {
 	FieldChanges,
 	ImpactList,
@@ -61,11 +61,14 @@ export function useCorrectionReview(expense: ExpenseDetail | undefined) {
 		// Dismissing a review does not accept the values shown in it.
 		const stale = next.version !== expense?.version;
 		if (!stale && !changesMoney(next)) return save(id, next);
-		setOutside(
-			stale && expense ? describeOutsideChanges(expenseFacts(expense), next.before) : null,
-		);
-		setError("");
-		setReview(next);
+		// Open with the completed preview so Escape and the decisions work from the first frame.
+		startTransition(() => {
+			setOutside(
+				stale && expense ? describeOutsideChanges(expenseFacts(expense), next.before) : null,
+			);
+			setError("");
+			setReview(next);
+		});
 		return { kind: "reviewing" };
 	}
 

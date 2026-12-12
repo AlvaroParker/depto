@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { ReviewActions } from "@/components/expenses/review/review-parts";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
@@ -60,9 +60,12 @@ export function useDuplicateReview() {
 				setError(failure.message);
 				return false;
 			}
-			setError("");
-			setLate(attempt.current.acknowledgedDuplicateIds.length > 0);
-			setDuplicates(failure.duplicates);
+			const matches = failure.duplicates;
+			startTransition(() => {
+				setError("");
+				setLate(attempt.current.acknowledgedDuplicateIds.length > 0);
+				setDuplicates(matches);
+			});
 			return true;
 		},
 	};

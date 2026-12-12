@@ -44,6 +44,7 @@ test("keeps a concurrent rename under review even after dismissal", async ({ pag
 	for (const attempt of [1, 2]) {
 		await page.getByRole("button", { name: "Guardar cambios" }).click();
 		await expect(dialog.getByRole("alert"), `review ${attempt}`).toContainText(renamed);
+		await expect(dialog.getByRole("alert")).toBeFocused();
 		await page.keyboard.press("Escape");
 		await expect(dialog).not.toBeVisible();
 	}

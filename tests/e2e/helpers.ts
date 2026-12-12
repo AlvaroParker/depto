@@ -20,7 +20,10 @@ export async function pressHistoryButton(page: Page, step: -1 | 1) {
 
 export async function selectExpenseParticipants(page: Page, names: string[]): Promise<void> {
 	const participantGroup = page.getByRole("group", { name: "¿Entre quiénes se divide?" });
-	for (const checkbox of await participantGroup.getByRole("checkbox").all()) {
+	const participants = participantGroup.getByRole("checkbox");
+	// The form can stream in after navigation. all() alone returns an empty list at that point.
+	await expect(participants.first()).toBeVisible();
+	for (const checkbox of await participants.all()) {
 		await checkbox.uncheck();
 	}
 	for (const name of names) {
