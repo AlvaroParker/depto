@@ -3,15 +3,19 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DraftActions } from "@/components/expenses/draft-actions";
 import { DraftEditor } from "@/components/expenses/draft-form";
 import { DraftSummary } from "@/components/expenses/draft-summary";
 import { forgetUnsaved, keepUnsaved } from "@/components/expenses/draft-unsaved";
 import { allocateSplitPreset, type SplitPreset } from "@/lib/split-presets";
+import { ExpenseCreateInputSchema } from "@/lib/types/expense";
 import {
+	draftToExpenseInput,
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
 	type ExpenseDraftContent,
 	type ExpenseDraftPatch,
+	ExpenseDraftPatchSchema,
 } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
 import { participantNames } from "@/lib/util/participant-names";
@@ -91,6 +95,62 @@ describe("editing a stored draft", () => {
 		cleanup();
 		forgetUnsaved("draft-1");
 		vi.unstubAllGlobals();
+	});
+
+	it("never carries discard or duplicate confirmation to a newly rendered version", async () => {
+		const actions = (version: number) => (
+			<DraftActions
+				draft={{ ...draftWith(version), canDiscard: true, visibility: "household" }}
+				householdName="Casa"
+				ready
+				sendEmail={false}
+			/>
+		);
+		const user = userEvent.setup();
+		const view = render(actions(1));
+		const possibleDuplicate = () =>
+			Response.json(
+				{
+					code: "POSSIBLE_DUPLICATE",
+					message: "Otra compra",
+					duplicates: [
+						{
+							expenseId: "earlier",
+							version: 1,
+							confidence: "low",
+							reason: "date_total",
+							matched: ["amount", "date"],
+							different: [],
+							expenseDate: "2026-02-01",
+							name: "Feria",
+							payerName: "Camila",
+							amountMinor: 20000,
+							currency: "CLP",
+						},
+					],
+				},
+				{ status: 409 },
+			);
+		const request = vi.fn(async () => possibleDuplicate());
+		vi.stubGlobal("fetch", request);
+		await user.click(screen.getByRole("button", { name: "Descartar borrador" }));
+		expect(screen.getByRole("dialog", { name: /Descartar este borrador/ })).toBeVisible();
+		view.rerender(actions(2));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(request).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Publicar gasto" }));
+		await screen.findByRole("dialog", { name: /Es la misma compra/ });
+		view.rerender(actions(3));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(request).toHaveBeenCalledTimes(1);
+
+		const delayed = Promise.withResolvers<Response>();
+		request.mockReturnValueOnce(delayed.promise);
+		await user.click(screen.getByRole("button", { name: "Publicar gasto" }));
+		view.rerender(actions(4));
+		await act(async () => delayed.resolve(possibleDuplicate()));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent(/borrador cambió/i);
 	});
 
 	it("keeps an open removal decision when an earlier image paste finally returns", async () => {
@@ -566,6 +626,57 @@ describe("editing a stored draft", () => {
 				content: { initialPaidParticipantIds: [CAMILA] },
 			});
 		});
+
+		it.each([true, false])(
+			"asks when the corrected price has the same net amount and my paid choice is %s",
+			async (paid) => {
+				const version = (number: number, discount: number, paid: string[]) =>
+					draftWith(number, {
+						amountMinor: 9_000,
+						initialPaidParticipantIds: paid,
+						itemization: {
+							discountMinor: 1_000,
+							items: [
+								{
+									...bread,
+									netAmountMinor: 6_000,
+									originalAmountMinor: 6_000 + discount,
+									lineDiscountMinor: discount,
+									participantIds: [ALVARO, CAMILA],
+								},
+								{ ...meat, netAmountMinor: 4_000 },
+							],
+						},
+					});
+				const latest = version(2, 900, paid ? [] : [CAMILA]);
+				const mine = paid ? [CAMILA] : [];
+				const saves = serve({ conflict: latest }, version(3, 900, mine));
+				const user = edit(version(1, 500, [CAMILA]));
+				const price = screen.getByLabelText("Precio del producto 1");
+				await user.clear(price);
+				await user.type(price, "6900");
+				const discount = screen.getByLabelText("Descuento del producto 1");
+				await user.clear(discount);
+				await user.type(discount, "900");
+				expect(mark()).not.toBeChecked();
+				if (paid) await user.click(mark());
+				await user.click(save());
+				const decision = () => screen.getByRole("group", { name: "Quién ya pagó su parte" });
+				expect(decision()).toBeVisible();
+				cleanup();
+				edit(latest);
+				await user.click(
+					within(decision()).getByRole("radio", {
+						name: paid ? /Tu cambio.*Camila \$2\.700/ : /Tu cambio.*Nadie/,
+					}),
+				);
+				await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+				expect(saves[1]).toMatchObject({
+					content: { initialPaidParticipantIds: mine },
+					version: 2,
+				});
+			},
+		);
 
 		it("keeps a collaborator's payment change when both editors only renamed a product", () => {
 			const base = draftWith(1, { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] });
@@ -1198,6 +1309,42 @@ describe("editing a stored draft", () => {
 			expect(saves[0].content).toEqual({ description: "Cena" });
 		},
 	);
+
+	it("clears dormant amounts when switching back to manual with both amounts blank", async () => {
+		const base = draftWith(1, {
+			expenseDate: "2026-02-01",
+			kindId: "groceries",
+			amountMinor: 9_000,
+			splitMode: "custom",
+			shareAllocations: [
+				{ participantId: ALVARO, shareAmountMinor: 6_300 },
+				{ participantId: CAMILA, shareAmountMinor: 2_700 },
+			],
+			initialPaidParticipantIds: [CAMILA],
+		});
+		const equal = draftWith(2, { ...base.content, splitMode: "equal" });
+		const cleared = draftWith(3, {
+			...base.content,
+			shareAllocations: [],
+			initialPaidParticipantIds: [],
+		});
+		const saves = serve({ conflict: equal }, cleared);
+		const user = edit(base);
+		await user.clear(screen.getByLabelText("Monto de Alvaro"));
+		await user.clear(screen.getByLabelText("Monto de Camila"));
+		await user.click(save());
+		await user.click(await screen.findByRole("radio", { name: /Tu cambio/ }));
+		await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+		const saved = { ...equal.content, ...ExpenseDraftPatchSchema.parse(saves[1].content) };
+		expect(saved).toEqual(cleared.content);
+		const converted = draftToExpenseInput(saved);
+		expect(
+			"input" in converted && ExpenseCreateInputSchema.safeParse(converted.input),
+		).toMatchObject({
+			success: false,
+			error: { issues: [{ path: ["shareAllocations"] }] },
+		});
+	});
 
 	it("keeps a missing manual amount separate from an explicit zero", async () => {
 		const first = { participantId: ALVARO, shareAmountMinor: 20_000 };

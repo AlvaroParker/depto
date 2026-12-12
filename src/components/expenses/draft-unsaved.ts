@@ -88,9 +88,15 @@ export function forgetUnsaved(draftId: string): void {
 }
 
 /** Nothing to ask: what was written here is either untouched by the newer version or already in it. */
-function withoutOverlap({ base, content, unanswered }: UnsavedDraft, stored: ExpenseDraft) {
+function withoutOverlap({ base, content, extras, unanswered }: UnsavedDraft, stored: ExpenseDraft) {
 	const theirs = storedContent(stored);
-	const { mine, overlapping } = compareRevisions(base, content, stored, unanswered);
+	const { mine, overlapping } = compareRevisions(
+		base,
+		content,
+		stored,
+		unanswered,
+		extras?.reviewedPayments,
+	);
 	return overlapping.length === 0 ? mergeDrafts(content, theirs, mine) : null;
 }
 

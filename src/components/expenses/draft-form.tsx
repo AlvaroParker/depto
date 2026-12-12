@@ -202,6 +202,7 @@ function DraftForm({
 			latestContent.current,
 			next.content ?? storedContent(next.base),
 		);
+		if (extras && !next.conflict && !next.unanswered) extras.reviewedPayments = [];
 		reload({ extras, ...next, roster: rosterAfterMerge(next.base) });
 	}
 	const fields = useExpenseFields(
@@ -448,6 +449,7 @@ function DraftForm({
 			latestContent.current,
 			error.draft,
 			unresolved,
+			latestExtras.current.reviewedPayments,
 		);
 		const asks =
 			mine.length > 0 ||
@@ -501,6 +503,7 @@ function DraftForm({
 					resume(saved, "Borrador guardado.");
 					return;
 				}
+				fields.paymentsSaved();
 				setBase(saved);
 				// The fields stay open while saving. Anything written since then is not stored yet.
 				if (later) {
@@ -852,6 +855,7 @@ function DraftForm({
 						onSave={(merged) => saveMerged(merged, conflict)}
 						participants={people}
 						pending={Boolean(merging) || receiptPending}
+						reviewedPayments={fields.extras.reviewedPayments}
 						saving={Boolean(merging)}
 					/>
 				) : null}

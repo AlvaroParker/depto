@@ -121,6 +121,8 @@ export interface FormExtras {
 	pastedText: string;
 	/** Payment marks taken back because what they settled changed. */
 	reopenedMarks: PaidMark[];
+	/** People whose payment decision was revisited during this edit. Never sent to the server. */
+	reviewedPayments: string[];
 	/** Waits in «Por productos» while another split is chosen. */
 	unusedReceipt?: UnusedReceipt;
 }
@@ -259,8 +261,17 @@ export function useExpenseFields(
 	const [appliedCopy, setAppliedCopy] = useState<Omit<AppliedPreset, "state"> | null>(null);
 	/** Marks taken back because what they settled changed. The person decides again. */
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
+	const [reviewedPayments, setReviewedPayments] = useState(initial.extras?.reviewedPayments ?? []);
+	function rememberPayments(ids: string[]) {
+		setReviewedPayments((current) => [...new Set([...current, ...ids])]);
+	}
+	function paymentsSaved() {
+		// A response for an earlier edit cannot settle a choice made while it was in flight.
+		setReviewedPayments((current) => (current === reviewedPayments ? [] : current));
+	}
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
+		rememberPayments([...ids]);
 		setPaidMarks((current) => current.filter((mark) => !ids.has(mark.participantId)));
 		setReopenedMarks((current) => [
 			...current.filter((mark) => !ids.has(mark.participantId)),
@@ -537,6 +548,7 @@ export function useExpenseFields(
 			marks.filter((mark) => mark.participantId !== participantId);
 		const amount = paymentAmount(participantId);
 		if (paid && !amount) return;
+		if (itemization && paid) rememberPayments([participantId]);
 		setPaidMarks((current) => [
 			...others(current),
 			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),
@@ -666,7 +678,7 @@ export function useExpenseFields(
 		dropUnusedReceipt,
 		eligibleInitialPaidParticipants,
 		expenseDate,
-		extras: { pastedText, reopenedMarks, unusedReceipt } satisfies FormExtras,
+		extras: { pastedText, reopenedMarks, reviewedPayments, unusedReceipt } satisfies FormExtras,
 		financialFieldsLocked,
 		focusAmountError,
 		focusPaidError,
@@ -681,6 +693,7 @@ export function useExpenseFields(
 		name,
 		names,
 		paidWithoutAmount,
+		paymentsSaved,
 		participantIds,
 		participants,
 		payerId,

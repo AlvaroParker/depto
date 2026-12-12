@@ -117,6 +117,10 @@ export function draftPatch(
 	stored: ExpenseDraftContent,
 ): Partial<ExpenseDraftContent> {
 	const patch = changedFields(content, stored);
+	// An equal split hides any manual amounts left in storage. Switching back
+	// must replace those too, even when every input was deliberately cleared.
+	if (stored.splitMode === "equal" && content.splitMode !== "equal")
+		patch.shareAllocations = content.shareAllocations;
 	const { initialPaidParticipantIds } = content;
 	return initialPaidParticipantIds.length > 0 && DEBT_FIELDS.some((field) => field in patch)
 		? { ...patch, initialPaidParticipantIds }
@@ -235,9 +239,10 @@ export function compareRevisions(
 	mine: ExpenseDraftContent,
 	latest: ExpenseDraft,
 	edit?: DraftEdit,
+	reviewedPayments: string[] = [],
 ): DraftComparison {
 	const original = storedContent(opened);
-	const base = edit ? storedContent(edit.from) : original;
+	const base = edit && edit.from.version !== opened.version ? storedContent(edit.from) : original;
 	const theirs = storedContent(latest);
 	// If there are unseen revisions we cannot tell whether a collaborator undid our
 	// edit. With one new revision, only a change since opening or confirming it matters.
@@ -248,20 +253,33 @@ export function compareRevisions(
 				!sameField(field, original, base) ||
 				!sameField(field, base, theirs),
 		) ?? [];
-	// Both editors can finish the same receipt but disagree about a payment. Reconfirming a mark
-	// for a new amount or payer is a decision even when the list of paid IDs stayed the same.
+	// Both editors can finish the same receipt but disagree about a payment. An editor can
+	// confirm the mark again even when correcting a price and discount restores the old net.
 	if (
-		base.initialPaidParticipantIds.length &&
 		!sameField("initialPaidParticipantIds", mine, theirs) &&
 		DEBT_FIELDS.every((field) => sameField(field, mine, theirs))
 	) {
-		const people = [...(edit?.from ?? opened).participants, ...latest.participants];
-		const order = new Set(people.sort((a, b) => a.sortOrder - b.sortOrder).map(({ id }) => id));
-		const contested = unsettledMarks(base, mine, [...order]).some(
-			({ participantId }) =>
-				mine.initialPaidParticipantIds.includes(participantId) !==
-				theirs.initialPaidParticipantIds.includes(participantId),
-		);
+		const people = [
+			...opened.participants,
+			...(edit?.from.participants ?? []),
+			...latest.participants,
+		];
+		const order = [
+			...new Set(people.sort((a, b) => a.sortOrder - b.sortOrder).map(({ id }) => id)),
+		];
+		const differs = (id: string) =>
+			mine.initialPaidParticipantIds.includes(id) !== theirs.initialPaidParticipantIds.includes(id);
+		const contested = (base === original ? [base] : [base, original]).some((before) => {
+			if (!before.initialPaidParticipantIds.some(differs)) return false;
+			// A new mark or an ordinary uncheck is still a one-sided change.
+			const reconsidered = before.initialPaidParticipantIds.some(
+				(id) => reviewedPayments.includes(id) && differs(id),
+			);
+			return (
+				reconsidered ||
+				unsettledMarks(before, mine, order).some(({ participantId }) => differs(participantId))
+			);
+		});
 		if (contested) disputed.push("initialPaidParticipantIds");
 	}
 	return compareDrafts(base, mine, theirs, disputed);
@@ -408,6 +426,7 @@ export function carryExtras(
 		extras && {
 			...extras,
 			reopenedMarks: sameDivision ? extras.reopenedMarks : [],
+			reviewedPayments: sameDivision ? extras.reviewedPayments : [],
 			unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
 		}
 	);

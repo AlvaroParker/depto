@@ -298,6 +298,7 @@ interface DraftConflictProps {
 	/** The roster whose labels the person has already reviewed in the form. */
 	participants: Participant[];
 	pending: boolean;
+	reviewedPayments: string[];
 	saving: boolean;
 }
 
@@ -317,6 +318,7 @@ export function DraftConflict({
 	onSave,
 	participants,
 	pending,
+	reviewedPayments,
 	saving,
 }: DraftConflictProps) {
 	const id = useId();
@@ -328,7 +330,7 @@ export function DraftConflict({
 		mine: onlyMine,
 		overlapping,
 		theirs: onlyTheirs,
-	} = compareRevisions(base, mine, latest, edit);
+	} = compareRevisions(base, mine, latest, edit, reviewedPayments);
 	// A namesake added in the competing version must not take a number already
 	// shown in the form. Keep household order for remainder pesos in both splits.
 	const known = new Set(participants.map(({ id }) => id));
