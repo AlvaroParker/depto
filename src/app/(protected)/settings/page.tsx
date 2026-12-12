@@ -1,9 +1,10 @@
-import { Building2, KeyRound, type LucideIcon, Tags } from "lucide-react";
+import { Building2, Download, KeyRound, type LucideIcon, Tags } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 import { ConnectedApplications } from "@/components/settings/connected-applications";
 import { EmailSettings } from "@/components/settings/email-settings";
+import { ExportSettings } from "@/components/settings/export-settings";
 import { HouseholdSettings } from "@/components/settings/household-settings";
 import { PasswordSettings } from "@/components/settings/password-settings";
 import { ProfileSettings } from "@/components/settings/profile-settings";
@@ -97,6 +98,15 @@ export default async function SettingsPage() {
 						iconClassName="bg-ink/6 text-ink"
 						title="Tus casas"
 					/>
+					{membership ? (
+						<SettingsLink
+							description="Descarga tus gastos, reembolsos y comprobantes."
+							href="#exportar"
+							icon={Download}
+							iconClassName="bg-accent/10 text-accent-strong"
+							title="Exportar datos"
+						/>
+					) : null}
 				</div>
 				{membership && canManage ? (
 					<HouseholdSettings initialName={membership.householdName} />
@@ -113,6 +123,13 @@ export default async function SettingsPage() {
 					key={context.sessionId}
 					initialGrants={grantsResult.ok ? grantsResult.val : []}
 				/>
+				{membership ? (
+					<ExportSettings
+						canManage={canManage}
+						householdName={membership.householdName}
+						key={membership.participantId + membership.role}
+					/>
+				) : null}
 				<div className="border-line mt-8 border-t pt-6 lg:hidden">
 					<SignOutButton showLabel />
 				</div>
