@@ -5,11 +5,14 @@ import { notFound } from "next/navigation";
 import { getPageContext, requireHouseholdPage } from "@/lib/auth/page";
 import { ReimbursementList } from "@/components/expenses/reimbursement-list";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
+import { ItemizedReceipt } from "@/components/expenses/itemized-receipt";
 import { ReceiptField } from "@/components/expenses/receipt-field";
 import { ReceiptViewer } from "@/components/expenses/receipt-viewer";
 import { findExpenseById } from "@/lib/db/expenses";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
+import { findActiveParticipants } from "@/lib/db/participants";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
 
 interface ExpenseDetailPageProps {
 	params: Promise<{ id: string }>;
@@ -30,6 +33,18 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	const expense = result.val;
 	const bankTransferDetails = await findBankTransferDetails(actor.householdId, expense.payer.id);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
+	// Only itemized expenses name people line by line, so only they need the current roster.
+	const members = expense.itemization ? await findActiveParticipants(actor.householdId) : null;
+	if (members?.err) throw new Error("Could not load household members.");
+	const breakdown =
+		expense.itemization && members
+			? buildReceiptBreakdown({
+					activeParticipantIds: new Set(members.val.map((member) => member.id)),
+					expense,
+					itemization: expense.itemization,
+					viewerParticipantId: actor.participantId,
+				})
+			: null;
 	return (
 		<main className="mx-auto max-w-5xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<div className="flex items-center justify-between gap-4">
@@ -74,10 +89,23 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				currency={expense.currency}
 				currentUser={{ participantId: actor.participantId }}
 				initialShares={expense.shares}
+				itemized={breakdown !== null}
 				payeeBankTransferDetails={bankTransferDetails.val}
 				payeeName={expense.payer.name}
 				splitMode={expense.splitMode}
 			/>
+
+			{breakdown ? (
+				<ItemizedReceipt
+					breakdown={breakdown}
+					currency={expense.currency}
+					source={
+						[expense.merchantName, expense.folio ? `N.º ${expense.folio}` : null]
+							.filter(Boolean)
+							.join(" · ") || null
+					}
+				/>
+			) : null}
 
 			<section className="border-line mt-4 grid min-w-0 gap-3 rounded-2xl border border-dashed p-5 sm:grid-cols-[auto_1fr] sm:items-center">
 				<Paperclip aria-hidden className="text-ink-faint" size={21} />

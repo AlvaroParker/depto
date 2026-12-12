@@ -32,6 +32,8 @@ interface ReimbursementListProps {
 	currency: string;
 	currentUser: { participantId: string };
 	initialShares: ExpenseShare[];
+	/** The amounts come from the products each person shares. */
+	itemized?: boolean;
 	payeeBankTransferDetails: BankTransferDetails | null;
 	payeeName: string;
 	splitMode: ExpenseSplitMode;
@@ -42,6 +44,7 @@ export function ReimbursementList({
 	currency,
 	currentUser,
 	initialShares,
+	itemized = false,
 	payeeBankTransferDetails,
 	payeeName,
 	splitMode,
@@ -172,11 +175,13 @@ export function ReimbursementList({
 					</p>
 				</div>
 				<span className="text-ink-muted text-xs">
-					{splitMode === "open"
-						? "Cuenta abierta"
-						: splitMode === "custom"
-							? "Montos específicos"
-							: `Exacta entre ${shares.length}`}
+					{itemized
+						? "Según los productos"
+						: splitMode === "open"
+							? "Cuenta abierta"
+							: splitMode === "custom"
+								? "Montos específicos"
+								: `Exacta entre ${shares.length}`}
 				</span>
 			</div>
 			<div className="divide-line divide-y">
