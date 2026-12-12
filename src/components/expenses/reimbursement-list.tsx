@@ -89,6 +89,7 @@ export function ReimbursementList({
 	const [dialog, setDialog] = useState<{
 		action: "payment" | "revert" | "amount";
 		share: ExpenseShare;
+		rejectedAt?: ExpenseShare[];
 	} | null>(null);
 	const [amountValue, setAmountValue] = useState("");
 	const openShareAmount = parseClpAmount(amountValue);
@@ -105,7 +106,21 @@ export function ReimbursementList({
 	const amountShare = dialog?.action === "amount" ? selected : null;
 	const proofChanged =
 		selected && selected.paymentProof?.uploadedAt !== dialog?.share.paymentProof?.uploadedAt;
-	if (
+	// Only a rejected payment can start a fresh review in place. A correction may have
+	// replaced the share. Never carry its proof or switch either party to the payment.
+	if (dialog?.rejectedAt && dialog.rejectedAt !== initialShares) {
+		const next = shares.find(
+			(share) =>
+				canPay &&
+				share.participant.id === dialog.share.participant.id &&
+				share.paidToParticipantId === dialog.share.paidToParticipantId &&
+				share.status === "pending" &&
+				remainingMinor(share) > 0 &&
+				!share.paymentProof,
+		);
+		setDialog(next ? { action: "payment", share: next } : null);
+		if (!next) setError("El gasto cambió. No registramos ningún pago. Revisa la división.");
+	} else if (
 		dialog &&
 		(!canPay ||
 			!selected ||
@@ -214,16 +229,27 @@ export function ReimbursementList({
 			if (result.err) {
 				const changed =
 					result.val.code === SHARE_CHANGED_CODE || result.val.code === SHARE_NOT_FOUND_CODE;
-				setError(changed ? SHARE_CHANGED_MESSAGE : result.val.message);
-				if (
-					changed ||
-					result.val.code === PAYMENT_CHANGED.code ||
-					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
-				) {
-					setDialog(null);
+				if (result.val.code === PAYMENT_CHANGED.code || result.val.code === PAYMENT_PROOF_UNCONFIRMED.code) {
+					setError(result.val.message);
 					setFile(null);
+					setDialog(null);
 					router.refresh();
+					return;
 				}
+				if (!changed) {
+					setError(result.val.message);
+					return;
+				}
+				startTransition(() => {
+					setError(SHARE_CHANGED_MESSAGE);
+					setFile(null);
+					setDialog((open) =>
+						open === dialog && open?.share.status === "pending"
+							? { ...open, rejectedAt: initialShares }
+							: open,
+					);
+					router.refresh();
+				});
 				return;
 			}
 			finishUpdate(result.val);

@@ -94,7 +94,6 @@ export function unsupportedPaymentCurrencyResponse() {
 	});
 }
 
-
 export function shareNotFoundResponse() {
 	return NextResponse.json(
 		{ code: SHARE_NOT_FOUND_CODE, message: "No encontramos ese reembolso." },

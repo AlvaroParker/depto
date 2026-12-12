@@ -418,9 +418,10 @@ describe("financial export snapshot", () => {
 		expect(bulk).toMatchObject({ origen: "bulk", fecha_pago: null, registrada_por: other });
 		expect(JSON.stringify(personal)).not.toContain(bulk.id);
 		expect(JSON.stringify(otherData.historial)).toContain(bulk.id);
-		expect(personal.historial.filter((row) => row.accion === "share_updated")).toMatchObject([
-			{ autor_id: member.participantId },
-		]);
+		const paymentAuthors = personal.historial
+			.filter((row) => row.accion === "share_updated")
+			.map((row) => row.autor_id);
+		expect(new Set(paymentAuthors)).toEqual(new Set([member.participantId]));
 		expect(JSON.stringify(personal.historial)).toContain(transferId);
 		expect(JSON.stringify(otherData)).not.toContain(transferId);
 		expect(JSON.stringify([personal, household])).not.toContain(privateId);

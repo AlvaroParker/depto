@@ -416,7 +416,13 @@ describe("bulk payments", () => {
 	it("keeps an existing proof if the currency changes while reopening a share", async () => {
 		const target = await sharedWithCamila("Agua", 6_000);
 		const share = target.shares.find((row) => row.participant.id === ALVARO_ACTOR.participantId)!;
-		await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR);
+		const attached = await attachPaymentProofToShare(
+			share.id,
+			PROOF,
+			ALVARO_ACTOR,
+			share.remainingMinor ?? share.shareAmountMinor,
+		);
+		expect(attached.kind).toBe("attached");
 		const keys = await storedObjectKeys();
 		expect(keys).toHaveLength(1);
 		state.database = interceptNextBatch(bindings.database, async (commit) => {
