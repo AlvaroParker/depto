@@ -37,6 +37,8 @@ interface UnsavedDraft {
 	editor?: symbol;
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
+	/** A conflict already shown in this tab can be newer than the cached page on Forward. */
+	conflict?: ExpenseDraft;
 	content: ExpenseDraftContent;
 	extras?: FormExtras;
 	roster?: DraftRoster;
@@ -111,8 +113,10 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	unanswered?: DraftEdit;
 	recovered?: boolean;
 } {
-	const unsaved = readUnsaved(stored.id);
-	if (!unsaved) return { base: stored };
+	const kept = readUnsaved(stored.id);
+	if (!kept) return { base: stored };
+	const { conflict, ...unsaved } = kept;
+	if (conflict && conflict.version > stored.version) stored = conflict;
 	const confirmed = unsaved.unanswered?.from ?? unsaved.base;
 	// An edit reversed after a lost response still needs saving against its committed version.
 	if (holdsEdit(stored, unsaved.unanswered))

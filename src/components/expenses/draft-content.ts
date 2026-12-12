@@ -117,10 +117,16 @@ export function draftPatch(
 	stored: ExpenseDraftContent,
 ): Partial<ExpenseDraftContent> {
 	const patch = changedFields(content, stored);
-	// An equal split hides any manual amounts left in storage. Switching back
-	// must replace those too, even when every input was deliberately cleared.
-	if (stored.splitMode === "equal" && content.splitMode !== "equal")
+	// The server may have confirmed a later manual split while this receipt
+	// was already being edited. Receipt saves never change the hidden split.
+	if (content.itemization) {
+		delete patch.splitMode;
+		delete patch.shareAllocations;
+	} else if (stored.splitMode === "equal" && content.splitMode !== "equal") {
+		// An equal split hides any manual amounts left in storage. Switching back
+		// must replace those too, even when every input was deliberately cleared.
 		patch.shareAllocations = content.shareAllocations;
+	}
 	const { initialPaidParticipantIds } = content;
 	return initialPaidParticipantIds.length > 0 && DEBT_FIELDS.some((field) => field in patch)
 		? { ...patch, initialPaidParticipantIds }
@@ -253,12 +259,8 @@ export function compareRevisions(
 				!sameField(field, original, base) ||
 				!sameField(field, base, theirs),
 		) ?? [];
-	// Both editors can finish the same receipt but disagree about a payment. An editor can
-	// confirm the mark again even when correcting a price and discount restores the old net.
-	if (
-		!sameField("initialPaidParticipantIds", mine, theirs) &&
-		DEBT_FIELDS.every((field) => sameField(field, mine, theirs))
-	) {
+	if (!sameField("initialPaidParticipantIds", mine, theirs)) {
+		const sameDivision = DEBT_FIELDS.every((field) => sameField(field, mine, theirs));
 		const people = [
 			...opened.participants,
 			...(edit?.from.participants ?? []),
@@ -270,13 +272,21 @@ export function compareRevisions(
 		const differs = (id: string) =>
 			mine.initialPaidParticipantIds.includes(id) !== theirs.initialPaidParticipantIds.includes(id);
 		const contested = (base === original ? [base] : [base, original]).some((before) => {
-			if (!before.initialPaidParticipantIds.some(differs)) return false;
-			// A new mark or an ordinary uncheck is still a one-sided change.
-			const reconsidered = before.initialPaidParticipantIds.some(
-				(id) => reviewedPayments.includes(id) && differs(id),
-			);
+			// Restoring the original choice is an edit too, even if another person
+			// also changed a product or the answer to our save was still on the way.
+			const marked = before.initialPaidParticipantIds;
+			if (
+				reviewedPayments.some(
+					(id) =>
+						differs(id) && marked.includes(id) === mine.initialPaidParticipantIds.includes(id),
+				)
+			)
+				return true;
+			// On different divisions the whole financial choice stays together.
+			// On identical ones, check what each prior payment was meant to settle.
+			if (!sameDivision || !marked.some(differs)) return false;
 			return (
-				reconsidered ||
+				marked.some((id) => reviewedPayments.includes(id) && differs(id)) ||
 				unsettledMarks(before, mine, order).some(({ participantId }) => differs(participantId))
 			);
 		});

@@ -228,6 +228,10 @@ function DraftForm({
 	const projected = {
 		// A recovered choice can have different lines and split details from the stored version.
 		...initial,
+		// Products leave the manual split dormant. Preserve the last confirmed
+		// amounts, including a cleared list, throughout successive saves.
+		splitMode: stored.splitMode,
+		shareAllocations: stored.shareAllocations,
 		...written,
 		merchantRut: merchantRut.trim() || null,
 		receiptType: receiptType.trim() || null,
@@ -286,6 +290,7 @@ function DraftForm({
 			draftRoster(page, participants, referenced, content, people, fields.extras.unusedReceipt),
 		);
 	const dirty =
+		Boolean(conflict) ||
 		Boolean(unanswered) ||
 		fields.hasAmountErrors ||
 		Object.keys(changedFields(content, stored)).length > 0;
@@ -348,11 +353,23 @@ function DraftForm({
 			: { base, ...current };
 		keepUnsaved({
 			...kept,
+			conflict: merging ? undefined : (conflict ?? undefined),
 			editor,
 			roster: merging ? rosterAfterMerge(merging.base) : roster,
 			unanswered,
 		});
-	}, [base, dirty, editor, hasUnsent, roster, rosterAfterMerge, merging, snapshot, unanswered]);
+	}, [
+		base,
+		conflict,
+		dirty,
+		editor,
+		hasUnsent,
+		roster,
+		rosterAfterMerge,
+		merging,
+		snapshot,
+		unanswered,
+	]);
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
@@ -503,7 +520,8 @@ function DraftForm({
 					resume(saved, "Borrador guardado.");
 					return;
 				}
-				fields.paymentsSaved();
+				fields.draftSaved(saved.content);
+				if (!sameField("shareAllocations", initial, saved.content)) setUnreviewed(null);
 				setBase(saved);
 				// The fields stay open while saving. Anything written since then is not stored yet.
 				if (later) {

@@ -26,11 +26,20 @@ import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import type { PresetAllocation, PresetCatalog, SplitPreset } from "@/lib/split-presets";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
-import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
+import type {
+	DraftItemization,
+	ExpenseDraftContent,
+	ExpenseDraftPatch,
+} from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
-import { equalShares, paidWithoutAmountError, type Shares } from "@/lib/util/expense-shares";
+import {
+	equalShares,
+	manualAmounts,
+	paidWithoutAmountError,
+	type Shares,
+} from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
 import { participantNames } from "@/lib/util/participant-names";
 import { cn } from "@/lib/util/cn";
@@ -265,9 +274,20 @@ export function useExpenseFields(
 	function rememberPayments(ids: string[]) {
 		setReviewedPayments((current) => [...new Set([...current, ...ids])]);
 	}
-	function paymentsSaved() {
+	function draftSaved(saved: ExpenseDraftContent) {
 		// A response for an earlier edit cannot settle a choice made while it was in flight.
 		setReviewedPayments((current) => (current === reviewedPayments ? [] : current));
+		if (saved.itemization || saved.splitMode === "equal") return;
+		setSharesEdited(true);
+		// Once saved, the calculated remainder is the payer's own recorded amount,
+		// just as it would be on reopening the draft. Preserve any more recent input.
+		const id = saved.paidByParticipantId;
+		if (saved.splitMode !== "open" || !id) return;
+		const amount = manualAmounts(saved)[id];
+		if (amount !== undefined)
+			setShareAmounts((current) =>
+				current[id] === shareValues[id] ? { ...current, [id]: amount } : current,
+			);
 	}
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
@@ -548,7 +568,7 @@ export function useExpenseFields(
 			marks.filter((mark) => mark.participantId !== participantId);
 		const amount = paymentAmount(participantId);
 		if (paid && !amount) return;
-		if (itemization && paid) rememberPayments([participantId]);
+		if (paid) rememberPayments([participantId]);
 		setPaidMarks((current) => [
 			...others(current),
 			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),
@@ -693,7 +713,7 @@ export function useExpenseFields(
 		name,
 		names,
 		paidWithoutAmount,
-		paymentsSaved,
+		draftSaved,
 		participantIds,
 		participants,
 		payerId,
