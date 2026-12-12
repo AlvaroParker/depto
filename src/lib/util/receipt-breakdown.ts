@@ -8,6 +8,8 @@ export interface ReceiptPerson {
 	/** The person kept their history but is no longer a member of the household. */
 	leftHousehold: boolean;
 	name: string;
+	/** For collapsed rows: shorter than a very long name, yet still naming only this person. */
+	shortName: string;
 	totalMinor: number;
 }
 
@@ -35,6 +37,28 @@ function sum(amounts: number[]): number {
 	return amounts.reduce((total, amount) => total + amount, 0);
 }
 
+/** Names up to this length fit in a collapsed row as they are. */
+const LONG_NAME_LENGTH = 24;
+
+/** Ignores case and accents, because "José" and "jose" do not tell two people apart. */
+function comparable(name: string): string {
+	return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** The fewest leading words of a very long name that nobody else in the purchase shares. */
+function shortenName(name: string, otherNames: string[]): string {
+	if (name.length <= LONG_NAME_LENGTH) return name;
+	const words = name.split(/\s+/);
+	for (let count = 1; count < words.length; count++) {
+		// "Camila de" is not a name, so never stop at a lowercase particle.
+		if (/^\p{Ll}/u.test(words[count - 1])) continue;
+		const candidate = words.slice(0, count).join(" ");
+		const prefix = `${comparable(candidate)} `;
+		if (otherNames.every((other) => !`${comparable(other)} `.startsWith(prefix))) return candidate;
+	}
+	return name;
+}
+
 /**
  * Arranges a stored itemization for display. Every amount comes from the persisted lines, and
  * totals are added up from them so that `reconciles` compares two independent records.
@@ -56,6 +80,12 @@ export function buildReceiptBreakdown({
 		itemCount: 0,
 		leftHousehold: !activeParticipantIds.has(participant.id),
 		name: participant.name,
+		shortName: shortenName(
+			participant.name,
+			expense.shares.flatMap((share) =>
+				share.participant.id === participant.id ? [] : [share.participant.name],
+			),
+		),
 		totalMinor: 0,
 	}));
 	const lines = itemization.items.map((item): ReceiptLine => {

@@ -63,6 +63,27 @@ describe("buildReceiptBreakdown", () => {
 	});
 
 	it.each([
+		["alone", "Beto", "Camila"],
+		["next to the same first name", "camila Rojas", "Camila Eugenia"],
+		["next to the same first names", "Cámila Eugenia Soto", "Camila Eugenia de los Ángeles"],
+		[
+			"next to the same full name",
+			"Camila Eugenia de los Ángeles Montenegro",
+			"Camila Eugenia de los Ángeles Montenegro",
+		],
+	])("shortens a very long name %s without making it ambiguous", (_, other, shortName) => {
+		const { expense, itemization } = purchase();
+		const [camila, neighbor, ana] = expense.shares;
+		camila.participant.name = "Camila Eugenia de los Ángeles Montenegro";
+		neighbor.participant.name = other;
+
+		const { people } = buildReceiptBreakdown({ ...context, expense, itemization });
+
+		expect(people[0]).toMatchObject({ name: camila.participant.name, shortName });
+		expect(people[2].shortName).toBe(ana.participant.name);
+	});
+
+	it.each([
 		["the recorded total", { amountMinor: 9_001 }],
 		["a recorded share", { movePesos: 1 }],
 		["a participant without a recorded share", { dropShare: true }],
