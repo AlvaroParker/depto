@@ -170,7 +170,8 @@ can be saved in a draft but prevents publication. In a manual split an empty amo
 Enter zero explicitly for a person who owes nothing. Entering the total later preserves those
 zeros. Supply at most one amount per person. If an older draft has conflicting amounts, the
 editor shows the saved values and leaves that person's amount blank for an explicit choice.
-Saving unrelated fields keeps the stored division.
+Saving unrelated fields keeps the stored division. Resolve the conflicting entries before
+replacing the list of amounts. Selecting someone again restores their amount if they had one.
 
 `itemization` holds the receipt lines and `discountMinor`, an optional discount for the whole receipt.
 When there are lines, they decide the split, and `splitMode` and `shareAllocations` are ignored. Each
@@ -186,13 +187,17 @@ line has:
 
 Any of these may be missing or not add up until the draft is published. A printed price alone
 counts as a started line. Complete the line or remove it before publishing. The printed price
-minus the line discount must equal the net amount.
+minus the line discount must equal the net amount. Editing the printed price alone keeps a
+separately reported net amount until you enter the missing discount. Enter zero to confirm
+there was no discount. For an ordinary price, send only `netAmountMinor`. An explicit
+`originalAmountMinor: null` with a reported net means the printed price is still missing.
 
 A line without an ID keeps the ID of an identical stored line when one exists. Repeated IDs are refused.
 
 Nobody can start as paid with $0. An equal split can produce that by itself, when the total has fewer
 pesos than people. `review` and publishing then return an `initialPaidParticipantIds` error that
-names each person.
+names each person. If someone was marked paid before their share was assigned, an unrelated
+edit keeps the mark visible. Remove it or review that person's payment when assigning their share.
 
 ## Building on drafts
 

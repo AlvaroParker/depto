@@ -27,6 +27,10 @@ migrations must already be applied. `initialize` reports `serverInfo.version` as
     connection. Tokens it already holds without draft scopes still work.
   - Drafts are kept. Rolling forward restores the registrations, and any connection that was not
     replaced meanwhile.
+- **Receipts with charges.** Once a draft or expense includes a `charge`, the oldest safe Worker
+  is `a41b2700`. Older Workers drop the line type and can redistribute the receipt discount
+  across charges when publishing a draft or changing only an expense description. Deploying a
+  newer version afterwards cannot recover the original split automatically.
 
 ## Upgrade to 2.1.0
 

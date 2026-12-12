@@ -83,6 +83,11 @@ instalación creada antes de las casas, lee primero la
 primero tendrán que verificar la dirección en Ajustes. Lee
 [Acceso a la cuenta](docs/account-access.md) antes de publicar.
 
+Si ya hay gastos o borradores con cargos como despacho o propina, usa el Worker de
+`a41b2700` o uno posterior para volver a una versión anterior. Las versiones previas
+tratan los cargos como productos. Al editar incluso la descripción de un gasto pueden
+aplicarles parte del descuento global y cambiar cuánto debe cada persona.
+
 ## Casas y roles
 
 Una instalación puede alojar varias casas. Cada cuenta participa en una o más, con un rol propio en
