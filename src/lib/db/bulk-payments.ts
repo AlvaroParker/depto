@@ -113,8 +113,6 @@ export async function previewBulkPayment(
 /**
  * Finds the payment this confirmation already recorded for this actor, even if all of it was
  * reopened, recalculated, or voided since. A late retry must never look like a new payment.
- *
- * Payments confirmed before the transfer ledger are found through the shares that still carry them.
  */
 export async function findRecordedBulkPayment(
 	actor: MemberActor,
@@ -137,19 +135,7 @@ export async function findRecordedBulkPayment(
 				 JOIN participants p ON p.id = r.creditor_id
 				 WHERE r.user_id = ?5 AND r.idempotency_key IN (' bulk:' || ?1, ' bulk:' || ?6)
 				   AND r.debtor_id = ?2 AND r.creditor_id = ?3 AND r.household_id = ?4
-				   AND r.debtor_id = (${activeParticipantIdSql("?4", "?5")})
-				 UNION ALL
-				 SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at), s.bulk_payment_id = ?6,
-				        0, NULL
-				 FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id
-				 JOIN participants p ON p.id = s.paid_to_participant_id
-				 WHERE s.bulk_payment_id IN (?1, ?6) AND s.status = 'paid'
-				   AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
-				   AND e.household_id = ?4
-				   AND s.participant_id = (${activeParticipantIdSql("?4", "?5")})
-				 GROUP BY p.id, p.name, p.slug, p.sort_order, s.bulk_payment_id
-				 LIMIT 1`,
+				   AND r.debtor_id = (${activeParticipantIdSql("?4", "?5")})`,
 			)
 			.bind(
 				confirmationToken,

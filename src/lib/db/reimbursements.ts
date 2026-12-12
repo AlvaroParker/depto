@@ -13,6 +13,7 @@ import {
 	ExpenseReimbursementSchema,
 } from "@/lib/types/reimbursement";
 import type { PaymentProofStorageMetadata, PreviousPaymentProof } from "@/lib/types/payment-proof";
+import type { TransferLine } from "@/lib/types/transfer";
 
 /**
  * Every transfer applied to an expense, including amounts released since. A transfer that returned
@@ -145,12 +146,18 @@ export async function lookupReimbursement(
 	} as const;
 }
 
+/**
+ * Records an exact transfer, or nothing if the eligible expenses cannot take all of it. With
+ * `reviewed`, it is also recorded only if it pays exactly those lines at those expense versions.
+ * Use `recordReviewedTransfer` for that.
+ */
 export async function recordReimbursement(
 	input: z.infer<typeof RecordReimbursementSchema>,
 	actor: { householdId: string; participantId: string; userId: string },
 	hash: string,
 	proof: PaymentProofStorageMetadata | null,
 	database = getDatabase(),
+	reviewed: TransferLine[] | null = null,
 ) {
 	const id = crypto.randomUUID(),
 		timestamp = new Date().toISOString();
@@ -210,9 +217,19 @@ export async function recordReimbursement(
 			),
 		database
 			.prepare(
-				`UPDATE reimbursements SET applied_minor=(SELECT COALESCE(SUM(amount_minor),0) FROM reimbursement_allocations WHERE reimbursement_id=?) WHERE id=?`,
+				// An amount other than the transfer's breaks reimbursement_exact and aborts the batch.
+				`WITH applied AS (
+			SELECT a.share_id,e.version,a.amount_minor,a.remaining_minor
+			FROM reimbursement_allocations a JOIN expenses e ON e.id=a.expense_id WHERE a.reimbursement_id=?1
+		), reviewed AS (
+			SELECT json_extract(value,'$.shareId'),json_extract(value,'$.expenseVersion'),
+				json_extract(value,'$.amountMinor'),json_extract(value,'$.remainingMinor') FROM json_each(?2)
+		)
+		UPDATE reimbursements SET applied_minor=CASE
+			WHEN ?2 IS NULL OR NOT EXISTS (SELECT * FROM applied EXCEPT SELECT * FROM reviewed)
+			THEN (SELECT COALESCE(SUM(amount_minor),0) FROM applied) ELSE -1 END WHERE id=?1`,
 			)
-			.bind(id, id),
+			.bind(id, reviewed && JSON.stringify(reviewed)),
 		database
 			.prepare(
 				`UPDATE expense_shares AS s SET partial_paid_minor=s.partial_paid_minor+a.amount_minor,

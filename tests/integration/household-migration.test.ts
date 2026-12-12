@@ -310,7 +310,15 @@ describe("household migrations from a legacy installation", () => {
 		const expense = await findExpenseById(INITIAL, "legacy-expense", database);
 		expect(expense.unwrap()).toMatchObject({
 			itemization: { items: [{ id: "line-1" }] },
-			reimbursements: [{ amountMinor: 1000, id: "legacy-payment" }],
+			// The historical participant's paid share gets its transfer from the backfill.
+			reimbursements: expect.arrayContaining([
+				expect.objectContaining({ amountMinor: 1000, evidence: "recorded", id: "legacy-payment" }),
+				expect.objectContaining({
+					amountMinor: 3000,
+					debtorId: "p-old",
+					evidence: "reconstructed",
+				}),
+			]),
 			shares: expect.arrayContaining([
 				expect.objectContaining({ id: "share-beto", reimbursedMinor: 1000, remainingMinor: 2000 }),
 				expect.objectContaining({ id: "share-old", paymentProof: expect.anything() }),
@@ -551,7 +559,7 @@ describe("household migrations from a legacy installation", () => {
 		});
 		const counts = await database
 			.prepare(
-				"SELECT (SELECT COUNT(*) FROM expenses) AS expenses, (SELECT COUNT(*) FROM reimbursements) AS payments",
+				"SELECT (SELECT COUNT(*) FROM expenses) AS expenses, (SELECT COUNT(*) FROM reimbursements WHERE evidence = 'recorded') AS payments",
 			)
 			.first();
 		expect(counts).toEqual({ expenses: 1, payments: 1 });
