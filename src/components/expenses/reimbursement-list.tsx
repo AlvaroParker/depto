@@ -166,10 +166,17 @@ export function ReimbursementList({
 		: "Guardar";
 
 	return (
-		<section className="border-line bg-paper mt-9 min-w-0 rounded-[1.75rem] border p-5 sm:p-7">
+		<section
+			aria-labelledby="division-title"
+			className="border-line bg-paper focus-visible:outline-accent mt-9 min-w-0 scroll-mt-4 rounded-[1.75rem] border p-5 focus-visible:outline-2 focus-visible:outline-offset-4 sm:p-7"
+			id="division"
+			tabIndex={-1}
+		>
 			<div className="mb-5 flex items-center justify-between gap-4 max-[299px]:flex-wrap">
 				<div>
-					<h2 className="font-display text-2xl font-semibold">División y reembolsos</h2>
+					<h2 className="font-display text-2xl font-semibold" id="division-title">
+						División y reembolsos
+					</h2>
 					<p className="text-ink-muted mt-1 text-xs">
 						Los comprobantes son privados para el hogar.
 					</p>

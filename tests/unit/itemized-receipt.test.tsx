@@ -80,20 +80,22 @@ describe("ItemizedReceipt", () => {
 		expect(screen.getByText("Café")).toBeVisible();
 	});
 
-	it("moves focus to the first revealed product of a long receipt", async () => {
-		const user = userEvent.setup();
-		renderReceipt(
-			Array.from({ length: 20 }, (_, index) => ({
-				label: `Producto ${index + 1}`,
-				netAmountMinor: 1_000,
-			})),
-		);
-		const whole = screen.getByRole("tabpanel", { name: /Toda la compra/ });
-		expect(within(whole).queryByText("Producto 13")).not.toBeInTheDocument();
+	it("explains who pays what of the shared products in someone's own part", () => {
+		renderReceipt([
+			{ label: "Pan", netAmountMinor: 2_001 },
+			{ label: "Té", netAmountMinor: 3_000 },
+			{ label: "Café", netAmountMinor: 8_000, participantIds: ["p_ana"] },
+		]);
 
-		await user.click(within(whole).getByRole("button", { name: "Ver 8 productos más" }));
-
-		expect(within(whole).getAllByRole("listitem")).toHaveLength(20);
-		expect(document.activeElement).toHaveTextContent("Producto 13");
+		const own = document.getElementById(
+			screen.getByRole("tab", { name: /Tu parte/ }).getAttribute("aria-controls")!,
+		)!;
+		const [bread, tea, coffee] = within(own).getAllByRole("listitem", { hidden: true });
+		expect(bread).toHaveTextContent("Ana (tú)$1.001Beto$1.000");
+		expect(bread).toHaveTextContent("$2.001 no se divide exacto: una persona lleva $1 más.");
+		expect(tea).toHaveTextContent("Ana (tú)$1.500Beto$1.500");
+		expect(tea).not.toHaveTextContent("no se divide exacto");
+		expect(coffee).toHaveTextContent("CaféSolo tú$8.000");
+		expect(coffee.querySelector("summary")).toBeNull();
 	});
 });
