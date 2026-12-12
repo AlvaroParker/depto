@@ -1005,7 +1005,7 @@ describe("expense form with receipt lines", () => {
 			const confirm = within(await screen.findByRole("dialog", { name: "Revisa la corrección" }));
 			await user.click(confirm.getByRole("button", { name: "Guardar y reemplazar archivo" }));
 			await confirm.findByText(/No pudimos confirmar si los cambios se guardaron/);
-			confirm.getByRole("button", { name: "Volver a revisar" }).focus();
+			(await confirm.findByRole("button", { name: "Volver a revisar" })).focus();
 			await user.keyboard("{Enter}");
 			expect(
 				await screen.findByRole("dialog", { name: "El comprobante cambió" }),
