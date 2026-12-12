@@ -127,7 +127,7 @@ export default async function SettingsPage() {
 				<SessionSettings policy={getSessionPolicy()} sessions={sessions} />
 				<ConnectedApplications
 					key={context.sessionId}
-					initialGrants={grantsResult.ok ? grantsResult.val : []}
+					initialGrants={grantsResult.ok ? grantsResult.val : null}
 				/>
 				{membership ? (
 					<ExportSettings
