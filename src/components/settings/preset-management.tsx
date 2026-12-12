@@ -127,7 +127,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 		const saved = list.val.presets.find((item) => foldText(item.name) === foldText(name));
 		setError({
 			message: saved
-				? `Ya existe «${saved.name}». Revisa la división guardada antes de crear otra.`
+				? `Ya existe «${saved.name}». Guarda de nuevo solo si quieres crear otra división.`
 				: `«${name}» no aparece en la lista actualizada. Puedes volver a guardar.`,
 		});
 	}
