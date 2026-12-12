@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 async function debtFromCamila(page: Page): Promise<number> {
@@ -27,7 +27,7 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	// Other specs add members, so fix who splits it.
 	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	const expenseUrl = page.url();
 	const debtWithExpense = await debtFromCamila(page);
@@ -35,6 +35,11 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await page.goto(`${expenseUrl}/edit`);
 	await page.getByLabel("Monto (CLP)").fill("12000");
 	await page.getByRole("button", { name: "Guardar cambios" }).click();
+	await page
+		.getByRole("dialog", { name: "Revisa la corrección" })
+		.getByRole("button", { name: "Guardar cambios" })
+		.click();
+	await page.waitForURL(expenseUrl);
 	await expect(page.getByText("$12.000")).toBeVisible();
 	await page.getByRole("link", { name: "Historial" }).click();
 	const corrected = page.getByRole("listitem").filter({ hasText: "Gasto corregido" });
