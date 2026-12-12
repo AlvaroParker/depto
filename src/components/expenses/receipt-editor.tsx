@@ -374,12 +374,16 @@ export function ReceiptEditor({
 	);
 	const closePicker = useCallback(() => setPicker(null), []);
 
-	// Closing the picker leaves the focus nowhere, unless a click already took it somewhere else.
+	// Closing the picker leaves the focus nowhere, unless the click that closed it took it elsewhere.
+	// The browser moves the focus after reporting the press, so this waits for it.
 	useEffect(() => {
 		if (picker) return;
-		if (document.activeElement === document.body)
-			afterPicker.current?.focus({ preventScroll: true });
-		afterPicker.current = null;
+		const timer = setTimeout(() => {
+			if (document.activeElement === document.body)
+				afterPicker.current?.focus({ preventScroll: true });
+			afterPicker.current = null;
+		});
+		return () => clearTimeout(timer);
 	}, [picker]);
 
 	/** Between the bars that stay over the lines. The chosen-lines bar itself is always in sight. */
@@ -707,7 +711,7 @@ export function ReceiptEditor({
 								) : null}
 								{original && !wide ? (
 									<Button
-										className="shrink-0 px-2 @sm:px-3"
+										className="shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3"
 										onClick={() => setOriginalOpen(true)}
 										variant="ghost"
 									>
@@ -719,7 +723,10 @@ export function ReceiptEditor({
 								) : null}
 								<Button
 									aria-expanded={paste.open}
-									className={cn("shrink-0 px-2 @sm:px-3", removed.length && "@max-md:hidden")}
+									className={cn(
+										"shrink-0 px-2 @max-[21rem]:px-1 @sm:px-3",
+										removed.length && "@max-md:hidden",
+									)}
 									onClick={() => {
 										setPasteOpened(true);
 										setPaste((before) => ({ ...before, open: !before.open }));

@@ -735,7 +735,7 @@ export function ExpenseFields({
 							) : null}
 							{!itemization && fields.pendingPaste.text.trim() ? (
 								<p className="text-ink-muted text-xs leading-5">
-									El texto que pegaste sin agregar sigue en «Por productos». No se guarda.
+									El texto pegado que no agregaste sigue en «Por productos». No se guarda.
 								</p>
 							) : null}
 							{openPayerUnavailable ? (
