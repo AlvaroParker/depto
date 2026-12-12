@@ -36,7 +36,7 @@ test("signs out from account settings below the desktop breakpoint", async ({ pa
 	await signIn(page, "camila");
 	await page.goto("/settings");
 
-	await page.getByRole("button", { name: "Cerrar sesión" }).click();
+	await page.getByRole("button", { exact: true, name: "Cerrar sesión" }).click();
 	await expect(page).toHaveURL(/\/login$/);
 });
 

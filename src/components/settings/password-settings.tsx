@@ -2,13 +2,20 @@
 
 import { KeyRound, LoaderCircle, Save } from "lucide-react";
 import { signIn } from "next-auth/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
 
-export function PasswordSettings({ username }: { username: string }) {
+interface PasswordSettingsProps {
+	/** Whether this device stays remembered after the change signs it in again. */
+	remembered: boolean;
+	username: string;
+}
+
+export function PasswordSettings({ remembered, username }: PasswordSettingsProps) {
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -33,6 +40,7 @@ export function PasswordSettings({ username }: { username: string }) {
 			const renewed = await signIn("credentials", {
 				password: String(data.get("newPassword")),
 				redirect: false,
+				remember: String(remembered),
 				username,
 			});
 			if (renewed?.error) {
@@ -41,6 +49,7 @@ export function PasswordSettings({ username }: { username: string }) {
 			}
 			form.reset();
 			setNotice("Tu contraseña fue actualizada. Las otras sesiones se cerraron.");
+			router.refresh();
 		});
 	}
 
@@ -106,7 +115,13 @@ export function PasswordSettings({ username }: { username: string }) {
 						</p>
 					) : null}
 				</div>
-				<div className="flex justify-end">
+				<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+					<Link
+						className="text-accent-strong focus-visible:outline-accent inline-flex min-h-11 items-center justify-center rounded-lg text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+						href="/recover"
+					>
+						Olvidé mi contraseña
+					</Link>
 					<Button className="w-full sm:w-auto" disabled={pending} type="submit">
 						{pending ? (
 							<LoaderCircle aria-hidden className="animate-spin" size={16} />

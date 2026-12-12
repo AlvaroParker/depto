@@ -9,12 +9,11 @@ import { updateProfile } from "@/lib/api/users";
 
 interface ProfileSettingsProps {
 	displayName: string;
-	email: string;
 	username: string;
 }
 
 /** The account's own profile. It is the same in every household the person belongs to. */
-export function ProfileSettings({ displayName, email, username }: ProfileSettingsProps) {
+export function ProfileSettings({ displayName, username }: ProfileSettingsProps) {
 	const router = useRouter();
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [notice, setNotice] = useState("");
@@ -28,7 +27,6 @@ export function ProfileSettings({ displayName, email, username }: ProfileSetting
 		startTransition(async () => {
 			const result = await updateProfile({
 				displayName: String(data.get("displayName") ?? ""),
-				email: String(data.get("email") ?? ""),
 				username: String(data.get("username") ?? ""),
 			});
 			if (result.err) {
@@ -59,17 +57,17 @@ export function ProfileSettings({ displayName, email, username }: ProfileSetting
 				</div>
 			</div>
 			<form className="mt-6 grid gap-5" noValidate onSubmit={submit}>
-				<Field
-					autoComplete="name"
-					defaultValue={displayName}
-					disabled={pending}
-					error={errors.displayName?.[0]}
-					id="profile-displayName"
-					label="Nombre visible"
-					name="displayName"
-					required
-				/>
 				<div className="grid gap-5 sm:grid-cols-2">
+					<Field
+						autoComplete="name"
+						defaultValue={displayName}
+						disabled={pending}
+						error={errors.displayName?.[0]}
+						id="profile-displayName"
+						label="Nombre visible"
+						name="displayName"
+						required
+					/>
 					<Field
 						autoCapitalize="none"
 						autoComplete="username"
@@ -80,18 +78,6 @@ export function ProfileSettings({ displayName, email, username }: ProfileSetting
 						label="Usuario"
 						name="username"
 						required
-					/>
-					<Field
-						autoCapitalize="none"
-						autoComplete="email"
-						defaultValue={email}
-						disabled={pending}
-						error={errors.email?.[0]}
-						id="profile-email"
-						label="Correo"
-						name="email"
-						required
-						type="email"
 					/>
 				</div>
 				<div className="min-h-5">

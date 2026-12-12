@@ -2,16 +2,20 @@
 
 import { KeyRound } from "lucide-react";
 import { signIn } from "next-auth/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import type { SessionPolicy } from "@/lib/auth/session-policy";
+import { formatCount } from "@/lib/util/format";
 
 interface LoginFormProps {
 	callbackUrl: string;
+	sessionPolicy: SessionPolicy;
 }
 
-export function LoginForm({ callbackUrl }: LoginFormProps) {
+export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 	const router = useRouter();
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -22,6 +26,7 @@ export function LoginForm({ callbackUrl }: LoginFormProps) {
 			const result = await signIn("credentials", {
 				password: formData.get("password"),
 				redirect: false,
+				remember: String(formData.get("remember") === "on"),
 				username: formData.get("username"),
 			});
 			if (result?.error) {
@@ -47,6 +52,25 @@ export function LoginForm({ callbackUrl }: LoginFormProps) {
 				required
 				type="password"
 			/>
+			<label className="flex min-h-11 items-start gap-3 text-sm">
+				<input
+					aria-describedby="remember-hint"
+					aria-labelledby="remember-label"
+					className="accent-accent mt-0.5 size-5 shrink-0"
+					name="remember"
+					type="checkbox"
+				/>
+				<span>
+					<span className="font-medium" id="remember-label">
+						Recordar este dispositivo
+					</span>
+					<span className="text-ink-muted mt-1 block text-xs leading-5" id="remember-hint">
+						Sigues conectado {formatCount(sessionPolicy.rememberedDays, "día", "días")}. Si no lo
+						marcas, la sesión se cierra tras {formatCount(sessionPolicy.idleHours, "hora", "horas")}{" "}
+						sin uso. No lo uses en equipos compartidos.
+					</span>
+				</span>
+			</label>
 			{error ? (
 				<p
 					className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm"
@@ -59,6 +83,12 @@ export function LoginForm({ callbackUrl }: LoginFormProps) {
 				<KeyRound aria-hidden size={18} />
 				{pending ? "Ingresando…" : "Ingresar"}
 			</Button>
+			<Link
+				className="text-accent-strong focus-visible:outline-accent inline-flex min-h-11 items-center justify-center rounded-lg text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+				href="/recover"
+			>
+				¿Olvidaste tu contraseña?
+			</Link>
 		</form>
 	);
 }
