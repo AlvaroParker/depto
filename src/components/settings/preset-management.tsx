@@ -15,6 +15,7 @@ import {
 	unavailableMembers,
 } from "@/lib/split-presets";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import { participantNames } from "@/lib/util/participant-names";
 
 interface ManagementProps {
 	catalog: PresetCatalog;
@@ -33,6 +34,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 	const deleteAlert = useRef<HTMLParagraphElement>(null);
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const current = catalog.presets.find((p) => p.id === editor?.preset?.id);
+	const names = participantNames(catalog.people);
 
 	// A retry after a lost response can confirm that the deletion already took effect.
 	if (editor?.deleting && !current) {
@@ -145,7 +147,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 			<ul className="divide-line border-line mt-6 divide-y border-y empty:hidden">
 				{catalog.presets.map((preset) => {
 					const { defaults } = preset;
-					const missing = unavailableMembers(preset, catalog.people);
+					const missing = unavailableMembers(preset, catalog.people, names);
 					const suggestions = [
 						defaults.ruleKey &&
 							(catalog.rules.find((r) => r.ruleKey === defaults.ruleKey)?.label ??
@@ -161,11 +163,7 @@ export function PresetManagement({ catalog, kinds }: ManagementProps) {
 								<p className="text-ink-muted mt-1 text-sm">
 									{splitMethods[preset.method]} ·{" "}
 									{preset.members
-										.map(
-											(m) =>
-												catalog.people.find((p) => p.id === m.participantId)?.name ??
-												"Persona no encontrada",
-										)
+										.map((m) => names.get(m.participantId) ?? "Persona no encontrada")
 										.join(", ")}
 								</p>
 								{suggestions.length ? (

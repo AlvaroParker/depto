@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/field";
@@ -19,6 +19,7 @@ import {
 import type { ApiError } from "@/lib/types/api";
 import type { Participant } from "@/lib/types/participant";
 import { formatCount, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 /** The copy this form took. It never follows later changes to the saved division. */
 export interface AppliedPreset {
@@ -107,10 +108,10 @@ export function SplitPresetPicker({
 	const focusAfterClose = useRef("");
 
 	const catalog = refreshed?.from === loadedCatalog ? refreshed.catalog : loadedCatalog;
+	const names = useMemo(() => participantNames(catalog.people), [catalog.people]);
 	const suggestion = suggestSplitPreset(catalog, context);
 	const selected = catalog.presets.find((p) => p.id === selectedId);
 	const proposal = selected ? propose(selected) : null;
-	const nameOf = (id: string) => catalog.people.find((p) => p.id === id)?.name ?? "";
 
 	useLayoutEffect(() => () => request.current?.abort(), [loadedCatalog, amountMinor, disabled]);
 
@@ -142,7 +143,7 @@ export function SplitPresetPicker({
 			};
 		} catch (error) {
 			return {
-				amountProblem: unavailableMembers(preset, catalog.people).length === 0,
+				amountProblem: unavailableMembers(preset, catalog.people, names).length === 0,
 				error: error instanceof Error ? error.message : "Revisa la división.",
 			};
 		}
@@ -355,7 +356,7 @@ export function SplitPresetPicker({
 												key={participantId}
 											>
 												<dt className="min-w-0 flex-1 basis-24 leading-5 [overflow-wrap:anywhere]">
-													{nameOf(participantId) || "Persona no encontrada"}
+													{names.get(participantId) ?? "Persona no encontrada"}
 													<span className="text-ink-muted block text-xs">
 														{describeMemberRule(selected, value)}
 													</span>

@@ -60,6 +60,23 @@ describe("saved division editor", () => {
 		return { opener, user, ...view };
 	}
 
+	it("identifies namesakes in the saved division and edits the intended person's share", async () => {
+		const user = userEvent.setup();
+		const sameNames = catalog(preset);
+		sameNames.people[0].name = "Camila";
+		render(<PresetManagement catalog={sameNames} kinds={[]} />);
+		expect(screen.getByText(/Camila \(1\), Camila \(2\)/)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Editar Internet" }));
+		await user.click(screen.getByRole("checkbox", { name: "Camila (1)" }));
+		const retained = screen.getByRole("textbox", { name: /de Camila \(2\)/ });
+		expect(retained).toHaveValue("40");
+		await user.clear(retained);
+		await user.type(retained, "100");
+		await user.click(save());
+		await waitFor(() => expect(fetcher).toHaveBeenCalled());
+		expect(sent().input.members).toEqual([{ participantId: "c", value: 10_000 }]);
+	});
+
 	it("keeps what was written for each method and sends only the one chosen", async () => {
 		const { user } = await edit(preset);
 		await user.clear(part("Alvaro"));

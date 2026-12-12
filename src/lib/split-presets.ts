@@ -3,6 +3,7 @@ import { foldText } from "@/lib/db/text-fold";
 import type { ExpenseShareAllocation } from "@/lib/types/expense";
 import type { Participant } from "@/lib/types/participant";
 import { formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 export const splitMethods = {
 	equal: "Partes iguales",
@@ -80,10 +81,14 @@ export interface PresetCatalog {
 	rules: PresetRule[];
 }
 
-export function unavailableMembers(preset: SplitPresetInput, people: PresetMember[]) {
+export function unavailableMembers(
+	preset: SplitPresetInput,
+	people: PresetMember[],
+	names = participantNames(people),
+) {
 	return preset.members.flatMap(({ participantId }) => {
 		const person = people.find((p) => p.id === participantId);
-		return person?.active ? [] : [person?.name ?? "Persona no encontrada"];
+		return person?.active ? [] : [names.get(participantId) ?? "Persona no encontrada"];
 	});
 }
 

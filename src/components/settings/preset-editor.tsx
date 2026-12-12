@@ -19,6 +19,7 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { cn } from "@/lib/util/cn";
 import { parseClpAmount } from "@/lib/util/clp-input";
 import { formatCount, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 type Method = SplitPreset["method"];
 type ValueMethod = Exclude<Method, "equal">;
@@ -183,11 +184,12 @@ export function PresetEditor({
 	const lastField = useRef<HTMLElement>(null);
 
 	const { method } = form;
+	const names = participantNames(catalog.people);
 	const people = catalog.people.filter((person) => person.active);
 	const members = people.filter((person) => form.selected.includes(person.id));
 	const gone = form.selected.flatMap((id) => {
 		const person = catalog.people.find((p) => p.id === id);
-		return person?.active ? [] : [person?.name ?? "Persona no encontrada"];
+		return person?.active ? [] : [names.get(id) ?? "Persona no encontrada"];
 	});
 	const valueOf = (id: string) => (method === "equal" ? "" : (form.values[method][id] ?? ""));
 	const parts = members.map((person) => readValue(method, valueOf(person.id)));
@@ -349,6 +351,7 @@ export function PresetEditor({
 							</p>
 						) : null}
 						{people.map((person) => {
+							const displayName = names.get(person.id);
 							const checked = form.selected.includes(person.id);
 							const text = valueOf(person.id);
 							const part = readValue(method, text);
@@ -396,14 +399,14 @@ export function PresetEditor({
 												})
 											}
 										/>
-										{person.name}
+										{displayName}
 									</label>
 									{method !== "equal" ? (
 										<div className="min-w-0">
 											{method === "fixed" ? (
 												<MoneyInput
 													{...input}
-													aria-label={`${units.fixed} de ${person.name}`}
+													aria-label={`${units.fixed} de ${displayName}`}
 													className={cn(input.className, "pl-6")}
 													key={method}
 													onValueChange={(value, unreadable) =>
@@ -417,7 +420,7 @@ export function PresetEditor({
 												<span className="flex items-center gap-2">
 													<input
 														{...input}
-														aria-label={`${units[method]} de ${person.name}`}
+														aria-label={`${units[method]} de ${displayName}`}
 														autoComplete="off"
 														inputMode={method === "percentage" ? "decimal" : "numeric"}
 														key={method}
