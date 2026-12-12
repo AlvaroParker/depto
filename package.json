@@ -24,6 +24,7 @@
 		"db:migrate:local": "wrangler d1 migrations apply expenses-db --local",
 		"db:migrate:remote": "wrangler d1 migrations apply expenses-db --remote",
 		"db:reset:local": "rm -rf .wrangler/state && pnpm db:migrate:local",
+		"household:invitations": "tsx scripts/household-creation-invitations.ts",
 		"deploy": "pnpm cf:build && opennextjs-cloudflare deploy",
 		"deploy:cf": "opennextjs-cloudflare deploy",
 		"upload": "pnpm cf:build && opennextjs-cloudflare upload",
