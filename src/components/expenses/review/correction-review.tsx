@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useLayoutEffect, useRef, useState } from "react";
-import { ReceiptReplacement } from "@/components/expenses/review/receipt-replacement";
+import { FileRow, ReceiptReplacement } from "@/components/expenses/review/receipt-replacement";
 import {
 	FieldChanges,
 	ImpactList,
@@ -26,6 +26,7 @@ import {
 	describeFieldChanges,
 	describeOutsideChanges,
 	expenseFacts,
+	type ExpenseSelection,
 	type FactChange,
 	requiresCorrectionReview,
 	type ReviewComparison,
@@ -45,8 +46,15 @@ export type CorrectionStep =
 
 /** What the dialog shows: a correction to confirm, or why it no longer fits the expense. */
 type CorrectionView =
-	| { kind: "conflict"; before: ExpenseFacts; message: string; outside: FactChange[] }
 	| {
+			kind: "conflict";
+			before: ExpenseFacts;
+			message: string;
+			outside: FactChange[];
+			unconfirmed: boolean;
+	  }
+	| {
+			changes: ExpenseCorrection;
 			comparison: ReviewComparison;
 			file: File | null;
 			kind: "review";
@@ -67,28 +75,35 @@ export function useCorrectionReview(
 	expense: ExpenseDetail | undefined,
 	names: ReadonlyMap<string, string>,
 ) {
-	const correction = useRef<{ changes: ExpenseCorrection; file: File | null }>({
-		changes: { details: {} },
-		file: null,
-	});
+	const correction = useRef<{
+		input: ExpenseInput;
+		file: File | null;
+		selection: ExpenseSelection;
+	} | null>(null);
+	// A confirmed refusal also needs another review. A failed read cannot give permission to write.
+	const needsReview = useRef(false);
 	/** A save went out and its answer never arrived. */
 	const unconfirmed = useRef<ExpenseCorrection | null>(null);
 	const [view, setView] = useState<CorrectionView | null>(null);
 	const [error, setError] = useState("");
 
-	function wasEdited(): boolean {
-		const { details, division } = correction.current.changes;
+	function wasEdited({ details, division }: ExpenseCorrection): boolean {
 		return Boolean(division) || Object.keys(details).length > 0;
 	}
 
-	async function save(id: string, next: ExpenseCorrectionReview): Promise<CorrectionStep> {
+	async function save(
+		id: string,
+		next: ExpenseCorrectionReview,
+		changes: ExpenseCorrection,
+	): Promise<CorrectionStep> {
 		const result = await saveCorrection(id, next);
 		// The answer may already name a newer file. Only the reviewed one can be replaced.
-		if (result.ok) return { edited: wasEdited(), kind: "saved", replaces: next.attachment };
+		if (result.ok) return { edited: wasEdited(changes), kind: "saved", replaces: next.attachment };
+		needsReview.current = true;
 		const { code, httpStatus = 0 } = result.val;
-		if (code === "VERSION_CONFLICT" || code === "PARTICIPANT_UNAVAILABLE") return check(id, true);
+		if (code === "VERSION_CONFLICT" || code === "PARTICIPANT_UNAVAILABLE") return check(id);
 		if (code !== "NETWORK_ERROR" && httpStatus < 500) return { error: result.val, kind: "failed" };
-		unconfirmed.current = correction.current.changes;
+		unconfirmed.current = changes;
 		return {
 			error: {
 				message:
@@ -98,22 +113,27 @@ export function useCorrectionReview(
 		};
 	}
 
-	async function check(id: string, rechecking = false): Promise<CorrectionStep> {
-		const { changes, file } = correction.current;
+	async function check(id: string): Promise<CorrectionStep> {
+		const { input, file, selection } = correction.current!;
+		const changes = correctionChanges(expense!, input, unconfirmed.current);
+		const rechecking = needsReview.current;
+		const uncertain = Boolean(unconfirmed.current);
 		const result = await reviewCorrection(id, changes, expense?.version);
 		const opened = expenseFacts(expense!, names);
+		// The submitted receipt omits blank rows. They still occupy positions in the editor.
 		const local =
-			changes.division?.itemization?.items.map(({ id, type }) => ({
+			selection.itemization?.items.map(({ id, type, label }) => ({
 				id: id!,
 				charge: type === "charge",
+				label,
 			})) ?? opened.receiptLines?.lines;
 		if (result.err) {
+			needsReview.current = true;
 			const { before, code, unavailable } = result.val;
 			if (code !== "VERSION_CONFLICT" || !before) return { error: result.val, kind: "failed" };
-			const missing =
-				unavailable && changes.division
-					? Object.values(selectionErrors(changes.division, unavailable, names)).flat()
-					: [];
+			const missing = unavailable
+				? Object.values(selectionErrors(selection, unavailable, names)).flat()
+				: [];
 			const message = missing.length
 				? `Tu corrección ya no se puede aplicar al gasto actual. ${missing.join(" ")}`
 				: result.val.message;
@@ -123,43 +143,38 @@ export function useCorrectionReview(
 			});
 			startTransition(() => {
 				setError("");
-				setView({ before, kind: "conflict", message, outside });
+				setView({ before, kind: "conflict", message, outside, unconfirmed: uncertain });
 			});
 			return { kind: "reviewing", unavailable };
 		}
 		const next = result.val;
+		const stale = next.version !== expense?.version;
+		const changed = next.attachment?.id !== expense?.reviewedReceipt?.id;
 		// Also the case when an earlier save went through but its answer was lost. Nobody has agreed
 		// to lose the stored file yet, so replacing it is still a question.
 		if (next.unchanged) {
 			const { attachment } = next;
-			const edited = wasEdited();
-			if (!file || (!attachment && !rechecking && !unconfirmed.current))
+			const edited = wasEdited(changes);
+			if (!file || (!attachment && !rechecking && !stale && !changed))
 				return { edited, kind: "saved", replaces: null };
-			const changed = attachment?.id !== expense?.reviewedReceipt?.id;
 			return { attachment, changed, edited, kind: "saved_unasked" };
 		}
 		// Dismissing a review does not accept the values shown in it.
-		const stale = next.version !== expense?.version;
-		const replaces = Boolean(file && next.attachment);
-		if (
-			!rechecking &&
-			!unconfirmed.current &&
-			!stale &&
-			!replaces &&
-			!requiresCorrectionReview(next)
-		)
-			return save(id, next);
+		const fileDecision = Boolean(file && (next.attachment || changed));
+		if (!rechecking && !stale && !fileDecision && !requiresCorrectionReview(next))
+			return save(id, next, changes);
 		// Open with the completed preview so Escape and the decisions work from the first frame.
 		const comparison = { names: reviewNames(names, opened, next.before, next.after), local };
 		startTransition(() => {
 			setError("");
 			setView({
+				changes,
 				comparison,
 				file,
 				kind: "review",
 				outside: stale ? describeOutsideChanges(opened, next.before, comparison) : null,
-				rechecked: rechecking || Boolean(unconfirmed.current),
-				unconfirmed: Boolean(unconfirmed.current),
+				rechecked: rechecking,
+				unconfirmed: uncertain,
 				review: { ...next, people: reviewImpacts(next, comparison.names) },
 			});
 		});
@@ -175,8 +190,8 @@ export function useCorrectionReview(
 			if (view?.kind !== "review") return { kind: "reviewing" };
 			setError("");
 			const step = view.recheck
-				? await check(expense!.id, true)
-				: await save(expense!.id, view.review);
+				? await check(expense!.id)
+				: await save(expense!.id, view.review, view.changes);
 			if (step.kind === "failed" && !step.error.unavailable) {
 				setError(step.error.message);
 				setView({ ...view, recheck: true });
@@ -184,11 +199,12 @@ export function useCorrectionReview(
 			return step;
 		},
 		dialog: { error, view },
-		submit(input: ExpenseInput, file: File | null): Promise<CorrectionStep> {
-			correction.current = {
-				changes: correctionChanges(expense!, input, unconfirmed.current),
-				file,
-			};
+		submit(
+			input: ExpenseInput,
+			file: File | null,
+			selection: ExpenseSelection,
+		): Promise<CorrectionStep> {
+			correction.current = { input, file, selection };
 			return check(expense!.id);
 		},
 	};
@@ -231,10 +247,10 @@ function ReviewedCorrection({
 		<>
 			{outside ? (
 				<StaleNotice changes={outside} expenseId={expenseId}>
-					Tu corrección todavía no se guarda. Abajo ves cómo quedaría sobre la versión actual.
 					{unconfirmed
-						? " Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
-						: null}
+						? "Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
+						: "Tu corrección todavía no se guarda."}{" "}
+					Abajo ves cómo quedaría sobre la versión actual.
 				</StaleNotice>
 			) : rechecked ? (
 				<p className="text-sm leading-6" tabIndex={-1} ref={refreshed}>
@@ -260,12 +276,18 @@ function ReviewedCorrection({
 					<FieldChanges changes={fields} />
 				</section>
 			) : null}
-			{file && review.attachment ? (
+			{file ? (
 				<section aria-labelledby="receipt-title" className="min-w-0">
 					<h3 className="mb-1 font-semibold" id="receipt-title">
-						Reemplazas el comprobante
+						{review.attachment ? "Reemplazas el comprobante" : "Adjuntas un comprobante"}
 					</h3>
-					<ReceiptReplacement current={review.attachment} expenseId={expenseId} file={file} />
+					{review.attachment ? (
+						<ReceiptReplacement current={review.attachment} expenseId={expenseId} file={file} />
+					) : (
+						<dl className="text-sm leading-6">
+							<FileRow filename={file.name} label="Se sube" sizeBytes={file.size} />
+						</dl>
+					)}
 				</section>
 			) : null}
 			{review.people.length > 0 ? (
@@ -348,8 +370,10 @@ export function CorrectionDialog({
 							pending={false}
 							pendingLabel=""
 						>
-							No guardamos nada. Si cargas la versión actual, se descarta lo que escribiste en este
-							formulario.
+							{view.unconfirmed
+								? "El intento anterior puede haberse guardado. Algunos de estos cambios pueden ser tuyos."
+								: "No guardamos nada."}{" "}
+							Si cargas la versión actual, se descarta lo que escribiste en este formulario.
 						</ReviewActions>
 					</>
 				) : null}

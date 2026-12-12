@@ -149,17 +149,12 @@ export function ExpenseForm({
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [message, setFormError] = useState("");
 	const [refused, setRefused] = useState<UnavailableSelection | null>(null);
-	const membership = refused
-		? selectionErrors(
-				{
-					paidByParticipantId: fields.payerId,
-					participantIds: fields.participantIds,
-					itemization: fields.itemization,
-				},
-				refused,
-				fields.names,
-			)
-		: {};
+	const selection = {
+		paidByParticipantId: fields.payerId,
+		participantIds: fields.participantIds,
+		itemization: fields.itemization,
+	};
+	const membership = refused ? selectionErrors(selection, refused, fields.names) : {};
 	const invalidSelection = Object.keys(membership).length > 0;
 	const formError =
 		message || (invalidSelection ? "Revisa quién pagó y las personas que siguen en la casa." : "");
@@ -296,6 +291,7 @@ export function ExpenseForm({
 	function keepStoredReceipt() {
 		const { current, expenseId, file } = receiptUpload.dialog.question!;
 		receiptUpload.close();
+		setReceipt(null);
 		const message = receiptUpload.unconfirmed
 			? "No pudimos confirmar si el comprobante se subió. Abre el gasto para revisar qué archivo tiene."
 			: current
@@ -374,7 +370,9 @@ export function ExpenseForm({
 		};
 		setSaving("expense");
 		if (expense) {
-			startTransition(async () => continueCorrection(await correction.submit(input, receipt)));
+			startTransition(async () =>
+				continueCorrection(await correction.submit(input, receipt, selection)),
+			);
 			return;
 		}
 		const purchase: ExpenseCreateInput = {
@@ -456,7 +454,16 @@ export function ExpenseForm({
 				onAttachReceipt={attachReceipt}
 				onPresetApplied={(people) => {
 					include(people);
-					setRefused(null);
+					// Applying a split doesn't change who paid. Clear only confirmed memberships.
+					const active = new Set(people.map(({ id }) => id));
+					setRefused(
+						(previous) =>
+							previous && {
+								payerId:
+									previous.payerId && !active.has(previous.payerId) ? previous.payerId : undefined,
+								participantIds: previous.participantIds.filter((id) => !active.has(id)),
+							},
+					);
 					setErrors({});
 					setFormError("");
 				}}

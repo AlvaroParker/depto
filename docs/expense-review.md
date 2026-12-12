@@ -85,9 +85,11 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   first, including from inside the dialog. A correction that went through is applied only once.
   Returning to the original value is an edit if the unanswered attempt changed it. The form
   resends those fields. For a receipt, `division.opened.revisit` names the affected `lineIds`
-  and flags changes to the `discount`, default `participants` and `payer`. This leaves a
-  collaborator's edits to other lines intact. If the purchase already matches, the person
-  still decides whether to upload a pending file.
+  and flags changes to the `discount`, default `participants` and `payer`. A payer-only retry
+  keeps the current recorded shares. When the attempt added the first receipt, the form sets
+  `revisit.firstReceipt` and compares later edits against those attempted lines. If the stored
+  receipt shares no line IDs with the attempt, the person must reopen it before editing.
+  A recheck can fail and be retried. It never authorizes a pending upload on its own.
 - **Departures during review.** If a new payer or recipient leaves before confirmation, the
   write fails with `400 PARTICIPANT_UNAVAILABLE`. The app requests a new review. When the
   person is still unavailable, the editor shows which selection or product needs changing.
@@ -110,7 +112,9 @@ here, because a payment recorded during the upload would stop it for no reason.
   confirm a new file. The answer to a saved correction is never used to update what was reviewed.
 - **Cleanup.** The previous object is deleted only after D1 confirms that nothing uses it. If D1 does
   not say whether the write happened, both objects stay and the answer is
-  `503 RECEIPT_UNCONFIRMED`. That can leave an unused object behind. `RECEIPT_NOT_SAVED` is certain.
+  `503 RECEIPT_UNCONFIRMED`. That can leave an unused object behind. `RECEIPT_NOT_SAVED` refers
+  only to the current attempt. An earlier upload may still have succeeded. Declining an attachment
+  clears the selected file so another save cannot upload it.
 - **Other clients.** Without the header, the upload replaces any file, as before. MCP and the files
   attached while creating an expense do not change.
 
@@ -127,8 +131,9 @@ Both review actions require a browser session.
 
 ## Building on reviews
 
-- A form calls `useCorrectionReview(expense).submit(input, file)` with a complete `ExpenseInput` and
-  renders `CorrectionDialog`. Send `itemization` only when the receipt lines changed.
+- A form calls `useCorrectionReview(expense, names).submit(input, file, selection)` and renders
+  `CorrectionDialog`. Send a complete `ExpenseInput` with `itemization` only when receipt lines
+  changed. The local `selection` keeps blank rows so review labels match the editor.
 - Any screen that attaches a file to an expense uses `useReceiptUpload` and
   `ReceiptReplacementDialog`.
 - Any screen that creates a purchase uses `useDuplicateReview` and `DuplicateDialog`.

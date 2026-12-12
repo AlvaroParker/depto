@@ -949,6 +949,9 @@ describe("expense form with receipt lines", () => {
 	});
 
 	it("keeps a stale refusal on the assigned line when the person resumes editing", async () => {
+		const opened = structuredClone(expense);
+		opened.itemization!.items.unshift({ ...opened.itemization!.items[0], id: "first" });
+		opened.amountMinor *= 2;
 		const former = participants[2].id;
 		vi.stubGlobal(
 			"fetch",
@@ -966,19 +969,25 @@ describe("expense form with receipt lines", () => {
 			),
 		);
 		const user = userEvent.setup();
-		renderForm(expense, undefined, [
+		renderForm(opened, undefined, [
 			participants[0],
 			participants[1],
 			{ ...participants[2], name: "Camila" },
 		]);
-		await user.click(screen.getByRole("button", { name: /Personas del producto 1/ }));
+		// A cleared row still has a position in the editor, but isn't sent as a product.
+		await user.clear(screen.getByLabelText("Nombre del producto 1"));
+		await user.clear(screen.getByLabelText("Precio del producto 1"));
+		fireEvent.change(screen.getByLabelText("Total de la boleta (CLP)"), {
+			target: { value: "1001" },
+		});
+		await user.click(screen.getByRole("button", { name: /Personas del producto 2/ }));
 		const done = screen.getByText("Listo");
 		const picker = within(done.closest<HTMLElement>('[role="dialog"]')!);
 		fireEvent.click(picker.getByLabelText("Camila (2)"));
 		fireEvent.click(done);
 		await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
 		const dialog = await screen.findByRole("dialog", { name: "Revisa la corrección" });
-		const warning = /Línea 1 \(Pan\): Camila \(2\) ya no está/;
+		const warning = /Línea 2 \(Pan\): Camila \(2\) ya no está/;
 		expect(dialog).toHaveTextContent(warning);
 		await user.click(within(dialog).getByRole("button", { name: "Seguir editando" }));
 		expect(screen.getByText(warning)).toBeVisible();
@@ -1006,7 +1015,17 @@ describe("expense form with receipt lines", () => {
 				}),
 			)
 			.mockRejectedValueOnce(new TypeError("offline"))
-			.mockRejectedValueOnce(new TypeError("offline"));
+			.mockResolvedValueOnce(
+				Response.json(
+					{
+						code: "VERSION_CONFLICT",
+						message: "Revisa las líneas.",
+						before: { ...before, amountMinor: 2000, name: "Asado" },
+						version: 5,
+					},
+					{ status: 409 },
+				),
+			);
 		vi.stubGlobal("fetch", request);
 		const user = userEvent.setup();
 		renderForm(opened);
@@ -1026,6 +1045,9 @@ describe("expense form with receipt lines", () => {
 			details: { name: "Asado" },
 			division: { amountMinor: 1000 },
 		});
+		const conflict = await screen.findByRole("dialog", { name: "Revisa la corrección" });
+		expect(conflict).not.toHaveTextContent("No guardamos nada");
+		expect(conflict).toHaveTextContent(/intento anterior/);
 	});
 
 	describe("with a new file", () => {
@@ -1085,6 +1107,37 @@ describe("expense form with receipt lines", () => {
 			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
 		});
 
+		it("forgets a declined attachment even when the form is submitted again", async () => {
+			const unchanged = (attachment: StoredReceipt | null) =>
+				Response.json({ attachment, unchanged: true, version: 4 });
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(unchanged(original))
+				.mockResolvedValueOnce(unchanged(null));
+			vi.stubGlobal("fetch", request);
+			vi.mocked(uploadReceipt)
+				.mockReset()
+				.mockResolvedValueOnce(
+					Err({ code: "RECEIPT_CHANGED", httpStatus: 409, message: "Cambió.", receipt: null }),
+				)
+				.mockResolvedValue(Ok(expense));
+			const user = userEvent.setup();
+			const { container } = renderForm(expense);
+			await user.upload(container.querySelector<HTMLInputElement>("#receipt")!, file);
+			const submit = screen.getByRole("button", { name: "Guardar cambios" });
+			submit.focus();
+			await user.keyboard("{Enter}");
+			await user.click(await screen.findByRole("button", { name: "Reemplazar comprobante" }));
+			await user.click(await screen.findByRole("button", { name: "No adjuntar" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			submit.focus();
+			await user.keyboard("{Enter}");
+			expect(uploadReceipt).toHaveBeenCalledOnce();
+			expect(
+				screen.queryByRole("button", { name: "Quitar archivo seleccionado" }),
+			).not.toBeInTheDocument();
+		});
+
 		it("asks before attaching a first file after the recheck finds the correction already saved", async () => {
 			const request = vi
 				.fn()
@@ -1092,8 +1145,12 @@ describe("expense form with receipt lines", () => {
 				.mockResolvedValueOnce(
 					Response.json({ code: "VERSION_CONFLICT", message: "Cambió." }, { status: 409 }),
 				)
+				.mockRejectedValueOnce(new TypeError("offline"))
 				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
 			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos conectarnos/);
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
 			expect(uploadReceipt).not.toHaveBeenCalled();
 			const dialog = await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" });
 			expect(dialog).toHaveTextContent("boleta.pdf");
@@ -1105,6 +1162,35 @@ describe("expense form with receipt lines", () => {
 				expect.any(Function),
 			);
 			expect(request.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(1);
+		});
+
+		it("does not claim the first upload failed when only the second rejection is known", async () => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reviewed(null))
+				.mockRejectedValueOnce(new TypeError("offline"))
+				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
+			const user = await renameWithFile(request);
+			await screen.findByText(/No pudimos confirmar si los cambios/);
+			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			await user.keyboard("{Enter}");
+			const dialog = within(
+				await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" }),
+			);
+			vi.mocked(uploadReceipt)
+				.mockResolvedValueOnce(Err({ code: "NETWORK_ERROR", message: "Sin respuesta." }))
+				.mockResolvedValueOnce(
+					Err({ code: "RECEIPT_NOT_SAVED", message: "No se guardó.", httpStatus: 503 }),
+				);
+			await user.click(dialog.getByRole("button", { name: "Adjuntar comprobante" }));
+			await dialog.findByText(/No pudimos confirmar si el comprobante/);
+			dialog.getByRole("button", { name: "Adjuntar comprobante" }).focus();
+			await user.keyboard("{Enter}");
+			expect(uploadReceipt).toHaveBeenCalledTimes(2);
+			await user.keyboard("{Escape}");
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"No pudimos confirmar si el comprobante se subió",
+			);
 		});
 
 		it("rechecks a correction in the dialog after losing the save response", async () => {

@@ -29,14 +29,14 @@ interface ReplacementQuestion {
 export function useReceiptUpload() {
 	const [question, setQuestion] = useState<ReplacementQuestion | null>(null);
 	const [error, setError] = useState("");
-	const [unconfirmed, setUnconfirmed] = useState(false);
+	// A definite refusal of a retry says nothing about the preceding attempt with the same file.
+	const [unconfirmedFile, setUnconfirmedFile] = useState<File | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
 
 	function ask(next: ReplacementQuestion) {
 		// Open once any save in progress has finished, so Escape works from the first frame.
 		startTransition(() => {
 			setError("");
-			setUnconfirmed(false);
 			setQuestion(next);
 		});
 	}
@@ -51,6 +51,7 @@ export function useReceiptUpload() {
 		const result = await uploadReceipt(expenseId, file, replaces, setProgress);
 		setProgress(null);
 		if (result.ok) {
+			setUnconfirmedFile(null);
 			setQuestion(null);
 			return { kind: "attached" };
 		}
@@ -61,28 +62,33 @@ export function useReceiptUpload() {
 			return { kind: "asking" };
 		}
 		const uncertain =
-			code === "NETWORK_ERROR" || (httpStatus >= 500 && code !== "RECEIPT_NOT_SAVED");
+			file === unconfirmedFile ||
+			code === "NETWORK_ERROR" ||
+			(httpStatus >= 500 && code !== "RECEIPT_NOT_SAVED");
 		const explained = uncertain
 			? "No pudimos confirmar si el comprobante se subió. Si vuelves a intentarlo, revisaremos primero cuál está guardado."
 			: message;
 		setError(explained);
-		setUnconfirmed(uncertain);
+		if (uncertain) setUnconfirmedFile(file);
 		return { kind: "failed", message: explained, unconfirmed: uncertain };
 	}
 
 	return {
 		ask,
-		close: () => setQuestion(null),
+		close() {
+			setQuestion(null);
+			setUnconfirmedFile(null);
+		},
 		confirm: () => upload(question!.expenseId, question!.file, question!.current),
 		dialog: { error, progress, question },
 		progress,
 		/** An attempt to replace the file in question went out and its result is unknown. */
-		unconfirmed,
+		unconfirmed: question?.file === unconfirmedFile,
 		upload,
 	};
 }
 
-function FileRow({
+export function FileRow({
 	filename,
 	label,
 	sizeBytes,
