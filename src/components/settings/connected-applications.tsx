@@ -30,17 +30,19 @@ export function ConnectedApplications({
 	initialGrants: OAuthGrantSummary[] | null;
 }) {
 	const [disconnected, setDisconnected] = useState<string[]>([]);
-	// A list fetched here holds until the page brings a newer one. `null` when it could not be loaded.
-	const [reloaded, setReloaded] = useState<{
-		grants: OAuthGrantSummary[] | null;
-		instead: OAuthGrantSummary[] | null;
-	}>();
-	const latestGrants =
-		reloaded && reloaded.instead === initialGrants ? reloaded.grants : initialGrants;
-	const grants = latestGrants?.filter((grant) => !disconnected.includes(grant.id));
+	const [list, setList] = useState({ grants: initialGrants, page: initialGrants });
+	if (list.page !== initialGrants) {
+		// A page still showing a closed grant predates the disconnect. Filtering that grant
+		// out would also hide a replacement already seen in the newer list.
+		const stale = initialGrants?.some(({ id }) => disconnected.includes(id));
+		setList({ grants: stale ? list.grants : initialGrants, page: initialGrants });
+	}
+	const grants = list.grants?.filter((grant) => !disconnected.includes(grant.id));
 	const [disconnectingGrant, setDisconnectingGrant] = useState<OAuthGrantSummary | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [notice, setNotice] = useState<{ done: boolean; text: string } | null>(null);
+	const [notice, setNotice] = useState<{ done: boolean; text: string; clientId?: string } | null>(
+		null,
+	);
 	const noticeRef = useRef<HTMLParagraphElement>(null);
 	const [pending, startTransition] = useTransition();
 	const gesture = useConfirmationGesture();
@@ -53,14 +55,14 @@ export function ConnectedApplications({
 	/** Reads again if the page brought its own list meanwhile: either of the two could be older. */
 	async function readGrants() {
 		for (;;) {
-			const instead = pageGrants.current;
+			const page = pageGrants.current;
 			const result = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants", {
 				cache: "no-store",
 				signal: AbortSignal.timeout(8000),
 			});
-			if (pageGrants.current !== instead) continue;
+			if (pageGrants.current !== page) continue;
 			const grants = result.ok && Array.isArray(result.val?.grants) ? result.val.grants : null;
-			return { grants, instead };
+			return { grants, page };
 		}
 	}
 
@@ -90,7 +92,7 @@ export function ConnectedApplications({
 			// one. Only a list read now says what has access.
 			const uncertain = Boolean(failure) && !alreadyInactive;
 			const current = await readGrants();
-			setReloaded(current);
+			setList(current);
 			if (current.grants?.some(({ id }) => id === grant.id)) {
 				setNotice(null);
 				setError(
@@ -116,10 +118,10 @@ export function ConnectedApplications({
 				});
 				return;
 			}
-			const stillConnected = current.grants?.some(({ clientId }) => clientId === grant.clientId);
 			setNotice({
+				clientId: grant.clientId,
 				done: true,
-				text: `Se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.${stillConnected ? " La aplicación tiene otra conexión, que sigue en la lista." : ""}`,
+				text: `Se cerró esta conexión de ${grant.clientName} con ${grant.householdName}.`,
 			});
 		});
 	}
@@ -146,6 +148,9 @@ export function ConnectedApplications({
 					tabIndex={-1}
 				>
 					{notice.text}
+					{notice.clientId && grants?.some(({ clientId }) => clientId === notice.clientId)
+						? " La aplicación tiene otra conexión, que sigue en la lista."
+						: null}
 				</p>
 			) : null}
 			{!grants ? (

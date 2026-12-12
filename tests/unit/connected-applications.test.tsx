@@ -206,9 +206,14 @@ describe("disconnecting an application grant", () => {
 		expectOnlyReplacement();
 		expect(requests).toEqual([DELETE, LIST, LIST]);
 
-		// A page rendered before the disconnection cannot bring the closed connection back.
-		view.rerender(<ConnectedApplications initialGrants={[earlier, replacement]} />);
+		// A page rendered before the disconnect knows nothing about the replacement.
+		view.rerender(<ConnectedApplications initialGrants={[earlier]} />);
 		expectOnlyReplacement();
+
+		// A fresh page can report that the replacement, too, was disconnected elsewhere.
+		view.rerender(<ConnectedApplications initialGrants={[]} />);
+		expect(screen.getByText(/No hay aplicaciones conectadas/)).toBeVisible();
+		expect(screen.queryByText(/La aplicación tiene otra conexión/)).not.toBeInTheDocument();
 	});
 
 	it("needs a separate confirmation after a repeated tap, and accepts the keyboard", async () => {
