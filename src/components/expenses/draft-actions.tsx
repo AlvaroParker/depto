@@ -4,6 +4,7 @@ import { LockKeyhole, Send, Trash2, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -35,6 +36,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
 	const shared = draft.visibility === "household";
+	const unsaved = useUnsavedDraft(draft.id);
 
 	function fail(failure: ExpenseDraftApiError) {
 		setError(
@@ -92,6 +94,23 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 		});
 	}
 
+	if (unsaved) {
+		return (
+			<section className="border-accent/30 bg-paper grid gap-3 rounded-3xl border p-5">
+				<h2 className="font-semibold">Tienes cambios sin guardar en esta pestaña</h2>
+				<p className="text-ink-muted text-sm leading-6">
+					Aquí ves la versión guardada. Revisa tus cambios antes de publicar, compartir o descartar
+					el borrador. Se perderán si recargas o cierras la pestaña.
+				</p>
+				<Link
+					className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline"
+					href={`${expenseDraftPath(draft.id)}/edit`}
+				>
+					Retomar mis cambios
+				</Link>
+			</section>
+		);
+	}
 	return (
 		<>
 			<div className="border-line bg-paper divide-line shadow-card min-w-0 divide-y rounded-3xl border">

@@ -24,6 +24,7 @@ import {
 import {
 	draftContentFromFields,
 	ExpenseFields,
+	type InvalidAmounts,
 	useExpenseFields,
 } from "@/components/expenses/expense-fields";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,7 @@ interface LoadedDraft {
 	content?: ExpenseDraftContent;
 	/** The field someone was typing in when the form started again. */
 	focusId?: string;
+	invalidAmounts?: InvalidAmounts;
 	recovered?: boolean;
 	status?: string;
 }
@@ -106,6 +108,7 @@ function DraftForm({
 	const fields = useExpenseFields(
 		{
 			...fieldValues(initial),
+			invalidAmounts: loaded.invalidAmounts,
 			kindId: expenseKinds.some((kind) => kind.id === initial.kindId) ? initial.kindId! : "",
 		},
 		people,
@@ -119,7 +122,7 @@ function DraftForm({
 		kindId: written.kindId ?? stored.kindId,
 	} as ExpenseDraftContent;
 	const changes = changedFields(content, stored);
-	const dirty = Object.keys(changes).length > 0;
+	const dirty = fields.hasAmountErrors || Object.keys(changes).length > 0;
 
 	const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
 	const [failure, setFailure] = useState<ExpenseDraftApiError | null>(null);
@@ -135,7 +138,8 @@ function DraftForm({
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const mounted = useRef(true);
 	const latestContent = useRef(content);
-	const snapshot = JSON.stringify(content);
+	const latestInvalid = useRef(fields.invalidAmounts);
+	const snapshot = JSON.stringify({ content, invalidAmounts: fields.invalidAmounts });
 
 	useLeaveGuard({ draftId: base.id, saving: locked, unsaved: dirty });
 
@@ -147,9 +151,13 @@ function DraftForm({
 	}, []);
 
 	useEffect(() => {
-		const current = JSON.parse(snapshot) as ExpenseDraftContent;
-		latestContent.current = current;
-		if (dirty) keepUnsaved({ base, content: current });
+		const current = JSON.parse(snapshot) as {
+			content: ExpenseDraftContent;
+			invalidAmounts?: InvalidAmounts;
+		};
+		latestContent.current = current.content;
+		latestInvalid.current = current.invalidAmounts;
+		if (dirty) keepUnsaved({ base, ...current });
 		else forgetUnsaved(base.id);
 	}, [base, dirty, snapshot]);
 
@@ -192,7 +200,7 @@ function DraftForm({
 			latestContent.current,
 			storedContent(error.draft),
 		);
-		if (mine.length === 0 && overlapping.length === 0) {
+		if (!latestInvalid.current && mine.length === 0 && overlapping.length === 0) {
 			onReload({ base: error.draft, status: "Esos cambios ya estaban guardados." });
 			router.refresh();
 			return;
@@ -202,6 +210,7 @@ function DraftForm({
 	}
 
 	function save(next: "review" | "save") {
+		if (fields.focusAmountError() || locked || conflict) return;
 		begin(next);
 		startTransition(async () => {
 			if (dirty) {
@@ -214,7 +223,10 @@ function DraftForm({
 				}
 				setBase(result.val.draft);
 				// The fields stay open while saving. Anything written since then is not stored yet.
-				if (Object.keys(changedFields(latestContent.current, content)).length > 0) {
+				if (
+					latestInvalid.current ||
+					Object.keys(changedFields(latestContent.current, content)).length > 0
+				) {
 					setLaterEdits(true);
 					router.refresh();
 					return;
@@ -233,6 +245,7 @@ function DraftForm({
 	}
 
 	function saveMerged(merged: ExpenseDraftContent, latest: ExpenseDraft) {
+		if (fields.focusAmountError()) return;
 		const patch = changedFields(merged, storedContent(latest));
 		// Every choice went to the stored version, so there is nothing left to save.
 		if (Object.keys(patch).length === 0) return load(latest);
@@ -247,6 +260,7 @@ function DraftForm({
 			onReload({
 				base: saved,
 				content: carryLaterEdits(content, latestContent.current, storedContent(saved)),
+				invalidAmounts: latestInvalid.current,
 				focusId: document.activeElement?.id,
 				status: `Borrador guardado. También incluye lo que guardó ${latest.updatedByName}.`,
 			});
@@ -299,7 +313,9 @@ function DraftForm({
 					{conflict ? (
 						<Button
 							className="shrink-0"
-							onClick={() => document.getElementById(DRAFT_CONFLICT_ID)?.focus()}
+							onClick={() => {
+								if (!fields.focusAmountError()) document.getElementById(DRAFT_CONFLICT_ID)?.focus();
+							}}
 							variant="secondary"
 						>
 							Elegir qué guardar
@@ -340,7 +356,11 @@ function DraftForm({
 				}
 			/>
 
-			{conflict ? (
+			{conflict && fields.hasAmountErrors ? (
+				<Button onClick={fields.focusAmountError} variant="secondary">
+					Revisa los montos para comparar los cambios
+				</Button>
+			) : conflict ? (
 				<DraftConflict
 					base={base}
 					expenseKinds={expenseKinds}

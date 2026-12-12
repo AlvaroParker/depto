@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
 	carryLaterEdits,
 	changedFields,
@@ -8,6 +8,7 @@ import {
 	mergeDrafts,
 	storedContent,
 } from "@/components/expenses/draft-content";
+import type { InvalidAmounts } from "@/components/expenses/expense-fields";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 
@@ -15,6 +16,7 @@ interface UnsavedDraft {
 	/** The stored version these edits were written on. */
 	base: ExpenseDraft;
 	content: ExpenseDraftContent;
+	invalidAmounts?: InvalidAmounts;
 }
 
 /**
@@ -25,6 +27,23 @@ interface UnsavedDraft {
  * household. Only effects and event handlers write here, so nothing is ever kept on the server.
  */
 const unsavedDrafts = new Map<string, UnsavedDraft>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+/** A Back gesture can take the editor offscreen without dropping its pending changes. */
+export function useUnsavedDraft(draftId: string) {
+	return useSyncExternalStore(
+		subscribe,
+		() => Boolean(readUnsaved(draftId)),
+		() => false,
+	);
+}
 
 const unsavedKey = (draftId: string) => JSON.stringify([householdRequestHeaders(), draftId]);
 
@@ -33,11 +52,14 @@ function readUnsaved(draftId: string): UnsavedDraft | undefined {
 }
 
 export function keepUnsaved(unsaved: UnsavedDraft): void {
-	unsavedDrafts.set(unsavedKey(unsaved.base.id), unsaved);
+	const key = unsavedKey(unsaved.base.id);
+	const added = !unsavedDrafts.has(key);
+	unsavedDrafts.set(key, unsaved);
+	if (added) for (const listener of listeners) listener();
 }
 
 export function forgetUnsaved(draftId: string): void {
-	unsavedDrafts.delete(unsavedKey(draftId));
+	if (unsavedDrafts.delete(unsavedKey(draftId))) for (const listener of listeners) listener();
 }
 
 /** Nothing to ask: what was written here is either untouched by the newer version or already in it. */
@@ -52,12 +74,16 @@ export function recoverUnsaved(stored: ExpenseDraft): {
 	base: ExpenseDraft;
 	conflict?: ExpenseDraft;
 	content?: ExpenseDraftContent;
+	invalidAmounts?: InvalidAmounts;
 	recovered?: boolean;
 } {
 	const unsaved = readUnsaved(stored.id);
 	if (!unsaved) return { base: stored };
 	// Going forward can show an older copy of the page than the one these edits were written on.
-	if (unsaved.base.version >= stored.version) return { ...unsaved, recovered: true };
+	// Unreadable amounts must be corrected before comparing versions. The next save
+	// still carries the original version, so a concurrent edit will require review.
+	if (unsaved.invalidAmounts || unsaved.base.version >= stored.version)
+		return { ...unsaved, recovered: true };
 	const content = withoutOverlap(unsaved, stored);
 	if (!content) return { ...unsaved, conflict: stored, recovered: true };
 	const pending = Object.keys(changedFields(content, storedContent(stored))).length > 0;
@@ -73,9 +99,12 @@ export function settleUnsaved(
 	const unsaved = readUnsaved(base.id);
 	if (unsaved?.base.version !== base.version) return;
 	const content = carryLaterEdits(sent, unsaved.content, storedContent(stored));
-	if (Object.keys(changedFields(content, storedContent(stored))).length === 0)
+	if (
+		!unsaved.invalidAmounts &&
+		Object.keys(changedFields(content, storedContent(stored))).length === 0
+	)
 		forgetUnsaved(base.id);
-	else keepUnsaved({ base: stored, content });
+	else keepUnsaved({ base: stored, content, invalidAmounts: unsaved.invalidAmounts });
 }
 
 /** The part of the Navigation API used here. TypeScript does not describe it yet. */

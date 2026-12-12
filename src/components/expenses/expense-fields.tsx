@@ -93,11 +93,18 @@ function itemizedShares(
 	}
 }
 
+/** Local text that cannot be represented by a stored peso amount. */
+export interface InvalidAmounts {
+	total?: string;
+	shares: Record<string, string>;
+}
+
 export interface ExpenseFieldValues {
 	amountMinor: number | null;
 	description: string;
 	expenseDate: string;
 	initialPaidParticipantIds: string[];
+	invalidAmounts?: InvalidAmounts;
 	/** Receipt lines decide the split themselves, so they replace the split controls. */
 	itemization?: DraftItemization | null;
 	kindId: string;
@@ -125,13 +132,14 @@ export function useExpenseFields(
 	const [participantIds, setParticipantIds] = useState(initial.participantIds);
 	const [payerId, setPayerId] = useState(initial.payerId);
 	const [amountValue, setAmountValue] = useState(
-		initial.amountMinor ? String(initial.amountMinor) : "",
+		initial.invalidAmounts?.total ?? (initial.amountMinor ? String(initial.amountMinor) : ""),
 	);
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
-	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(
-		initial.shareAmounts,
-	);
+	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
+		...initial.shareAmounts,
+		...initial.invalidAmounts?.shares,
+	}));
 	const [itemization, setItemization] = useState(initial.itemization ?? null);
 	const [initialPaidParticipantIds, setInitialPaidParticipantIds] = useState(
 		initial.initialPaidParticipantIds,
@@ -156,6 +164,12 @@ export function useExpenseFields(
 	}
 	const amountInvalid = parsedAmount === null;
 	const hasAmountErrors = amountInvalid || invalidShares.size > 0;
+	const invalidAmounts: InvalidAmounts | undefined = hasAmountErrors
+		? {
+				total: amountInvalid ? amountValue : undefined,
+				shares: Object.fromEntries([...invalidShares].map((id) => [id, String(shareValues[id])])),
+			}
+		: undefined;
 	function focusAmountError() {
 		if (!hasAmountErrors) return false;
 		const id = amountInvalid ? "amountMinor" : `share-${invalidShares.values().next().value}`;
@@ -293,6 +307,7 @@ export function useExpenseFields(
 		focusAmountError,
 		hasAmountErrors,
 		initialPaidParticipantIds,
+		invalidAmounts,
 		invalidShares,
 		itemization,
 		kindId,

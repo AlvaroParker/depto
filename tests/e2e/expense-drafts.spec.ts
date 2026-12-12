@@ -52,6 +52,10 @@ test("asks before Back drops unsaved edits and recovers them when it cannot ask"
 	const description = page.getByLabel("Descripción (opcional)");
 
 	await description.fill("Con frutas");
+	await page.getByLabel("Monto (CLP)").fill("39.990,00");
+	await saveButton(page).click();
+	await expect(page.getByLabel("Monto (CLP)")).toBeFocused();
+	await expect(page.getByText(/sin decimales/)).toBeVisible();
 	const question = page.waitForEvent("dialog").then((dialog) => dialog.dismiss());
 	await pressHistoryButton(page, -1);
 	await question;
@@ -61,9 +65,12 @@ test("asks before Back drops unsaved edits and recovers them when it cannot ask"
 	// the page here would count as touching it: Playwright evaluates locators as a user gesture.
 	await pressHistoryButton(page, -1);
 	await expect(page.getByRole("heading", { name: "Lo que falta" })).toBeVisible();
+	await expect(page.getByRole("link", { name: "Retomar mis cambios" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Descartar borrador" })).toHaveCount(0);
 	await pressHistoryButton(page, 1);
 	await expect(page.getByText("Recuperamos los cambios que no habías guardado.")).toBeVisible();
 	await expect(description).toHaveValue("Con frutas");
+	await expect(page.getByLabel("Monto (CLP)")).toHaveValue("39.990,00");
 	await checkPage(page, "recovered edits");
 
 	// Leaving through a link is a decision, so those edits do not come back.
@@ -183,6 +190,10 @@ test("takes an unfinished draft from saving to a single published expense", asyn
 	await page.goto("/expenses/new");
 	await page.locator('input[type="file"]').setInputFiles(receipt);
 	await page.getByLabel("Nombre del gasto").fill(name);
+	await page.getByLabel("Monto (CLP)").fill("30.0");
+	await page.getByRole("button", { name: "Guardar borrador" }).click();
+	await expect(page.getByLabel("Monto (CLP)")).toBeFocused();
+	await page.getByLabel("Monto (CLP)").clear();
 	await page.getByRole("button", { name: "Guardar borrador" }).click();
 
 	await page.waitForURL(/\/expenses\/drafts\/[^/]+$/);
@@ -199,9 +210,16 @@ test("takes an unfinished draft from saving to a single published expense", asyn
 
 	await page.getByRole("link", { name: "Indica el monto total." }).click();
 	await expect(page.getByLabel("Monto (CLP)")).toBeFocused();
-	await page.getByLabel("Monto (CLP)").fill("30001");
+	await page.getByLabel("Monto (CLP)").fill("$30.001");
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
+	await page.getByLabel("Montos específicos").check();
+	const share = page.getByLabel("Monto de Camila");
+	await share.fill("150,00");
+	await page.getByRole("button", { name: "Guardar y revisar" }).click();
+	await expect(share).toBeFocused();
+	await expect(share).toHaveValue("150,00");
+	await page.getByLabel("Partes iguales").check();
 	await checkPage(page, "draft editor");
 	await page.getByRole("button", { name: "Guardar y revisar" }).click();
 
