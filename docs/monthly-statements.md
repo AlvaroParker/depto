@@ -3,6 +3,9 @@
 En **Resumen → Estado de cuenta**, cada integrante puede revisar su mes en la casa seleccionada.
 Los montos están en pesos chilenos enteros. El informe recalcula los períodos con los datos vigentes
 al consultar. No conserva una foto de lo que se sabía al cierre de cada mes.
+Si alguna parte, aplicación de dinero o corrección del informe corresponde a un gasto histórico
+en otra moneda, se detiene el cálculo. Esto incluye pagos retenidos en gastos eliminados.
+No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
 
 ## Cómo cuadrar un mes
 

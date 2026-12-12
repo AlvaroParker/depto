@@ -15,7 +15,7 @@ import {
 
 // Include both sides when the caller paid, but only their own share otherwise.
 // The payer need not have consumed a share of their own purchase.
-const SHARES = `SELECT e.id AS expenseId, e.expense_date AS expenseDate, e.name,
+const SHARES = `SELECT e.id AS expenseId, e.expense_date AS expenseDate, e.name, e.currency,
 	e.amount_minor AS totalMinor, e.paid_by_participant_id AS payerId,
 	s.id AS shareId, s.participant_id AS participantId, s.share_amount_minor AS shareMinor,
 	s.remaining_minor AS remainingMinor
@@ -32,7 +32,7 @@ const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS credito
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY r.paid_on DESC, r.created_at DESC, r.id`;
 
-const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id AS shareId,
+const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id AS shareId, e.currency,
 	e.id AS expenseId, e.name AS expenseName, e.expense_date AS expenseDate, e.deleted_at AS deletedAt,
 	a.amount_minor AS amountMinor, a.applied_at AS appliedAt, a.reversed_at AS releasedAt,
 	a.release_reason AS releaseReason
@@ -44,7 +44,7 @@ const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id A
 // The UTC day after month end can still be in this month in Santiago. Filter the
 // exact local dates in the domain. Ignore the initial split and payment-only edits.
 const CHANGES = `WITH events AS (
-	SELECT h.id AS eventId, e.id AS expenseId, e.name, h.action, h.occurred_at AS at,
+	SELECT h.id AS eventId, e.id AS expenseId, e.name, e.currency, h.action, h.occurred_at AS at,
 		coalesce(h.before_json ->> 'shareAmountMinor', h.before_json ->> 'amountMinor') AS beforeMinor,
 		coalesce(h.after_json ->> 'shareAmountMinor', h.after_json ->> 'amountMinor') AS afterMinor,
 		h.before_json ->> 'expenseDate' AS beforeDate, h.after_json ->> 'expenseDate' AS afterDate,
@@ -58,7 +58,7 @@ const CHANGES = `WITH events AS (
 	  AND h.action IN ('expense_updated','deleted','restored','participant_added','participant_removed','share_updated')
 	  AND (h.action <> 'participant_added' OR h.occurred_at <> e.created_at)
 )
-SELECT eventId, expenseId, name, action, at, beforeMinor, afterMinor, beforeDate, afterDate, participantId, oldPayer, newPayer
+SELECT eventId, expenseId, name, currency, action, at, beforeMinor, afterMinor, beforeDate, afterDate, participantId, oldPayer, newPayer
 FROM events
 WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR beforeDate IS NOT afterDate OR oldPayer IS NOT newPayer)
   AND (?2 IN (participantId, creditor, oldPayer, newPayer) OR
@@ -66,6 +66,18 @@ WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR befo
 ORDER BY at DESC, eventId DESC`;
 
 type AllocationRow = StatementPayment["allocations"][number] & { transferId: string };
+
+export class UnsupportedStatementCurrency extends Error {}
+
+// An allocation or a historical entry can still reference a deleted purchase.
+// Check each input from the same snapshot before combining it with peso balances.
+function clpRows<T>(rows: unknown[]): T[] {
+	return rows.map((entry) => {
+		const { currency, ...row } = entry as Record<string, unknown>;
+		if (currency !== "CLP") throw new UnsupportedStatementCurrency();
+		return row as T;
+	});
+}
 
 /** A single read-only D1 snapshot, authorized for the caller's own membership.
  * Returns null if that membership is no longer available. */
@@ -89,7 +101,10 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 		const people = (members.results as { id: string; name: string; active: number }[]).map(
 			(person) => ({ ...person, active: Boolean(person.active) }),
 		);
-		const byTransfer = Map.groupBy(allocations.results as AllocationRow[], (a) => a.transferId);
+		const byTransfer = Map.groupBy(
+			clpRows<AllocationRow>(allocations.results),
+			(a) => a.transferId,
+		);
 		const payments = (transfers.results as Omit<StatementPayment, "allocations">[]).map((row) => ({
 			...row,
 			paidOn: row.paidOn && ExpenseDateSchema.safeParse(row.paidOn).success ? row.paidOn : null,
@@ -101,8 +116,8 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			participantId,
 			people,
 			payments,
-			shares: shares.results as StatementShare[],
-			changes: changes.results as ExpenseChange[],
+			shares: clpRows<StatementShare>(shares.results),
+			changes: clpRows<ExpenseChange>(changes.results),
 		});
 	});
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
-import { getMonthlyStatement } from "@/lib/db/monthly-statement";
+import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { restoreExpense } from "@/lib/db/restore-expense";
 import {
@@ -191,6 +191,22 @@ describe("monthly statements", () => {
 		expect(december.owed.opening.amountMinor).toBe(12500);
 		expect(december.owed.closing).toEqual(december.owed.opening);
 		expect((await statement("2026-01")).changes).toEqual([]);
+	});
+
+	it("refuses to report legacy amounts in pesos, including payments held on deleted expenses", async () => {
+		const expense = await buy();
+		await pay(4000);
+		await db.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?").bind(expense.id).run();
+		const unsupported = async (month: string) => {
+			const result = await getMonthlyStatement(member, month, db);
+			expect(result.err && result.val.cause).toBeInstanceOf(UnsupportedStatementCurrency);
+		};
+		await unsupported("2025-11");
+		await db
+			.prepare("UPDATE expenses SET deleted_at = '2026-01-02' WHERE id = ?")
+			.bind(expense.id)
+			.run();
+		await unsupported("2025-12");
 	});
 
 	it("retains former counterparties and denies stale, disabled or crossed memberships", async () => {

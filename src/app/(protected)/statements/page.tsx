@@ -4,7 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { StatementBalances, StatementMovements } from "@/components/statements/monthly-statement";
 import { requireHouseholdPage } from "@/lib/auth/page";
-import { getMonthlyStatement } from "@/lib/db/monthly-statement";
+import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { santiagoDay, StatementMonth } from "@/lib/util/monthly-statement";
 
 export const metadata: Metadata = { title: "Estado de cuenta" };
@@ -59,9 +59,10 @@ export default async function StatementsPage({
 	if (!parsed.success) redirect("/statements");
 	const month = parsed.data;
 	const result = await getMonthlyStatement(actor, month);
-	if (result.err) throw new Error("Could not load monthly statement.");
-	if (!result.val) redirect("/households");
-	const statement = result.val;
+	if (result.err && !(result.val.cause instanceof UnsupportedStatementCurrency))
+		throw new Error("Could not load monthly statement.");
+	if (result.ok && !result.val) redirect("/households");
+	const statement = result.ok ? result.val : null;
 	return (
 		<main className="mx-auto max-w-5xl px-4 pt-3 pb-10 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10 max-lg:[&_a]:scroll-mb-28 max-lg:[&_summary]:scroll-mb-28">
 			<div className="text-ink-muted flex items-center justify-between">
@@ -85,13 +86,20 @@ export default async function StatementsPage({
 				</h1>
 				<MonthNavigation month={month} />
 			</header>
-			<p className="text-ink-muted mt-4">
-				Usamos los datos de hoy. Las correcciones cambian los meses anteriores.
-			</p>
-			<div key={month}>
-				<StatementBalances statement={statement} />
-				<StatementMovements statement={statement} />
-			</div>
+			{statement ? (
+				<div key={month}>
+					<p className="text-ink-muted mt-4">
+						Usamos los datos de hoy. Las correcciones cambian los meses anteriores.
+					</p>
+					<StatementBalances statement={statement} />
+					<StatementMovements statement={statement} />
+				</div>
+			) : (
+				<p className="text-ink-muted mt-4" role="alert">
+					Hay gastos en otra moneda. Para no sumarlos como pesos chilenos, no mostramos este estado
+					de cuenta. Pide a quien administra la casa que revise los registros originales.
+				</p>
+			)}
 		</main>
 	);
 }
