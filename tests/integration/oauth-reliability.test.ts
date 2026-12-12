@@ -282,6 +282,20 @@ describe("OAuth reliability", () => {
 		expect(grants?.count).toBe(0);
 	});
 	it("adds draft access to an earlier connection only through a new consent", async () => {
+		const incomplete = await register(
+			new Request(`${origin}/oauth/register`, {
+				method: "POST",
+				body: JSON.stringify({
+					client_name: "Borradores",
+					redirect_uris: ["https://client.example/callback"],
+					scope: "drafts:write expenses:write",
+				}),
+			}),
+		);
+		expect(await incomplete.json()).toMatchObject({
+			error: "invalid_scope",
+			error_description: expect.stringContaining("drafts:read"),
+		});
 		const data = await fixture();
 		// Migration 0015 gave every registration of the time exactly these scopes.
 		await bindings.database
@@ -308,25 +322,37 @@ describe("OAuth reliability", () => {
 		);
 		expect(await widened.json()).toMatchObject({ error: "invalid_scope" });
 
-		const consent = await decide(
-			new Request(`${origin}/oauth/authorize/decision`, {
-				method: "POST",
-				headers: { origin },
-				body: new URLSearchParams({
-					account_id: "user",
-					client_id: data.client.id,
-					code_challenge: await sha256Base64Url(verifier),
-					code_challenge_method: "S256",
-					decision: "approve",
-					household_id: TEST_HOUSEHOLD_ID,
-					redirect_uri: "https://client.example/callback",
-					resource: origin,
-					response_type: "code",
-					scope: "drafts:read drafts:write expenses:read offline_access",
-					state: "upgrade",
+		const requestConsent = async (scope: string) =>
+			decide(
+				new Request(`${origin}/oauth/authorize/decision`, {
+					method: "POST",
+					headers: { origin },
+					body: new URLSearchParams({
+						account_id: "user",
+						client_id: data.client.id,
+						code_challenge: await sha256Base64Url(verifier),
+						code_challenge_method: "S256",
+						decision: "approve",
+						household_id: TEST_HOUSEHOLD_ID,
+						redirect_uri: "https://client.example/callback",
+						resource: origin,
+						response_type: "code",
+						scope,
+						state: "upgrade",
+					}),
 				}),
-			}),
-		);
+			);
+		const missingRead = await requestConsent("drafts:write expenses:write");
+		expect(missingRead.status).toBe(400);
+		expect(await missingRead.json()).toMatchObject({
+			error: "invalid_scope",
+			error_description: expect.stringContaining("drafts:read"),
+		});
+		expect((await listOAuthGrantsForUser("user", bindings.database)).unwrap()[0].scopes).toEqual([
+			"expenses:read",
+			"offline_access",
+		]);
+		const consent = await requestConsent("drafts:read drafts:write expenses:read offline_access");
 		expect(consent.status).toBe(303);
 		const upgraded = (await listOAuthGrantsForUser("user", bindings.database)).unwrap();
 		expect(upgraded).toHaveLength(1);

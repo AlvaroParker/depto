@@ -8,7 +8,7 @@ import {
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { oauthErrorResponse } from "@/lib/oauth/errors";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
-import { canRequestScopes, parseOAuthScopes } from "@/lib/oauth/validation";
+import { canRequestScopes, draftScopeError, parseOAuthScopes } from "@/lib/oauth/validation";
 import { getClientAddress } from "@/lib/util/request";
 
 /** The consent form navigates here, so a browser needs a way back to its original request. */
@@ -61,6 +61,8 @@ export async function POST(request: Request) {
 	const state = value("state");
 	const resource = value("resource");
 	const scopes = parseOAuthScopes(value("scope"));
+	const scopeError = scopes && draftScopeError(scopes);
+	if (scopeError) return oauthErrorResponse("invalid_scope", scopeError);
 	const client = await findOAuthClient(clientId);
 	if (client.err) return consentUnavailable(request);
 	if (

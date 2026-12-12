@@ -45,6 +45,13 @@ export function hasOAuthScope(granted: Iterable<OAuthScope>, required: OAuthScop
 	return new Set(granted).has(required);
 }
 
+/** Draft changes return the private draft. Never add read access implicitly. */
+export function draftScopeError(scopes: readonly OAuthScope[]) {
+	return scopes.includes("drafts:write") && !scopes.includes("drafts:read")
+		? "Request drafts:read together with drafts:write. Register again if the client cannot request both."
+		: null;
+}
+
 /**
  * Whether a client may ask for these scopes on the consent screen. A client registered for every
  * scope that existed before drafts may also ask for draft access, so connected applications can
@@ -52,6 +59,7 @@ export function hasOAuthScope(granted: Iterable<OAuthScope>, required: OAuthScop
  * scopes until the person approves a new consent.
  */
 export function canRequestScopes(client: Pick<OAuthClient, "scopes">, scopes: OAuthScope[]) {
+	if (draftScopeError(scopes)) return false;
 	const registeredForAll = ORIGINAL_OAUTH_SCOPES.every((scope) => client.scopes.includes(scope));
 	const allowed = new Set([...client.scopes, ...(registeredForAll ? DRAFT_WRITE_SCOPES : [])]);
 	return scopes.every((scope) => allowed.has(scope));

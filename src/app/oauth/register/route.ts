@@ -1,7 +1,11 @@
 import { consumeOAuthRateLimit, createOAuthClient } from "@/lib/db/oauth";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { oauthErrorResponse, oauthJsonResponse } from "@/lib/oauth/errors";
-import { DynamicClientRegistrationSchema, parseOAuthScopes } from "@/lib/oauth/validation";
+import {
+	draftScopeError,
+	DynamicClientRegistrationSchema,
+	parseOAuthScopes,
+} from "@/lib/oauth/validation";
 import { getClientAddress } from "@/lib/util/request";
 import { OAUTH_SCOPES } from "@/lib/oauth/constants";
 
@@ -31,6 +35,9 @@ export async function POST(request: Request) {
 	if (!parsed.success) {
 		return oauthErrorResponse("invalid_request", "Client metadata is invalid.");
 	}
+	const scopes = parsed.data.scope ? parseOAuthScopes(parsed.data.scope)! : [...OAUTH_SCOPES];
+	const scopeError = draftScopeError(scopes);
+	if (scopeError) return oauthErrorResponse("invalid_scope", scopeError);
 	const clientSecret =
 		parsed.data.token_endpoint_auth_method === "client_secret_post"
 			? createOAuthCredential()
@@ -41,7 +48,7 @@ export async function POST(request: Request) {
 		name: parsed.data.client_name,
 		redirectUris: parsed.data.redirect_uris,
 		responseTypes: ["code"],
-		scopes: parsed.data.scope ? parseOAuthScopes(parsed.data.scope)! : [...OAUTH_SCOPES],
+		scopes,
 		tokenEndpointAuthMethod: parsed.data.token_endpoint_auth_method,
 	});
 	if (created.err)

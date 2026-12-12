@@ -9,7 +9,7 @@ import {
 import { createOAuthCredential, sha256Base64Url, verifyPkceS256 } from "@/lib/oauth/crypto";
 import { oauthErrorResponse, oauthJsonResponse, type OAuthErrorCode } from "@/lib/oauth/errors";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
-import { parseOAuthScopes, serializeOAuthScopes } from "@/lib/oauth/validation";
+import { draftScopeError, parseOAuthScopes, serializeOAuthScopes } from "@/lib/oauth/validation";
 import { getClientAddress } from "@/lib/util/request";
 
 async function clientMatches(
@@ -202,6 +202,8 @@ export async function POST(request: Request) {
 		const granted = new Set(found.val.scopes.split(" "));
 		if (!scopes || scopes.some((scope) => !granted.has(scope)))
 			return oauthErrorResponse("invalid_scope", "Refresh scopes must be a subset of the grant.");
+		const scopeError = draftScopeError(scopes);
+		if (scopeError) return oauthErrorResponse("invalid_scope", scopeError);
 		const rotated = await rotateRefreshToken(found.val, {
 			accessTokenHash: await sha256Base64Url(accessToken),
 			refreshTokenHash: await sha256Base64Url(refreshToken),

@@ -50,6 +50,9 @@ An unauthenticated browser is redirected through Auth.js sign-in and returns to 
 
 A private draft is visible only to its author, so no earlier consent covers it.
 
+- Every draft change returns its contents. Request `drafts:read` together with `drafts:write` at
+  registration, authorization and refresh. Asking for write alone returns `invalid_scope`.
+  Read alone is valid. Depto never adds access to private drafts on behalf of the client.
 - Existing grants, access tokens and refresh tokens keep exactly their scopes. A refresh never adds
   `drafts:read` or `drafts:write`.
 - Only a new consent grants them. The consent screen names them and says that private drafts are
@@ -59,7 +62,7 @@ A private draft is visible only to its author, so no earlier consent covers it.
   connections remain active until revoked or expired. Disconnect each unwanted grant in Settings.
 - A client registered for all four earlier scopes may request the draft scopes without registering
   again. Those registrations mean "everything Depto supports", and the person still decides. A client
-  registered for a narrower set sees the local "invalid request" page and must register again.
+  registered for a narrower set must register again to request permissions outside that set.
 - Publishing also needs `expenses:write`. Draft permissions alone cannot change a balance.
 - The REST draft routes accept browser sessions only. Bearer tokens reach drafts through MCP.
 
