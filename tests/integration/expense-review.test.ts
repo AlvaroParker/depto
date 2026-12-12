@@ -211,6 +211,31 @@ describe("expense reviews", () => {
 	afterEach(async () => bindings.dispose());
 
 	describe("possible duplicates", () => {
+		it("explains a departure during a save and on the unchanged retry without recording a purchase", async () => {
+			state.database = new Proxy(bindings.database, {
+				get(target, key) {
+					if (key === "batch")
+						return async (statements: D1PreparedStatement[]) => {
+							await endHouseholdMembership(HOME, "trinidad", target);
+							return target.batch(statements);
+						};
+					const value = Reflect.get(target, key);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const post = () => createExpense(call("POST", { ...FAIR, idempotencyKey: "member-left" }));
+			const raced = await post();
+			state.database = bindings.database;
+			for (const result of [raced, await post()]) {
+				expect(result.status).toBe(400);
+				expect(await result.json()).toMatchObject({
+					code: "VALIDATION_ERROR",
+					errors: { participantIds: [expect.stringContaining("Trinidad ya no está")] },
+				});
+			}
+			expect(await activeExpenses()).toBe(0);
+		});
+
 		it("recovers a committed purchase after a failed read without reporting it as its own duplicate", async () => {
 			let committed = false;
 			let lostRead = false;

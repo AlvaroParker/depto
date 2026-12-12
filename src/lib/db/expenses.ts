@@ -108,6 +108,9 @@ export interface ExpenseListContext {
 	participantScopeId?: string | null;
 }
 
+/** A known refusal before a batch, distinct from a lost database response. */
+export class UnavailableExpenseParticipant extends Error {}
+
 /** Current members, plus former members already on this expense when editing it. */
 async function findSelectedParticipants(
 	database: D1Database,
@@ -135,7 +138,7 @@ async function findSelectedParticipants(
 		.bind(...bindings)
 		.all<ParticipantRow>();
 	if (result.results.length !== participantIds.length) {
-		throw new Error("One or more selected participants are not available.");
+		throw new UnavailableExpenseParticipant("One or more selected participants are not available.");
 	}
 	return result.results;
 }
@@ -161,7 +164,7 @@ async function assertPayerAvailable(
 		)
 		.bind(...bindings)
 		.first<{ id: string }>();
-	if (!payer) throw new Error("The payer is not available.");
+	if (!payer) throw new UnavailableExpenseParticipant("The payer is not available.");
 }
 
 const expenseSelect = (detail = false) => `

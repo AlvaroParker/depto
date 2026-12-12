@@ -8,7 +8,6 @@ import {
 	type DraftActor,
 	type DraftRefusal,
 	draftRefusal,
-	findDraftParticipants,
 	findExpenseDraft,
 	findInvalidDraftReferences,
 	isReceiptObjectReferenced,
@@ -21,7 +20,10 @@ import {
 import { findExpenseById, previewExpenseCreation } from "@/lib/db/expenses";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import { createReviewedExpenseForActor } from "@/lib/services/expense-review";
+import {
+	createReviewedExpenseForActor,
+	reviewNewExpenseParticipants,
+} from "@/lib/services/expense-review";
 import type { ExpenseEmailConfig } from "@/lib/email/expense-created";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import { type ExpenseCreateInput, ExpenseCreateInputSchema } from "@/lib/types/expense";
@@ -126,36 +128,9 @@ async function evaluateDraft(
 	const converted = draftToExpenseInput(content);
 	const errors: DraftErrors = "errors" in converted ? { ...converted.errors } : {};
 
-	const splitIds = [
-		...new Set([
-			...content.participantIds,
-			...(content.itemization?.items ?? []).flatMap((item) => item.participantIds ?? []),
-		]),
-	];
-	const payerId = content.paidByParticipantId;
-	const people = await findDraftParticipants(database, householdId, [
-		...new Set([...splitIds, ...(payerId ? [payerId] : [])]),
-	]);
-	const former = people.filter((person) => !person.active);
-	const formerPayer = former.find((person) => person.id === payerId);
-	const formerInSplit = former.filter((person) => content.participantIds.includes(person.id));
-	if (formerPayer)
-		errors.paidByParticipantId = [
-			`${formerPayer.name} ya no está en la casa. Elige a otra persona como pagadora.`,
-		];
-	if (formerInSplit.length > 0)
-		errors.participantIds = formerInSplit.map(
-			(person) => `${person.name} ya no está en la casa. Quita su parte para publicar.`,
-		);
-	for (const [index, item] of (content.itemization?.items ?? []).entries()) {
-		for (const person of former) {
-			if (!item.participantIds?.includes(person.id)) continue;
-			const line = item.label ? `Línea ${index + 1} (${item.label})` : `Línea ${index + 1}`;
-			(errors.itemization ??= []).push(
-				`${line}: ${person.name} ya no está en la casa. Revisa la asignación de esta línea.`,
-			);
-		}
-	}
+	const participants = await reviewNewExpenseParticipants(content, householdId, database);
+	const { people } = participants;
+	Object.assign(errors, participants.errors);
 
 	if (content.kindId) {
 		const kind = await findExpenseKindById(householdId, content.kindId, database);
@@ -174,7 +149,7 @@ async function evaluateDraft(
 	);
 	const paidWithoutAmount = people.filter(
 		(person) =>
-			person.id !== payerId &&
+			person.id !== content.paidByParticipantId &&
 			content.initialPaidParticipantIds.includes(person.id) &&
 			shares[person.id] === 0,
 	);
@@ -283,7 +258,9 @@ export async function publishDraftForActor(
 	if (current.err) return { kind: "storage_error" };
 	const outcome = await resolveSettledDraft(current.val, version, actor.householdId, database);
 	if (outcome) return outcome;
-	return created.kind === "possible_duplicate" ? created : { kind: "storage_error" };
+	return created.kind === "possible_duplicate" || created.kind === "invalid"
+		? created
+		: { kind: "storage_error" };
 }
 
 /**

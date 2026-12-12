@@ -234,7 +234,7 @@ function ReviewedCorrection({
 				variant={payments > 0 || replaces ? "danger" : "primary"}
 			>
 				{payments > 0
-					? `${retained ? "Los demás pagos de este gasto se mantienen. " : ""}Depto solo cambia el registro. No mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si el pago sigue siendo válido, pueden registrarlo otra vez.`
+					? `${retained ? "Los demás pagos de este gasto se mantienen. " : ""}Depto solo cambia el registro. No mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si ya transfirieron, acuerden cómo reconocer ese pago antes de guardar. Puede que la nueva deuda no permita registrarlo de nuevo.`
 					: null}
 			</ReviewActions>
 		</>

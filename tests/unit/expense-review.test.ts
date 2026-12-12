@@ -91,17 +91,26 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 	const before = expenseFacts(stored);
 	before.people.push({ id: "luz", name: "Luz", paidMinor: 0, shareMinor: 1001 });
 	const line = { charge: false, label: "Pan", lineDiscountMinor: 0, priceMinor: 1001 };
-	before.amountMinor = 2002;
+	before.amountMinor = 2602;
+	before.people[0].shareMinor += 600;
 	before.receiptLines = {
 		discountMinor: 0,
 		lines: [
+			{
+				...line,
+				charge: true,
+				label: "Despacho",
+				priceMinor: 600,
+				id: "fee",
+				recipientIds: ["ana"],
+			},
 			{ ...line, id: "one", recipientIds: null },
 			{ ...line, id: "two", recipientIds: ["luz"] },
 		],
 		recipientIds: ["ana", "beto"],
 	};
 	const after = structuredClone(before);
-	const [one, two] = after.receiptLines!.lines;
+	const [, one, two] = after.receiptLines!.lines;
 	one.label = "Pan de molde";
 	expect(requiresCorrectionReview({ before, after, people: [] })).toBe(false);
 	one.label = "Pan";
@@ -109,12 +118,12 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 	expect(requiresCorrectionReview({ before, after, people: [] })).toBe(true);
 	expect(describeFieldChanges(before, after)).toMatchObject([
 		{
-			label: expect.stringContaining("Línea 1"),
+			label: "Producto 1 «Pan»",
 			before: expect.stringContaining("ana y beto"),
 			after: "Luz",
 		},
 		{
-			label: expect.stringContaining("Línea 2"),
+			label: "Producto 2 «Pan»",
 			before: "Luz",
 			after: expect.stringContaining("ana y beto"),
 		},

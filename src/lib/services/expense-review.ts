@@ -8,6 +8,7 @@ import {
 	prepareDuplicateGuard,
 	rejectedByAmountCheck,
 } from "@/lib/db/duplicate-expenses";
+import { findDraftParticipants } from "@/lib/db/expense-drafts";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { type HouseholdBalance, listHouseholdBalances } from "@/lib/db/expense-review";
@@ -15,6 +16,7 @@ import {
 	type ExpenseCreationExtras,
 	findExpenseForReview,
 	previewExpenseUpdate,
+	UnavailableExpenseParticipant,
 } from "@/lib/db/expenses";
 import { foldText } from "@/lib/db/text-fold";
 import {
@@ -29,6 +31,7 @@ import {
 	type ExpensePatch,
 	ExpensePatchSchema,
 } from "@/lib/types/expense";
+import type { ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type {
 	AcknowledgedDuplicate,
 	DuplicateConfidence,
@@ -41,7 +44,12 @@ import type {
 	PossibleDuplicate,
 } from "@/lib/types/expense-review";
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
-import { expenseFacts, receiptLineFacts, splitLabel } from "@/lib/util/expense-review";
+import {
+	expenseFacts,
+	receiptLineFacts,
+	receiptLineTitles,
+	splitLabel,
+} from "@/lib/util/expense-review";
 import { withoutDepartureNote } from "@/lib/util/participant-names";
 import { applyReceiptEdits, receiptVersion } from "@/lib/util/receipt-lines";
 
@@ -116,8 +124,52 @@ export async function findPossibleDuplicates(
 	});
 }
 
+/** Use the same membership rules for draft reviews and rejected purchases. */
+export async function reviewNewExpenseParticipants(
+	content: ExpenseCreateInput | ExpenseDraftContent,
+	householdId: string,
+	database: D1Database,
+) {
+	const errors: Record<string, string[]> = {};
+	const items = content.itemization?.items ?? [];
+	const payerId = content.paidByParticipantId;
+	const people = await findDraftParticipants(database, householdId, [
+		...new Set([
+			...content.participantIds,
+			...items.flatMap((item) => item.participantIds ?? []),
+			...(payerId ? [payerId] : []),
+		]),
+	]);
+	const former = people.filter((person) => !person.active);
+	if (!former.length) return { errors, people };
+	const formerPayer = former.find((person) => person.id === payerId);
+	const formerInSplit = former.filter((person) => content.participantIds.includes(person.id));
+	if (formerPayer)
+		errors.paidByParticipantId = [
+			`${formerPayer.name} ya no está en la casa. Elige a otra persona como pagadora.`,
+		];
+	if (formerInSplit.length > 0)
+		errors.participantIds = formerInSplit.map(
+			(person) => `${person.name} ya no está en la casa. Revisa cómo se reparte su parte.`,
+		);
+	const titles = items.some((item) => item.type === "charge")
+		? receiptLineTitles(items.map((item) => item.type === "charge"))
+		: items.map((_, index) => `Línea ${index + 1}`);
+	for (const [index, item] of items.entries()) {
+		for (const person of former) {
+			if (!item.participantIds?.includes(person.id)) continue;
+			const line = item.label ? `${titles[index]} (${item.label})` : titles[index];
+			(errors.itemization ??= []).push(
+				`${line}: ${person.name} ya no está en la casa. Revisa la asignación de esta línea.`,
+			);
+		}
+	}
+	return { errors, people };
+}
+
 export type ReviewedCreationResult =
 	| CreateIdempotentExpenseServiceResult
+	| { errors: Record<string, string[]>; kind: "invalid" }
 	| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 	| { kind: "forbidden" };
 
@@ -156,7 +208,21 @@ export async function createReviewedExpenseForActor(
 	);
 	if (created.kind !== "storage_error") return created;
 	if (isExpenseActorForbidden(created.cause)) return { kind: "forbidden" };
-	if (!rejectedByAmountCheck(created.cause)) return created;
+	const unavailable = created.cause instanceof UnavailableExpenseParticipant;
+	if (!unavailable && !rejectedByAmountCheck(created.cause)) return created;
+	// A departure can be detected before the write or by its in-batch membership guard.
+	// Only recheck the roster after a definite refusal. An uncertain save must keep its key.
+	try {
+		const { errors } = await reviewNewExpenseParticipants(input, actor.householdId, database);
+		if (Object.keys(errors).length) return { kind: "invalid", errors };
+	} catch {
+		return created;
+	}
+	if (unavailable)
+		return {
+			kind: "invalid",
+			errors: { participantIds: ["Revisa quiénes siguen en la casa y quién pagó."] },
+		};
 	const duplicates = await findPossibleDuplicates(
 		actor.householdId,
 		input,

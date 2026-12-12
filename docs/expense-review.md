@@ -34,9 +34,12 @@ fiscal match is reported in any currency. Each match says its `currency`.
   the content stays the same, and starts over after any edit. If the read after a commit fails,
   the server looks up that key again. Only a rejected amount check can start duplicate discovery.
   After an unconfirmed save, retry without editing. A retry of a purchase that was subsequently
-  deleted returns `409 EXPENSE_DELETED` and leaves it deleted.
+  deleted returns `409 EXPENSE_DELETED` and leaves it deleted. A published draft keeps its
+  original result with a null expense in this case. Its review page explains the deletion.
 - **People.** The review uses household namesake numbers and labels former members. It names the
   person who recorded the purchase separately when their participant ID differs from the payer’s.
+  If a participant leaves during creation, a confirmed refusal identifies the people to review.
+  A failed read alone cannot establish that the purchase was rejected.
 
 ## Corrections
 
@@ -51,8 +54,8 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
 - **Receipt lines.** `division.opened` is the receipt as the person opened it. When the expense
   changed since `openedVersion`, only the lines, discount, people, and payer they edited replace the
   stored ones. Lines are matched by ID. The total becomes the sum of the result. Swapping
-  products at the same price still requires review. Repeated product labels include the line
-  number. A line using the default group names the people in that group.
+  products at the same price still requires review. Repeated names use the editor's separate
+  product and charge numbers. A line using the default group names the people in that group.
 - **Competing edits.** Where both people changed the same thing, the review lists it under "Cambios
   que reemplazas" and the button says "Guardar mi versión". Names, prices, offers, charges, and the
   people of each line are compared, even when every total stays the same.

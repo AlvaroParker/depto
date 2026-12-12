@@ -60,6 +60,16 @@ export async function POST(request: Request): Promise<NextResponse> {
 				)
 			: await createExpenseForActor(parsed.data, authenticated.actor);
 	if (result.kind === "possible_duplicate") return possibleDuplicateResponse(result.duplicates);
+	if (result.kind === "invalid") {
+		return NextResponse.json(
+			{
+				code: "VALIDATION_ERROR",
+				errors: result.errors,
+				message: "Revisa quién pagó y las personas que siguen en la casa.",
+			},
+			{ status: 400 },
+		);
+	}
 	if (result.kind === "deleted") {
 		return NextResponse.json(
 			{

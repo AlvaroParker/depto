@@ -113,6 +113,13 @@ export interface FactChange {
 
 const listFormat = new Intl.ListFormat("es-CL", { type: "conjunction" });
 
+/** The editor numbers products and charges separately. Keep storage order for rounding. */
+export function receiptLineTitles(charges: boolean[]): string[] {
+	let product = 0;
+	let charge = 0;
+	return charges.map((isCharge) => (isCharge ? `Cargo ${++charge}` : `Producto ${++product}`));
+}
+
 /** The receipt lines that differ, each with only the parts of it that are not the same. */
 function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
 	const [was, is] = [before.receiptLines, after.receiptLines];
@@ -142,11 +149,17 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
 	const labels = new Map<string, Set<string>>();
-	for (const line of [...was.lines, ...is.lines]) {
-		const name = comparableName(line.label);
-		const ids = labels.get(name) ?? new Set();
-		ids.add(line.id);
-		labels.set(name, ids);
+	const titles = new Map<string, string>();
+	for (const { lines } of [was, is]) {
+		const positions = receiptLineTitles(lines.map((line) => line.charge));
+		for (const [index, line] of lines.entries()) {
+			const name = comparableName(line.label);
+			const ids = labels.get(name) ?? new Set();
+			ids.add(line.id);
+			labels.set(name, ids);
+			// Refer to the current purchase, or the proposed position for an added line.
+			if (!titles.has(line.id)) titles.set(line.id, positions[index]);
+		}
 	}
 	const oldOrder = was.lines.filter((line) => current.has(line.id));
 	const newOrder = is.lines.filter((line) => previous.has(line.id));
@@ -157,14 +170,14 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 		const [old, next] = [previous.get(id), current.get(id)];
 		const line = (old ?? next)!;
 		const repeated = labels.get(comparableName(line.label))!.size > 1;
-		const position = repeated ? ` ${(old ? was : is).lines.indexOf(line) + 1}` : "";
-		const row = { key: `line:${id}`, label: `Línea${position} «${line.label}»` };
+		const title = repeated ? titles.get(id) : "Línea";
+		const row = { key: `line:${id}`, label: `${title} «${line.label}»` };
 		if (!old) return [{ ...row, after: summary(next!, is.recipientIds), before: "No estaba" }];
 		if (!next) return [{ ...row, after: "Se quita", before: summary(old, was.recipientIds) }];
 		const [oldParts, nextParts] = [parts(old, was.recipientIds), parts(next, is.recipientIds)];
 		if (moved.has(id)) {
-			oldParts.push(`Posición ${was.lines.indexOf(old) + 1}`);
-			nextParts.push(`Posición ${is.lines.indexOf(next) + 1}`);
+			oldParts.push(`Orden en la boleta: ${was.lines.indexOf(old) + 1}`);
+			nextParts.push(`Orden en la boleta: ${is.lines.indexOf(next) + 1}`);
 		}
 		const differs = oldParts.map((part, index) => part !== nextParts[index]);
 		const pick = (values: string[]) => values.filter((_, index) => differs[index]).join(" · ");
