@@ -47,6 +47,15 @@ Edita [`wrangler.jsonc`](wrangler.jsonc) para tu cuenta.
 
 ### 3. Aplica las migraciones y publica
 
+Si ya tienes una instalación con vinculación de Telegram, **antes de aplicar `0024`** detén la
+recepción de mensajes del bot y deja que se procesen las tareas pendientes. Publica primero la
+revisión `0601705` con las migraciones hasta `0023`. Si vienes de una versión sin casas, sigue la
+[nota de despliegue](docs/household-memberships-rollout.md) desde esa revisión. Comprueba que todo
+el tráfico llegue al nuevo Worker y que **Ajustes** abra correctamente. Guarda un marcador de
+Time Travel de D1 y continúa con la versión actual. Después de `0024`, no vuelvas a publicar un
+Worker anterior a `0601705` porque necesita las columnas retiradas. En instalaciones nuevas puedes
+aplicar todas las migraciones de una vez.
+
 Ejecuta `pnpm auth:secret` y guarda la línea `AUTH_SECRET=...` que genera en un archivo `.env.deploy`
 en la raíz del repositorio. Si usas Resend, añade una segunda línea `RESEND_API_KEY=...`. Mantén ese
 archivo fuera de Git.
