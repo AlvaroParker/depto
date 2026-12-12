@@ -444,7 +444,7 @@ function DraftForm({
 		}
 		const error = result.val;
 		const current = error.code === "DRAFT_VERSION_CONFLICT" ? error.draft : undefined;
-		// A returned editor can already have discarded this edit using the same ID.
+		// After Back, the new editor may already have discarded this edit.
 		// Only the active form may issue a follow-up write.
 		const confirmed = current && confirmedPayments(current, edit);
 		if (!current || !mounted.current || !confirmed) {

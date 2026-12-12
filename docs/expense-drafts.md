@@ -94,8 +94,9 @@ An answer can be lost after the server did the work. What is safe to repeat depe
 Each successful change answers with the version it wrote, read in the same transaction, so a later
 change by someone else never appears in it.
 
-The web editor sends a random `editId` (UUID) with a content save. Retries on the same version
-reuse that ID until someone revisits a payment decision. The tab remembers which choices went
+The web editor sends a random `editId` (UUID) with a content save. A retry on the same version
+can reuse that ID while it retains the original payment decisions. Rebuilding those decisions,
+even with the same amounts, starts a new attempt. The tab remembers which choices went
 with each ID until the version is resolved. Only the account that wrote the current version can
 see its `lastEditId`. A retry can continue on the next version only when that ID matches one of
 these attempts. Equal values alone could reflect a decision made in another tab.
@@ -113,7 +114,12 @@ owes whom, even when the person chooses to leave it pending. Choosing the stored
 the draft version, even if the content patch is empty. A later change to the amount, creditor or
 payment status requires another choice. The editor checks the combined amounts too. For example,
 a change to the discount can affect a product assigned in the other version. An independent rename
-on either side stays with the same product. A reorder still needs review when it conflicts with
+on either side stays with the same product, including a name filled in on a priced line. If a
+single competing save won the version, an interrupted rename can join the updated prices.
+An unanswered name restored locally still needs review. A receipt-wide discount of zero and
+no receipt-wide discount have the same effect. A missing line discount can still need an answer.
+Changing an option in the editor clears the answer to that question. Other answers remain
+selected. A reorder still needs review when it conflicts with
 another line edit, since the order can move a rounding peso. Only a confirmed content save settles
 the payment choices in that attempt. A file change or a version refusal leaves those choices open.
 An editor that has already closed can receive a response but cannot send a

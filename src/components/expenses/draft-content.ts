@@ -14,7 +14,7 @@ import {
 	unsettledMarks,
 } from "@/lib/util/expense-shares";
 import { createId } from "@/lib/util/ids";
-import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
+import { isBlankLine, mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -89,7 +89,7 @@ function sameLines(
 ): boolean {
 	if (!left || !right) return left === right;
 	return (
-		left.discountMinor === right.discountMinor &&
+		(left.discountMinor ?? 0) === (right.discountMinor ?? 0) &&
 		left.items.length === right.items.length &&
 		left.items.every((line, index) => {
 			const other = right.items[index];
@@ -169,13 +169,21 @@ export function submittedEdit(
 	decisions: PaymentDecision[],
 	previous?: DraftEdit,
 ): DraftEdit {
-	const changed = Object.keys(changedFields(sent, storedContent(from))) as DraftField[];
+	const stored = storedContent(from);
+	const changed = Object.keys(changedFields(sent, stored)) as DraftField[];
 	const renamedLines = new Set(previous?.renamedLines);
 	if (changed.includes("itemization")) {
-		const labels = new Map(sent.itemization?.items.map((item) => [item.id, item.label]));
-		for (const line of from.content.itemization?.items ?? []) {
-			if (line.id && labels.get(line.id) !== line.label) renamedLines.add(line.id);
+		const labels = new Map<string, string>();
+		for (const item of sent.itemization?.items ?? []) {
+			if (item.id) labels.set(item.id, item.label);
 		}
+		for (const line of stored.itemization?.items ?? []) {
+			if (line.id && labels.has(line.id) && labels.get(line.id) !== line.label)
+				renamedLines.add(line.id);
+		}
+		// A submitted name alone is not evidence that we tried to change any price or share.
+		if (sameField("itemization", withNames(stored, labels), sent))
+			changed.splice(changed.indexOf("itemization"), 1);
 	}
 	// A retry can have different decisions even when the patch is identical.
 	// Only attempts on this version can still win.
@@ -325,47 +333,70 @@ function independentNames(
 	local: ExpenseDraftContent,
 	stored: ExpenseDraftContent,
 	edit?: DraftEdit,
+	unseen = false,
 ) {
 	const labels = new Map<string, string>();
 	const mine: DraftFieldGroup[] = [];
 	const theirs: DraftFieldGroup[] = [];
 	const receipts = [base, local, stored].map((c) => c.itemization?.items ?? []);
 	const [before, own, latest] = receipts.map(
-		(items) => new Map(items.map((item) => [item.id, item.label])),
+		(items) => new Map(items.map((item) => [item.id, item])),
 	);
+	// A single competing revision rules out our submitted name winning it.
+	// Protect reversals and unseen revisions even if a product has since been
+	// removed or reordered and can no longer be merged by name.
+	const disputed = new Set<string>();
+	for (const id of edit?.renamedLines ?? []) {
+		const left = own.get(id)?.label;
+		if (left !== latest.get(id)?.label && (left === before.get(id)?.label || unseen))
+			disputed.add(id);
+	}
+	const names = { labels, mine, theirs, disputed: disputed.size > 0 };
 	if (
 		[before, own, latest].some(
 			(lines, i) => lines.has(undefined) || lines.size !== receipts[i].length,
 		)
 	)
-		return { labels, mine, theirs };
+		return names;
 	// Order decides discount pesos. Show the original alternatives for a reorder.
 	const numbers = lineNumbers(base, stored, local);
 	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
-		return { labels, mine, theirs };
-	for (const [id, original] of before) {
-		const left = own.get(id);
-		const right = latest.get(id);
-		if (!id || !original || !left || !right || edit?.renamedLines.has(id)) continue;
+		return names;
+	for (const [id, originalLine] of before) {
+		const localLine = own.get(id);
+		const savedLine = latest.get(id);
+		if (
+			!id ||
+			!localLine ||
+			!savedLine ||
+			[originalLine, localLine, savedLine].some((item) => isBlankLine(item))
+		)
+			continue;
+		const { label: original } = originalLine;
+		const { label: left } = localLine;
+		const { label: right } = savedLine;
 		if (left === right) {
 			if (left !== original) labels.set(id, left);
 			continue;
 		}
+		if (disputed.has(id)) continue;
 		if (left !== original && right !== original) continue;
 		const changed = left !== original ? mine : theirs;
 		const name = left !== original ? left : right;
+		if (!name && [localLine, savedLine].some((line) => isBlankLine({ ...line, label: name })))
+			continue;
 		labels.set(id, name);
 		changed.push({ fields: [], label: "Nombre de la línea", lineName: { id, name } });
 	}
-	return { labels, mine, theirs };
+	return names;
 }
 
 function withNames(content: ExpenseDraftContent, labels: Map<string, string>) {
 	const receipt = content.itemization;
 	if (!receipt || !labels.size) return content;
 	const items = receipt.items.map((item) => {
-		const label = item.id && labels.get(item.id);
-		return label && label !== item.label ? { ...item, label } : item;
+		const label = item.id ? labels.get(item.id) : undefined;
+		return label !== undefined && label !== item.label ? { ...item, label } : item;
 	});
 	return { ...content, itemization: { ...receipt, items } };
 }
@@ -382,7 +413,8 @@ export function compareRevisions(
 	const original = storedContent(opened);
 	const prior = edit && edit.from.version !== opened.version ? storedContent(edit.from) : original;
 	const saved = storedContent(latest);
-	const names = independentNames(prior, local, saved, edit);
+	const unseen = Boolean(edit && latest.version > edit.from.version + 1);
+	const names = independentNames(prior, local, saved, edit, unseen);
 	const mine = withNames(local, names.labels);
 	const base = withNames(prior, names.labels);
 	const theirs = withNames(saved, names.labels);
@@ -390,11 +422,9 @@ export function compareRevisions(
 	// edit. With one new revision, only a change since opening or confirming it matters.
 	const disputed =
 		edit?.fields.filter(
-			(field) =>
-				latest.version > edit.from.version + 1 ||
-				!sameField(field, original, prior) ||
-				!sameField(field, base, theirs),
+			(field) => unseen || !sameField(field, original, prior) || !sameField(field, base, theirs),
 		) ?? [];
+	if (names.disputed) disputed.push("itemization");
 	const order = householdOrder(
 		people,
 		opened.participants,
@@ -548,11 +578,14 @@ function compareReceipt(
 			changedIn(latest, id),
 		);
 	}
-	if (mine.itemization.discountMinor !== theirs.itemization.discountMinor) {
+	const [originalDiscount, localDiscount, savedDiscount] = receipts.map(
+		(receipt) => receipt.discountMinor ?? 0,
+	);
+	if (localDiscount !== savedDiscount) {
 		record(
 			{ fields: [], label: "Descuento global", receipt: "discount" },
-			base.itemization.discountMinor !== mine.itemization.discountMinor,
-			base.itemization.discountMinor !== theirs.itemization.discountMinor,
+			originalDiscount !== localDiscount,
+			originalDiscount !== savedDiscount,
 		);
 	}
 	return true;

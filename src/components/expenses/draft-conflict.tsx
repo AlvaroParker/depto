@@ -227,7 +227,10 @@ function describer(
 	return (group, content, other) => {
 		if (group.lineName) {
 			return [
-				{ label: `${group.label} ${numbers.get(group.lineName.id)}`, value: group.lineName.name },
+				{
+					label: `${group.label} ${numbers.get(group.lineName.id)}`,
+					value: group.lineName.name || "Sin nombre",
+				},
 			];
 		}
 		if (group.receipt === "discount") {
@@ -323,6 +326,32 @@ interface DraftConflictProps {
 	saving: boolean;
 }
 
+/** The saved version is fixed while the comparison is open. The editable side can change.
+ * Tie an answer only to the fields it decides, excluding names already kept on both sides. */
+function questionKeys(
+	groups: DraftFieldGroup[],
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+	payments: string[],
+) {
+	const names = new Map(theirs.itemization?.items.map((item) => [item.id, item.label]));
+	const items = mine.itemization?.items.map((item) =>
+		item.id && names.get(item.id) === item.label ? { ...item, label: undefined } : item,
+	);
+	const lines = new Map(items?.map((item) => [item.id, item]));
+	const discount = mine.itemization?.discountMinor ?? 0;
+	return groups.map(({ fields, receipt }) =>
+		JSON.stringify([
+			fields.map((field) => [
+				field,
+				field === "itemization" && items ? [discount, items] : mine[field],
+			]),
+			receipt === "discount" ? discount : receipt?.lineIds.map((id) => [id, lines.get(id)]),
+			fields.includes("initialPaidParticipantIds") ? payments : undefined,
+		]),
+	);
+}
+
 /**
  * Two people edited the same draft. What only one of them changed is kept without asking. Where
  * both changed the same thing, saving waits for a choice, because either answer drops a real edit.
@@ -354,6 +383,11 @@ export function DraftConflict({
 		remote: theirs,
 		theirs: onlyTheirs,
 	} = compareRevisions(base, written, latest, edit, reviewedPayments, participants);
+	const questions = questionKeys(overlapping, mine, theirs, paymentChoices);
+	// A question that goes away and later returns needs a new answer.
+	const current = new Set(questions);
+	const answers = Object.entries(choices).filter(([key]) => current.has(key));
+	if (answers.length !== Object.keys(choices).length) setChoices(Object.fromEntries(answers));
 	// A namesake added in the competing version must not take a number already
 	// shown in the form. Keep household order for remainder pesos in both splits.
 	const known = new Set(participants.map(({ id }) => id));
@@ -376,13 +410,13 @@ export function DraftConflict({
 	}, [focusOnMount]);
 
 	function save() {
-		const missing = overlapping.findIndex((group) => !choices[group.label]);
+		const missing = questions.findIndex((key) => !choices[key]);
 		if (missing >= 0) {
 			setUnanswered(true);
 			document.getElementById(`${id}-${missing}-theirs`)?.focus();
 			return;
 		}
-		const kept = overlapping.filter((group) => choices[group.label] === "mine");
+		const kept = overlapping.filter((_, index) => choices[questions[index]] === "mine");
 		// Choosing the saved payment is a decision too. It won't appear in the
 		// patch, but a newer version can still contradict it before that save.
 		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]), paymentChoices);
@@ -427,7 +461,8 @@ export function DraftConflict({
 			</div>
 
 			{overlapping.map((group, index) => {
-				const missing = unanswered && !choices[group.label];
+				const question = questions[index];
+				const missing = unanswered && !choices[question];
 				return (
 					<fieldset
 						aria-describedby={missing ? `${id}-${index}-error` : undefined}
@@ -437,7 +472,7 @@ export function DraftConflict({
 						<legend className="font-semibold">{group.label}</legend>
 						<div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
 							{(["theirs", "mine"] as const).map((side) => {
-								const selected = choices[group.label] === side;
+								const selected = choices[question] === side;
 								const rows =
 									side === "mine" ? describe(group, mine, theirs) : describe(group, theirs, mine);
 								return (
@@ -451,9 +486,7 @@ export function DraftConflict({
 											disabled={pending}
 											id={`${id}-${index}-${side}`}
 											name={`${id}-${index}`}
-											onChange={() =>
-												setChoices((current) => ({ ...current, [group.label]: side }))
-											}
+											onChange={() => setChoices((current) => ({ ...current, [question]: side }))}
 											type="radio"
 										/>
 										<span className="min-w-0">

@@ -462,13 +462,23 @@ export function useExpenseFields(
 					]
 				: [];
 		const before = `${name} había pagado ${formatMoney(paid)}`;
-		const change =
+		const current = participantIds.includes(id) || linePeople.includes(id) ? paymentAmount(id) : 0;
+		if (current === null)
+			return [
+				{ id, message: `${before}. Completa la división para saber cuánto le corresponde ahora.` },
+			];
+		if (current === 0)
+			return [
+				{
+					id,
+					message: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`,
+				},
+			];
+		const message =
 			to !== payerId && nameOf(to) && nameOf(payerId)
 				? `${before} a ${nameOf(to)}, pero ahora el gasto lo pagó ${nameOf(payerId)}. Confirma de nuevo si ya le pagó.`
-				: resolvedShareAmounts[id]
-					? `${before}. Confirma de nuevo si ya pagó su parte.`
-					: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`;
-		return [{ id, message: change }];
+				: `${before}. Confirma de nuevo si ya pagó su parte.`;
+		return [{ id, message }];
 	});
 
 	const changeItemization = useCallback(
@@ -787,7 +797,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 		...(fields.itemization
 			? {
 					itemization: {
-						discountMinor: fields.itemization.discountMinor || null,
+						discountMinor: fields.itemization.discountMinor,
 						items: fields.itemization.items
 							.filter((item) => !isBlankLine(item, fields.unreadableAmounts))
 							.map((item) => ({ ...item, label: item.label.trim() })),
