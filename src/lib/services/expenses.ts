@@ -6,6 +6,7 @@ import type { ExpenseIdempotencyInput } from "@/lib/db/expense-idempotency";
 import {
 	createExpense,
 	createExpenseIdempotently,
+	type ExpenseCreationExtras,
 	findExpenseById,
 	listExpenses,
 } from "@/lib/db/expenses";
@@ -102,6 +103,7 @@ export async function createIdempotentExpenseForActor(
 	actor: ExpenseCreator,
 	idempotency: Omit<ExpenseIdempotencyInput, "householdId" | "userId">,
 	dependencies: ExpenseServiceDependencies = {},
+	extras: ExpenseCreationExtras = {},
 ): Promise<CreateIdempotentExpenseServiceResult> {
 	const kind = await findExpenseKindById(actor.householdId, input.kindId, dependencies.database);
 	if (kind.err) return { kind: "storage_error" };
@@ -111,6 +113,8 @@ export async function createIdempotentExpenseForActor(
 		actor.userId,
 		{ ...idempotency, householdId: actor.householdId, userId: actor.userId },
 		dependencies.database,
+		new Date(),
+		extras,
 	);
 	if (created.err) return { kind: "storage_error" };
 	if (created.val.kind !== "created") return created.val;

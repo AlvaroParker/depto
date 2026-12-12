@@ -24,6 +24,7 @@ import type {
 import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
+import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { createId } from "@/lib/util/ids";
 import { splitAmount } from "@/lib/util/split-amount";
 
@@ -333,18 +334,24 @@ async function findExpense(
 	return { ...mapDetail(row, shares.get(id) ?? []), reimbursements };
 }
 
+/** Writes that must commit in the same transaction as the new expense, or not at all. */
+export interface ExpenseCreationExtras {
+	/** A file already stored in R2 that the expense takes over. */
+	receipt?: ReceiptMetadata | null;
+	statements?: (expenseId: string) => D1PreparedStatement[];
+}
+
 interface PreparedExpenseCreation {
 	expenseId: string;
 	statements: D1PreparedStatement[];
 }
 
-async function prepareExpenseCreation(
+/** Checks the people involved and computes each share exactly as it will be recorded. */
+async function resolveExpenseCreation(
 	householdId: string,
 	input: ExpenseCreateInput,
-	createdByUserId: string,
 	database: D1Database,
-	now: Date,
-): Promise<PreparedExpenseCreation> {
+) {
 	const receipt =
 		input.itemization && allocateReceipt({ ...input, itemization: input.itemization });
 	if (receipt)
@@ -381,6 +388,51 @@ async function prepareExpenseCreation(
 	) {
 		throw new Error("Zero-value shares cannot start paid.");
 	}
+	const shares = participants.map((participant, index) => {
+		const status: ExpenseShare["status"] =
+			participant.id === input.paidByParticipantId
+				? "settled"
+				: initialPaidParticipantIdSet.has(participant.id)
+					? "paid"
+					: "pending";
+		return { participant, shareAmountMinor: amounts[index], status };
+	});
+	return { input, receipt, shares, splitMode };
+}
+
+/** The shares `createExpense` would record for this input, without writing anything. */
+export async function previewExpenseCreation(
+	householdId: string,
+	input: ExpenseCreateInput,
+	database: D1Database = getDatabase(),
+) {
+	return safeDbCall(async () => {
+		const { shares } = await resolveExpenseCreation(householdId, input, database);
+		return shares.map(({ participant, ...share }) => ({
+			...share,
+			participant: mapParticipant(
+				participant.id,
+				participant.name,
+				participant.slug,
+				participant.sort_order,
+			),
+		}));
+	});
+}
+
+async function prepareExpenseCreation(
+	householdId: string,
+	requested: ExpenseCreateInput,
+	createdByUserId: string,
+	database: D1Database,
+	now: Date,
+	extras: ExpenseCreationExtras = {},
+): Promise<PreparedExpenseCreation> {
+	const { input, receipt, shares, splitMode } = await resolveExpenseCreation(
+		householdId,
+		requested,
+		database,
+	);
 	const identity = normalizeReceiptIdentity(input);
 	const expenseId = createId();
 	const timestamp = now.toISOString();
@@ -389,8 +441,9 @@ async function prepareExpenseCreation(
 			.prepare(
 				`INSERT INTO expenses
 				 (id, household_id, name, description, amount_minor, currency, expense_date, kind_id, split_mode,
-				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization, merchant_name, merchant_rut, receipt_type, receipt_folio)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  paid_by_participant_id, created_by_user_id, created_at, updated_at, itemization, merchant_name, merchant_rut, receipt_type, receipt_folio,
+				  receipt_object_key, receipt_filename, receipt_content_type, receipt_size_bytes)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				expenseId,
@@ -411,11 +464,13 @@ async function prepareExpenseCreation(
 				identity.merchantRut,
 				identity.receiptType,
 				identity.folio,
+				extras.receipt?.objectKey ?? null,
+				extras.receipt?.filename ?? null,
+				extras.receipt?.contentType ?? null,
+				extras.receipt?.sizeBytes ?? null,
 			),
 	];
-	participants.forEach((participant, index) => {
-		const isPayer = participant.id === input.paidByParticipantId;
-		const isInitiallyPaid = initialPaidParticipantIdSet.has(participant.id);
+	shares.forEach(({ participant, shareAmountMinor, status }) => {
 		statements.push(
 			database
 				.prepare(
@@ -428,11 +483,11 @@ async function prepareExpenseCreation(
 					createId(),
 					expenseId,
 					participant.id,
-					amounts[index],
-					isPayer ? "settled" : isInitiallyPaid ? "paid" : "pending",
-					isPayer ? null : input.paidByParticipantId,
-					isInitiallyPaid ? timestamp : null,
-					isInitiallyPaid ? createdByUserId : null,
+					shareAmountMinor,
+					status,
+					status === "settled" ? null : input.paidByParticipantId,
+					status === "paid" ? timestamp : null,
+					status === "paid" ? createdByUserId : null,
 					timestamp,
 					timestamp,
 				),
@@ -453,6 +508,7 @@ async function prepareExpenseCreation(
 				 )`,
 			)
 			.bind(expenseId),
+		...(extras.statements?.(expenseId) ?? []),
 	);
 	return { expenseId, statements };
 }
@@ -515,6 +571,7 @@ export async function createExpenseIdempotently(
 	idempotency: ExpenseIdempotencyInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	extras: ExpenseCreationExtras = {},
 ): Promise<Result<IdempotentExpenseCreationOutcome, DbError>> {
 	return safeDbCall(async () => {
 		if (idempotency.userId !== createdByUserId) {
@@ -529,6 +586,7 @@ export async function createExpenseIdempotently(
 			createdByUserId,
 			database,
 			now,
+			extras,
 		);
 		prepared.statements.push(
 			prepareCompletedExpenseIdempotencyRecord(database, idempotency, prepared.expenseId, now),

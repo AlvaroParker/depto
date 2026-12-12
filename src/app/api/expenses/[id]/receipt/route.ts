@@ -1,15 +1,11 @@
 import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
+import { readReceiptUpload, receiptFileResponse } from "@/lib/api/receipt-upload";
 import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
 import { findExpenseById } from "@/lib/db/expenses";
 import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
-import { attachMcpReceipt, readExactReceiptBytes } from "@/lib/services/files";
-import {
-	receiptContentDisposition,
-	validateReceiptMetadata,
-	validateReceiptSignature,
-} from "@/lib/util/receipts";
+import { attachMcpReceipt } from "@/lib/services/files";
 
 interface ReceiptRouteContext {
 	params: Promise<{ id: string }>;
@@ -22,37 +18,10 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const expenseId = (await params).id;
-	let metadata;
-	try {
-		metadata = validateReceiptMetadata({
-			contentType: request.headers.get("content-type")?.split(";")[0]?.trim() ?? "",
-			filename: decodeURIComponent(request.headers.get("x-receipt-filename") ?? ""),
-			sizeBytes: Number(request.headers.get("x-receipt-size")),
-		});
-	} catch (error) {
-		const message = error instanceof Error ? error.message : "El comprobante no es válido.";
-		return NextResponse.json({ message }, { status: message.includes("10 MB") ? 413 : 400 });
-	}
-	if (!request.body)
-		return NextResponse.json({ message: "El comprobante está vacío." }, { status: 400 });
-	let bytes: Uint8Array;
-	try {
-		bytes = await readExactReceiptBytes(request.body, metadata.sizeBytes);
-		validateReceiptSignature(bytes, metadata.contentType);
-	} catch {
-		return NextResponse.json(
-			{ message: "El contenido recibido no coincide con el tipo o tamaño del archivo." },
-			{ status: 400 },
-		);
-	}
+	const upload = await readReceiptUpload(request);
+	if (upload.response) return upload.response;
 	const { householdId } = authenticated.actor;
-	if (
-		!(await attachMcpReceipt(authenticated.actor, expenseId, {
-			bytes,
-			contentType: metadata.contentType,
-			filename: metadata.filename,
-		}))
-	) {
+	if (!(await attachMcpReceipt(authenticated.actor, expenseId, upload.file))) {
 		return NextResponse.json({ message: "No pudimos guardar el comprobante." }, { status: 503 });
 	}
 	const expense = await findExpenseById(householdId, expenseId);
@@ -66,20 +35,7 @@ export async function GET(request: Request, { params }: ReceiptRouteContext) {
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const receipt = await findExpenseReceipt(authenticated.actor.householdId, (await params).id);
 	if (receipt.err) return databaseErrorResponse();
-	if (!receipt.val)
-		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });
-	const object = await getBindings().RECEIPTS.get(receipt.val.objectKey);
-	if (!object)
-		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });
-	return new Response(object.body, {
-		headers: {
-			"cache-control": "private, no-store",
-			"content-disposition": receiptContentDisposition(receipt.val.filename),
-			"content-length": String(object.size),
-			"content-type": receipt.val.contentType,
-			"x-content-type-options": "nosniff",
-		},
-	});
+	return receiptFileResponse(receipt.val);
 }
 
 export async function DELETE(request: Request, { params }: ReceiptRouteContext) {
