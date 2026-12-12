@@ -479,7 +479,7 @@ export function ExpenseForm({
 					{/* Keep the trigger focusable while saving so the review can restore focus. */}
 					<Button
 						aria-disabled={pending}
-						className="sm:min-w-48 aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
+						className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55 sm:min-w-48"
 						disabled={leaving || Boolean(saved)}
 						type="submit"
 					>
