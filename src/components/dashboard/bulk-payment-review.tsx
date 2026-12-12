@@ -91,9 +91,7 @@ export function BulkPaymentReview({
 				</ul>
 			) : (
 				<>
-					<p className="sr-only" role="status">
-						Cargando los gastos pendientes.
-					</p>
+					<p className="sr-only">Cargando los gastos pendientes.</p>
 					<div aria-hidden className={LIST_CLASS}>
 						{Array.from({ length: Math.min(expectedCount, MAX_PLACEHOLDER_ROWS) }, (_, index) => (
 							<div className={ROW_CLASS} key={index}>
