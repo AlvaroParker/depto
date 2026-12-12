@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { LoginForm } from "@/components/auth/login-form";
+import { getRegistrationMode } from "@/lib/db/bindings";
 import { hasAnyAccount } from "@/lib/db/users";
 import { safeLocalPath } from "@/lib/util/request";
 
@@ -52,6 +54,17 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 						Ingresa con tu usuario para revisar los gastos compartidos.
 					</p>
 					<LoginForm callbackUrl={callbackUrl} />
+					{getRegistrationMode() === "public" ? (
+						<p className="text-ink-muted mt-6 text-sm">
+							¿No tienes una cuenta?{" "}
+							<Link
+								className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
+								href="/register"
+							>
+								Crea tu casa
+							</Link>
+						</p>
+					) : null}
 				</div>
 			</section>
 		</div>

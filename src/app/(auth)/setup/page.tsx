@@ -1,7 +1,7 @@
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { BootstrapForm } from "@/components/auth/bootstrap-form";
+import { BootstrapForm } from "@/components/auth/new-household-form";
 import { hasAnyAccount } from "@/lib/db/users";
 
 export const dynamic = "force-dynamic";
