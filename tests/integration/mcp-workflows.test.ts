@@ -389,6 +389,10 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("keeps reciprocal debts separate and totals independent of the requested page", async () => {
 		const client = await connect();
+		const deleted = await call(client, "create_expense", expenseInput());
+		await call(client, "delete_expense", {
+			expenseId: z.object({ expense: ExpenseSchema }).parse(deleted.structuredContent).expense.id,
+		});
 		await call(client, "create_expense", { ...expenseInput(), amountMinor: 2000 });
 		await call(client, "create_expense", {
 			...expenseInput(),
@@ -489,7 +493,7 @@ describe("Authenticated MCP SDK workflows", () => {
 					direction: "owed_by_caller",
 				})
 			).structuredContent,
-		).toMatchObject({ debt: { totalAmountMinor: 850 } });
+		).toMatchObject({ debt: { totalAmountMinor: 850, totalExpenseCount: 2 } });
 		await call(client, "set_my_payment_status", { expenseId: second.id, status: "pending" });
 		const spending = await call(client, "get_my_spending_report", {
 			dateFrom: "2026-09-01",
