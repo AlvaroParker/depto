@@ -24,6 +24,22 @@ Por ejemplo, si te correspondían $10.001 de una compra de noviembre y transferi
 diciembre, noviembre cierra con $10.001 por pagar. Diciembre abre con esos $10.001, registra $7.000
 enviados y cierra con $3.001. Si te deben $3.001 en sentido contrario, ambas deudas siguen visibles.
 
+### De dónde sale cada monto
+
+Bajo la tabla se explican por separado **Lo que debes** y **Lo que te deben** cuando los abonos no
+coinciden con las transferencias del mes o falta una fecha:
+
+- Los abonos se dividen según cuándo se movió el dinero: este mes, antes, después o sin fecha. Un pago
+  sin fecha que se volvió a aplicar cuenta desde ese día, porque ese cambio sí tiene fecha.
+- Lo transferido este mes que no rebajó deuda este mes se aplicó en otro mes, quedó sin aplicar o está
+  retenido por un gasto eliminado.
+- El monto sin fecha conocida es la diferencia entre el mínimo y el máximo del saldo final. El detalle
+  indica los gastos y, si existe, la transferencia que respalda cada uno.
+
+El saldo por persona muestra primero lo pendiente al cierre, luego los abonos posteriores y al final lo
+pendiente hoy. Cada pago aparece con su destino actual. Sus cambios se listan una sola vez, del más
+antiguo al más reciente, con la fecha en que se registraron.
+
 ## Correcciones y datos incompletos
 
 Las correcciones de monto, fecha o reparto modifican el mes del gasto. Eliminarlo lo excluye y
@@ -54,5 +70,9 @@ la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMin
 `undatedAmountIncomplete` es verdadero, el total correspondiente es solo el mínimo documentado.
 `undated` y `reserved` abarcan todo el historial y `adjustments` identifica las transferencias con
 cambios ese mes. Estas listas pueden compartir una misma transferencia. Usa su `id` para identificarla.
+`explanation` deriva de las mismas líneas que `owed` y `due`. En cada sentido, la suma de `paid` es
+`appliedMinor`. `paid.thisMonthMinor` más `cashElsewhere` es lo transferido en el mes. `undated` contiene
+las líneas cuyo `closing.undatedMinor` forma el intervalo. En cada línea, `later` son los abonos con
+efecto posterior al mes.
 Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo
 del intervalo como deuda efectiva.

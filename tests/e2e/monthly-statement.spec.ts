@@ -42,13 +42,28 @@ test("a member can trace an undated payment without counting it as monthly cash"
 	await expect(page.getByRole("row", { name: /Saldo final/ })).toContainText("Incierto");
 	await expect(page.getByText("Tu consumo").locator("..")).toContainText("$12.000.000");
 	await expect(page.getByText("Enviaste").locator("..")).toContainText("$0");
+	// The range names its amount, and then the purchase and the payment behind it.
+	await expect(page.getByText("Pagado sin fecha conocida").locator("..")).toContainText(
+		"$12.000.000",
+	);
+	await page.getByText("Ver detalle por gasto").press("Enter");
+	await expect(page.getByRole("link", { name }).first()).toBeVisible();
+	await expect(
+		page.getByRole("link", { name: "Pago sin fecha por $12.000.000" }).first(),
+	).toHaveAttribute("href", /^\/transfers\/./);
 	await page.getByText("Ver saldo por persona").press("Enter");
-	await expect(page.getByText("Sin fecha para el cierre · $12.000.000").first()).toBeVisible();
+	await expect(page.getByText("Pendiente hoy").locator("..")).toContainText("$0");
 	await expectNoHorizontalOverflow(page, "open statement");
 	await expectNoAccessibilityViolations(page, "statement");
 	await page.getByRole("link", { name: "Mes siguiente" }).click();
 	await expect(page.locator("time")).toHaveAttribute("datetime", year + 1 + "-01");
 	await expect(page.getByRole("row", { name: /Saldo inicial/ })).toContainText("Incierto");
+	// Returning to the current month keeps the keyboard where it was.
+	const current = page.getByRole("link", { name: "Mes actual" });
+	await current.press("Enter");
+	await expect(current).toHaveAttribute("aria-current", "page");
+	await expect(current).toBeFocused();
+	await page.goBack();
 	await page.getByText(/Pagos sin fecha de todos/).click();
 	await page.getByRole("link", { name }).click();
 	await expect(page).toHaveURL("/expenses/" + id);

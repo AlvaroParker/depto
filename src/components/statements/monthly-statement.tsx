@@ -1,20 +1,27 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/util/cn";
 import { formatExpenseDate as date, formatMoney as money } from "@/lib/util/format";
 import {
 	type ExpenseChange,
 	type MonthlyStatement,
+	type PaymentEvent,
+	paymentEvents,
 	type StatementPayment,
 	santiagoDay,
 } from "@/lib/util/monthly-statement";
 
 type Props = { statement: MonthlyStatement };
 type Balance = MonthlyStatement["owed"]["opening"];
+type Line = MonthlyStatement["counterparties"][number]["lines"][number];
+type Application = Line["applications"][number];
 
 const heading = "font-display text-2xl font-semibold leading-tight";
+const personHeading = "pt-3 font-semibold leading-5";
 const hint = "text-ink-muted leading-5";
 const disclosure =
 	"text-accent-strong cursor-pointer py-3 font-semibold hover:underline focus-visible:outline-accent";
+const link = "decoration-line-strong hover:decoration-accent underline underline-offset-4";
 
 function person(statement: MonthlyStatement, id: string) {
 	if (id === statement.participantId) return "Tú";
@@ -25,12 +32,39 @@ function person(statement: MonthlyStatement, id: string) {
 function ExpenseLink({ id, name }: { id: string; name: string }) {
 	return (
 		<Link
-			className="decoration-line-strong hover:decoration-accent font-semibold underline underline-offset-4"
+			className={cn(link, "font-semibold")}
 			href={"/expenses/" + encodeURIComponent(id)}
 			prefetch={false}
 		>
 			{name}
 		</Link>
+	);
+}
+
+/** Everyone who reads a payment here sent or received it, so they can also open its transfer. */
+function PaymentLink({
+	amountMinor,
+	id,
+	paidOn,
+}: {
+	amountMinor: number;
+	id: string;
+	paidOn: string | null;
+}) {
+	return (
+		<Link className={link} href={"/transfers/" + encodeURIComponent(id)} prefetch={false}>
+			{paidOn ? "Pago del " + date(paidOn) : "Pago sin fecha"}
+			<span className="sr-only"> por {money(amountMinor)}</span>
+		</Link>
+	);
+}
+
+function AppliedPayment({ application: a }: { application: Application }) {
+	return (
+		<>
+			<PaymentLink amountMinor={a.amountMinor} id={a.transferId} paidOn={a.paidOn} />
+			{a.effectiveOn && a.effectiveOn !== a.paidOn && " · Aplicado el " + date(a.effectiveOn)}
+		</>
 	);
 }
 
@@ -46,10 +80,37 @@ function BalanceValue({ value }: { value: Balance }) {
 	);
 }
 
+/** A label and its amount, always on the same line. */
+function Amount({
+	children,
+	className,
+	value,
+}: {
+	children: ReactNode;
+	className?: string;
+	value: ReactNode;
+}) {
+	return (
+		<div className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 py-1", className)}>
+			<dt>{children}</dt>
+			<dd className="text-right font-semibold">{value}</dd>
+		</div>
+	);
+}
+
+/** A short label and amount inside a sentence, which wrap together. */
+function Labeled({ children, value }: { children: ReactNode; value: number }) {
+	return (
+		<span className="whitespace-nowrap">
+			{children} {money(value)}
+		</span>
+	);
+}
+
 function BalanceTable({ statement }: Props) {
 	const { owed, due } = statement;
 	return (
-		<table className="w-full table-fixed text-right tabular-nums [&_td]:py-2 [&_td]:pl-1 [&_th]:py-2">
+		<table className="w-full table-fixed text-right tabular-nums [&_td]:py-1.5 [&_td]:pl-1 sm:[&_td]:py-2 [&_th]:py-1.5 sm:[&_th]:py-2">
 			<caption className="sr-only">Saldos del mes en pesos chilenos</caption>
 			<thead>
 				<tr className="border-line border-b">
@@ -114,68 +175,222 @@ function BalanceTable({ statement }: Props) {
 	);
 }
 
+/** Payments without any date, and amounts marked as paid that no transfer backs. */
+function UndatedSources({ line }: { line: Line }) {
+	return (
+		<>
+			{line.applications
+				.filter(({ effectiveOn }) => !effectiveOn)
+				.map((a) => (
+					<span className="block" key={a.allocationId}>
+						<AppliedPayment application={a} />
+					</span>
+				))}
+			{line.uncoveredMinor > 0 && (
+				<span className="block">
+					{money(line.uncoveredMinor)} pagados sin una transferencia registrada
+				</span>
+			)}
+		</>
+	);
+}
+
+/** Why the payments of the month differ from its transfers, and what makes a closing uncertain. */
+function Explanation({ direction, statement }: Props & { direction: "owed" | "due" }) {
+	const { applied, cashElsewhere, paid, undated } = statement.explanation[direction];
+	const { appliedMinor, closing } = statement[direction];
+	const owed = direction === "owed";
+	const moved = owed ? "Enviado" : "Recibido";
+	const sources = [
+		{ label: moved + " y aplicado este mes", value: paid.thisMonthMinor },
+		{ label: "Pagado antes, aplicado este mes", value: paid.earlierMinor },
+		{ label: "Con fecha de pago posterior al mes", value: paid.laterMinor },
+		{ label: "Sin fecha, reaplicado este mes", value: paid.undatedMinor },
+	].filter(({ value }) => value);
+	const elsewhere = [
+		{ label: "Aplicado en otro mes", value: cashElsewhere.otherMonthsMinor },
+		{ label: "Sin aplicar", value: cashElsewhere.unappliedMinor },
+		{ label: "Retenido por un gasto eliminado", value: cashElsewhere.heldMinor },
+	].filter(({ value }) => value);
+	return (
+		<section className="min-w-0">
+			<h2 className="font-semibold">{owed ? "Lo que debes" : "Lo que te deben"}</h2>
+			<dl>
+				{appliedMinor > 0 && (
+					<>
+						<Amount value={"−" + money(appliedMinor)}>Abonos del mes</Amount>
+						{sources.map(({ label, value }) => (
+							<Amount className="text-ink-muted py-0.5 pl-3" key={label} value={money(value)}>
+								{label}
+							</Amount>
+						))}
+					</>
+				)}
+				{elsewhere.length > 0 && (
+					<>
+						<Amount value={money(elsewhere.reduce((sum, { value }) => sum + value, 0))}>
+							{moved} que no rebajó deuda este mes
+						</Amount>
+						{elsewhere.map(({ label, value }) => (
+							<Amount className="text-ink-muted py-0.5 pl-3" key={label} value={money(value)}>
+								{label}
+							</Amount>
+						))}
+					</>
+				)}
+			</dl>
+			{undated.length > 0 && (
+				<div className="text-pending-strong bg-pending/10 mt-1 rounded-lg px-3 py-2">
+					<dl>
+						<Amount value={money(closing.undatedMinor)}>Pagado sin fecha conocida</Amount>
+					</dl>
+					<p className="leading-5">
+						Si todo se pagó antes del cierre, {owed ? "debes" : "te deben"}{" "}
+						{money(closing.minimumMinor)}. Si nada, {money(closing.beforeUndatedMinor)}.
+					</p>
+				</div>
+			)}
+			<details className={cn(!applied.length && !undated.length && "hidden")}>
+				<summary className={disclosure}>
+					Ver detalle por gasto
+					<span className="sr-only"> de {owed ? "lo que debes" : "lo que te deben"}</span> (
+					{applied.length + undated.length})
+				</summary>
+				{undated.length > 0 && (
+					<>
+						<h3 className="text-pending-strong font-semibold">Sin fecha conocida</h3>
+						<dl className="divide-line mb-3 divide-y">
+							{undated.map((line) => (
+								<Amount
+									className="py-2"
+									key={line.share.shareId}
+									value={money(line.closing.undatedMinor)}
+								>
+									<ExpenseLink id={line.share.expenseId} name={line.share.name} />
+									<span className="text-ink-muted block">
+										<UndatedSources line={line} />
+									</span>
+								</Amount>
+							))}
+						</dl>
+					</>
+				)}
+				{applied.length > 0 && (
+					<>
+						<h3 className="font-semibold">Abonos del mes</h3>
+						<dl className="divide-line mb-3 divide-y">
+							{applied.map((a) => (
+								<Amount
+									className="py-2"
+									key={a.allocationId + ":" + a.effectiveOn}
+									value={"−" + money(a.amountMinor)}
+								>
+									<ExpenseLink id={a.share.expenseId} name={a.share.name} />
+									<span className="text-ink-muted block">
+										<AppliedPayment application={a} />
+									</span>
+								</Amount>
+							))}
+						</dl>
+					</>
+				)}
+			</details>
+		</section>
+	);
+}
+
+/** One expense between two people: what the month closed with, and then what changed until today. */
+function ExpenseBalance({ line, statement }: Props & { line: Line }) {
+	const { applications, closing, later, share } = line;
+	const settled = closing.amountMinor === share.remainingMinor && !later.length;
+	return (
+		<li className="py-3">
+			<ExpenseLink id={share.expenseId} name={share.name} /> · {date(share.expenseDate)}
+			<dl>
+				<Amount value={<BalanceValue value={closing} />}>
+					{settled ? "Al cierre y hoy" : "Al cierre"}
+				</Amount>
+				<div className="text-ink-muted">
+					<dt className="sr-only">Cómo se llegó al cierre</dt>
+					<dd className="flex flex-wrap gap-x-4">
+						<Labeled value={share.shareMinor}>
+							{share.payerId === statement.participantId ? "Adelantaste" : "Te adelantaron"}
+						</Labeled>
+						{applications
+							.filter((a) => a.effectiveOn && !later.includes(a))
+							.map((a) => (
+								<span key={a.allocationId + ":" + a.effectiveOn}>
+									<AppliedPayment application={a} />{" "}
+									<span className="whitespace-nowrap">−{money(a.amountMinor)}</span>
+								</span>
+							))}
+						{closing.undatedMinor > 0 && (
+							<span className="text-pending-strong basis-full">
+								<UndatedSources line={line} />
+							</span>
+						)}
+					</dd>
+				</div>
+				{later.map((a) => (
+					<Amount key={a.allocationId + ":" + a.effectiveOn} value={"−" + money(a.amountMinor)}>
+						Después del cierre · <AppliedPayment application={a} />
+					</Amount>
+				))}
+				{!settled && <Amount value={money(share.remainingMinor)}>Pendiente hoy</Amount>}
+			</dl>
+		</li>
+	);
+}
+
 export function StatementBalances({ statement }: Props) {
-	const { owed, due, counterparties } = statement;
-	const uncertain = owed.closing.undatedMinor || due.closing.undatedMinor;
+	const { counterparties, explanation } = statement;
+	// When every transfer of the month paid a debt of the same size that month, the table says it all.
+	const explained = (["owed", "due"] as const).filter((direction) => {
+		const { cashElsewhere, paid, undated } = explanation[direction];
+		return (
+			undated.length > 0 ||
+			statement[direction].appliedMinor !== paid.thisMonthMinor ||
+			Object.values(cashElsewhere).some(Boolean)
+		);
+	});
 	return (
 		<section
 			aria-label="Saldos del mes"
 			className="border-line bg-paper mt-5 rounded-2xl border px-4 py-3 sm:px-6 sm:py-4"
 		>
 			<BalanceTable statement={statement} />
-			{Boolean(uncertain) && (
-				<p className="text-pending-strong bg-pending/10 my-2 rounded-lg p-3 leading-5">
-					Faltan fechas de pago. El saldo depende de si esos abonos ocurrieron antes o después del
-					corte.
-				</p>
+			{explained.length > 0 && (
+				<div
+					className={cn(
+						"border-line mt-2 grid gap-x-10 gap-y-3 border-t pt-3",
+						explained.length > 1 && "md:grid-cols-2",
+					)}
+				>
+					{explained.map((direction) => (
+						<Explanation direction={direction} key={direction} statement={statement} />
+					))}
+				</div>
 			)}
 			{counterparties.length > 0 && (
 				<details className="border-line mt-1 border-t">
 					<summary className={disclosure}>Ver saldo por persona</summary>
-					<p className="text-ink-muted mb-4 max-w-prose">
-						En cada columna, los gastos suman deuda y los abonos aplicados la reducen. Lo que debes
-						y lo que te deben se mantienen por separado.
+					<p className={cn(hint, "mb-3 max-w-prose")}>
+						Lo que debes y lo que te deben se mantienen por separado.
 					</p>
 					{counterparties.map((other) => (
 						<section key={other.participantId} className="border-line border-t py-4">
-							<h2 className={heading}>{person(statement, other.participantId)}</h2>
-							<p className="mt-1 flex flex-wrap gap-x-5 font-semibold">
-								<span>
-									Debes al cierre · <BalanceValue value={other.owed.closing} />
-								</span>
-								<span>
-									Te debe al cierre · <BalanceValue value={other.due.closing} />
-								</span>
-							</p>
+							<h2 className="font-display text-xl leading-tight font-semibold">
+								{person(statement, other.participantId)}
+							</h2>
+							<dl className="mt-1 font-semibold">
+								<Amount value={<BalanceValue value={other.owed.closing} />}>Debes al cierre</Amount>
+								<Amount value={<BalanceValue value={other.due.closing} />}>
+									Te debe al cierre
+								</Amount>
+							</dl>
 							<ul className="divide-line mt-1 divide-y">
-								{other.lines.map(({ share, applications, closing, uncoveredMinor }) => (
-									<li key={share.shareId} className="py-3">
-										<ExpenseLink id={share.expenseId} name={share.name} /> ·{" "}
-										{date(share.expenseDate)}
-										<p>
-											{share.payerId === statement.participantId ? "Adelantaste" : "Te adelantaron"}{" "}
-											{money(share.shareMinor)} · Pendiente hoy {money(share.remainingMinor)}
-										</p>
-										{applications.map((a) => (
-											<p className={hint} key={a.allocationId}>
-												Abono de {money(a.amountMinor)} ·{" "}
-												{a.paidOn ? date(a.paidOn) : "Sin fecha de pago"}
-												{a.effectiveOn &&
-													a.effectiveOn !== a.paidOn &&
-													" · Aplicado el " + date(a.effectiveOn)}
-											</p>
-										))}
-										{uncoveredMinor > 0 && (
-											<p className="text-pending-strong">
-												{money(uncoveredMinor)} pagados sin transferencia asociada.
-											</p>
-										)}
-										{closing.undatedMinor > 0 && (
-											<p className="text-pending-strong">
-												Sin fecha para el cierre · {money(closing.undatedMinor)}
-											</p>
-										)}
-									</li>
+								{other.lines.map((line) => (
+									<ExpenseBalance key={line.share.shareId} line={line} statement={statement} />
 								))}
 							</ul>
 						</section>
@@ -186,102 +401,149 @@ export function StatementBalances({ statement }: Props) {
 	);
 }
 
-function Amount({
-	children,
-	value,
-	incomplete,
-}: {
-	children: ReactNode;
-	value: number;
-	incomplete?: boolean;
-}) {
-	return (
-		<div className="flex flex-wrap justify-between gap-x-3 py-1">
-			<dt>{children}</dt>
-			<dd className="ml-auto text-right font-semibold">
-				{incomplete && "Al menos "}
-				{money(value)}
-			</dd>
-		</div>
-	);
-}
-
 const sources = {
 	exact: "Monto exacto",
 	bulk: "Pago de varios gastos",
 	mark: "Marcado como pagado",
 	initial: "Pagado al crear el gasto",
 };
-const reasons = {
-	reopened: "parte reabierta",
-	released: "pago liberado",
-	expense_edited: "gasto corregido",
-	voided: "pago anulado",
-};
 
-function Payments({ statement, payments }: Props & { payments: StatementPayment[] }) {
-	return (
-		<ul className="divide-line divide-y">
-			{payments.map((payment) => {
-				const sent = payment.debtorId === statement.participantId;
-				const other = person(statement, sent ? payment.creditorId : payment.debtorId);
-				return (
+/** Keeps a person's name once, above their payments in one direction. */
+function PaymentsByPerson({
+	children,
+	payments,
+	statement,
+}: Props & { children: (payment: StatementPayment) => ReactNode; payments: StatementPayment[] }) {
+	const groups = Map.groupBy(payments, ({ creditorId, debtorId }) => debtorId + " " + creditorId);
+	return [...groups].map(([people, group]) => (
+		<div key={people}>
+			<h3 className={personHeading}>
+				{group[0].debtorId === statement.participantId
+					? "A " + person(statement, group[0].creditorId)
+					: "De " + person(statement, group[0].debtorId)}
+			</h3>
+			<ul className="divide-line divide-y">
+				{group.map((payment) => (
 					<li key={payment.id} className="py-3">
-						<div className="flex flex-wrap justify-between gap-x-3 font-semibold">
-							<span>
-								{sent ? "A " : "De "}
-								{other}
-							</span>
-							<span className="ml-auto">
-								{payment.evidence === "reconstructed_unverified" && "Al menos "}
-								{money(payment.amountMinor)}
-							</span>
-						</div>
-						<p>
-							{payment.paidOn ? "Pago del " + date(payment.paidOn) : "Sin fecha de pago"} ·{" "}
-							{sources[payment.source]}
-						</p>
-						<p className={hint}>Registro del {date(santiagoDay(payment.recordedAt))}</p>
-						{payment.evidence !== "recorded" && (
-							<p className="text-pending-strong">
-								Reconstruido a partir de las partes pagadas.
-								{payment.evidence === "reconstructed_unverified" &&
-									" El monto original pudo ser mayor."}
-							</p>
-						)}
-						{payment.voidedAt && (
-							<p className="text-danger-strong">
-								Anulado el {date(santiagoDay(payment.voidedAt))}. Se excluye de los pagos.
-							</p>
-						)}
-						{payment.unappliedMinor > 0 && (
-							<p className="text-pending-strong">Sin aplicar · {money(payment.unappliedMinor)}</p>
-						)}
-						{payment.allocations.map((a) => (
-							<div key={a.id} className="mt-2">
-								{a.deletedAt ? (
-									a.expenseName + " (eliminado)"
-								) : (
-									<ExpenseLink id={a.expenseId} name={a.expenseName} />
-								)}{" "}
-								· {date(a.expenseDate)}
-								<p className={hint}>
-									{money(a.amountMinor)} ·{" "}
-									{a.releasedAt
-										? "Liberado el " +
-											date(santiagoDay(a.releasedAt)) +
-											(a.releaseReason ? " (" + reasons[a.releaseReason] + ")" : "")
-										: a.deletedAt
-											? "Retenido"
-											: "Aplicado"}
-									{a.appliedAt && " · Reasignado el " + date(santiagoDay(a.appliedAt))}
-								</p>
-							</div>
-						))}
+						{children(payment)}
 					</li>
-				);
-			})}
-		</ul>
+				))}
+			</ul>
+		</div>
+	));
+}
+
+function describeEvent(event: PaymentEvent) {
+	if (event.kind === "voided") return "Se anuló el pago";
+	const { expenseName, releaseReason } = event.allocation;
+	if (event.kind === "applied") return "Se registró para " + expenseName;
+	if (event.kind === "reapplied") return "Se volvió a aplicar a " + expenseName;
+	if (releaseReason === "reopened") return expenseName + " volvió a quedar pendiente";
+	if (releaseReason === "expense_edited")
+		return "Se corrigió " + expenseName + " y se dejó de aplicar";
+	return "Se dejó de aplicar a " + expenseName;
+}
+
+function History({ events, payment }: { events: PaymentEvent[]; payment: StatementPayment }) {
+	return (
+		<ol className={cn(hint, "mt-1 grid gap-1")}>
+			{events.map((event, index) => (
+				<li key={index}>
+					{date(santiagoDay(event.at))} · {describeEvent(event)}
+					{event.kind !== "voided" && event.allocation.amountMinor !== payment.amountMinor && (
+						<> · {money(event.allocation.amountMinor)}</>
+					)}
+				</li>
+			))}
+		</ol>
+	);
+}
+
+/** One payment and where its money is today. Earlier changes follow, and each payment spells them
+ * out only once: in the adjustments if it changed this month. */
+function Payment({
+	adjustment = false,
+	payment,
+	statement,
+}: Props & { adjustment?: boolean; payment: StatementPayment }) {
+	const events = paymentEvents(payment);
+	const changed = events.some(({ kind }) => kind !== "applied");
+	return (
+		<>
+			<div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 font-semibold">
+				<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
+				<span className={cn("text-right", payment.voidedAt && "line-through")}>
+					{payment.evidence === "reconstructed_unverified" && "Al menos "}
+					{money(payment.amountMinor)}
+				</span>
+			</div>
+			{payment.voidedAt && (
+				<p className="text-danger-strong">
+					Anulado el {date(santiagoDay(payment.voidedAt))}. No cuenta como pago.
+				</p>
+			)}
+			{payment.allocations
+				.filter(({ releasedAt }) => !releasedAt)
+				.map((a) => (
+					<p key={a.id}>
+						{a.deletedAt ? (
+							"Retenido por " + a.expenseName + " (eliminado)"
+						) : (
+							<>
+								Aplicado a <ExpenseLink id={a.expenseId} name={a.expenseName} />
+							</>
+						)}
+						{a.amountMinor !== payment.amountMinor && <> · {money(a.amountMinor)}</>}
+						{a.appliedAt && " · Se volvió a aplicar el " + date(santiagoDay(a.appliedAt))}
+					</p>
+				))}
+			{payment.unappliedMinor > 0 && (
+				<p className="text-pending-strong">Sin aplicar · {money(payment.unappliedMinor)}</p>
+			)}
+			<p className={hint}>
+				{sources[payment.source]} · Registrado el {date(santiagoDay(payment.recordedAt))}
+			</p>
+			{payment.evidence !== "recorded" && (
+				<p className="text-pending-strong leading-5">
+					Reconstruido a partir de las partes pagadas.
+					{payment.evidence === "reconstructed_unverified" && " El monto original pudo ser mayor."}
+				</p>
+			)}
+			{changed &&
+				(adjustment ? (
+					<div className="mt-2">
+						<p className="font-semibold">Qué pasó con este pago</p>
+						<History events={events} payment={payment} />
+					</div>
+				) : statement.adjustments.includes(payment) ? (
+					<p className={hint}>Cambió este mes. El detalle está en Ajustes y reversas.</p>
+				) : (
+					<details>
+						<summary className={disclosure}>Ver qué pasó con este pago</summary>
+						<History events={events} payment={payment} />
+					</details>
+				))}
+		</>
+	);
+}
+
+/** Only the money that lowers no debt. The payment itself is described elsewhere. */
+function ReservedMoney({ payment }: { payment: StatementPayment }) {
+	const held = payment.allocations.filter((a) => a.deletedAt && !a.releasedAt);
+	return (
+		<>
+			<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
+			<dl>
+				{payment.unappliedMinor > 0 && (
+					<Amount value={money(payment.unappliedMinor)}>Sin aplicar</Amount>
+				)}
+				{held.map((a) => (
+					<Amount key={a.id} value={money(a.amountMinor)}>
+						Retenido por {a.expenseName} (eliminado)
+					</Amount>
+				))}
+			</dl>
+		</>
 	);
 }
 
@@ -320,7 +582,12 @@ function Change({ statement, change: c }: Props & { change: ExpenseChange }) {
 	);
 }
 
+function atLeast(value: number, incomplete: boolean) {
+	return (incomplete ? "Al menos " : "") + money(value);
+}
+
 export function StatementMovements({ statement: s }: Props) {
+	const purchases = Map.groupBy(s.purchases, ({ payerId }) => payerId);
 	return (
 		<>
 			<div className="mt-8 grid gap-7 md:grid-cols-2 md:gap-10">
@@ -328,26 +595,33 @@ export function StatementMovements({ statement: s }: Props) {
 					<h2 className={heading}>Gastos del mes</h2>
 					<p className={hint}>Según la fecha del gasto.</p>
 					<dl className="mt-3">
-						<Amount value={s.consumptionMinor}>Tu consumo</Amount>
-						<Amount value={s.paidUpfrontMinor}>Pagaste en total</Amount>
-						<Amount value={s.due.incurredMinor}>Adelantaste por otros</Amount>
+						<Amount value={money(s.consumptionMinor)}>Tu consumo</Amount>
+						<Amount value={money(s.paidUpfrontMinor)}>Pagaste en total</Amount>
+						<Amount value={money(s.due.incurredMinor)}>Adelantaste por otros</Amount>
 					</dl>
 					{!s.purchases.length ? (
 						<p className="text-ink-muted mt-3">No participaste en gastos este mes.</p>
 					) : (
 						<details className="border-line mt-2 border-t">
 							<summary className={disclosure}>Ver gastos ({s.purchases.length})</summary>
-							<ul className="divide-line divide-y">
-								{s.purchases.map((p) => (
-									<li key={p.expenseId} className="py-3">
-										<ExpenseLink id={p.expenseId} name={p.name} /> · {date(p.expenseDate)}
-										<p>
-											{p.payerId === s.participantId ? "Pagaste" : person(s, p.payerId) + " pagó"}{" "}
-											{money(p.totalMinor)} · Tu parte {money(p.consumptionMinor)}
-										</p>
-									</li>
-								))}
-							</ul>
+							{[...purchases].map(([payerId, paid]) => (
+								<div key={payerId}>
+									<h3 className={personHeading}>
+										{payerId === s.participantId ? "Pagaste tú" : "Pagó " + person(s, payerId)}
+									</h3>
+									<ul className="divide-line divide-y">
+										{paid.map((p) => (
+											<li key={p.expenseId} className="py-3">
+												<ExpenseLink id={p.expenseId} name={p.name} /> · {date(p.expenseDate)}
+												<p className="flex flex-wrap gap-x-4">
+													<Labeled value={p.totalMinor}>Total</Labeled>
+													<Labeled value={p.consumptionMinor}>Tu parte</Labeled>
+												</p>
+											</li>
+										))}
+									</ul>
+								</div>
+							))}
 						</details>
 					)}
 				</section>
@@ -355,10 +629,10 @@ export function StatementMovements({ statement: s }: Props) {
 					<h2 className={heading}>Transferencias del mes</h2>
 					<p className={hint}>Según la fecha de pago informada.</p>
 					<dl className="mt-3">
-						<Amount value={s.sent.datedMinor} incomplete={s.sent.datedAmountIncomplete}>
+						<Amount value={atLeast(s.sent.datedMinor, s.sent.datedAmountIncomplete)}>
 							Enviaste
 						</Amount>
-						<Amount value={s.received.datedMinor} incomplete={s.received.datedAmountIncomplete}>
+						<Amount value={atLeast(s.received.datedMinor, s.received.datedAmountIncomplete)}>
 							Recibiste
 						</Amount>
 					</dl>
@@ -370,7 +644,9 @@ export function StatementMovements({ statement: s }: Props) {
 					) : (
 						<details className="border-line mt-2 border-t">
 							<summary className={disclosure}>Ver transferencias ({s.cash.length})</summary>
-							<Payments statement={s} payments={s.cash} />
+							<PaymentsByPerson payments={s.cash} statement={s}>
+								{(payment) => <Payment payment={payment} statement={s} />}
+							</PaymentsByPerson>
 						</details>
 					)}
 				</section>
@@ -378,9 +654,8 @@ export function StatementMovements({ statement: s }: Props) {
 			<section className="border-line mt-7 border-t pt-6">
 				<h2 className={heading}>Ajustes y reversas</h2>
 				<p className="text-ink-muted mt-1 max-w-prose">
-					Los abonos pueden diferir de las transferencias del mes. Un pago puede cubrir un gasto
-					anterior o aplicarse después. Liberarlo o reasignarlo cambia la deuda sin mover dinero
-					otra vez.
+					Dejar de aplicar un pago o volver a aplicarlo cambia la deuda, pero no mueve dinero otra
+					vez.
 				</p>
 				{!s.adjustments.length && !s.changes.length ? (
 					<p className="mt-2">Sin ajustes registrados este mes.</p>
@@ -392,7 +667,9 @@ export function StatementMovements({ statement: s }: Props) {
 								<Change key={c.eventId} statement={s} change={c} />
 							))}
 						</ul>
-						<Payments statement={s} payments={s.adjustments} />
+						<PaymentsByPerson payments={s.adjustments} statement={s}>
+							{(payment) => <Payment adjustment payment={payment} statement={s} />}
+						</PaymentsByPerson>
 					</details>
 				)}
 				{s.undated.length > 0 && (
@@ -405,17 +682,16 @@ export function StatementMovements({ statement: s }: Props) {
 							movió el dinero.
 						</p>
 						<dl className="mt-3">
-							<Amount value={s.sent.undatedMinor} incomplete={s.sent.undatedAmountIncomplete}>
+							<Amount value={atLeast(s.sent.undatedMinor, s.sent.undatedAmountIncomplete)}>
 								Enviados sin fecha
 							</Amount>
-							<Amount
-								value={s.received.undatedMinor}
-								incomplete={s.received.undatedAmountIncomplete}
-							>
+							<Amount value={atLeast(s.received.undatedMinor, s.received.undatedAmountIncomplete)}>
 								Recibidos sin fecha
 							</Amount>
 						</dl>
-						<Payments statement={s} payments={s.undated} />
+						<PaymentsByPerson payments={s.undated} statement={s}>
+							{(payment) => <Payment payment={payment} statement={s} />}
+						</PaymentsByPerson>
 					</details>
 				)}
 				{s.reserved.length > 0 && (
@@ -427,7 +703,9 @@ export function StatementMovements({ statement: s }: Props) {
 							El dinero sin aplicar no descuenta deudas. Un gasto eliminado retiene sus abonos hasta
 							que se restaure. Aquí se incluyen todos los meses.
 						</p>
-						<Payments statement={s} payments={s.reserved} />
+						<PaymentsByPerson payments={s.reserved} statement={s}>
+							{(payment) => <ReservedMoney payment={payment} />}
+						</PaymentsByPerson>
 					</details>
 				)}
 			</section>

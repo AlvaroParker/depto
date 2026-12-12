@@ -70,15 +70,15 @@ export default async function StatementsPage({
 					<ArrowLeft aria-hidden size={16} />
 					Resumen
 				</Link>
-				{month !== current && (
-					<Link
-						className="text-accent-strong inline-flex min-h-11 items-center font-semibold hover:underline"
-						href="/statements"
-						scroll={false}
-					>
-						Mes actual
-					</Link>
-				)}
+				{/* It stays in place on the current month, so following it does not lose the focus. */}
+				<Link
+					aria-current={month === current ? "page" : undefined}
+					className="text-accent-strong aria-[current]:text-ink-muted inline-flex min-h-11 items-center font-semibold hover:underline aria-[current]:font-normal"
+					href="/statements"
+					scroll={false}
+				>
+					Mes actual
+				</Link>
 			</div>
 			<header className="mt-2 flex flex-wrap items-center justify-between gap-4">
 				<h1 className="font-display text-4xl font-semibold tracking-[-0.03em] sm:text-5xl">
