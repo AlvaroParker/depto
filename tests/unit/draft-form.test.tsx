@@ -557,8 +557,7 @@ describe("editing a stored draft", () => {
 		await user.click(save());
 		await screen.findByText("Borrador guardado.");
 		expect(saves[0].content).toEqual({ paidByParticipantId: CAMILA });
-		await user.click(screen.getByRole("button", { name: "Quitar líneas" }));
-		await user.click(screen.getByRole("button", { name: "Quitar todas las líneas" }));
+		await user.click(screen.getByRole("radio", { name: /Cuenta abierta/ }));
 		const people = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
 		expect(within(people).getByRole("checkbox", { name: /Camila/ })).toBeChecked();
 	});
