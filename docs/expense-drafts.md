@@ -37,8 +37,39 @@ a normal expense exactly once.
   `draft-content.ts` decides what counts as the same thing. Amounts written by hand only add up for
   one total and one group of people, so the total, the people, and the split are chosen together. In
   an open account, who paid is part of that choice too.
+- **Who already paid.** A mark says that someone paid their part, as it was, to whoever paid the
+  expense. Once anyone is marked in either version and the amounts, the split, or the payer differ,
+  all of it is one choice. Edits recovered after leaving the page follow the same rule. Within one
+  form, changing the total keeps the marks and shows the new amount next to each one.
 - **The file.** It is saved as soon as it is chosen, apart from the other fields. Replacing or
   removing a stored file asks first, because the old one is deleted.
+
+## Repeating a request
+
+An answer can be lost after the server did the work. What is safe to repeat depends on the request.
+
+| Request            | Repeating it                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| Create, with a key | Returns the same draft, as it is now. Other content with that key is a conflict     |
+| Save, share, file  | `409 DRAFT_VERSION_CONFLICT` with the current draft, even if it holds what was sent |
+| Publish            | Returns the same expense                                                            |
+| Discard            | `204` again                                                                         |
+
+Each successful change answers with the version it wrote, read in the same transaction, so a later
+change by someone else never appears in it.
+
+The server does not guess whether a stale save is a retry. Equal values in the fields that were sent
+may also come from another tab that changed more than that. A client that lost an answer compares the
+**whole** draft in the conflict, as `holdsAttempt` does: exactly one version later, with the same
+visibility and file, and every field equal to what it tried to save. Then its save landed, and it
+continues from that version. Anything else is a conflict to resolve.
+
+**The first save.** The web form keeps one key until it leaves the page, and its fields stay closed
+while the draft and its file are being saved. A retry attaches the chosen file only to a draft nobody
+has touched: version 1, private, open, and without a file. If the person wrote something else before
+retrying, that is first saved on version 1, which the server applies or refuses as a whole. A draft
+that was edited, shared, given a file, or closed in the meantime is left as it is. The form explains
+it, links to it, and can save what is written as a separate draft.
 
 ## HTTP API
 
@@ -76,15 +107,24 @@ optional and may be incomplete. A save replaces only the top-level fields it sen
 never erases a field it does not know. Unknown fields are refused.
 
 `itemization` holds the receipt lines: a label, an amount, the people who share it, and an optional
-discount for the whole receipt. Lines get a stable `id` the first time they are saved. When there are
-lines, they decide the split and `splitMode` and `shareAllocations` are ignored.
+discount for the whole receipt. Lines get a stable `id` the first time they are saved. A line sent
+without one keeps the `id` of a stored line with the same label, amount, and people. If nothing
+matches, it is a new line. Repeated IDs are refused. When there are lines, they decide the split and
+`splitMode` and `shareAllocations` are ignored.
+
+Nobody can start as paid with $0. An equal split can produce that by itself, when the total has fewer
+pesos than people. `review` and publishing then return an `initialPaidParticipantIds` error that
+names each person.
 
 ## Building on drafts
 
 **An editor for receipt lines** can send `{ itemization }` with `PATCH` and leave the other fields
-alone. Until it merges line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a summary of the lines where the editor would go. A new field per
-line, such as the original price, must first be added to `DraftItemSchema` and to the expense
-itemization schema.
+alone. It should always send back the `id` of each stored line: without it, a line whose label, amount,
+or people changed becomes a new one. After a save, take the new IDs from the answer. Until it merges
+line by line, `compareDrafts` treats all the lines as one value. `ExpenseFields` already shows a
+summary of the lines where the editor would go. A new field per line, such as the original price, must
+first be added to `DraftItemSchema`, to the expense itemization schema, and to `sameLineContent` in
+`src/lib/util/draft-lines.ts`, which decides whether two lines are the same.
 
 **Other entry points**, such as MCP tools, should call the functions in
 `src/lib/services/expense-drafts.ts` with an authenticated actor. They check membership themselves,
@@ -96,6 +136,9 @@ but the caller must check its own scopes:
 
 `findExpenseDraft`, `listExpenseDrafts`, and `setExpenseDraftVisibility` are in
 `src/lib/db/expense-drafts.ts`.
+
+A tool that saves should return the whole current draft on `version_conflict`, and let the caller
+compare it before trying again. It should not repeat the same patch on the newer version by itself.
 
 **Links.** `expenseDraftReviewUrl(appBaseUrl, householdId, draftId)` returns a stable link for use
 outside the app. It selects the draft's household and opens the review page. After publication the
