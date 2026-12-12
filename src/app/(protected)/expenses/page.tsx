@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { Plus } from "lucide-react";
+import { FilePenLine, Plus } from "lucide-react";
 import Link from "next/link";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { ExpenseFilters } from "@/components/expenses/expense-filters";
 import { ExpenseList } from "@/components/expenses/expense-list";
+import { countExpenseDrafts } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { listExpenses } from "@/lib/db/expenses";
 import { findActiveParticipants } from "@/lib/db/participants";
@@ -47,15 +48,16 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 	const parsedQuery = parsed.success ? parsed.data : ExpenseQuerySchema.parse({});
 	const query =
 		flat.pending === undefined ? { ...parsedQuery, pending: "mine" as const } : parsedQuery;
-	const [result, participants, expenseKinds] = await Promise.all([
+	const [result, participants, expenseKinds, draftCount] = await Promise.all([
 		listExpenses(query, {
 			currentParticipantId: actor.participantId,
 			householdId: actor.householdId,
 		}),
 		findActiveParticipants(actor.householdId),
 		listExpenseKinds(actor.householdId),
+		countExpenseDrafts(actor),
 	]);
-	if (result.err || participants.err || expenseKinds.err)
+	if (result.err || participants.err || expenseKinds.err || draftCount.err)
 		throw new Error("Could not load expenses.");
 	const totalPages = Math.max(1, Math.ceil(result.val.total / result.val.pageSize));
 	return (
@@ -70,12 +72,25 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 						{result.val.total} registro{result.val.total === 1 ? "" : "s"}
 					</p>
 				</div>
-				<Link
-					className="bg-accent text-accent-foreground hidden min-h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold sm:flex"
-					href="/expenses/new"
-				>
-					<Plus aria-hidden size={18} /> Agregar gasto
-				</Link>
+				<div className="flex shrink-0 items-center gap-2">
+					<Link
+						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
+						href="/expenses/drafts"
+					>
+						<FilePenLine aria-hidden size={17} /> Borradores
+						{draftCount.val > 0 ? (
+							<span className="bg-accent/10 text-accent-strong -mr-1 grid min-w-6 place-items-center rounded-full px-1.5 py-0.5 text-xs tabular-nums">
+								{draftCount.val}
+							</span>
+						) : null}
+					</Link>
+					<Link
+						className="bg-accent text-accent-foreground hidden min-h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold sm:flex"
+						href="/expenses/new"
+					>
+						<Plus aria-hidden size={18} /> Agregar gasto
+					</Link>
+				</div>
 			</header>
 			<ExpenseFilters
 				canFilterMyPending
