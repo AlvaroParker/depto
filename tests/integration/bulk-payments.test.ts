@@ -19,13 +19,25 @@ vi.mock("@/lib/db/bindings", () => ({
 	},
 }));
 
-import { createExpense } from "@/lib/db/expenses";
+import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getDashboardSummary } from "@/lib/db/dashboard";
-import { payAllActorDebt } from "@/lib/services/bulk-payments";
+import { attachPaymentProofToShare } from "@/lib/services/files";
+import { recordReimbursement } from "@/lib/db/reimbursements";
+import {
+	payAllActorDebt,
+	previewActorBulkPayment,
+	type BulkPaymentProofFile,
+} from "@/lib/services/bulk-payments";
 import { setActorPaymentStatus } from "@/lib/services/reimbursements";
 import type { MemberActor } from "@/lib/types/actor";
+import type { ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
-import { prepareTestAccount, prepareTestMembership } from "../fixtures/households";
+import { PNG_BYTES } from "../fixtures/files";
+import {
+	insertTestHousehold,
+	prepareTestAccount,
+	prepareTestMembership,
+} from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-12T15:00:00.000Z");
@@ -34,6 +46,17 @@ const ALVARO_ACTOR: MemberActor = {
 	participantId: "participant_alvaro",
 	userId: "user_alvaro",
 };
+const TRINIDAD_ACTOR: MemberActor = {
+	householdId: TEST_HOUSEHOLD_ID,
+	participantId: "participant_trinidad",
+	userId: "user_trinidad",
+};
+const PROOF: BulkPaymentProofFile = {
+	bytes: PNG_BYTES,
+	contentType: "image/png",
+	filename: "transferencia.png",
+};
+const loadProof = async () => PROOF;
 
 describe("bulk payments", () => {
 	let bindings: TestBindings;
@@ -88,6 +111,55 @@ describe("bulk payments", () => {
 		return created.val;
 	}
 
+	const sharedWithCamila = (name: string, amountMinor: number) =>
+		expense(name, amountMinor, "participant_camila", ["participant_alvaro", "participant_camila"]);
+
+	async function edit(
+		target: ExpenseDetail,
+		changes: Partial<{ amountMinor: number; name: string; paidByParticipantId: string }>,
+	) {
+		const updated = await updateExpense(
+			TEST_HOUSEHOLD_ID,
+			target.id,
+			{
+				amountMinor: target.amountMinor,
+				currency: "CLP",
+				expenseDate: target.expenseDate,
+				kindId: "kind-other",
+				name: target.name,
+				paidByParticipantId: "participant_camila",
+				participantIds: ["participant_alvaro", "participant_camila"],
+				resetPaidReimbursements: false,
+				...changes,
+			},
+			{ householdRole: "member", source: "session", userId: "user_camila" },
+			bindings.database,
+		);
+		if (updated.err || updated.val.kind !== "updated") throw new Error("Expected an update.");
+	}
+
+	async function review(actor = ALVARO_ACTOR) {
+		const reviewed = await previewActorBulkPayment("participant_camila", actor);
+		if (reviewed.err || reviewed.val.kind !== "preview") throw new Error("Expected a preview.");
+		return reviewed.val.preview;
+	}
+
+	async function reviewedToken() {
+		const { confirmationToken } = await review();
+		if (!confirmationToken) throw new Error("Expected something to pay.");
+		return confirmationToken;
+	}
+
+	async function storedObjectKeys() {
+		return (await bindings.receipts.list()).objects.map(({ key }) => key);
+	}
+
+	async function paidShareCount() {
+		return bindings.database
+			.prepare("SELECT COUNT(*) AS total FROM expense_shares WHERE status = 'paid'")
+			.first<number>("total");
+	}
+
 	it("pays only the actor's outgoing shares to one participant", async () => {
 		await expense("Internet", 6_000, "participant_camila", [
 			"participant_alvaro",
@@ -106,10 +178,32 @@ describe("bulk payments", () => {
 			"participant_camila",
 		]);
 
-		const result = await payAllActorDebt("participant_camila", null, ALVARO_ACTOR);
+		const preview = await review();
+		expect(preview).toMatchObject({
+			expenseCount: 2,
+			totalAmountMinor: 8_000,
+			amountDueToMeMinor: 1_000,
+		});
+		expect(preview.obligations.map(({ name, remainingMinor }) => [name, remainingMinor])).toEqual(
+			expect.arrayContaining([
+				["Internet", 3_000],
+				["Agua", 5_000],
+			]),
+		);
+		const result = await payAllActorDebt(
+			"participant_camila",
+			preview.confirmationToken ?? "",
+			null,
+			ALVARO_ACTOR,
+		);
 		expect(result.ok && result.val).toMatchObject({
-			kind: "updated",
-			payment: { amountPaidMinor: 8_000, paidExpenseCount: 2, proofAttached: false },
+			kind: "paid",
+			payment: {
+				amountPaidMinor: 8_000,
+				paidExpenseCount: 2,
+				proofAttached: false,
+				replayed: false,
+			},
 		});
 
 		const dashboard = await getDashboardSummary({
@@ -141,14 +235,11 @@ describe("bulk payments", () => {
 		]);
 		const result = await payAllActorDebt(
 			"participant_camila",
-			{
-				bytes: new TextEncoder().encode("proof"),
-				contentType: "image/png",
-				filename: "transferencia.png",
-			},
+			await reviewedToken(),
+			loadProof,
 			ALVARO_ACTOR,
 		);
-		expect(result.ok && result.val.kind).toBe("updated");
+		expect(result.ok && result.val.kind).toBe("paid");
 
 		const proofs = await bindings.database
 			.prepare("SELECT share_id, object_key FROM expense_share_payment_proofs ORDER BY share_id")
@@ -164,17 +255,279 @@ describe("bulk payments", () => {
 		expect(await bindings.receipts.get(objectKey)).toBeNull();
 	});
 
-	it("allows only one concurrent submission to affect the pending set", async () => {
+	// Each change lands after the confirmation was checked and its proof uploaded, so only the
+	// comparison inside the payment transaction can catch it.
+	it.each<[string, (first: ExpenseDetail, second: ExpenseDetail) => Promise<unknown>]>([
+		[
+			"amounts edited to the same total",
+			async (first, second) => {
+				await edit(first, { amountMinor: 10_000 });
+				await edit(second, { amountMinor: 6_000 });
+			},
+		],
+		["a renamed expense", (first) => edit(first, { name: "Internet de julio" })],
+		["a new payer", (first) => edit(first, { paidByParticipantId: "participant_alvaro" })],
+		[
+			"a partial payment",
+			() =>
+				recordReimbursement(
+					{
+						amountMinor: 1_000,
+						idempotencyKey: "partial",
+						paidToParticipantId: "participant_camila",
+					},
+					ALVARO_ACTOR,
+					"hash",
+					null,
+				),
+		],
+		["one expense paid", (first) => setActorPaymentStatus(first.id, "paid", ALVARO_ACTOR)],
+		["a deleted expense", (first) => softDeleteExpense(TEST_HOUSEHOLD_ID, first.id, "user_camila")],
+		["a new expense", () => sharedWithCamila("Gas", 2_000)],
+	])("pays nothing after %s and requires confirming the new review", async (_case, change) => {
+		const first = await sharedWithCamila("Internet", 6_000);
+		const second = await sharedWithCamila("Agua", 10_000);
+		const token = await reviewedToken();
+		let paidBefore: number | null = null;
+
+		const result = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				await change(first, second);
+				paidBefore = await paidShareCount();
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+
+		const refreshed = await review();
+		expect(result.ok && result.val).toEqual({ kind: "changed", preview: refreshed });
+		expect(refreshed.confirmationToken).not.toBe(token);
+		expect(await paidShareCount()).toBe(paidBefore);
+		expect(await storedObjectKeys()).toEqual([]);
+
+		const reconfirmed = await payAllActorDebt(
+			"participant_camila",
+			refreshed.confirmationToken ?? "",
+			loadProof,
+			ALVARO_ACTOR,
+		);
+		expect(reconfirmed.ok && reconfirmed.val).toMatchObject({
+			kind: "paid",
+			payment: {
+				amountPaidMinor: refreshed.totalAmountMinor,
+				paidExpenseCount: refreshed.expenseCount,
+			},
+		});
+		expect((await review()).confirmationToken).toBeNull();
+	});
+
+	it("records concurrent submissions of one confirmation once, with a single proof", async () => {
+		await sharedWithCamila("Internet", 6_000);
+		await sharedWithCamila("Agua", 10_000);
+		const token = await reviewedToken();
+		const results = await Promise.all(
+			[1, 2, 3].map(() => payAllActorDebt("participant_camila", token, loadProof, ALVARO_ACTOR)),
+		);
+
+		const payments = results.map((result) => {
+			if (result.err || result.val.kind !== "paid") throw new Error("Expected the payment.");
+			return result.val.payment;
+		});
+		expect(payments.filter(({ replayed }) => !replayed)).toHaveLength(1);
+		expect(new Set(payments.map(({ paidAt }) => paidAt)).size).toBe(1);
+		expect(payments.every(({ amountPaidMinor }) => amountPaidMinor === 8_000)).toBe(true);
+		const history = await bindings.database
+			.prepare("SELECT COUNT(*) AS total FROM expense_history WHERE action = 'share_updated'")
+			.first<number>("total");
+		expect(history).toBe(2);
+		const proofKeys = await bindings.database
+			.prepare("SELECT DISTINCT object_key FROM expense_share_payment_proofs")
+			.all<{ object_key: string }>();
+		expect(proofKeys.results).toHaveLength(1);
+		expect(await storedObjectKeys()).toEqual(proofKeys.results.map((row) => row.object_key));
+	});
+
+	it("does not attach a late duplicate's proof to the payment that won", async () => {
+		const expense = await sharedWithCamila("Internet", 6_000);
+		const token = await reviewedToken();
+		const late = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+		expect(late.ok && late.val).toMatchObject({
+			kind: "paid",
+			payment: { proofAttached: false, replayed: true },
+		});
+		expect(await storedObjectKeys()).toEqual([]);
+		// A proof attached to an individual expense later is not part of the original payment.
+		const share = expense.shares.find((s) => s.participant.id === ALVARO_ACTOR.participantId)!;
+		expect(await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR)).not.toBeNull();
+		const retry = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+		expect(retry.ok && retry.val).toMatchObject({
+			kind: "paid",
+			payment: { proofAttached: false, replayed: true },
+		});
+	});
+
+	it("replays a retry without touching later debt, until the payment is fully reopened", async () => {
+		const first = await sharedWithCamila("Internet", 6_000);
+		const second = await sharedWithCamila("Agua", 10_000);
+		const token = await reviewedToken();
+		await payAllActorDebt("participant_camila", token, loadProof, ALVARO_ACTOR);
+		await sharedWithCamila("Gas", 2_000);
+		await setActorPaymentStatus(first.id, "pending", ALVARO_ACTOR);
+
+		const expiredLink = vi.fn(async () => {
+			throw new Error("The temporary file link expired.");
+		});
+		const retried = await payAllActorDebt("participant_camila", token, expiredLink, ALVARO_ACTOR);
+		expect(retried.ok && retried.val).toMatchObject({
+			kind: "paid",
+			payment: { amountPaidMinor: 8_000, paidExpenseCount: 2, proofAttached: true, replayed: true },
+		});
+		expect(expiredLink).not.toHaveBeenCalled();
+		expect(await review()).toMatchObject({ expenseCount: 2, totalAmountMinor: 4_000 });
+
+		await setActorPaymentStatus(second.id, "pending", ALVARO_ACTOR);
+		const stale = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+		expect(stale.ok && stale.val).toMatchObject({
+			kind: "changed",
+			preview: { expenseCount: 3, totalAmountMinor: 9_000 },
+		});
+		expect(await paidShareCount()).toBe(0);
+	});
+
+	it("reports a committed payment when its database response is lost, keeping the proof", async () => {
+		await sharedWithCamila("Internet", 6_000);
+		const token = await reviewedToken();
+		const result = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				state.database = interceptNextBatch(bindings.database, async (commit) => {
+					await commit();
+					throw new Error("D1 response lost");
+				});
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+		expect(result.ok && result.val).toMatchObject({
+			kind: "paid",
+			payment: { amountPaidMinor: 3_000, proofAttached: true },
+		});
+		expect(await storedObjectKeys()).toHaveLength(1);
+	});
+
+	it("removes the proof when the payment fails and accepts the same confirmation again", async () => {
+		await sharedWithCamila("Internet", 6_000);
+		const token = await reviewedToken();
+		const failed = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				state.database = interceptNextBatch(bindings.database, async () => {
+					throw new Error("D1 unavailable");
+				});
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+		expect(failed.err && failed.val.kind).toBe("database_error");
+		expect(await storedObjectKeys()).toEqual([]);
+		expect(await paidShareCount()).toBe(0);
+
+		const { receipts } = bindings;
+		state.receipts = {
+			delete: receipts.delete.bind(receipts),
+			put: async () => {
+				throw new Error("R2 unavailable");
+			},
+		} as unknown as R2Bucket;
+		const unstored = await payAllActorDebt("participant_camila", token, loadProof, ALVARO_ACTOR);
+		expect(unstored.err && unstored.val.kind).toBe("storage_error");
+		expect(await paidShareCount()).toBe(0);
+
+		state.receipts = receipts;
+		const retried = await payAllActorDebt("participant_camila", token, loadProof, ALVARO_ACTOR);
+		expect(retried.ok && retried.val).toMatchObject({
+			kind: "paid",
+			payment: { proofAttached: true, replayed: false },
+		});
+	});
+
+	it("binds a confirmation to its payer, household, and active membership", async () => {
 		await expense("Internet", 6_000, "participant_camila", [
 			"participant_alvaro",
 			"participant_camila",
+			"participant_trinidad",
 		]);
-		const results = await Promise.all([
-			payAllActorDebt("participant_camila", null, ALVARO_ACTOR),
-			payAllActorDebt("participant_camila", null, ALVARO_ACTOR),
-		]);
-		expect(results.map((result) => (result.ok ? result.val.kind : result.val.kind)).sort()).toEqual(
-			["no_debt", "updated"],
+		const token = await reviewedToken();
+		const borrowed = () => payAllActorDebt("participant_camila", token, loadProof, TRINIDAD_ACTOR);
+		const beforePayment = await borrowed();
+		expect(beforePayment.ok && beforePayment.val.kind).toBe("changed");
+
+		await insertTestHousehold(bindings.database, "household_other", "Otra casa", "other-");
+		await prepareTestMembership(bindings.database, {
+			householdId: "household_other",
+			participantId: "participant_alvaro_other",
+			userId: "user_alvaro",
+		}).run();
+		const otherHousehold = await payAllActorDebt("participant_camila", token, loadProof, {
+			householdId: "household_other",
+			participantId: "participant_alvaro_other",
+			userId: "user_alvaro",
+		});
+		expect(otherHousehold.ok && otherHousehold.val.kind).toBe("not_found");
+
+		const removed = await payAllActorDebt(
+			"participant_camila",
+			token,
+			async () => {
+				await setMembershipActive(0);
+				return PROOF;
+			},
+			ALVARO_ACTOR,
 		);
+		expect(removed.err && removed.val.kind).toBe("database_error");
+		expect(await paidShareCount()).toBe(0);
+		expect(await storedObjectKeys()).toEqual([]);
+
+		await setMembershipActive(1);
+		const paid = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+		expect(paid.ok && paid.val.kind).toBe("paid");
+		const afterPayment = await borrowed();
+		expect(afterPayment.ok && afterPayment.val.kind).toBe("changed");
+		expect(await paidShareCount()).toBe(1);
 	});
+
+	async function setMembershipActive(active: 0 | 1) {
+		await bindings.database
+			.prepare("UPDATE participants SET active = ? WHERE id = 'participant_alvaro'")
+			.bind(active)
+			.run();
+	}
 });
+
+/** Passes everything to the real D1 binding except how the next batch is answered. */
+function interceptNextBatch(
+	database: D1Database,
+	answer: (commit: () => Promise<D1Result[]>) => Promise<D1Result[]>,
+): D1Database {
+	let intercepted = false;
+	return {
+		batch: (statements: D1PreparedStatement[]) => {
+			if (intercepted) return database.batch(statements);
+			intercepted = true;
+			return answer(() => database.batch(statements));
+		},
+		prepare: database.prepare.bind(database),
+	} as unknown as D1Database;
+}

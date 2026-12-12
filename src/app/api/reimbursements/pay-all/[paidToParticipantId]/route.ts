@@ -1,32 +1,81 @@
 import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
 import { actorAuthenticationErrorResponse, databaseErrorResponse } from "@/lib/api/server";
-import { payAllActorDebt, type BulkPaymentProofFile } from "@/lib/services/bulk-payments";
+import {
+	BULK_PAYMENT_CHANGED_CODE,
+	BULK_PAYMENT_CONFIRMATION_HEADER,
+	BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+} from "@/lib/const/bulk-payments";
+import {
+	payAllActorDebt,
+	previewActorBulkPayment,
+	type BulkPaymentProofFile,
+} from "@/lib/services/bulk-payments";
+import { readExactReceiptBytes } from "@/lib/services/files";
 import type { ApiError } from "@/lib/types/api";
-import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
+import type {
+	BulkPaymentError,
+	BulkPaymentPreview,
+	BulkPaymentResponse,
+} from "@/lib/types/bulk-payment";
+import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 
 interface BulkPaymentRouteContext {
 	params: Promise<{ paidToParticipantId: string }>;
 }
 
+function invalidTargetResponse(kind: "not_found" | "self_target"): NextResponse<ApiError> {
+	return kind === "not_found"
+		? NextResponse.json({ message: "No encontramos a esa persona." }, { status: 404 })
+		: NextResponse.json({ message: "No puedes pagarte a ti mismo." }, { status: 400 });
+}
+
+export async function GET(
+	request: Request,
+	{ params }: BulkPaymentRouteContext,
+): Promise<NextResponse<ApiError> | NextResponse<BulkPaymentPreview>> {
+	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
+	if (authenticated.kind !== "authenticated") {
+		return actorAuthenticationErrorResponse(authenticated, request);
+	}
+	const result = await previewActorBulkPayment(
+		(await params).paidToParticipantId,
+		authenticated.actor,
+	);
+	if (result.err) return databaseErrorResponse();
+	if (result.val.kind !== "preview") return invalidTargetResponse(result.val.kind);
+	return NextResponse.json(result.val.preview, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(
 	request: Request,
 	{ params }: BulkPaymentRouteContext,
-): Promise<NextResponse<ApiError> | NextResponse<BulkPaymentResponse>> {
+): Promise<NextResponse<BulkPaymentError> | NextResponse<BulkPaymentResponse>> {
 	const authenticated = await authenticateRequestActor(request, {
 		requiredScope: "reimbursements:write",
 	});
 	if (authenticated.kind !== "authenticated") {
 		return actorAuthenticationErrorResponse(authenticated, request);
 	}
-	let proofFile: BulkPaymentProofFile | null = null;
+	const confirmationToken = request.headers.get(BULK_PAYMENT_CONFIRMATION_HEADER);
+	if (!confirmationToken) {
+		return NextResponse.json(
+			{
+				code: BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+				message: "Actualiza la página y revisa los gastos antes de confirmar el pago.",
+			},
+			{ status: 400 },
+		);
+	}
+	let loadProof: (() => Promise<BulkPaymentProofFile>) | null = null;
 	const declaredFilename = request.headers.get("x-receipt-filename");
 	const declaredSize = request.headers.get("x-receipt-size");
 	const contentType = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
 	const hasProof =
 		declaredFilename !== null ||
 		declaredSize !== null ||
+		(request.body !== null && request.headers.get("content-length") !== "0") ||
 		(Number(request.headers.get("content-length")) || 0) > 0 ||
 		contentType.startsWith("image/");
 	if (hasProof) {
@@ -44,39 +93,45 @@ export async function POST(
 		if (!request.body) {
 			return NextResponse.json({ message: "El comprobante está vacío." }, { status: 400 });
 		}
-		const bytes = new Uint8Array(await request.arrayBuffer());
-		if (bytes.byteLength !== metadata.sizeBytes) {
-			return NextResponse.json(
-				{ message: "El tamaño recibido no coincide con el archivo." },
-				{ status: 400 },
-			);
-		}
-		proofFile = { bytes, contentType: metadata.contentType, filename: metadata.filename };
+		loadProof = async () => ({
+			bytes: await readExactReceiptBytes(request.body, metadata.sizeBytes),
+			contentType: metadata.contentType,
+			filename: metadata.filename,
+		});
 	}
 
 	const result = await payAllActorDebt(
 		(await params).paidToParticipantId,
-		proofFile,
+		confirmationToken,
+		loadProof,
 		authenticated.actor,
 	);
 	if (result.err) {
 		if (result.val.kind === "database_error") return databaseErrorResponse();
+		if (result.val.kind === "invalid_proof") {
+			return NextResponse.json(
+				{ message: "El contenido recibido no coincide con el tipo o tamaño del comprobante." },
+				{ status: 400 },
+			);
+		}
 		return NextResponse.json(
 			{ message: "No pudimos guardar el comprobante. Inténtalo nuevamente." },
 			{ status: 503 },
 		);
 	}
-	if (result.val.kind === "not_found") {
-		return NextResponse.json({ message: "No encontramos a esa persona." }, { status: 404 });
-	}
-	if (result.val.kind === "self_target") {
-		return NextResponse.json({ message: "No puedes pagarte a ti mismo." }, { status: 400 });
-	}
-	if (result.val.kind === "no_debt") {
+	if (result.val.kind === "changed") {
+		const { actor } = authenticated;
+		const canReadExpenses = actor.source === "session" || actor.scopes.has("expenses:read");
+		const preview = canReadExpenses ? result.val.preview : undefined;
 		return NextResponse.json(
-			{ message: "Ya no tienes pagos pendientes con esa persona." },
+			{
+				code: BULK_PAYMENT_CHANGED_CODE,
+				message: bulkPaymentChangedMessage(preview),
+				preview,
+			},
 			{ status: 409 },
 		);
 	}
+	if (result.val.kind !== "paid") return invalidTargetResponse(result.val.kind);
 	return NextResponse.json(result.val.payment);
 }

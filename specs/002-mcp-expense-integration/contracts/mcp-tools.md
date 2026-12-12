@@ -1,10 +1,19 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.0.0
+
+Version 2.0.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
+new `preview_pay_all_my_debt`, and its output replaces `alreadyPaid` with `replayed`. Refresh the
+connector after deployment: calls from a cached 1.3.0 definition fail validation and pay nothing.
+The preview requires `expenses:read`. A connection with only `reimbursements:write` cannot
+obtain its own confirmation. Request read consent before using this workflow on that connection.
+The `initialize` response reports `serverInfo.version` as `2.0.0`, and `tools/list` returns 29
+tools.
+
 ## Upgrade to 1.3.0
 
 Apply D1 migrations `0017` through `0022` in order before deploying the Worker. After
-deployment, refresh the connector. The `initialize` response reports `serverInfo.version`
-as `1.3.0`, and `tools/list` returns 28 tools.
+deployment, refresh the connector.
 
 ## Endpoint
 
@@ -79,18 +88,35 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Input: `expenseId`, non-negative integer `amountMinor`
 - Output: updated caller pending share and recalculated payer remainder.
 
+### `preview_pay_all_my_debt`
+
+- Scope: `expenses:read`
+- Annotation: read-only, non-destructive, idempotent
+- Input: `paidToParticipantId`
+- Output: `{preview}` with `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
+- Show the recipient, total, and expenses to the user before paying.
+
+### `pay_all_my_debt`
+
+- Scope: `reimbursements:write`
+- Annotation: not read-only, non-destructive, idempotent
+- Input: `paidToParticipantId`, `confirmationToken` from the approved preview, and at most one of `proof` or `proofInline`.
+- Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
+- The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
+- `BULK_PAYMENT_CHANGED` includes a refreshed `preview` when the connection also has `expenses:read`. Show it and ask the user to confirm again before sending its token.
+- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. Once every share in the payment has been reopened, the token is stale and requires a new review.
+
 ## Additional tools
 
-| Tool                     | Scope                  | Input / behavior                                                                                                                                                                                   |
-| ------------------------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_expense`         | `expenses:write`       | `expenseId`, complete expense fields, `resetPaidReimbursements=false`. Preserves web rules: regular users cannot financially recalculate open expenses; paid resets require explicit confirmation. |
-| `delete_expense`         | `expenses:write`       | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                |
-| `attach_expense_receipt` | `expenses:write`       | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                               |
-| `remove_expense_receipt` | `expenses:write`       | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                 |
-| `read_expense_file`      | `expenses:read`        | `expenseId`, `kind` (`receipt` or `payment_proof`), `shareId` for proof; returns private image content or embedded PDF resource plus safe metadata, never public object URLs.                      |
-| `pay_all_my_debt`        | `reimbursements:write` | `paidToParticipantId`, optional `proof`/`proofInline`; marks the caller's pending shares paid using the bulk service. Does not transfer money. Not idempotent across newly created debts.          |
-| `get_my_debt_breakdown`  | `expenses:read`        | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details and totals.                                                                          |
-| `get_expense_report`     | `expenses:read`        | Required inclusive `dateFrom`/`dateTo`, optional `kind`/`payer`; household spending grouped by category/payer in integer CLP.                                                                      |
+| Tool                     | Scope            | Input / behavior                                                                                                                                                                                   |
+| ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update_expense`         | `expenses:write` | `expenseId`, complete expense fields, `resetPaidReimbursements=false`. Preserves web rules: regular users cannot financially recalculate open expenses; paid resets require explicit confirmation. |
+| `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                |
+| `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                               |
+| `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                 |
+| `read_expense_file`      | `expenses:read`  | `expenseId`, `kind` (`receipt` or `payment_proof`), `shareId` for proof; returns private image content or embedded PDF resource plus safe metadata, never public object URLs.                      |
+| `get_my_debt_breakdown`  | `expenses:read`  | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details and totals.                                                                          |
+| `get_expense_report`     | `expenses:read`  | Required inclusive `dateFrom`/`dateTo`, optional `kind`/`payer`; household spending grouped by category/payer in integer CLP.                                                                      |
 
 Expense edits/deletions and receipt replacement/removal declare destructive behavior. File reads, debt details and reports are read-only. File replacement declares non-idempotence because each upload creates new metadata. Access follows the existing household visibility rules.
 

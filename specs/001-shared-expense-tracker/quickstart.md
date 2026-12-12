@@ -107,11 +107,15 @@ current proof but cannot change another participant's status or attachment.
 ## Bulk-payment smoke test
 
 1. Sign in as a participant who owes the same person through at least two pending expenses.
-2. In **Deudas por persona**, select **Pagar todo** for that person and verify the dialog shows the
-   exact expense count and total. If debt also exists in reverse, verify it is explicitly excluded.
-3. Optionally choose one JPG, PNG, or WebP up to 10 MB, confirm, and verify the outgoing debt clears.
-4. Open every affected expense and verify it is paid and exposes the same uploaded proof.
-5. Revert one share to pending and confirm the remaining paid expenses can still open their proof.
+2. In **Deudas por persona**, select **Registrar pago total** for that person and verify the dialog lists every
+   pending expense with the exact count and total. If debt also exists in reverse, verify it is
+   explicitly excluded.
+3. With the dialog open, edit one of those expenses from another session and confirm the payment.
+   Verify that nothing is paid, the changed expense is marked, and paying again requires accepting
+   the new review.
+4. Optionally choose one JPG, PNG, or WebP up to 10 MB, confirm, and verify the outgoing debt clears.
+5. Open every affected expense and verify it is paid and exposes the same uploaded proof.
+6. Revert one share to pending and confirm the remaining paid expenses can still open their proof.
 
 ## Email-notification smoke test
 

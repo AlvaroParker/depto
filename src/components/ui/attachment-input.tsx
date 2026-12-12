@@ -115,6 +115,7 @@ export function AttachmentInput({
 				<Button
 					aria-busy={disabled}
 					aria-describedby={`${inputId}-hint`}
+					className="py-1 max-sm:px-2"
 					disabled={disabled || reading}
 					onClick={() => input.current?.click()}
 					variant="secondary"
@@ -124,6 +125,7 @@ export function AttachmentInput({
 				<Button
 					aria-busy={reading}
 					aria-describedby={`${inputId}-paste-hint`}
+					className="py-1 max-sm:px-2"
 					disabled={disabled || reading}
 					onClick={readClipboard}
 					variant="secondary"
@@ -160,8 +162,11 @@ export function AttachmentInput({
 			<p className="text-ink-muted text-xs" id={`${inputId}-hint`}>
 				{hint}
 			</p>
-			<p className="text-ink-faint text-xs" id={`${inputId}-paste-hint`}>
-				También puedes enfocar «Pegar imagen» y presionar Ctrl+V o ⌘V.
+			<p
+				className="text-ink-muted sr-only text-xs pointer-fine:not-sr-only"
+				id={`${inputId}-paste-hint`}
+			>
+				En «Pegar imagen», usa Ctrl+V o ⌘V.
 			</p>
 			{error ? (
 				<p className="text-danger text-sm" role="alert">

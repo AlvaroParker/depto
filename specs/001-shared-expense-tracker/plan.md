@@ -125,9 +125,9 @@ _GATE: Passed before research and re-checked after design._
   household-wide through a protected streaming route.
 - Reverting to pending deletes proof metadata before best-effort R2 cleanup. Financial share
   recalculation returns displaced keys for the route to clean up; soft deletion retains proof.
-- The personal dashboard offers a directional “Pagar todo” action. One D1 batch marks every eligible
-  outgoing share to the selected participant paid and creates per-share proof associations when an
-  optional image is supplied; reverse-direction debts are never netted.
+- The personal dashboard offers a directional “Registrar pago total” action. One D1 batch compares
+  all live obligations with the approved shares, versions and amounts. It pays the reviewed set and
+  associates the optional proof only on an exact match. Reverse-direction debts stay separate.
 - Bulk proof bytes are uploaded once under `payment-proofs/bulk/`. Cleanup checks remaining metadata
   references before deleting any proof object, so an individual expense can replace or remove its
   association without invalidating the others.

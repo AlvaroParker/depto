@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
 
-import { Ok } from "ts-results";
-import { cleanup, render, screen } from "@testing-library/react";
+import { Err, Ok } from "ts-results";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ payAllDebt: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	fetchBulkPaymentPreview: vi.fn(),
+	payAllDebt: vi.fn(),
+	refresh: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
-vi.mock("@/lib/api/bulk-payments", () => ({ payAllDebt: mocks.payAllDebt }));
+vi.mock("@/lib/api/bulk-payments", () => ({
+	fetchBulkPaymentPreview: mocks.fetchBulkPaymentPreview,
+	payAllDebt: mocks.payAllDebt,
+}));
 
 import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overview";
 
@@ -30,8 +37,34 @@ const bankTransferDetails = {
 	rut: "18.972.631-7",
 };
 
+const obligation = (name: string, remainingMinor: number, expenseVersion = 2) => ({
+	expenseDate: "2026-07-10",
+	expenseId: `expense-${name}`,
+	expenseVersion,
+	name,
+	remainingMinor,
+	shareId: `share-${name}-${expenseVersion}`,
+});
+
+const review = {
+	amountDueToMeMinor: 30_000,
+	confirmationToken: "reviewed",
+	expenseCount: 6,
+	obligations: [
+		obligation("Arriendo", 70_000),
+		obligation("Internet", 10_000),
+		obligation("Agua", 8_000),
+		obligation("Luz", 7_000),
+		obligation("Gas", 3_000),
+		obligation("Comida", 2_000),
+	],
+	paidToParticipant: debt.participant,
+	totalAmountMinor: 100_000,
+};
+
 describe("bulk payment dashboard", () => {
 	beforeEach(() => {
+		mocks.fetchBulkPaymentPreview.mockReset().mockResolvedValue(Ok(review));
 		mocks.payAllDebt.mockReset();
 		mocks.refresh.mockReset();
 		vi.restoreAllMocks();
@@ -47,7 +80,7 @@ describe("bulk payment dashboard", () => {
 			/>,
 		);
 
-		await user.click(screen.getByRole("button", { name: /Pagar todo lo que debes/ }));
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		await user.click(screen.getByRole("button", { name: "Copiar datos bancarios" }));
 
 		expect(writeText).toHaveBeenCalledWith(
@@ -61,12 +94,12 @@ describe("bulk payment dashboard", () => {
 		render(<PersonalDebtOverview debts={[debt]} />);
 
 		await user.click(
-			screen.getByRole("button", { name: "Pagar todo lo que debes a Camila: $100.000" }),
+			screen.getByRole("button", { name: "Registrar pago total a Camila: $100.000" }),
 		);
-		expect(screen.getByRole("dialog", { name: "Pagar deuda a Camila" })).toBeVisible();
+		expect(screen.getByRole("dialog", { name: "Registrar pago a Camila" })).toBeVisible();
 		expect(screen.getByText(/6 gastos por un total de \$100\.000/)).toBeVisible();
 		expect(screen.getByText(/Camila todavía te deberá/)).toHaveTextContent("$30.000");
-		expect(screen.getByText(/este pago no compensa esa deuda/)).toBeVisible();
+		expect(screen.getByText(/Este pago no compensa esa deuda/)).toBeVisible();
 	});
 
 	it("announces the server aggregate and refreshes after success", async () => {
@@ -77,18 +110,125 @@ describe("bulk payment dashboard", () => {
 				paidExpenseCount: 6,
 				paidToParticipant: debt.participant,
 				proofAttached: false,
+				replayed: false,
 			}),
 		);
 		const user = userEvent.setup();
 		render(<PersonalDebtOverview debts={[debt]} />);
 
-		await user.click(screen.getByRole("button", { name: /Pagar todo lo que debes/ }));
-		await user.click(screen.getByRole("button", { name: "Pagar $100.000" }));
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		expect(await screen.findByText("Arriendo")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
 			"Pago registrado: 6 gastos por $100.000 a Camila.",
 		);
-		expect(mocks.payAllDebt).toHaveBeenCalledWith("participant_camila", null, expect.any(Function));
+		expect(mocks.payAllDebt).toHaveBeenCalledWith(
+			"participant_camila",
+			"reviewed",
+			null,
+			expect.any(Function),
+		);
 		expect(mocks.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("requires the user to match the actual transfer and its proof to a changed amount", async () => {
+		mocks.payAllDebt.mockResolvedValueOnce(
+			Err({
+				message: "No registramos el pago.",
+				preview: {
+					...review,
+					amountDueToMeMinor: 12_000,
+					confirmationToken: "refreshed",
+					expenseCount: 7,
+					obligations: [...review.obligations, obligation("Despacho", 5_000)],
+					totalAmountMinor: 105_000,
+				},
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await screen.findByText("Arriendo");
+		const input = screen.getByLabelText("Comprobante de pago (opcional)");
+		await user.upload(input, new File(["proof"], "primero.png", { type: "image/png" }));
+		await user.click(screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"El total pasó de $100.000 a $105.000",
+		);
+		expect(screen.getByText(/Camila todavía te deberá/)).toHaveTextContent("$12.000");
+		const confirm = screen.getByRole("checkbox", { name: /pagué \$105\.000 y que el comprobante/ });
+		const pay = screen.getByRole("button", { name: "Registrar $105.000 con comprobante" });
+		expect(pay).toBeDisabled();
+		await user.click(confirm);
+		expect(pay).toBeEnabled();
+		await user.upload(input, new File(["second proof"], "segundo.png", { type: "image/png" }));
+		expect(confirm).not.toBeChecked();
+		expect(pay).toBeDisabled();
+		mocks.payAllDebt.mockResolvedValueOnce(
+			Ok({
+				amountPaidMinor: 105_000,
+				paidExpenseCount: 7,
+				paidToParticipant: debt.participant,
+				proofAttached: true,
+				replayed: true,
+			}),
+		);
+		await user.click(confirm);
+		await user.click(pay);
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"El reintento no modificó los comprobantes.",
+		);
+	});
+
+	it("shows what changed and waits for a new confirmation before paying again", async () => {
+		mocks.payAllDebt.mockResolvedValue(
+			Err({
+				message: "No registramos el pago.",
+				preview: {
+					...review,
+					confirmationToken: "refreshed",
+					// Same total: one amount moved to another expense, one was replaced, one was renamed.
+					obligations: [
+						obligation("Arriendo", 68_000, 4),
+						obligation("Internet", 12_000, 4),
+						obligation("Agua", 8_000),
+						obligation("Luz", 7_000, 3),
+						obligation("Gas", 3_000),
+						obligation("Farmacia", 2_000),
+					],
+				},
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await screen.findByText("Arriendo");
+		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
+
+		const notice = await screen.findByRole("alert");
+		expect(notice).toHaveFocus();
+		expect(notice).toHaveTextContent("El total sigue siendo $100.000.");
+		const rows = within(screen.getByRole("list", { name: "Gastos incluidos" }))
+			.getAllByRole("listitem")
+			.map((row) => row.textContent);
+		expect(rows).toEqual([
+			expect.stringContaining("Antes $70.000"),
+			expect.stringContaining("Antes $10.000"),
+			expect.stringContaining("Actualizado"),
+			expect.stringContaining("Nuevo"),
+			expect.not.stringMatching(/Antes|Actualizado|Nuevo/),
+			expect.not.stringMatching(/Antes|Actualizado|Nuevo/),
+		]);
+		expect(screen.getByText("Ya no está pendiente: Comida ($2.000).")).toBeVisible();
+
+		const pay = screen.getByRole("button", { name: "Registrar pago de $100.000" });
+		expect(pay).toBeDisabled();
+		await user.click(screen.getByRole("checkbox", { name: /Revisé los cambios/ }));
+		await user.click(pay);
+		expect(mocks.payAllDebt.mock.calls.map(([, confirmation]) => confirmation)).toEqual([
+			"reviewed",
+			"refreshed",
+		]);
 	});
 });

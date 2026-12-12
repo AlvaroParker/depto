@@ -1,24 +1,14 @@
 "use client";
 
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, LoaderCircle } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { AttachmentInput } from "@/components/ui/attachment-input";
+import { useState } from "react";
+import { BulkPaymentDialog } from "@/components/dashboard/bulk-payment-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
-import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
-import {
-	MAX_PAYMENT_PROOF_SIZE_BYTES,
-	PAYMENT_PROOF_CONTENT_TYPES,
-} from "@/lib/const/payment-proofs";
-import { payAllDebt } from "@/lib/api/bulk-payments";
+import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
-import { formatMoney } from "@/lib/util/format";
-
-function expenseCountLabel(count: number): string {
-	return `${count} ${count === 1 ? "gasto" : "gastos"}`;
-}
+import { expenseCountLabel, formatMoney } from "@/lib/util/format";
 
 function DebtAmounts({ debt }: { debt: PersonalDebtByParticipant }) {
 	return (
@@ -56,58 +46,17 @@ export function PersonalDebtOverview({
 }: PersonalDebtOverviewProps) {
 	const router = useRouter();
 	const [selectedDebt, setSelectedDebt] = useState<PersonalDebtByParticipant | null>(null);
-	const [file, setFile] = useState<File | null>(null);
-	const [progress, setProgress] = useState<number | null>(null);
-	const [error, setError] = useState("");
 	const [success, setSuccess] = useState("");
-	const [pending, startTransition] = useTransition();
 
-	function openPayment(debt: PersonalDebtByParticipant) {
-		setError("");
-		setFile(null);
-		setProgress(null);
-		setSelectedDebt(debt);
-	}
-
-	function closePayment() {
-		if (!pending) setSelectedDebt(null);
-	}
-
-	function validateFile(candidate: File): string | null {
-		if (!PAYMENT_PROOF_CONTENT_TYPES.includes(candidate.type as never)) {
-			return "Usa un archivo JPG, PNG o WebP.";
-		}
-		if (candidate.size > MAX_PAYMENT_PROOF_SIZE_BYTES) {
-			return "El comprobante no puede superar 10 MB.";
-		}
-		if (candidate.size < 1) return "El comprobante está vacío.";
-		return null;
-	}
-
-	function submitPayment() {
-		if (!selectedDebt) return;
-		setError("");
-		if (file) {
-			const validationError = validateFile(file);
-			if (validationError) {
-				setError(validationError);
-				return;
-			}
-		}
-		startTransition(async () => {
-			const result = await payAllDebt(selectedDebt.participant.id, file, setProgress);
-			setProgress(null);
-			if (result.err) {
-				setError(result.val.message);
-				return;
-			}
-			setSuccess(
-				`Pago registrado: ${expenseCountLabel(result.val.paidExpenseCount)} por ${formatMoney(result.val.amountPaidMinor)} a ${result.val.paidToParticipant.name}.`,
-			);
-			setSelectedDebt(null);
-			setFile(null);
-			router.refresh();
-		});
+	function showPaid(payment: BulkPaymentResponse) {
+		const summary = `${expenseCountLabel(payment.paidExpenseCount)} por ${formatMoney(payment.amountPaidMinor)} a ${payment.paidToParticipant.name}.`;
+		setSuccess(
+			payment.replayed
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary} El reintento no modificó los comprobantes. Puedes revisarlos o cambiarlos en cada gasto.`
+				: `Pago registrado: ${summary}`,
+		);
+		setSelectedDebt(null);
+		router.refresh();
 	}
 
 	return (
@@ -121,7 +70,7 @@ export function PersonalDebtOverview({
 					className="border-positive/15 bg-positive/8 text-positive-strong flex min-w-0 items-center gap-2 border-b px-5 py-3 text-sm [overflow-wrap:anywhere] sm:px-6"
 					role="status"
 				>
-					<CheckCircle2 aria-hidden size={16} /> {success}
+					<CheckCircle2 aria-hidden className="shrink-0" size={16} /> {success}
 				</p>
 			) : null}
 			{debts.length ? (
@@ -146,12 +95,11 @@ export function PersonalDebtOverview({
 							{debt.amountOwedMinor ? (
 								<div className="flex justify-end">
 									<Button
-										aria-label={`Pagar todo lo que debes a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
-										disabled={pending}
-										onClick={() => openPayment(debt)}
+										aria-label={`Registrar pago total a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
+										onClick={() => setSelectedDebt(debt)}
 										variant="secondary"
 									>
-										Pagar todo
+										Registrar pago total
 									</Button>
 								</div>
 							) : null}
@@ -167,76 +115,16 @@ export function PersonalDebtOverview({
 				</div>
 			)}
 
-			<Dialog
-				description={
-					selectedDebt
-						? `Marcarás como pagados ${expenseCountLabel(selectedDebt.amountOwedExpenseCount)} por un total de ${formatMoney(selectedDebt.amountOwedMinor)}.`
-						: undefined
-				}
-				onClose={closePayment}
-				open={Boolean(selectedDebt)}
-				title={selectedDebt ? `Pagar deuda a ${selectedDebt.participant.name}` : "Pagar deuda"}
-			>
-				<div className="grid gap-5">
-					<BankAccountCopyAction
-						details={
-							selectedDebt
-								? (bankTransferDetailsByParticipantId[selectedDebt.participant.id] ?? null)
-								: null
-						}
-					/>
-					{selectedDebt?.amountDueToMeMinor ? (
-						<p className="border-line bg-paper-strong text-ink-muted rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere]">
-							{selectedDebt.participant.name} todavía te deberá{" "}
-							<strong className="text-ink">{formatMoney(selectedDebt.amountDueToMeMinor)}</strong>;
-							este pago no compensa esa deuda.
-						</p>
-					) : null}
-					<AttachmentInput
-						accept={PAYMENT_PROOF_CONTENT_TYPES}
-						disabled={pending}
-						file={file}
-						hint="JPG, PNG o WebP · máximo 10 MB · privado"
-						id="bulk-payment-proof"
-						label="Comprobante de pago (opcional)"
-						onChange={(file) => {
-							setError("");
-							setFile(file);
-						}}
-						onClear={() => {
-							setError("");
-							setFile(null);
-						}}
-					/>
-					{progress !== null ? (
-						<p className="text-ink-muted text-sm" role="status">
-							Subiendo comprobante {progress}%
-						</p>
-					) : null}
-					{error ? (
-						<p className="text-danger text-sm" role="alert">
-							{error}
-						</p>
-					) : null}
-					<div className="flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-						<Button disabled={pending} onClick={closePayment} variant="ghost">
-							Cancelar
-						</Button>
-						<Button
-							className="max-w-full min-w-0 text-center [overflow-wrap:anywhere]"
-							disabled={pending}
-							onClick={submitPayment}
-						>
-							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-							{selectedDebt
-								? file
-									? `Pagar ${formatMoney(selectedDebt.amountOwedMinor)} y subir comprobante`
-									: `Pagar ${formatMoney(selectedDebt.amountOwedMinor)}`
-								: "Pagar todo"}
-						</Button>
-					</div>
-				</div>
-			</Dialog>
+			{selectedDebt ? (
+				<BulkPaymentDialog
+					bankTransferDetails={
+						bankTransferDetailsByParticipantId[selectedDebt.participant.id] ?? null
+					}
+					debt={selectedDebt}
+					onClose={() => setSelectedDebt(null)}
+					onPaid={showPaid}
+				/>
+			) : null}
 		</section>
 	);
 }

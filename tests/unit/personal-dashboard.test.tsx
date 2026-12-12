@@ -78,7 +78,7 @@ describe("personal dashboard", () => {
 		expect(markup.indexOf("Trinidad")).toBeLessThan(markup.indexOf("Camila"));
 		expect(markup).toContain("Debes $2.000");
 		expect(markup).toContain("2 gastos pendientes");
-		expect(markup).toContain("Pagar todo");
+		expect(markup).toContain("Registrar pago total");
 		expect(markup).toContain("Te debe $3.000");
 		expect(markup).toContain("Debes $500");
 		expect(markup).toContain("Te debe $1.000");

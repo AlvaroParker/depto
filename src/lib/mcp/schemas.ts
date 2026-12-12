@@ -148,12 +148,33 @@ export const ReportSchema = z.object({
 		}),
 	),
 });
+export const BulkPaymentPreviewSchema = z.object({
+	amountDueToMeMinor: money,
+	confirmationToken: z.string().nullable(),
+	expenseCount: money,
+	obligations: z.array(
+		z.object({
+			expenseDate: z.string(),
+			expenseId: z.string(),
+			expenseVersion: z.number().int().positive(),
+			name: z.string(),
+			remainingMinor: money,
+			shareId: z.string(),
+		}),
+	),
+	paidToParticipant: ParticipantSchema,
+	totalAmountMinor: money,
+});
 export const PaymentSchema = z.object({
 	amountPaidMinor: money,
 	paidAt: z.string(),
 	paidExpenseCount: money,
 	paidToParticipant: ParticipantSchema,
-	proofAttached: z.boolean(),
+	proofAttached: z
+		.boolean()
+		.describe(
+			"Indica si el pago original incluyó un comprobante. Un reintento no agrega ni sustituye archivos.",
+		),
 });
 
 export const expenseInputShape = {

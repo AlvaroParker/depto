@@ -67,7 +67,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "1.3.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.0.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -101,6 +101,7 @@ describe("MCP server definition", () => {
 			"remove_expense_receipt",
 			"read_expense_file",
 			"record_reimbursement",
+			"preview_pay_all_my_debt",
 			"pay_all_my_debt",
 			"get_my_debt_breakdown",
 			"get_expense_report",

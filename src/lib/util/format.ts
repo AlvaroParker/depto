@@ -13,6 +13,10 @@ export function formatMoney(amountMinor: number, currency = "CLP"): string {
 	return formatter.format(amountMinor);
 }
 
+export function expenseCountLabel(count: number): string {
+	return `${count} ${count === 1 ? "gasto" : "gastos"}`;
+}
+
 export function formatExpenseDate(value: string): string {
 	const [year, month, day] = value.split("-").map(Number);
 	return new Intl.DateTimeFormat("es-CL", {

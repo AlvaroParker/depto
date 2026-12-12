@@ -222,15 +222,55 @@ components:
         sizeBytes: { type: integer, minimum: 1, maximum: 10485760 }
         uploadedAt: { type: string, format: date-time }
         uploadedByUserId: { type: string }
+    BulkPaymentPreview:
+      type: object
+      required:
+        [
+          paidToParticipant,
+          expenseCount,
+          totalAmountMinor,
+          amountDueToMeMinor,
+          obligations,
+          confirmationToken,
+        ]
+      properties:
+        paidToParticipant: { $ref: "#/components/schemas/Participant" }
+        expenseCount: { type: integer, minimum: 0 }
+        totalAmountMinor: { type: integer, minimum: 0 }
+        amountDueToMeMinor:
+          type: integer
+          minimum: 0
+          description: Amount owed in the other direction. This payment never offsets it.
+        confirmationToken:
+          type: [string, "null"]
+          description: Identifies these people, shares, amounts, and versions. Null without debt.
+        obligations:
+          type: array
+          items:
+            type: object
+            required: [shareId, expenseId, expenseVersion, name, expenseDate, remainingMinor]
+            properties:
+              shareId: { type: string }
+              expenseId: { type: string }
+              expenseVersion: { type: integer, minimum: 1 }
+              name: { type: string }
+              expenseDate: { type: string, format: date }
+              remainingMinor: { type: integer, minimum: 0 }
     BulkPaymentResponse:
       type: object
-      required: [paidToParticipant, paidExpenseCount, amountPaidMinor, paidAt, proofAttached]
+      required:
+        [paidToParticipant, paidExpenseCount, amountPaidMinor, paidAt, proofAttached, replayed]
       properties:
         paidToParticipant: { $ref: "#/components/schemas/Participant" }
         paidExpenseCount: { type: integer, minimum: 1 }
         amountPaidMinor: { type: integer, minimum: 1 }
         paidAt: { type: string, format: date-time }
-        proofAttached: { type: boolean }
+        proofAttached:
+          type: boolean
+          description: Whether the original submission included a proof. Retries never replace it.
+        replayed:
+          type: boolean
+          description: True when an earlier request with this confirmation recorded the payment.
     ExpenseSummary:
       type: object
       required:
@@ -781,14 +821,39 @@ paths:
         "403": { description: Only the share owner or root/admin may mutate it }
         "404": { description: Share not found }
   /reimbursements/pay-all/{paidToParticipantId}:
+    get:
+      operationId: previewPayAllReimbursementsToParticipant
+      summary: List exactly what a bulk payment to one participant would pay
+      security:
+        - sessionCookie: []
+        - expenseOAuth: [expenses:read]
+      parameters:
+        - { in: path, name: paidToParticipantId, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Pending obligations and the token that confirms them
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkPaymentPreview" }
+        "400": { description: The actor cannot pay themselves }
+        "401": { description: Unauthenticated }
+        "403": { description: Required OAuth scope is missing }
+        "404": { description: Target participant not found }
     post:
       operationId: payAllReimbursementsToParticipant
-      summary: Atomically pay every pending outgoing share owed to one participant
+      summary: Atomically pay exactly the reviewed shares owed to one participant
       security:
         - sessionCookie: []
         - expenseOAuth: [reimbursements:write]
       parameters:
         - { in: path, name: paidToParticipantId, required: true, schema: { type: string } }
+        - {
+            in: header,
+            name: x-payment-confirmation,
+            required: true,
+            description: confirmationToken of the approved preview. Repeating it never pays twice.,
+            schema: { type: string },
+          }
         - { in: header, name: x-receipt-filename, required: false, schema: { type: string } }
         - {
             in: header,
@@ -804,15 +869,28 @@ paths:
           image/webp: { schema: { type: string, contentEncoding: binary } }
       responses:
         "200":
-          description: Bulk payment aggregate after all qualifying shares are paid
+          description: Recorded payment, either now or by an earlier request with the same token
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BulkPaymentResponse" }
-        "400": { description: Invalid target or proof }
+        "400":
+          { description: "Invalid target or proof, or no confirmation (CONFIRMATION_REQUIRED)" }
         "401": { description: Unauthenticated }
         "403": { description: Actor lacks a participant or required OAuth scope }
         "404": { description: Target participant not found }
-        "409": { description: No qualifying debt remains }
+        "409":
+          description: The reviewed debt changed and nothing was paid
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string, enum: [BULK_PAYMENT_CHANGED] }
+                  message: { type: string }
+                  preview:
+                    description: New review to confirm. Omitted for OAuth tokens without expenses:read.
+                    $ref: "#/components/schemas/BulkPaymentPreview"
         "413": { description: Proof exceeds 10 MB }
         "503": { description: Proof storage unavailable }
   /expense-shares/{shareId}/amount:

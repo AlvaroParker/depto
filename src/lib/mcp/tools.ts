@@ -25,7 +25,9 @@ import {
 	authorizeSharePaymentProofUpload,
 } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
-import { payAllActorDebt } from "@/lib/services/bulk-payments";
+import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
+import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
+import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { DebtInputSchema, ReportInputSchema } from "./schemas";
@@ -687,40 +689,71 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	}
 }
 
+const invalidPaymentTarget = () =>
+	mcpBusinessError("Selecciona otra persona válida como destinatario.", "INVALID_TARGET");
+
+export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const result = await previewActorBulkPayment(paidToParticipantId, actor);
+	if (result.err) return mcpBusinessError("No pudimos calcular el pago.");
+	if (result.val.kind !== "preview") return invalidPaymentTarget();
+	const { preview } = result.val;
+	return mcpSuccess(
+		preview.confirmationToken
+			? "Revisa la persona, el total y los gastos antes de confirmar el pago."
+			: "No tienes deuda pendiente con esa persona.",
+		{ preview },
+	);
+}
+
 export async function payAllMyDebtTool(
-	paidToParticipantId: string,
+	input: { confirmationToken: string; paidToParticipantId: string },
 	proof: unknown,
 	actor: OAuthActor,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
-	let file = null;
-	if (proof !== undefined) {
-		const parsed = McpFileInputSchema.safeParse(proof);
-		if (!parsed.success) return mcpValidationError(parsed.error);
-		try {
-			const acquired = await acquireFile(parsed.data, proofTypes);
-			file = {
-				...validatePaymentProofMetadata({ ...acquired, sizeBytes: acquired.bytes.byteLength }),
-				bytes: acquired.bytes,
-			};
-		} catch {
-			return mcpBusinessError("No pudimos leer el comprobante de pago.", "INVALID_FILE");
-		}
+	const file = proof === undefined ? null : McpFileInputSchema.safeParse(proof);
+	if (file && !file.success) return mcpValidationError(file.error);
+	const descriptor = file?.data;
+	const result = await payAllActorDebt(
+		input.paidToParticipantId,
+		input.confirmationToken,
+		descriptor
+			? async () => {
+					const { bytes, ...acquired } = await acquireFile(descriptor, proofTypes);
+					return {
+						...validatePaymentProofMetadata({ ...acquired, sizeBytes: bytes.byteLength }),
+						bytes,
+					};
+				}
+			: null,
+		actor,
+	);
+	if (result.err)
+		return result.val.kind === "invalid_proof"
+			? mcpBusinessError("No pudimos leer el comprobante de pago.", "INVALID_FILE")
+			: mcpBusinessError(
+					"No pudimos marcar los pagos. Reintenta con el mismo confirmationToken; el pago no se duplicará.",
+				);
+	if (result.val.kind === "changed") {
+		// Only include participant and balance information with read permission.
+		const preview = actor.scopes.has("expenses:read") ? result.val.preview : undefined;
+		return mcpBusinessError(
+			bulkPaymentChangedMessage(preview),
+			BULK_PAYMENT_CHANGED_CODE,
+			preview ? { preview } : undefined,
+		);
 	}
-	const result = await payAllActorDebt(paidToParticipantId, file, actor);
-	if (result.err) return mcpBusinessError("No pudimos marcar los pagos.");
-	if (result.val.kind === "no_debt")
-		return mcpSuccess("No tienes deuda pendiente con esa persona.", {
-			payment: null,
-			alreadyPaid: true,
-		});
-	if (result.val.kind !== "updated")
-		return mcpBusinessError("Selecciona otra persona válida como destinatario.", "INVALID_TARGET");
-	return mcpSuccess("Tus reembolsos pendientes fueron marcados como pagados.", {
-		payment: result.val.payment,
-		alreadyPaid: false,
-	});
+	if (result.val.kind !== "paid") return invalidPaymentTarget();
+	const { replayed, ...payment } = result.val.payment;
+	return mcpSuccess(
+		replayed
+			? "Este pago ya estaba registrado."
+			: "Los gastos revisados fueron marcados como pagados.",
+		{ payment, replayed },
+	);
 }
 
 export async function getMyDebtBreakdownTool(input: unknown, actor: OAuthActor) {
