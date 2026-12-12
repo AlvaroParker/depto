@@ -1,5 +1,5 @@
 import { ArrowRight, ExternalLink, LoaderCircle, TriangleAlert, Undo2 } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
@@ -133,17 +133,19 @@ function PaymentConsequence({
 export function ImpactList({
 	action,
 	currency,
+	headingRef,
 	people,
 }: {
 	action: "correct" | "delete";
 	currency: string;
+	headingRef?: Ref<HTMLHeadingElement>;
 	people: PersonImpact[];
 }) {
 	const share = (amount: number | null) =>
 		amount === null ? "No participa" : formatMoney(amount, currency);
 	return (
 		<section aria-labelledby="impact-title" className="min-w-0">
-			<h3 className="font-semibold" id="impact-title">
+			<h3 className="font-semibold" id="impact-title" ref={headingRef} tabIndex={-1}>
 				{people.length === 1 ? "Cambia 1 persona" : `Cambian ${people.length} personas`}
 			</h3>
 			<p className="text-ink-muted mt-0.5 text-sm leading-5">
@@ -287,11 +289,12 @@ export function ReviewActions({
 				<Button disabled={pending} onClick={onCancel} variant="secondary">
 					{cancelLabel}
 				</Button>
-				{/* Not `disabled`, which would drop keyboard focus just before a retry. */}
+				{/* Keep focus during a write. A preview still loading has no action to confirm. */}
 				{confirmLabel ? (
 					<Button
 						aria-busy={pending}
 						aria-disabled={blocked}
+						disabled={disabled}
 						className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
 						onClick={() => {
 							if (!blocked) onConfirm();

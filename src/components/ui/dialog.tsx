@@ -65,7 +65,9 @@ export function Dialog({
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const headingRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
-	const [pinHeading, setPinHeading] = useState(false);
+	// A review can receive End on its close button as soon as showModal focuses it.
+	// Keep the scrolling region in place before the first ResizeObserver delivery.
+	const [pinHeading, setPinHeading] = useState(scrollableReview);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const titleId = useId();
 	const descriptionId = useId();

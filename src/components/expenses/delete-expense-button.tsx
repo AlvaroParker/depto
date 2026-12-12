@@ -2,7 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import {
 	ImpactList,
 	purchaseDescription,
@@ -54,6 +54,8 @@ export function DeleteExpenseButton({
 	const router = useRouter();
 	const [opened] = useState(initial);
 	const request = useRef(0);
+	const retrying = useRef(false);
+	const impact = useRef<HTMLHeadingElement>(null);
 	const [open, setOpen] = useState(false);
 	const [review, setReview] = useState<ExpenseDeletionReview | null>(null);
 	const [outside, setOutside] = useState<FactChange[] | null>(null);
@@ -62,6 +64,13 @@ export function DeleteExpenseButton({
 	const [final, setFinal] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [pending, startTransition] = useTransition();
+
+	// Retrying only asks for the figures. A second Enter must not accept them.
+	useLayoutEffect(() => {
+		if (!review || !retrying.current) return;
+		retrying.current = false;
+		if (!outside) impact.current?.focus();
+	}, [outside, review]);
 
 	function fail({ httpStatus = 0, message }: ApiError) {
 		setError(message);
@@ -93,6 +102,7 @@ export function DeleteExpenseButton({
 	}
 
 	function start() {
+		retrying.current = false;
 		setOpen(true);
 		setReview(null);
 		setOutside(null);
@@ -140,10 +150,13 @@ export function DeleteExpenseButton({
 							<ImpactList
 								action="delete"
 								currency={review.before.currency}
+								headingRef={impact}
 								people={review.people}
 							/>
 						) : (
-							<p className="text-sm leading-6">Ningún saldo cambia.</p>
+							<h3 className="text-sm leading-6" ref={impact} tabIndex={-1}>
+								Ningún saldo cambia.
+							</h3>
 						)
 					) : loading ? (
 						<ImpactSkeleton people={opened.before.people} />
@@ -156,7 +169,10 @@ export function DeleteExpenseButton({
 						onCancel={() => setOpen(false)}
 						onConfirm={() => {
 							if (review) remove(review);
-							else void load();
+							else {
+								retrying.current = true;
+								void load();
+							}
 						}}
 						pending={pending}
 						pendingLabel="Eliminando gasto…"
