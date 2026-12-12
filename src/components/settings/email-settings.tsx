@@ -79,8 +79,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 
 	let explanation: string;
 	if (!mailAvailable) {
-		explanation =
-			"Esta instalación no puede enviar correos por ahora. No podrás verificar tu correo ni recuperar tu cuenta si olvidas la contraseña.";
+		explanation = `Esta instalación no puede enviar correos por ahora. Mientras tanto, no podrás ${verified ? "" : "verificar tu correo ni "}recuperar tu cuenta si olvidas la contraseña.`;
 	} else if (email === null) {
 		explanation =
 			"Agrega un correo para recuperar tu cuenta si olvidas la contraseña y recibir avisos de gastos.";
@@ -120,7 +119,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 				</div>
 			</div>
 
-			<div className="mt-5 min-h-5" aria-live="polite">
+			<div className="mt-5 min-h-10 sm:min-h-5">
 				{notice ? (
 					<p className="text-positive-strong text-sm [overflow-wrap:anywhere]" role="status">
 						{notice}
@@ -167,7 +166,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 			>
 				{editing ? (
 					<>
-						<div className="grid gap-5 sm:grid-cols-2">
+						<div className="grid items-start gap-5 sm:grid-cols-2">
 							<Field
 								autoCapitalize="none"
 								autoComplete="email"

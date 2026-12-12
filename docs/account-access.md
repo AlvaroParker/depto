@@ -1,0 +1,96 @@
+# Acceso a la cuenta: correo, recuperación y sesiones
+
+Esta nota explica cómo funcionan la verificación del correo, la recuperación de la contraseña y las
+sesiones, y qué cambia al desplegar la migración `0027_account_access.sql`.
+
+## Despliegue
+
+1. **Aplica la migración:** `pnpm db:migrate:remote`. Solo agrega columnas y tablas. La versión
+   anterior las ignora y sigue funcionando hasta que publiques la nueva.
+2. **Publica la aplicación:** `pnpm run deploy --secrets-file=.env.deploy`. La versión nueva no puede
+   funcionar sin la migración.
+
+Al publicar:
+
+- **Todas las personas deben ingresar una vez más.** Las sesiones anteriores no están en la lista que
+  permite cerrarlas, así que dejan de servir. Las aplicaciones conectadas por MCP y el bot de Telegram
+  no cambian.
+- **Ningún correo queda verificado.** Hasta ahora nadie comprobaba que las direcciones fueran
+  correctas. Avisa que cada persona debe verificar el suyo en **Ajustes → Correo**. Mientras no lo
+  haga, no podrá recuperar su cuenta si olvida la contraseña.
+
+Para volver a la versión anterior, publícala de nuevo sin tocar la base. Las personas con una sesión
+abierta la conservan, pero la versión anterior no mira la lista de sesiones: una que alguien cerró
+desde Ajustes vuelve a servir hasta su vencimiento. Cambiar la contraseña las cierra todas en ambas
+versiones.
+
+## Duración de las sesiones
+
+Al ingresar, cada persona decide si marca **Recordar este dispositivo**.
+
+| Sesión     | Termina                                                                  |
+| ---------- | ------------------------------------------------------------------------ |
+| Recordada  | 30 días después de ingresar, aunque se use todos los días                |
+| Sin marcar | Tras 8 horas sin uso y, como máximo, 24 horas después de haber ingresado |
+
+Puedes cambiar ambos plazos con variables del Worker, en `vars` de `wrangler.jsonc`. En desarrollo
+local, defínelas en `.env.local`.
+
+| Variable                  | Predeterminado | Rango  |
+| ------------------------- | -------------- | ------ |
+| `SESSION_IDLE_HOURS`      | 8              | 1 a 24 |
+| `SESSION_REMEMBERED_DAYS` | 30             | 1 a 90 |
+
+Un valor fuera del rango se ajusta al límite más cercano. Un plazo más corto también se aplica a las
+sesiones que ya están abiertas.
+
+En **Ajustes → Sesiones abiertas**, cada persona ve sus sesiones y puede cerrar una o todas las
+demás. Guardamos el navegador y el sistema, por ejemplo «Chrome en Windows», pero no la dirección IP
+ni la ubicación. La última actividad se registra como máximo cada 5 minutos.
+
+Cambiar o recuperar la contraseña cierra todas las sesiones, desconecta las aplicaciones y anula las
+invitaciones pendientes que creó la cuenta. Deshabilitar una cuenta también cierra sus sesiones.
+
+## Verificación y recuperación
+
+Los enlaces se envían con Resend y necesitan `RESEND_API_KEY`, `RESEND_FROM_EMAIL` y `APP_BASE_URL`.
+Siempre apuntan a `APP_BASE_URL`.
+
+- El enlace de **verificación** vence en 24 horas. Abrirlo no basta: hay que presionar **Verificar
+  correo**, porque algunos servicios de correo abren los enlaces solos.
+- El enlace de **recuperación** vence en 30 minutos, sirve una vez y solo se envía a un correo
+  verificado.
+- Cambiar el correo o la contraseña anula los enlaces enviados antes.
+- Cambiar el correo pide la contraseña actual y deja la dirección nueva sin verificar.
+
+Al pedir una recuperación, la respuesta es la misma si la cuenta existe, si no existe o si su correo
+no está verificado. Se aceptan 20 solicitudes por hora desde cada dirección IP y 5 por hora para cada
+usuario o correo.
+
+Si falta la configuración del correo, la aplicación lo dice en la pantalla de recuperación y en
+Ajustes, y no finge haber enviado un enlace.
+
+## Ayudar a alguien que no puede ingresar
+
+Si alguien olvidó su contraseña, no verificó su correo y no tiene otra sesión abierta, quien mantiene
+la instalación puede marcar el correo como verificado.
+
+1. Confirma la identidad de la persona por otro medio, como una llamada. Quien controle ese correo
+   podrá entrar a la cuenta.
+2. Revisa que el correo registrado sea suyo:
+
+   ```bash
+   pnpm exec wrangler d1 execute expenses-db --remote --command \
+     "SELECT username, email, verified_email, disabled_at FROM app_users WHERE username = 'usuario'"
+   ```
+
+3. Márcalo como verificado. Si el correo está vacío o es incorrecto, corrígelo en `email` antes.
+
+   ```bash
+   pnpm exec wrangler d1 execute expenses-db --remote --command \
+     "UPDATE app_users
+      SET verified_email = email, email_verified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE username = 'usuario' AND email IS NOT NULL AND disabled_at IS NULL"
+   ```
+
+4. Pídele que use **¿Olvidaste tu contraseña?** en la pantalla de ingreso.

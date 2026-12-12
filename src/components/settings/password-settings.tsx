@@ -80,7 +80,7 @@ export function PasswordSettings({ remembered, username }: PasswordSettingsProps
 					required
 					type="password"
 				/>
-				<div className="grid gap-5 sm:grid-cols-2">
+				<div className="grid items-start gap-5 sm:grid-cols-2">
 					<Field
 						autoComplete="new-password"
 						disabled={pending}

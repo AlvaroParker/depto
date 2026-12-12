@@ -18,7 +18,7 @@ const mailOutbox =
 	process.env.FAKE_RESEND_OUTBOX ?? path.join(tmpdir(), `depto-e2e-mail-${randomUUID()}.jsonl`);
 process.env.FAKE_RESEND_OUTBOX = mailOutbox;
 const fakeResend = pathToFileURL(path.resolve("tests/fixtures/fake-resend.mjs")).href;
-const browserCache =path.join(homedir(), ".cache/ms-playwright");
+const browserCache = path.join(homedir(), ".cache/ms-playwright");
 const fallbackChromium = existsSync(browserCache)
 	? readdirSync(browserCache)
 			.filter((entry) => entry.startsWith("chromium-") && !entry.includes("headless"))

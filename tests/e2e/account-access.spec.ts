@@ -144,7 +144,10 @@ test("lists open sessions and ends them from another device", async ({ browser, 
 	await expect(rows.first()).toContainText("Este dispositivo");
 	await expect(rows.first()).toContainText("Recordado");
 
-	await rows.nth(1).getByRole("button", { name: /^Cerrar sesión en/ }).click();
+	await rows
+		.nth(1)
+		.getByRole("button", { name: /^Cerrar sesión en/ })
+		.click();
 	await expect(rows).toHaveCount(3);
 	await expect(section.getByRole("status")).toBeFocused();
 	// Rows are ordered by activity, so the one just closed is the last device that signed in.

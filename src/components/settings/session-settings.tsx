@@ -103,7 +103,7 @@ export function SessionSettings({ policy, sessions }: SessionSettingsProps) {
 				</p>
 			) : (
 				<>
-					<div className="mt-4 min-h-5">
+					<div className="mt-4 min-h-10 sm:min-h-5">
 						<p
 							className="text-positive-strong text-sm outline-none"
 							ref={noticeRef}

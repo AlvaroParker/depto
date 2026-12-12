@@ -18,15 +18,19 @@ interface LoginFormProps {
 export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 	const router = useRouter();
 	const [error, setError] = useState("");
+	const [remember, setRemember] = useState(false);
 	const [pending, startTransition] = useTransition();
 
 	function submit(formData: FormData) {
+		const rememberDevice = formData.get("remember") === "on";
+		// React resets the form after each attempt. A failed one must not undo this choice unnoticed.
+		setRemember(rememberDevice);
 		setError("");
 		startTransition(async () => {
 			const result = await signIn("credentials", {
 				password: formData.get("password"),
 				redirect: false,
-				remember: String(formData.get("remember") === "on"),
+				remember: String(rememberDevice),
 				username: formData.get("username"),
 			});
 			if (result?.error) {
@@ -57,6 +61,7 @@ export function LoginForm({ callbackUrl, sessionPolicy }: LoginFormProps) {
 					aria-describedby="remember-hint"
 					aria-labelledby="remember-label"
 					className="accent-accent mt-0.5 size-5 shrink-0"
+					defaultChecked={remember}
 					name="remember"
 					type="checkbox"
 				/>
