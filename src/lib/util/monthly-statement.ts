@@ -138,7 +138,54 @@ function shareBalance(share: StatementShare, applications: Application[], month:
 		closing: balance(add(before, incurredMinor) - appliedMinor, undated),
 		uncoveredMinor,
 		applications,
+		/** Took effect after the month closed, so they explain today's debt and not the closing one. */
+		later: applications.filter(
+			({ effectiveOn }) => effectiveOn !== null && effectiveOn.slice(0, 7) > month,
+		),
 		share,
+	};
+}
+
+type Line = ReturnType<typeof shareBalance>;
+
+/** Where one direction's numbers come from. It reads the same lines as the balances, so
+ * `applied` adds up to `appliedMinor` and `undated` to the width of the closing range. */
+function explainDirection(lines: Line[], cash: StatementPayment[], month: string) {
+	const paid = { thisMonthMinor: 0, earlierMinor: 0, laterMinor: 0, undatedMinor: 0 };
+	const applied = lines.flatMap(({ applications, share }) =>
+		applications
+			.filter(({ effectiveOn }) => effectiveOn?.startsWith(month))
+			.map((application) => ({ ...application, share })),
+	);
+	for (const { amountMinor, paidOn } of applied) {
+		const paidMonth = paidOn?.slice(0, 7);
+		const key = !paidMonth
+			? "undatedMinor"
+			: paidMonth === month
+				? "thisMonthMinor"
+				: paidMonth < month
+					? "earlierMinor"
+					: "laterMinor";
+		paid[key] = add(paid[key], amountMinor);
+	}
+	// Money can move in one month and lower a debt in another, or none at all.
+	const total = (key: "appliedMinor" | "heldMinor" | "unappliedMinor") =>
+		cash.reduce((sum, payment) => add(sum, payment[key]), 0);
+	const cashElsewhere = {
+		otherMonthsMinor: add(total("appliedMinor"), -paid.thisMonthMinor),
+		heldMinor: total("heldMinor"),
+		unappliedMinor: total("unappliedMinor"),
+	};
+	return {
+		/** Each amount that lowered a debt this month. */
+		applied,
+		/** The same amounts, by when their money moved. */
+		paid,
+		/** This month's transfers that did not lower a debt this month. Adding
+		 * `paid.thisMonthMinor` gives everything transferred this month. */
+		cashElsewhere,
+		/** Expenses with an amount that may have been paid before or after the close. */
+		undated: lines.filter(({ closing }) => closing.undatedMinor > 0),
 	};
 }
 
@@ -226,7 +273,7 @@ export function calculateMonthlyStatement(input: {
 			participantId: string;
 			owed: Direction;
 			due: Direction;
-			lines: ReturnType<typeof shareBalance>[];
+			lines: Line[];
 		}
 	>();
 	let consumptionMinor = 0;
@@ -267,6 +314,13 @@ export function calculateMonthlyStatement(input: {
 		other.lines.push(line);
 		counterparties.set(otherId, other);
 	}
+	const lines = [...counterparties.values()].flatMap((other) => other.lines);
+	const explain = (mine: boolean) =>
+		explainDirection(
+			lines.filter(({ share }) => (share.participantId === participantId) === mine),
+			cash.filter(({ debtorId }) => (debtorId === participantId) === mine),
+			month,
+		);
 	return {
 		householdId,
 		participantId,
@@ -279,6 +333,8 @@ export function calculateMonthlyStatement(input: {
 		purchases: [...purchases.values()],
 		owed,
 		due,
+		/** The arithmetic behind `owed` and `due`. The two directions are never combined. */
+		explanation: { owed: explain(true), due: explain(false) },
 		counterparties: [...counterparties.values()],
 		sent,
 		received,
@@ -291,3 +347,29 @@ export function calculateMonthlyStatement(input: {
 }
 
 export type MonthlyStatement = ReturnType<typeof calculateMonthlyStatement>;
+
+type StatementAllocation = StatementPayment["allocations"][number];
+
+export type PaymentEvent = { at: string } & (
+	| { kind: "applied" | "reapplied" | "released"; allocation: StatementAllocation }
+	| { kind: "voided" }
+);
+
+const eventOrder = { applied: 0, released: 1, reapplied: 2, voided: 3 };
+
+/** One payment's changes, oldest first. These are the moments they were recorded in Depto, not
+ * the days the money moved. */
+export function paymentEvents(payment: StatementPayment): PaymentEvent[] {
+	const events = payment.allocations.flatMap((allocation): PaymentEvent[] => [
+		allocation.appliedAt
+			? { allocation, at: allocation.appliedAt, kind: "reapplied" }
+			: { allocation, at: payment.recordedAt, kind: "applied" },
+		...(allocation.releasedAt
+			? [{ allocation, at: allocation.releasedAt, kind: "released" as const }]
+			: []),
+	]);
+	if (payment.voidedAt) events.push({ at: payment.voidedAt, kind: "voided" });
+	return events.sort(
+		(a, b) => Date.parse(a.at) - Date.parse(b.at) || eventOrder[a.kind] - eventOrder[b.kind],
+	);
+}

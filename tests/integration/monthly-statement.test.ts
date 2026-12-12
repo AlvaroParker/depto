@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { recordReimbursement } from "@/lib/db/reimbursements";
@@ -9,6 +10,7 @@ import {
 	releaseAllocation,
 	voidTransfer,
 } from "@/lib/db/transfers";
+import { paymentEvents } from "@/lib/util/monthly-statement";
 import { TEST_HOUSEHOLD_ID as home } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
@@ -40,13 +42,17 @@ describe("monthly statements", () => {
 		(await getMonthlyStatement(actor, month, db)).unwrap()!;
 	const buy = async () =>
 		(await createExpense(home, fields, payer.userId, db, new Date("2025-12-01T01:00Z"))).unwrap();
-	async function pay(amountMinor: number) {
+	async function pay(
+		amountMinor: number,
+		details: { expenseIds?: string[]; paidOn?: string } = {},
+	) {
 		const result = await recordReimbursement(
 			{
 				amountMinor,
 				paidOn: "2025-12-01",
 				paidToParticipantId: payer.participantId,
-				idempotencyKey: "transfer",
+				idempotencyKey: "transfer" + amountMinor,
+				...details,
 			},
 			member,
 			"hash",
@@ -104,6 +110,111 @@ describe("monthly statements", () => {
 			owed: december.due,
 			due: december.owed,
 		});
+	});
+
+	it("explains applied, transferred and undated amounts exactly, and what changed after the close", async () => {
+		const gas = await buy();
+		const owe = async (name: string, expenseDate: string, amountMinor: number) => {
+			const input = {
+				...fields,
+				amountMinor,
+				expenseDate,
+				name,
+				participantIds: ["participant_alvaro"],
+			};
+			return (await createExpense(home, input, payer.userId, db)).unwrap();
+		};
+		const mark = async (expense: Awaited<ReturnType<typeof owe>>, ...days: string[]) => {
+			for (const [i, day] of days.entries()) {
+				const result = await updateShareStatus(
+					home,
+					expense.shares.find((s) => s.participant.id === member.participantId)!.id,
+					i % 2 ? "pending" : "paid",
+					{ id: member.userId, participantId: member.participantId },
+					db,
+					new Date(day + "T15:00Z"),
+				);
+				expect(result.unwrap().kind).toBe("updated");
+			}
+		};
+		const heater = await owe("Estufa", "2025-12-09", 9000);
+		const rent = await owe("Arriendo", "2026-01-05", 8000);
+		// Paid before the purchase, and then in December for a debt of another month.
+		await pay(3000, { expenseIds: [heater.id], paidOn: "2025-11-20" });
+		await pay(7000, { expenseIds: [gas.id] });
+		await pay(1200, { expenseIds: [rent.id] });
+		const unused = await pay(800, { expenseIds: [heater.id] });
+		const [{ id: allocationId }] = (await statement("2025-12")).cash.find(
+			({ id }) => id === unused,
+		)!.allocations;
+		(await releaseAllocation(member, { transferId: unused, allocationId }, db)).unwrap();
+		// The same payment, reopened twice. Only its last application has a known day.
+		await mark(
+			await owe("Aseo", "2025-12-07", 13750),
+			...["2025-12-08", "2025-12-09", "2025-12-10", "2025-12-11", "2025-12-12"],
+		);
+		await mark(await owe("Feria", "2025-12-02", 5000), "2025-12-08");
+		// A share paid before the ledger, without a transfer that backs it.
+		const legacy = await owe("Agua", "2025-12-03", 900);
+		await mark(legacy, "2025-12-08");
+		const transfer =
+			"(SELECT reimbursement_id FROM reimbursement_allocations WHERE expense_id = ?)";
+		const row = await db
+			.prepare("SELECT id FROM reimbursements WHERE id = " + transfer)
+			.bind(legacy.id)
+			.first<{ id: string }>();
+		await db.batch([
+			db.prepare("DELETE FROM reimbursement_allocations WHERE expense_id = ?").bind(legacy.id),
+			db.prepare("DELETE FROM reimbursements WHERE id = ?").bind(row!.id),
+		]);
+
+		const november = await statement("2025-11");
+		expect(november.counterparties[0].lines).toMatchObject([
+			{
+				closing: { amountMinor: 10001 },
+				later: [{ amountMinor: 7000, paidOn: "2025-12-01" }],
+				share: { remainingMinor: 3001 },
+			},
+		]);
+		const december = await statement("2025-12");
+		expect(december).toMatchObject({
+			due: { closing: { amountMinor: 0 } },
+			explanation: {
+				due: { applied: [], cashElsewhere: { otherMonthsMinor: 0 }, undated: [] },
+				owed: {
+					cashElsewhere: { heldMinor: 0, otherMonthsMinor: 1200, unappliedMinor: 800 },
+					paid: { earlierMinor: 3000, laterMinor: 0, thisMonthMinor: 7000, undatedMinor: 13750 },
+					undated: [
+						{ closing: { undatedMinor: 900 }, share: { name: "Agua" }, uncoveredMinor: 900 },
+						{ closing: { undatedMinor: 5000 }, share: { name: "Feria" }, uncoveredMinor: 0 },
+					],
+				},
+			},
+			owed: {
+				appliedMinor: 23750,
+				closing: { amountMinor: null, minimumMinor: 9001, beforeUndatedMinor: 14901 },
+				opening: { amountMinor: 10001 },
+			},
+			sent: { datedMinor: 9000 },
+		});
+		expect(
+			december.explanation.owed.applied.map((a) => [a.share.name, a.paidOn, a.effectiveOn]),
+		).toEqual([
+			["Estufa", "2025-11-20", "2025-12-09"],
+			["Aseo", null, "2025-12-12"],
+			["Gas", "2025-12-01", "2025-12-01"],
+		]);
+		const { due, owed } = (await statement("2025-12", payer)).explanation;
+		expect({ due: owed, owed: due }).toEqual(december.explanation);
+
+		const aseo = december.adjustments.find(({ source }) => source === "mark")!;
+		expect(paymentEvents(aseo).map(({ at, kind }) => [at.slice(0, 10), kind])).toEqual([
+			["2025-12-08", "applied"],
+			["2025-12-09", "released"],
+			["2025-12-10", "reapplied"],
+			["2025-12-11", "released"],
+			["2025-12-12", "reapplied"],
+		]);
 	});
 
 	it("reconciles released, reapplied, held and voided money without creating more cash", async () => {
