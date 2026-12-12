@@ -184,29 +184,36 @@ export async function recordActorTransfer(
 			: Ok({ kind: "conflict", transferId: recorded.val });
 	};
 
-	let existing: Awaited<ReturnType<typeof lookupReimbursement>>;
-	try {
-		existing = await lookupReimbursement(
-			actor.householdId,
-			actor.userId,
-			input.idempotencyKey,
-			requestHash,
-		);
-	} catch {
-		return Err({ kind: "database_error" });
-	}
-	if (existing?.kind === "conflict") return conflict();
-	if (existing) return Ok({ ...existing, replayed: true });
+	const replay = async (): Promise<Result<TransferRecordOutcome, TransferServiceError> | null> => {
+		let existing: Awaited<ReturnType<typeof lookupReimbursement>>;
+		try {
+			existing = await lookupReimbursement(
+				actor.householdId,
+				actor.userId,
+				input.idempotencyKey,
+				requestHash,
+			);
+		} catch {
+			return Err({ kind: "database_error" });
+		}
+		if (existing?.kind === "conflict") return conflict();
+		return existing && Ok({ ...existing, replayed: true });
+	};
+	const existing = await replay();
+	if (existing) return existing;
 
 	// Checked before uploading, so a stale review or a wrong amount never stores a file.
 	const current = await reviewActorTransfer(actor, input);
 	if (current.err) return current;
-	if (invalidTarget(current.val)) return Ok(current.val);
 	if (
 		current.val.kind !== "review" ||
 		current.val.review.confirmationToken !== input.confirmationToken
 	)
-		return Ok({ current: current.val, kind: "changed" });
+		// The debt may differ only because an identical submission has just paid it.
+		return (
+			(await replay()) ??
+			Ok(invalidTarget(current.val) ? current.val : { current: current.val, kind: "changed" })
+		);
 
 	const proof = metadata && {
 		...metadata.val,

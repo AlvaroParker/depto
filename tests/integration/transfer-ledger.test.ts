@@ -33,6 +33,7 @@ import {
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachPaymentProofToShare } from "@/lib/services/files";
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
+import { recordActorTransfer } from "@/lib/services/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
@@ -529,6 +530,28 @@ describe("transfer ledger", () => {
 			).unwrap();
 		afterFirstRead(apply);
 		expect(await apply()).toMatchObject({ kind: "done", replayed: true });
+		expect(await transferTotals()).toMatchObject([{ amount: 3_000, applied: 3_000 }]);
+	});
+
+	it("replays a web submission whose twin commits before the debt is reviewed again", async () => {
+		const id = await owe(3_000);
+		const { preview } = await reviewed(3_000, "web", [id]);
+		const submit = async () =>
+			(
+				await recordActorTransfer(
+					ANA,
+					{
+						amountMinor: 3_000,
+						confirmationToken: preview.confirmationToken,
+						expenseIds: [id],
+						idempotencyKey: "web",
+						paidToParticipantId: CREDITOR,
+					},
+					null,
+				)
+			).unwrap();
+		afterFirstRead(submit);
+		expect(await submit()).toMatchObject({ kind: "recorded", replayed: true });
 		expect(await transferTotals()).toMatchObject([{ amount: 3_000, applied: 3_000 }]);
 	});
 
