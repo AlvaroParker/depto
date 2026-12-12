@@ -746,9 +746,10 @@ describe("Authenticated MCP SDK workflows", () => {
 			payment: {
 				id: receipt.id,
 				amountMinor: 650,
+				remainingMinor: 850,
 				allocations: [
-					{ expenseId: first.id, amountMinor: 500 },
-					{ expenseId: second.id, amountMinor: 150 },
+					{ expenseId: first.id, amountMinor: 500, remainingMinor: 0 },
+					{ expenseId: second.id, amountMinor: 150, remainingMinor: 350 },
 				],
 			},
 		});

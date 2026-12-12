@@ -90,8 +90,9 @@ aplicarles parte del descuento global y cambiar cuánto debe cada persona.
 
 La migración `0029` permite distinguir el reparto original de una transferencia de sus aplicaciones
 posteriores. Los registros existentes conservan sus importes y quedan con `applied_at` en `NULL`.
-Antes de habilitar la reasignación de pagos, despliega el Worker que ya reconoce esta columna.
-Así, un reintento devolverá solo el reparto original incluso si necesitas volver a ese Worker.
+El Worker anterior sigue funcionando con `0029`. Antes de aplicar `0030`, despliega y verifica el
+Worker que reconoce esta columna. A partir de `0030`, esa es la versión más antigua a la que puedes
+volver sin que un reintento cuente dos veces el dinero reasignado.
 
 ## Casas y roles
 
