@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Result } from "ts-results";
+import type { z } from "zod";
 import { getDatabase } from "@/lib/db/bindings";
 import {
 	type AuditedExpense,
@@ -12,7 +13,7 @@ import {
 } from "@/lib/db/expense-audit";
 import { getExpenseHistory, isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { listExpenses } from "@/lib/db/expenses";
-import { restoreExpense } from "@/lib/db/restore-expense";
+import { readRestorationParticipants, restoreExpense } from "@/lib/db/restore-expense";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseSummary } from "@/lib/types/expense";
@@ -20,6 +21,7 @@ import type {
 	HistoryEntry,
 	RestorationDebt,
 	RestorationReview,
+	RestoreExpenseInputSchema,
 	RestoreExpenseResponse,
 } from "@/lib/types/expense-history";
 import { buildHistoryEntries, isSameOperation } from "@/lib/util/expense-history";
@@ -111,11 +113,19 @@ async function reviewRestoration(
 	database: D1Database,
 	names: ReadonlyMap<string, string>,
 ): Promise<RestorationReview | null> {
-	const preview = await restoreExpense(actor.householdId, expense.id, actor.userId, true, database);
-	if (preview.err) throw preview.val.cause;
-	if (preview.val?.status !== "preview") return null;
-	const { expenseTotalMinor, inactiveParticipantIds, obligations } = preview.val.balanceImpact;
-	const outstanding = await readOutstandingDebts(database, actor.householdId);
+	if (expense.currency !== "CLP") return null;
+	const [people, outstanding] = await Promise.all([
+		readRestorationParticipants(database, actor.householdId, expense.id),
+		readOutstandingDebts(database, actor.householdId),
+	]);
+	const payer = people.find(({ id }) => id === expense.payerId);
+	if (!payer) return null;
+	const person = ({ id }: { id: string }) => ({ id, name: names.get(id) ?? id });
+	const obligations = people.flatMap(({ id, creditorId, remainingMinor }) =>
+		creditorId && remainingMinor
+			? [{ fromParticipantId: id, toParticipantId: creditorId, amountMinor: remainingMinor }]
+			: [],
+	);
 	const debts = describeDebts(obligations, outstanding, names);
 	return {
 		// The deleted expense is not in the outstanding debts yet.
@@ -123,8 +133,16 @@ async function reviewRestoration(
 			...debt,
 			resultingMinor: debt.resultingMinor + debt.addedMinor,
 		})),
-		expenseTotalMinor,
-		inactiveNames: inactiveParticipantIds.map((id) => names.get(id) ?? id),
+		expenseTotalMinor: expense.amountMinor,
+		inactiveParticipants: people.filter(({ active }) => !active).map(person),
+		payer: { ...person(payer), shareMinor: payer.shareMinor },
+		// Current shares cover manual, partial and full payments even before tracking began.
+		// Previously reversed amounts are no longer part of reimbursed_minor.
+		payments: people.flatMap((row) =>
+			row.creditorId && row.paidMinor
+				? [{ from: person(row), amountMinor: row.paidMinor, fullyPaid: row.remainingMinor === 0 }]
+				: [],
+		),
 		version: expense.version,
 	};
 }
@@ -150,14 +168,19 @@ export type RestoreExpenseOutcome =
 	| ({ kind: "done" } & RestoreExpenseResponse)
 	| {
 			kind:
-				"forbidden" | "not_found" | "storage_error" | "unsupported_currency" | "version_conflict";
+				| "forbidden"
+				| "membership_conflict"
+				| "not_found"
+				| "storage_error"
+				| "unsupported_currency"
+				| "version_conflict";
 	  };
 
-/** Restores only the version the person reviewed, and reports the balances that resulted. */
+/** Restores only the version and membership state reviewed in the browser. */
 export async function restoreExpenseForActor(
 	actor: HistoryActor,
 	expenseId: string,
-	expectedVersion: number,
+	input: z.infer<typeof RestoreExpenseInputSchema>,
 	database = getDatabase(),
 ): Promise<RestoreExpenseOutcome> {
 	const { householdId, userId } = actor;
@@ -167,14 +190,15 @@ export async function restoreExpenseForActor(
 		userId,
 		false,
 		database,
-		expectedVersion,
+		input.expectedVersion,
+		input.expectedInactiveParticipantIds,
 	);
 	if (restored.err)
 		return { kind: isExpenseActorForbidden(restored.val.cause) ? "forbidden" : "storage_error" };
 	if (!restored.val) return { kind: "not_found" };
 	if (restored.val.status === "unsupported_currency") return { kind: "unsupported_currency" };
 	const { balanceImpact, status } = restored.val;
-	if (status === "version_conflict") return { kind: "version_conflict" };
+	if (status === "version_conflict" || status === "membership_conflict") return { kind: status };
 	if (status !== "restored") return { debts: [], kind: "done", status: "already_active" };
 	const balances = await safeDbCall(async () =>
 		describeDebts(

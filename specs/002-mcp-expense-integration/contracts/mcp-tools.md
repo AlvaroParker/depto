@@ -307,7 +307,8 @@ Si un gasto eliminado se registró en otra moneda, tanto la vista previa como la
 devuelven `UNSUPPORTED_CURRENCY`. El historial se puede consultar y el gasto sigue eliminado.
 `state` solo existe en MCP. La API REST y la lista principal de la web muestran únicamente gastos
 activos. La web lista los eliminados en **Gastos eliminados** y, a diferencia de `restore_expense`,
-exige la versión revisada: si el gasto cambió desde la revisión, no lo restaura.
+exige la versión revisada y comprueba quiénes ya no participan en la casa. Si cambia el gasto o
+ese grupo de personas, la web pide otra revisión, incluso si ya pagaron su parte.
 
 `configure_expense_expectation` crea o reemplaza una regla con un ID estable, nombre, mes inicial
 y uno o más criterios de coincidencia. `intervalMonths` indica cada cuántos meses se espera.

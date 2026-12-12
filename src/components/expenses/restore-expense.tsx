@@ -3,7 +3,7 @@
 import { ArrowRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import { ReviewActions } from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -40,6 +40,15 @@ function debtLabel({ from, to }: RestorationDebt, currentParticipantId: string):
 	return `${from.name} le debe a ${to.name}`;
 }
 
+function ReviewAmount({ label, value }: { label: string; value: string }) {
+	return (
+		<div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-2.5">
+			<dt className="min-w-0 [overflow-wrap:anywhere]">{label}</dt>
+			<dd className="ml-auto font-semibold [overflow-wrap:anywhere] tabular-nums">{value}</dd>
+		</div>
+	);
+}
+
 export function RestoreExpense({
 	currency,
 	currentParticipantId,
@@ -56,6 +65,14 @@ export function RestoreExpense({
 	const [submitting, startSubmit] = useTransition();
 	const [refreshing, startRefresh] = useTransition();
 	const busy = submitting || refreshing;
+	const stale = error?.code === "VERSION_CONFLICT";
+	const notice = useRef<HTMLParagraphElement>(null);
+	useLayoutEffect(() => {
+		if (!open || !stale || busy) return;
+		// The old confirmation may still have focus at the bottom of a long review.
+		notice.current?.focus({ preventScroll: true });
+		notice.current?.scrollIntoView({ block: "start" });
+	}, [busy, open, stale]);
 	const unavailable =
 		error?.httpStatus !== undefined &&
 		[401, 403, 404, 409, 422].includes(error.httpStatus) &&
@@ -68,18 +85,19 @@ export function RestoreExpense({
 		startSubmit(async () => {
 			const result = await apiRequest<RestoreExpenseResponse>(
 				`/api/expenses/${expenseId}/restore`,
-				{ body: JSON.stringify({ expectedVersion: confirmedVersion }), method: "POST" },
+				{
+					body: JSON.stringify({
+						expectedVersion: confirmedVersion,
+						expectedInactiveParticipantIds: review.inactiveParticipants.map(({ id }) => id),
+					}),
+					method: "POST",
+				},
 			);
 			if (result.err) {
+				setError(result.val);
 				if (result.val.code === "VERSION_CONFLICT") {
-					setError({
-						...result.val,
-						message: `${result.val.message} Revisa el impacto actualizado y confirma otra vez.`,
-					});
 					// Confirming stays disabled until the new impact is on screen.
 					startRefresh(() => router.refresh());
-				} else {
-					setError(result.val);
 				}
 				return;
 			}
@@ -156,20 +174,61 @@ export function RestoreExpense({
 				title="¿Restaurar este gasto?"
 			>
 				<div className="grid min-w-0 gap-5">
+					{stale ? (
+						<p
+							className="bg-warning/8 text-warning-strong focus-visible:outline-ink rounded-xl p-3 text-sm leading-5 focus-visible:outline-2 focus-visible:-outline-offset-2"
+							ref={notice}
+							role="alert"
+							tabIndex={-1}
+						>
+							{error.message} Revisa los datos actualizados antes de volver a confirmar.
+						</p>
+					) : null}
+					{review.inactiveParticipants.length ? (
+						<p className="text-pending-strong text-sm leading-5 [overflow-wrap:anywhere]">
+							{peopleList.format(review.inactiveParticipants.map(({ name }) => name))}{" "}
+							{review.inactiveParticipants.length === 1
+								? "ya no participa en la casa."
+								: "ya no participan en la casa."}
+						</p>
+					) : null}
 					<dl className="border-line divide-line min-w-0 divide-y border-y text-sm">
-						<div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-3">
-							<dt>Total del gasto</dt>
-							<dd className="font-semibold [overflow-wrap:anywhere]">
-								{formatMoney(review.expenseTotalMinor, currency)}
-							</dd>
-						</div>
-						<div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-3">
-							<dt>Deudas que vuelven a contar</dt>
-							<dd className="ml-auto font-semibold [overflow-wrap:anywhere] tabular-nums">
-								{formatMoney(owedMinor, currency)}
-							</dd>
-						</div>
+						<ReviewAmount
+							label={`Total que pagó ${review.payer.name}`}
+							value={formatMoney(review.expenseTotalMinor, currency)}
+						/>
+						<ReviewAmount
+							label="Su parte del gasto"
+							value={
+								review.payer.shareMinor === null
+									? "Fuera de la división"
+									: formatMoney(review.payer.shareMinor, currency)
+							}
+						/>
+						<ReviewAmount
+							label="Deudas que vuelven a contar"
+							value={formatMoney(owedMinor, currency)}
+						/>
 					</dl>
+					{review.payments.length ? (
+						<div className="min-w-0 text-sm">
+							<h3 className="font-semibold [overflow-wrap:anywhere]">
+								Pagos registrados a {review.payer.name} que vuelven a contar
+							</h3>
+							<dl className="divide-line mt-1 divide-y">
+								{review.payments.map(({ amountMinor, from, fullyPaid }) => (
+									<ReviewAmount
+										key={from.id}
+										label={`${from.name} · ${fullyPaid ? "Pago completo" : "Pago parcial"}`}
+										value={formatMoney(amountMinor, currency)}
+									/>
+								))}
+							</dl>
+							<p className="text-ink-muted leading-5">
+								Si se devolvió el dinero, corrige el pago después de restaurar el gasto.
+							</p>
+						</div>
+					) : null}
 					{review.debts.length ? (
 						<div className="min-w-0 text-sm">
 							<h3 className="font-semibold">Deudas totales, hoy y al restaurar</h3>
@@ -205,26 +264,18 @@ export function RestoreExpense({
 							</dl>
 						</div>
 					) : null}
-					{review.debts.length && review.inactiveNames.length ? (
-						<p className="text-pending-strong text-sm leading-5 [overflow-wrap:anywhere]">
-							{peopleList.format(review.inactiveNames)}{" "}
-							{review.inactiveNames.length === 1
-								? "ya no participa en la casa, pero lo que debe o le deben aquí vuelve a contar."
-								: "ya no participan en la casa, pero lo que deben o les deben aquí vuelve a contar."}
-						</p>
-					) : null}
 					<ReviewActions
 						cancelLabel="Cancelar"
 						confirmLabel={unavailable ? "Volver a gastos eliminados" : "Restaurar gasto"}
-						error={error?.message ?? ""}
+						error={stale ? "" : (error?.message ?? "")}
 						onCancel={() => setOpen(false)}
 						onConfirm={unavailable ? () => router.push("/expenses/deleted") : restore}
 						pending={busy}
 						pendingLabel={refreshing ? "Actualizando…" : "Restaurando…"}
 					>
 						{review.debts.length ? null : "Las deudas no cambian. "}
-						Se conservan los pagos vigentes, los comprobantes y el historial. Los pagos revertidos
-						siguen anulados.
+						Se conservan los comprobantes y el historial. Los pagos revertidos siguen anulados.
+						Restaurar el gasto no transfiere dinero.
 					</ReviewActions>
 				</div>
 			</Dialog>
@@ -254,7 +305,7 @@ function RestoredExpense({
 				<p className="mt-2 text-sm leading-6">
 					{restored
 						? "Vuelve a contar en los saldos de la casa."
-						: "Alguien lo restauró antes. No cambiamos nada."}
+						: "Ya cuenta en los saldos de la casa. Este intento no cambió nada."}
 				</p>
 			</div>
 			{outcome.debts.length ? (

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { auth } from "@/auth";
 import { POST as restoreRoute } from "@/app/api/expenses/[id]/restore/route";
+import * as audit from "@/lib/db/expense-audit";
 import { getExpenseHistory } from "@/lib/db/expense-history";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import {
@@ -11,6 +12,7 @@ import {
 	updateExpense,
 } from "@/lib/db/expenses";
 import { endHouseholdMembership } from "@/lib/db/households";
+import { recordReimbursement } from "@/lib/db/reimbursements";
 import { restoreExpense } from "@/lib/db/restore-expense";
 import {
 	getExpenseHistoryView,
@@ -139,7 +141,9 @@ describe("web expense history and restoration", () => {
 				},
 			],
 			expenseTotalMinor: 9_000,
-			inactiveNames: [],
+			inactiveParticipants: [],
+			payer: { name: "Alvaro", shareMinor: 3_000 },
+			payments: [{ from: { name: "Camila" }, amountMinor: 3_000, fullyPaid: true }],
 		});
 
 		// Someone restores, corrects and deletes it again while this review stays open.
@@ -190,6 +194,89 @@ describe("web expense history and restoration", () => {
 		]);
 	});
 
+	it.each(["payer", "paid participant"])(
+		"requires a new review when the %s leaves even though nobody owes money",
+		async (role) => {
+			const payer = role === "payer" ? CAMILA : ALVARO;
+			const debtor = role === "payer" ? ALVARO : CAMILA;
+			const expense = (
+				await createExpense(
+					HOME,
+					{
+						...DETAILS,
+						amountMinor: 900,
+						paidByParticipantId: payer.participantId,
+						participantIds: [debtor.participantId],
+						initialPaidParticipantIds: [debtor.participantId],
+					},
+					"alvaro",
+					database,
+				)
+			).unwrap();
+			await remove(expense.id);
+			const before = await view(expense.id);
+			const expectedVersion = before.expense.version;
+			expect(before.restoration).toMatchObject({
+				debts: [],
+				inactiveParticipants: [],
+				payer: { id: payer.participantId, shareMinor: null },
+				payments: [{ from: { id: debtor.participantId }, amountMinor: 900, fullyPaid: true }],
+			});
+			expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe(
+				"updated",
+			);
+			// Missing IDs mean the member reviewed an empty set. An unrelated ID cannot stand in.
+			for (const expectedInactiveParticipantIds of [undefined, ["cabin_carla"]]) {
+				expect(
+					await confirm(expense.id, { expectedVersion, expectedInactiveParticipantIds }),
+				).toMatchObject({
+					body: { code: "VERSION_CONFLICT", message: expect.stringContaining("quién participa") },
+					status: 409,
+				});
+			}
+			const fresh = await view(expense.id);
+			expect(fresh.entries).toEqual(before.entries);
+			expect(fresh.restoration).toMatchObject({
+				version: expectedVersion,
+				inactiveParticipants: [{ name: "Camila" }],
+			});
+			const reviewed = { expectedVersion, expectedInactiveParticipantIds: [CAMILA.participantId] };
+			await database
+				.prepare("UPDATE participants SET active=1, left_at=NULL WHERE id=?")
+				.bind(CAMILA.participantId)
+				.run();
+			expect((await confirm(expense.id, reviewed)).status).toBe(409);
+			expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe(
+				"updated",
+			);
+			expect(await confirm(expense.id, reviewed)).toMatchObject({ body: { status: "restored" } });
+			expect(await confirm(expense.id, { expectedVersion })).toMatchObject({
+				body: { status: "already_active" },
+			});
+			expect(
+				(await view(expense.id)).entries.filter(({ kind }) => kind === "restored"),
+			).toHaveLength(1);
+		},
+	);
+
+	it("reports a committed restore even when the new balances cannot be read", async () => {
+		const expense = await create();
+		await remove(expense.id);
+		const expectedVersion = (await view(expense.id)).expense.version;
+		const read = vi
+			.spyOn(audit, "readOutstandingDebts")
+			.mockRejectedValueOnce(new Error("timeout"));
+		try {
+			expect(await confirm(expense.id, { expectedVersion })).toEqual({
+				body: { debts: [], status: "restored" },
+				status: 200,
+			});
+		} finally {
+			read.mockRestore();
+		}
+		expect((await view(expense.id)).expense.deletedAt).toBeNull();
+	});
+
 	it("keeps other currencies out of the peso review and refuses to reactivate them", async () => {
 		const foreign = await create(30_000);
 		await database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(foreign.id).run();
@@ -200,7 +287,11 @@ describe("web expense history and restoration", () => {
 		const confirmed = await confirm(purchase.id, { expectedVersion: review.version });
 		expect(confirmed).toMatchObject({ status: 200, body: { debts: review.debts } });
 
-		await remove(foreign.id);
+		// An already deleted legacy expense, independent of today's deletion policy.
+		await database
+			.prepare("UPDATE expenses SET deleted_at = ? WHERE id = ?")
+			.bind("2026-11-06T12:00:00.000Z", foreign.id)
+			.run();
 		const deleted = await view(foreign.id);
 		expect(deleted.restoration).toBeNull();
 		expect(await confirm(foreign.id, { expectedVersion: deleted.expense.version })).toMatchObject({
@@ -215,7 +306,7 @@ describe("web expense history and restoration", () => {
 		const expense = await create();
 		await remove(expense.id);
 		const { version } = (await view(expense.id)).restoration!;
-		const body = { expectedVersion: version };
+		const body = { expectedVersion: version, expectedInactiveParticipantIds: [] };
 
 		expect((await confirm(expense.id, {})).status).toBe(400);
 		signIn(null);
@@ -237,7 +328,7 @@ describe("web expense history and restoration", () => {
 
 		// Camila leaves after her request was authenticated but before the write.
 		expect((await endHouseholdMembership(HOME, "camila", database)).unwrap().kind).toBe("updated");
-		expect(await restoreExpenseForActor(CAMILA, expense.id, version)).toEqual({
+		expect(await restoreExpenseForActor(CAMILA, expense.id, body)).toEqual({
 			kind: "forbidden",
 		});
 		signIn("camila");
@@ -245,7 +336,9 @@ describe("web expense history and restoration", () => {
 		expect((await findExpenseById(HOME, expense.id, database)).unwrap()).toBeNull();
 
 		// Her debt still returns, so the person restoring is told that she left.
-		expect((await view(expense.id)).restoration).toMatchObject({ inactiveNames: ["Camila"] });
+		expect((await view(expense.id)).restoration).toMatchObject({
+			inactiveParticipants: [{ name: "Camila" }],
+		});
 	});
 
 	it("shows each correction whole, with old and new allocations and reverted payments", async () => {
@@ -302,6 +395,8 @@ describe("web expense history and restoration", () => {
 			label: "Parte de Camila",
 			note: "Se revirtieron $3.000 ya pagados.",
 		});
+		await remove(expense.id);
+		expect((await view(expense.id)).restoration?.payments).toEqual([]);
 	});
 
 	it("distinguishes two payers with the same name outside the split, even after one leaves", async () => {
@@ -333,7 +428,7 @@ describe("web expense history and restoration", () => {
 		});
 		expect(history.restoration).toMatchObject({
 			debts: [{ to: { name: "Alex (2)" } }],
-			inactiveNames: ["Alex (2)"],
+			inactiveParticipants: [{ name: "Alex (2)" }],
 		});
 	});
 
@@ -373,8 +468,16 @@ describe("web expense history and restoration", () => {
 		]);
 	});
 
-	it("says when tracking started instead of inventing earlier events", async () => {
+	it("shows partial payments on old shares without inventing earlier events", async () => {
 		const expense = await create();
+		const payment = await recordReimbursement(
+			{ paidToParticipantId: ALVARO.participantId, amountMinor: 750, idempotencyKey: "old" },
+			CAMILA,
+			"hash",
+			null,
+			database,
+		);
+		expect(payment.kind).toBe("recorded");
 		await remove(expense.id);
 		await database.batch([
 			database.prepare("DELETE FROM expense_history"),
@@ -384,7 +487,13 @@ describe("web expense history and restoration", () => {
 				)
 				.bind(expense.id, expense.createdAt),
 		]);
-		const { deletedBy, entries } = await view(expense.id);
+		const { deletedBy, entries, restoration } = await view(expense.id);
+		expect(restoration?.payments).toMatchObject([
+			{ from: { name: "Camila" }, amountMinor: 750, fullyPaid: false },
+		]);
+		expect(
+			restoration?.debts.find(({ from }) => from.id === CAMILA.participantId)?.addedMinor,
+		).toBe(2_250);
 		expect(deletedBy).toBeNull();
 		expect(entries).toEqual([
 			expect.objectContaining({

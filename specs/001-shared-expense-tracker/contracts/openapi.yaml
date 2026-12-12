@@ -989,6 +989,11 @@ paths:
               required: [expectedVersion]
               properties:
                 expectedVersion: { type: integer, minimum: 1 }
+                expectedInactiveParticipantIds:
+                  type: array
+                  items: { type: string, minLength: 1 }
+                  default: []
+                  description: Inactive payer and share holders reviewed, including fully paid people. Order does not matter.
       responses:
         "200":
           description: Expense restored, or already active and left unchanged
@@ -1024,7 +1029,8 @@ paths:
         "401": { description: Unauthenticated }
         "403": { description: Not an active member of the household }
         "404": { description: Expense not found in the active household }
-        "409": { description: The expense changed after it was reviewed (VERSION_CONFLICT) }
+        "409":
+          description: The expense or its inactive participants changed after review (VERSION_CONFLICT)
         "422": { description: Only a CLP expense can be restored (UNSUPPORTED_CURRENCY) }
   /expenses/{expenseId}/receipt:
     parameters:

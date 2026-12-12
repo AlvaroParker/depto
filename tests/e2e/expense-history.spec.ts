@@ -88,15 +88,30 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	expect((await camila.request.delete(`/api${new URL(expenseUrl).pathname}`)).status()).toBe(204);
 	await other.close();
 
+	// Start at the bottom on a short screen, where the changed impact is out of sight.
+	const viewport = page.viewportSize()!;
+	await page.setViewportSize({ width: viewport.width, height: 320 });
 	const confirm = dialog.getByRole("button", { name: "Restaurar gasto" });
 	await confirm.press("Enter");
-	await expect(dialog.getByRole("alert")).toContainText("El gasto cambió mientras lo revisabas");
+	const warning = dialog.getByRole("alert");
+	await expect(warning).toContainText("Revisa los datos actualizados");
 	await expect(dialog).toContainText("Los pagos revertidos siguen anulados.");
 	await expect(confirm).toHaveAttribute("aria-disabled", "false");
+	await expect(warning).toBeFocused();
+	await expect(warning).toBeInViewport({ ratio: 0.95 });
+	await expect(confirm).not.toBeInViewport();
+	await page.keyboard.press("Enter");
+	await expect(warning).toBeFocused();
+	await page.keyboard.press("End");
+	await expect(confirm).toBeInViewport();
+	await page.keyboard.press("Tab");
+	await expect(dialog.getByRole("button", { name: "Cancelar" })).toBeFocused();
+	await page.keyboard.press("Tab");
 	await expect(confirm).toBeFocused();
 	await page.keyboard.press("Enter");
 	const status = page.getByRole("status").filter({ hasText: "Gasto restaurado" });
 	await expect(status).toBeFocused();
+	await page.setViewportSize(viewport);
 	await expectNoHorizontalOverflow(page, "restored expense");
 	await expectNoAccessibilityViolations(page, "restored expense");
 

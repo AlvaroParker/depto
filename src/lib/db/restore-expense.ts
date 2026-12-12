@@ -4,6 +4,32 @@ import { getDatabase } from "./bindings";
 import { safeDbCall } from "./safe-db-call";
 import { expenseActorBatch } from "./expense-history";
 
+// The web review includes the payer even when they have no share, and people who already paid
+// in full. Use the very same population for the membership check in the conditional UPDATE.
+const restorationParticipantsSql = `
+	SELECT p.id, p.active, s.share_amount_minor AS shareMinor, s.reimbursed_minor AS paidMinor,
+	       s.remaining_minor AS remainingMinor, s.paid_to_participant_id AS creditorId
+	FROM expenses e
+	JOIN participants p ON p.household_id = e.household_id
+	LEFT JOIN expense_shares s ON s.expense_id = e.id AND s.participant_id = p.id
+	WHERE e.household_id = ?1 AND e.id = ?2 AND e.deleted_at IS NOT NULL
+	  AND (p.id = e.paid_by_participant_id OR s.id IS NOT NULL)`;
+
+export async function readRestorationParticipants(db: D1Database, householdId: string, id: string) {
+	const rows = await db
+		.prepare(`${restorationParticipantsSql} ORDER BY p.id`)
+		.bind(householdId, id)
+		.all<{
+			id: string;
+			active: number;
+			shareMinor: number | null;
+			paidMinor: number | null;
+			remainingMinor: number | null;
+			creditorId: string | null;
+		}>();
+	return rows.results;
+}
+
 export const RestoreImpactSchema = z.object({
 	expenseTotalMinor: z.number(),
 	obligations: z.array(
@@ -23,6 +49,7 @@ export function restoreExpense(
 	previewOnly: boolean,
 	db = getDatabase(),
 	expectedVersion?: number,
+	expectedInactiveParticipantIds: string[] = [],
 ) {
 	return safeDbCall(async () => {
 		const now = new Date().toISOString();
@@ -47,15 +74,31 @@ export function restoreExpense(
 				)
 				.bind(householdId, id),
 		];
+		// Membership changes do not bump the expense version. Compare sets in both directions.
+		// MCP does not send a reviewed version and retains its unversioned restore semantics.
 		if (!previewOnly)
 			statements.push(
 				db
 					.prepare(
-						"UPDATE expenses SET deleted_at=NULL,updated_at=? WHERE household_id=? AND id=? AND currency='CLP' AND deleted_at IS NOT NULL AND version=COALESCE(?,version)",
+						`WITH inactive AS (SELECT id FROM (${restorationParticipantsSql}) WHERE active = 0)
+						 UPDATE expenses SET deleted_at = NULL, updated_at = ?3
+						 WHERE household_id = ?1 AND id = ?2 AND currency = 'CLP' AND deleted_at IS NOT NULL
+						   AND version = COALESCE(?4, version)
+						   AND (?5 IS NULL OR (
+						     (SELECT COUNT(*) FROM inactive) = json_array_length(?5)
+						     AND NOT EXISTS (SELECT id FROM inactive EXCEPT SELECT value FROM json_each(?5))
+						   ))
+						 RETURNING id`,
 					)
-					.bind(now, householdId, id, expectedVersion ?? null),
+					.bind(
+						householdId,
+						id,
+						now,
+						expectedVersion ?? null,
+						expectedVersion === undefined ? null : JSON.stringify(expectedInactiveParticipantIds),
+					),
 			);
-		const [before, owed, inactive] = previewOnly
+		const [before, owed, inactive, updated] = previewOnly
 			? await db.batch<Record<string, unknown>>(statements)
 			: await expenseActorBatch<Record<string, unknown>>(
 					db,
@@ -68,16 +111,17 @@ export function restoreExpense(
 		if (!expense) return null;
 		if (expense.deleted_at !== null && expense.currency !== "CLP")
 			return { expenseId: id, status: "unsupported_currency" as const };
-		// Read in the same transaction as the update, so this tells whether the update applied.
-		const stale = expectedVersion !== undefined && expense.version !== expectedVersion;
+		const conflict =
+			expense.version === expectedVersion ? "membership_conflict" : "version_conflict";
+		// A retry of a committed restore has zero impact, even if membership changed since.
 		const status =
 			expense.deleted_at === null
 				? "already_active"
 				: previewOnly
 					? "preview"
-					: stale
-						? "version_conflict"
-						: "restored";
+					: updated.results.length
+						? "restored"
+						: conflict;
 		return {
 			expenseId: id,
 			status,

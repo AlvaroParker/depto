@@ -118,8 +118,10 @@ por qué. Puedes registrarlo igual si la compra se repitió a propósito.
 [Detalles técnicos](docs/expense-review.md)
 
 Cada gasto tiene un **Historial** con quién lo cambió, cuándo y los valores anteriores y nuevos. En
-**Gastos eliminados**, cualquier integrante puede revisar un gasto borrado, ver cómo cambiarían las
-deudas y restaurarlo con sus pagos y comprobantes.
+**Gastos eliminados**, cualquier integrante puede revisar qué deudas y pagos volverían a contar al
+restaurar un gasto en pesos. Si alguien que figura en el gasto sale de la casa o vuelve a entrar
+antes de confirmar, Depto pide otra revisión. Los pagos revertidos siguen anulados. Si se devolvió
+dinero, hay que corregir el pago después de restaurar el gasto.
 
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no

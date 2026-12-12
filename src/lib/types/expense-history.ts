@@ -48,13 +48,15 @@ export interface RestorationDebt {
 export interface RestorationReview {
 	debts: RestorationDebt[];
 	expenseTotalMinor: number;
-	/** People who left the household but whose debts would count again. */
-	inactiveNames: string[];
+	inactiveParticipants: DebtPerson[];
+	payer: DebtPerson & { shareMinor: number | null };
+	payments: { from: DebtPerson; amountMinor: number; fullyPaid: boolean }[];
 	version: number;
 }
 
 export const RestoreExpenseInputSchema = z.object({
 	expectedVersion: z.number().int().positive(),
+	expectedInactiveParticipantIds: z.array(z.string().min(1)).default([]),
 });
 
 export interface RestoreExpenseResponse {

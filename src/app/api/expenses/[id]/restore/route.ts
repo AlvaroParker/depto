@@ -31,11 +31,7 @@ export async function POST(request: Request, { params }: RestoreExpenseRouteCont
 	}
 	const parsed = RestoreExpenseInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
-	const result = await restoreExpenseForActor(
-		authorization.actor,
-		(await params).id,
-		parsed.data.expectedVersion,
-	);
+	const result = await restoreExpenseForActor(authorization.actor, (await params).id, parsed.data);
 	switch (result.kind) {
 		case "storage_error":
 			return databaseErrorResponse();
@@ -45,11 +41,15 @@ export async function POST(request: Request, { params }: RestoreExpenseRouteCont
 			return NextResponse.json(UNSUPPORTED_RESTORATION_CURRENCY, { status: 422 });
 		case "not_found":
 			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+		case "membership_conflict":
 		case "version_conflict":
 			return NextResponse.json(
 				{
 					code: "VERSION_CONFLICT",
-					message: "El gasto cambió mientras lo revisabas. No restauramos nada.",
+					message:
+						result.kind === "membership_conflict"
+							? "Cambió quién participa en la casa. No se restauró el gasto."
+							: "El gasto cambió mientras lo revisabas. No se restauró el gasto.",
 				},
 				{ status: 409 },
 			);
