@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { databaseErrorResponse, unauthorizedResponse } from "@/lib/api/server";
+import { z } from "zod";
+import {
+	databaseErrorResponse,
+	unauthorizedResponse,
+	validationErrorResponse,
+} from "@/lib/api/server";
 import { authenticateRequestAccount } from "@/lib/auth/actor";
 import { sendEmailVerification } from "@/lib/services/account-email";
+import { emailSchema } from "@/lib/types/user";
 
 const FAILURES = {
 	ineligible: {
-		message: "No hay un correo pendiente de verificar. Recarga la página.",
+		message: "Tu correo cambió o ya está verificado. Revisa la dirección guardada.",
 		status: 409,
 	},
 	limited: {
@@ -25,7 +31,11 @@ const FAILURES = {
 export async function POST(request: Request): Promise<Response> {
 	const authenticated = await authenticateRequestAccount(request);
 	if (authenticated.kind !== "authenticated") return unauthorizedResponse();
-	const outcome = await sendEmailVerification(authenticated.account.id);
+	const parsed = z
+		.object({ email: emailSchema.optional() })
+		.safeParse(request.body ? await request.json().catch(() => null) : {});
+	if (!parsed.success) return validationErrorResponse(parsed.error);
+	const outcome = await sendEmailVerification(authenticated.account.id, parsed.data.email);
 	if (outcome === "sent") return new Response(null, { status: 204 });
 	if (outcome === "storage_error") return databaseErrorResponse();
 	const { message, status } = FAILURES[outcome];

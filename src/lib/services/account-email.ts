@@ -14,11 +14,14 @@ export function isAccountMailAvailable(): boolean {
 }
 
 /** Sends the account owner a link to confirm their current address, and reports what happened. */
-export async function sendEmailVerification(userId: string): Promise<EmailVerificationOutcome> {
+export async function sendEmailVerification(
+	userId: string,
+	expectedEmail?: string,
+): Promise<EmailVerificationOutcome> {
 	const bindings = getBindings();
 	const config = getAccountMailConfig(bindings);
 	if (!config) return "mail_unavailable";
-	const issued = await issueEmailVerificationLink(userId, bindings.DB);
+	const issued = await issueEmailVerificationLink(userId, bindings.DB, new Date(), expectedEmail);
 	if (issued.err) return "storage_error";
 	if (issued.val.kind !== "issued") return issued.val.kind;
 	const delivery = await sendAccountLink(issued.val.link, config);

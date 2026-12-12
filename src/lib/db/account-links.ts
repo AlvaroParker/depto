@@ -24,6 +24,14 @@ export interface IssuedAccountLink {
 type IssueAccountLinkOutcome =
 	{ kind: "issued"; link: IssuedAccountLink } | { kind: "limited" } | { kind: "ineligible" };
 
+interface LinkAccount {
+	display_name: string;
+	email: string;
+	id: string;
+	session_version: number;
+	username: string;
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 
 // Verifying needs an address that is not verified yet. Recovery needs one that is: sending a reset
@@ -43,7 +51,7 @@ const USABLE_LINK_SQL = `SELECT 1 FROM account_email_tokens t
 
 async function issue(
 	purpose: AccountLinkPurpose,
-	account: { display_name: string; id: string; username: string },
+	account: LinkAccount,
 	database: D1Database,
 	now: Date,
 ): Promise<IssueAccountLinkOutcome> {
@@ -56,7 +64,7 @@ async function issue(
 			`INSERT INTO account_email_tokens
 			 (id, user_id, purpose, token_hash, email, session_version, created_at, expires_at)
 			 SELECT ?1, u.id, ?3, ?4, u.email, u.session_version, ?5, ?6 FROM app_users u
-			 WHERE u.id = ?2 AND ${ELIGIBLE_SQL[purpose]}
+			 WHERE u.id = ?2 AND u.email = ?9 AND u.session_version = ?10 AND ${ELIGIBLE_SQL[purpose]}
 			   AND (
 			     SELECT COUNT(*) FROM account_email_tokens t
 			     WHERE t.user_id = u.id AND t.purpose = ?3 AND t.created_at > ?7
@@ -72,9 +80,20 @@ async function issue(
 			new Date(now.getTime() + ACCOUNT_LINK_TTL_MS[purpose]).toISOString(),
 			new Date(now.getTime() - HOUR_MS).toISOString(),
 			ACCOUNT_LINK_HOURLY_LIMIT,
+			account.email,
+			account.session_version,
 		)
 		.first<{ email: string }>();
-	if (!inserted) return { kind: "limited" };
+	if (!inserted) {
+		const eligible = await database
+			.prepare(
+				`SELECT 1 FROM app_users u WHERE u.id = ? AND u.email = ? AND u.session_version = ?
+				 AND ${ELIGIBLE_SQL[purpose]}`,
+			)
+			.bind(account.id, account.email, account.session_version)
+			.first();
+		return { kind: eligible ? "limited" : "ineligible" };
+	}
 	return {
 		kind: "issued",
 		link: {
@@ -92,16 +111,20 @@ export async function issueEmailVerificationLink(
 	userId: string,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	expectedEmail?: string,
 ): Promise<Result<IssueAccountLinkOutcome, DbError>> {
 	return safeDbCall(async () => {
 		const account = await database
 			.prepare(
-				`SELECT u.id, u.display_name, u.username FROM app_users u
+				`SELECT u.id, u.display_name, u.username, u.email, u.session_version FROM app_users u
 				 WHERE u.id = ? AND ${ELIGIBLE_SQL.verify_email}`,
 			)
 			.bind(userId)
-			.first<{ display_name: string; id: string; username: string }>();
-		return account ? issue("verify_email", account, database, now) : { kind: "ineligible" };
+			.first<LinkAccount>();
+		if (!account || (expectedEmail !== undefined && account.email !== expectedEmail)) {
+			return { kind: "ineligible" };
+		}
+		return issue("verify_email", account, database, now);
 	});
 }
 
@@ -114,12 +137,12 @@ export async function issuePasswordResetLink(
 	return safeDbCall(async () => {
 		const account = await database
 			.prepare(
-				`SELECT u.id, u.display_name, u.username FROM app_users u
+				`SELECT u.id, u.display_name, u.username, u.email, u.session_version FROM app_users u
 				 WHERE (u.username = ?1 COLLATE NOCASE OR u.email = ?2 COLLATE NOCASE)
 				   AND ${ELIGIBLE_SQL.reset_password}`,
 			)
 			.bind(normalizeUsername(identifier), normalizeEmail(identifier))
-			.first<{ display_name: string; id: string; username: string }>();
+			.first<LinkAccount>();
 		return account ? issue("reset_password", account, database, now) : { kind: "ineligible" };
 	});
 }

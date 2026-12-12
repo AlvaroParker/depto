@@ -59,10 +59,13 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 	}
 
 	function sendLink() {
+		if (!email) return;
 		clearFeedback();
 		setPendingAction("send");
 		startTransition(async () => {
-			const result = await sendEmailVerification();
+			const result = await sendEmailVerification(email);
+			// Another tab may have changed or verified the address in the meantime.
+			router.refresh();
 			if (result.err) {
 				setErrors({ form: [result.val.message] });
 				return;
@@ -82,6 +85,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 			const result = await changeEmail({
 				currentPassword: String(data.get("currentPassword") ?? ""),
 				email: String(data.get("email") ?? ""),
+				previousEmail: email,
 			});
 			if (result.err) {
 				setErrors(result.val.errors ?? { form: [result.val.message] });

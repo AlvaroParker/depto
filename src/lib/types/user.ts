@@ -115,6 +115,7 @@ const accountLinkTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const EmailChangeInputSchema = z.object({
 	currentPassword: z.string().min(1, "Ingresa tu contraseña actual.").max(128),
 	email: emailSchema,
+	previousEmail: emailSchema.nullable().optional(),
 });
 
 export type EmailChangeInput = z.infer<typeof EmailChangeInputSchema>;

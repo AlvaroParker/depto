@@ -20,10 +20,22 @@ export async function PUT(request: Request): Promise<Response> {
 	);
 	if ("response" in confirmed) return confirmed.response;
 	if (confirmed.outcome === "email_taken") return accountConflictResponse("email_taken");
+	const email = normalizeEmail(parsed.data.email);
+	const verification =
+		confirmed.outcome === "unchanged"
+			? "unchanged"
+			: confirmed.outcome === "email_changed"
+				? "ineligible"
+				: await sendEmailVerification(account.id, email);
+	if (verification === "ineligible") {
+		return NextResponse.json(
+			{
+				message:
+					"Tu correo cambió en otra sesión. Revisa la dirección guardada antes de continuar.",
+			},
+			{ status: 409 },
+		);
+	}
 	// A retry after a lost response confirms the saved address without sending another link.
-	return NextResponse.json<EmailChangeResponse>({
-		email: normalizeEmail(parsed.data.email),
-		verification:
-			confirmed.outcome === "unchanged" ? "unchanged" : await sendEmailVerification(account.id),
-	});
+	return NextResponse.json<EmailChangeResponse>({ email, verification });
 }

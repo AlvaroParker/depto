@@ -336,6 +336,31 @@ describe("account access", () => {
 			expect((await findAppUserById("bruno", database)).unwrap()?.emailVerified).toBe(false);
 		});
 
+		it("sends only the winning address a usable link when several tabs save the same change or disagree", async () => {
+			actAs("carla");
+			const change = (email: string) =>
+				changeEmail(request({ currentPassword: PASSWORD, email, previousEmail: null }));
+			const addresses = ["uno@example.com", "dos@example.com"];
+			const replies = await Promise.all(
+				addresses.flatMap((email) => [change(email), change(email)]),
+			);
+			expect(replies.map(({ status }) => status).sort()).toEqual([200, 200, 409, 409]);
+			const saved = (await findAppUserById("carla", database)).unwrap()!.email;
+			const accepted = await Promise.all(replies.filter((r) => r.ok).map((r) => r.json()));
+			expect(accepted).toEqual(
+				expect.arrayContaining([
+					{ email: saved, verification: "sent" },
+					{ email: saved, verification: "unchanged" },
+				]),
+			);
+			expect(outbox).toHaveLength(1);
+			expect(outbox[0].to).toEqual([saved]);
+			const stale = addresses.find((address) => address !== saved)!;
+			expect((await sendVerification(request({ email: stale }))).status).toBe(409);
+			expect(outbox).toHaveLength(1);
+			expect((await verifyEmail(request({ token: tokenIn(outbox[0]) }))).status).toBe(200);
+		});
+
 		it("changes the email only with the current password, and keeps it when mail is down", async () => {
 			actAs("ana");
 			const wrong = await changeEmail(
@@ -429,6 +454,7 @@ describe("account access", () => {
 				});
 				expect((await recover("ana")).status).toBe(202);
 				expect(keys).toHaveLength(3);
+				expect(keys[0]).toBeTruthy();
 				expect(new Set(keys).size).toBe(1);
 			} finally {
 				vi.useRealTimers();

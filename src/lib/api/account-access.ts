@@ -22,9 +22,14 @@ export const resetPassword = (input: {
 export const verifyEmail = (token: string) =>
 	post<{ email: string; username: string }>("/api/account/verify-email", { token });
 
-export const sendEmailVerification = () => post<null>("/api/profile/email/verification");
+export const sendEmailVerification = (email: string) =>
+	post<null>("/api/profile/email/verification", { email });
 
-export const changeEmail = (input: { currentPassword: string; email: string }) =>
+export const changeEmail = (input: {
+	currentPassword: string;
+	email: string;
+	previousEmail: string | null;
+}) =>
 	apiRequest<EmailChangeResponse>("/api/profile/email", {
 		body: JSON.stringify(input),
 		method: "PUT",

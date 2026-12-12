@@ -118,7 +118,9 @@ export async function changeOwnEmail(
 	input: EmailChangeInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<"changed" | "unchanged" | "wrong_password" | "email_taken", DbError>> {
+): Promise<
+	Result<"changed" | "unchanged" | "wrong_password" | "email_taken" | "email_changed", DbError>
+> {
 	return safeDbCall(async () => {
 		const user = await database
 			.prepare("SELECT password_hash, email FROM app_users WHERE id = ? AND disabled_at IS NULL")
@@ -129,6 +131,8 @@ export async function changeOwnEmail(
 		}
 		const email = normalizeEmail(input.email);
 		if (email === user.email) return "unchanged";
+		if (input.previousEmail !== undefined && user.email !== input.previousEmail)
+			return "email_changed";
 		const emailTaken = async () =>
 			Boolean(
 				await database
@@ -143,18 +147,27 @@ export async function changeOwnEmail(
 					.prepare(
 						`UPDATE app_users
 						 SET email = ?, verified_email = NULL, email_verified_at = NULL, updated_at = ?
-						 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL
+						 WHERE id = ? AND password_hash = ? AND email IS ? AND disabled_at IS NULL
 						 RETURNING id`,
 					)
-					.bind(email, now.toISOString(), userId, user.password_hash),
+					.bind(email, now.toISOString(), userId, user.password_hash, user.email),
 				database
 					.prepare(
 						`UPDATE account_email_tokens SET closed_at = ?
-						 WHERE user_id = ? AND closed_at IS NULL AND email <> ?`,
+						 WHERE changes() = 1 AND user_id = ? AND closed_at IS NULL AND email <> ?`,
 					)
 					.bind(now.toISOString(), userId, email),
 			]);
-			return changed.results.length === 1 ? "changed" : "wrong_password";
+			if (changed.results.length === 1) return "changed";
+			// A losing request must neither send another link nor close the winner's link.
+			const current = await database
+				.prepare(
+					"SELECT email FROM app_users WHERE id = ? AND password_hash = ? AND disabled_at IS NULL",
+				)
+				.bind(userId, user.password_hash)
+				.first<{ email: string | null }>();
+			if (!current) return "wrong_password";
+			return current.email === email ? "unchanged" : "email_changed";
 		} catch (cause) {
 			if (await emailTaken()) return "email_taken";
 			throw cause;
