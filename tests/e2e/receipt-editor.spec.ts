@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
+import { pressHistoryButton, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -123,7 +123,7 @@ test("turns a pasted supermarket receipt into exact shares, through a draft", as
 
 test("edits a recorded receipt without overwriting a newer version", async ({ page }) => {
 	await signIn(page);
-	await page.goto("/expenses/new");
+	await page.locator('a[href="/expenses/new"]:visible').first().click();
 	await page.getByLabel("Nombre del gasto").fill(uniqueName("Feria"));
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await page.getByRole("radio", { name: /Por productos/ }).check();
@@ -139,6 +139,11 @@ test("edits a recorded receipt without overwriting a newer version", async ({ pa
 		await page.keyboard.type(text);
 		await page.keyboard.press("Enter");
 	}
+	// The new expense has no stored draft to return to. Back must ask before dropping the lines.
+	const question = page.waitForEvent("dialog").then((dialog) => dialog.dismiss());
+	await pressHistoryButton(page, -1);
+	await question;
+	await expect(page.getByLabel("Nombre del producto 2")).toHaveValue("Palta");
 	await editor(page).getByRole("button", { name: "Usar $9.000 como total" }).click();
 	await page.getByRole("button", { name: "Guardar gasto" }).click();
 	await page.waitForURL(/\/expenses\/(?!new)[^/]+$/);

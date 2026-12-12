@@ -10,6 +10,14 @@ export async function signIn(page: Page, username = "alvaro", passwordOverride?:
 	await page.waitForURL("/");
 }
 
+/** The browser's own buttons. `page.goBack()` would wait forever for a navigation that is refused. */
+export async function pressHistoryButton(page: Page, step: -1 | 1) {
+	const browser = await page.context().newCDPSession(page);
+	const { currentIndex, entries } = await browser.send("Page.getNavigationHistory");
+	await browser.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex + step].id });
+	await browser.detach();
+}
+
 export async function selectExpenseParticipants(page: Page, names: string[]): Promise<void> {
 	const participantGroup = page.getByRole("group", { name: "¿Entre quiénes se divide?" });
 	for (const checkbox of await participantGroup.getByRole("checkbox").all()) {

@@ -211,7 +211,11 @@ function DraftForm({
 	const latestInvalid = useRef(fields.invalidAmounts);
 	const snapshot = JSON.stringify({ content, invalidAmounts: fields.invalidAmounts });
 
-	useLeaveGuard({ draftId: base.id, saving: locked, unsaved: dirty });
+	useLeaveGuard({
+		draftId: base.id,
+		saving: locked,
+		unsaved: dirty || Boolean(fields.pendingPaste.text.trim()) || fields.unusedLineCount > 0,
+	});
 
 	useEffect(() => {
 		mounted.current = true;

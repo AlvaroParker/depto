@@ -152,7 +152,12 @@ export function ExpenseForm({
 	const linesChanged =
 		Boolean(fields.itemization) &&
 		(fields.hasAmountErrors || receiptLines(content) !== receiptLines(initialContent));
-	const confirmLeaving = useUnsavedChanges(linesChanged && !saved);
+	const hasReceiptWork =
+		linesChanged || fields.unusedLineCount > 0 || Boolean(fields.pendingPaste.text.trim());
+	const confirmLeaving = useUnsavedChanges(
+		!leaving && (saved ? Boolean(saved.another) : hasReceiptWork || draftUnconfirmed),
+		pending,
+	);
 
 	function attachReceipt(file: File) {
 		setReceipt(file);
