@@ -69,6 +69,13 @@ describe("parseReceiptText", () => {
 		["an unreadable product", "Queso 5,990\nOferta -1.000", /producto.*pesos enteros/],
 		["an unreadable offer", "Queso 5.990\nOferta -1,000", /oferta.*signo menos/],
 		["an offer without its minus", "Queso 5.990\nOferta 1.000", /oferta.*signo menos/],
+		[
+			"a prefixed offer without its minus",
+			"Queso;5.000\nDcto.;Oferta;1.500",
+			/oferta.*signo menos/,
+		],
+		["a global promotion", "Queso 5.000\nDescuento global promoción -1.500", /toda la/],
+		["a loyalty discount", "Queso 5.990\nDescuento Club Ahorro -1.000", /toda la/],
 		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],
 		["a promotion that can be from the bank", "Queso 5.990\nPromo Banco Sur -1.000", /toda la/],
 		["a prefixed card promotion", "Queso 5.990\nDescuento promoción Visa -1.000", /toda la/],

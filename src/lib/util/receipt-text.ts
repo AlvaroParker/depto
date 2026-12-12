@@ -39,7 +39,7 @@ const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
 const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|cupon|bonificacion)s?\b/;
 /** Words that make an offer look like one for the payment or the whole purchase. */
 const WHOLE_RECEIPT =
-	/\b(amex|banco\w*|bci|bco|boleta|cencosud|cmr|compra|credito|cupon|debito|falabella|itau|master\s?card|mercado pago|medio de pago|ripley|santander|scotiabank|tarj\w*|tenpo|total|visa)\b/;
+	/\b(amex|banco\w*|bci|bco|boleta|cencosud|club|cmr|compra|credito|cuenta|cupon|debito|falabella|global(?:es)?|itau|master\s?card|mercado pago|medio de pago|ripley|santander|scotiabank|socios?|tarj\w*|tenpo|total|visa)\b/;
 /** A minus before or after the last amount, readable or not, even apart from it. */
 const WRITTEN_MINUS = /(?:[-−–]\s*\$?\s*\d[\d.,]*|\d\s*[-−–])\s*(?:\([^()]*\))?$/;
 
@@ -57,6 +57,13 @@ function isOffer(text: string): boolean {
 		/^[•*·–\s-]*(?:oferta|promo|ahorro)/.test(name) ||
 		(GLOBAL_DISCOUNT.test(name) && /\b(?:oferta|promo|ahorro)/.test(name))
 	);
+}
+
+/** A plain offer may have a receipt printer's prefix, e.g. «Dcto.;Oferta».
+ * If that prefix introduces other words too, a global discount is also plausible. */
+function plainOffer(label: string): boolean {
+	const subject = fold(label).replace(GLOBAL_DISCOUNT, "");
+	return /^[\s.:•*·–-]*(?:(?:de|en|por)\s+)?(?:oferta|promo|promocion|ahorro)s?$/.test(subject);
 }
 
 function toPesos(digits: string): number {
@@ -180,7 +187,8 @@ function readOffer(
 	if (!isOffer(parsed.kind === "off" ? parsed.label : parsed.source)) return null;
 	if (parsed.kind === "off") {
 		const amount = formatMoney(parsed.amount).replace("$", "-");
-		return WHOLE_RECEIPT.test(fold(parsed.label))
+		const label = fold(parsed.label);
+		return WHOLE_RECEIPT.test(label) || (GLOBAL_DISCOUNT.test(label) && !plainOffer(label))
 			? {
 					error: `No sabemos si «${parsed.label}» es del producto o de toda la boleta. Para el producto, escribe «Oferta ${amount}» justo debajo. Para toda la boleta, escribe «Descuento ${amount}».`,
 					unsure: false,
@@ -190,7 +198,8 @@ function readOffer(
 	const minus = WRITTEN_MINUS.test(parsed.source);
 	if (parsed.kind === "error") return { error: parsed.error, unsure: !minus };
 	if (parsed.kind !== "line" || parsed.item.lineDiscountMinor) return null;
-	if (!minus && !/^(oferta|promo|promocion|ahorro)s?$/.test(fold(parsed.item.label))) return null;
+	if (!minus && !plainOffer(parsed.item.label) && !GLOBAL_DISCOUNT.test(fold(parsed.item.label)))
+		return null;
 	return {
 		error:
 			"Si es un descuento, escribe el signo menos junto al monto, como -1.000. Si es un producto, escribe su nombre y el precio sin guion.",

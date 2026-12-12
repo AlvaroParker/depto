@@ -396,6 +396,41 @@ describe("a new expense with pasted lines", () => {
 		expect(body().itemization.items).toMatchObject([{ label: "Pan", participantIds: [CAMILA] }]);
 	});
 
+	it("cancels a staged assignment when its keyboard anchor is deselected", async () => {
+		const user = await start("Pan 1.000\nTé 2.000\nTotal 3.000");
+		await user.click(screen.getByRole("button", { name: "Agregar 2 líneas" }));
+		await user.click(screen.getByLabelText("Seleccionar todas las líneas"));
+		const tea = screen.getByLabelText("Seleccionar producto 2: Té");
+		tea.focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByText("2 líneas para…")).toBeInTheDocument();
+		await user.click(tea);
+		expect(screen.queryByText("2 líneas para…")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /Asignar/ }));
+		const picker = within(
+			screen.getByText("1 línea para…").closest<HTMLElement>('[role="dialog"]')!,
+		);
+		await user.click(picker.getByLabelText("Camila"));
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+		const [first, second] = body().itemization.items;
+		expect(first.participantIds).toEqual([CAMILA]);
+		expect(second.participantIds).toBeUndefined();
+	});
+
+	it("keeps a failed product ahead of later lines when a discount peso depends on their order", async () => {
+		const text =
+			"Queso 1,500 (Camila)\nOferta -500\nPan 1.000 (Trinidad)\nDescuento -1\nTotal 1.999";
+		const user = await start(text);
+		expect(screen.getByRole("button", { name: "Agregar 1 línea" })).toBeDisabled();
+		expect(screen.getByText(/conservar el orden/)).toBeVisible();
+		fireEvent.change(paste(), { target: { value: text.replace("1,500", "1.500") } });
+		await user.click(screen.getByRole("button", { name: "Agregar 2 líneas" }));
+		expect(screen.getByLabelText("Lo que le toca a cada persona")).toHaveTextContent(
+			/Camila\$999.*Trinidad\$1\.000/,
+		);
+	});
+
 	it("gives the same shares when a product and its offer are corrected after the rest", async () => {
 		const user = await start(
 			"Pan 10.000 (Trinidad)\nQueso 5,990 (Camila)\nOferta -1.000\nTotal 14.990",
@@ -573,11 +608,12 @@ describe("expense form with receipt lines", () => {
 		itemization.items[0].participantIds = [...itemization.defaultParticipantIds!];
 		renderForm({ ...expense, itemization });
 		fireEvent.click(screen.getByLabelText("Camila"));
+		fireEvent.click(screen.getByLabelText("Trinidad"));
 		expect(screen.getByLabelText("Lo que le toca a cada persona")).toHaveTextContent(
 			"Alvaro$500Camila$501",
 		);
 		expect(save()).toMatchObject({
-			participantIds: ["participant_alvaro"],
+			participantIds: ["participant_alvaro", "participant_trinidad"],
 			itemization: { items: [{ participantIds: ["participant_alvaro", CAMILA] }] },
 		});
 	});

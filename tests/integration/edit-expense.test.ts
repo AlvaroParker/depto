@@ -217,7 +217,17 @@ describe("expense corrections", () => {
 			},
 			kind: "updated",
 		});
-		// Changing unused defaults also leaves this explicit split alone.
+		// Unused defaults change the zero shares on the ledger, never the historical allocation.
+		expect(await correct("Pan amasado", 1_001, [...people, "participant_trinidad"])).toMatchObject({
+			kind: "updated",
+			expense: {
+				shares: [
+					{ shareAmountMinor: older[0] },
+					{ id: created.shares[1].id, shareAmountMinor: older[1], status: "paid" },
+					{ participant: { id: "participant_trinidad" }, shareAmountMinor: 0 },
+				],
+			},
+		});
 		expect(await correct("Pan amasado", 1_001, [people[0]])).toMatchObject({
 			kind: "updated",
 			expense: {

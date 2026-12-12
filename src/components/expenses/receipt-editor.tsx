@@ -341,6 +341,9 @@ export function ReceiptEditor({
 	);
 
 	const selectLine = useCallback((id: string, checked: boolean, range: boolean) => {
+		// A checkbox can itself be the anchor when the picker was opened with Enter.
+		// Changing the selection cancels that assignment, including on the anchor.
+		setPicker(null);
 		const lines = current.current.items.filter(
 			(item) => !isBlankLine(item, current.current.unreadable),
 		);
@@ -668,6 +671,7 @@ export function ReceiptEditor({
 								data-select-all
 								disabled={written.length === 0}
 								onChange={() => {
+									setPicker(null);
 									setRemoved([]);
 									setSelected(chosen.length ? new Set() : new Set(written.map((item) => item.id!)));
 								}}

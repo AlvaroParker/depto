@@ -78,19 +78,15 @@ export function divisionKey({
 	};
 	participantIds: string[];
 }): string {
-	const people = (ids: string[]) => [...ids].sort();
-	// The ledger includes the defaults (even a zero share) plus everyone named on a line.
-	// Moving a person between those two sets is harmless if no effective assignment changes.
-	const participants = new Set(participantIds);
-	for (const item of items) for (const id of item.participantIds ?? []) participants.add(id);
+	// A default recipient who is not on any line has a zero share. Adding or removing
+	// that ledger row changes neither the division nor the ownership of a rounding peso.
 	return JSON.stringify([
 		amountMinor,
 		discountMinor ?? 0,
-		[...participants].sort(),
 		items.map((item) => [
 			item.netAmountMinor,
 			item.type === "charge",
-			people(item.participantIds ?? participantIds),
+			[...(item.participantIds ?? participantIds)].sort(),
 		]),
 	]);
 }
@@ -112,6 +108,7 @@ export function reviseReceipt(
 		participantIds: stored.defaultParticipantIds ?? shares.map((share) => share.participant.id),
 	});
 	if (divisionKey(input) !== division) return receipt;
+	const amounts = new Map(shares.map((share) => [share.participant.id, share.shareAmountMinor]));
 	return {
 		itemization: {
 			...receipt.itemization,
@@ -120,9 +117,9 @@ export function reviseReceipt(
 				return { ...item, discountMinor, finalAmountMinor, shareAllocations };
 			}),
 		},
-		shareAllocations: shares.map((share) => ({
-			participantId: share.participant.id,
-			shareAmountMinor: share.shareAmountMinor,
+		shareAllocations: receipt.shareAllocations.map(({ participantId, shareAmountMinor }) => ({
+			participantId,
+			shareAmountMinor: amounts.get(participantId) ?? shareAmountMinor,
 		})),
 	};
 }

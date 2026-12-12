@@ -141,6 +141,13 @@ export interface ExpenseFieldValues {
 	splitMode: ExpenseSplitMode;
 }
 
+/** Keep the stored rounding for the people still selected, including new defaults with a $0 share. */
+function recordedAmountsFor(current: Shares, recorded: Shares): Shares {
+	return Object.fromEntries(
+		Object.entries(current).map(([id, amount]) => [id, recorded[id] ?? amount]),
+	);
+}
+
 /** State and rules shared by every form that describes an expense. */
 export function useExpenseFields(
 	initial: ExpenseFieldValues,
@@ -257,7 +264,7 @@ export function useExpenseFields(
 	const [recordedDivision] = useState(division);
 	const receiptTotals =
 		lineTotals && recordedShares && division === recordedDivision
-			? { ...lineTotals, shares: recordedShares }
+			? { ...lineTotals, shares: recordedAmountsFor(lineTotals.shares, recordedShares) }
 			: lineTotals;
 	const selectedParticipants = participants.filter((participant) =>
 		participantIds.includes(participant.id),

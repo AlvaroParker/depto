@@ -94,6 +94,11 @@ export function ReceiptPaste({
 	const valid = entries.filter((entry) => entry.kind !== "error");
 	const lines = valid.flatMap((entry) => (entry.kind === "line" ? [entry.item] : []));
 	const errorCount = entries.length - valid.length;
+	// Correcting an earlier product by appending it later would change which line
+	// receives a rounding peso. A trailing bad entry can safely wait in the box.
+	const firstError = entries.findIndex((entry) => entry.kind === "error");
+	const wouldReorder =
+		firstError >= 0 && entries.slice(firstError + 1).some((entry) => entry.kind === "line");
 	const tooMany = lines.length > capacity;
 	const discountMinor = valid.reduce(
 		(sum, entry) => (entry.kind === "discount" ? sum + entry.amountMinor : sum),
@@ -105,7 +110,7 @@ export function ReceiptPaste({
 			: !Number.isSafeInteger((currentDiscountMinor ?? 0) + discountMinor)
 				? "La suma de los descuentos de la boleta es demasiado grande. Revisa los montos."
 				: null;
-	const cannotAdd = valid.length === 0 || tooMany || Boolean(discountError);
+	const cannotAdd = valid.length === 0 || tooMany || wouldReorder || Boolean(discountError);
 
 	useEffect(() => {
 		if (focusOnMount) textarea.current?.focus();
@@ -226,10 +231,12 @@ export function ReceiptPaste({
 				>
 					{tooMany
 						? `Una boleta admite 300 líneas. Aquí caben ${capacity} más.`
-						: (discountError ??
-							(errorCount
-								? `${errorCount === 1 ? "Hay algo por corregir" : `Hay ${errorCount} cosas por corregir`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
-								: ""))}
+						: wouldReorder
+							? "Corrige las líneas marcadas antes de agregar el resto para conservar el orden de la boleta."
+							: (discountError ??
+								(errorCount
+									? `${errorCount === 1 ? "Hay algo por corregir" : `Hay ${errorCount} cosas por corregir`}. ${valid.length ? "Si agregas el resto, quedará aquí lo que falte corregir." : ""}`
+									: ""))}
 				</p>
 				<div className="flex flex-col-reverse gap-2 @xl:flex-row">
 					<Button
