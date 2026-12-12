@@ -1218,7 +1218,7 @@ describe("expense form with receipt lines", () => {
 				);
 			await user.click(dialog.getByRole("button", { name: "Adjuntar comprobante" }));
 			await dialog.findByText(/No pudimos confirmar si el comprobante/);
-			dialog.getByRole("button", { name: "Adjuntar comprobante" }).focus();
+			(await dialog.findByRole("button", { name: "Adjuntar comprobante" })).focus();
 			await user.keyboard("{Enter}");
 			expect(uploadReceipt).toHaveBeenCalledTimes(2);
 			await user.keyboard("{Escape}");

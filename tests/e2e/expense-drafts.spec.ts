@@ -392,9 +392,13 @@ test("shares a draft, resolves an edit made meanwhile, and discards it", async (
 	await context.close();
 
 	await page.goto(draftUrl);
-	await page.getByRole("button", { name: "Descartar borrador" }).click();
+	const tap = { detail: 1, clientX: 463, clientY: 285 };
+	await page.getByRole("button", { name: "Descartar borrador" }).dispatchEvent("click", tap);
+	const discard = page.getByRole("button", { exact: true, name: "Descartar" });
+	await discard.dispatchEvent("click", tap);
 	await checkPage(page, "discard confirmation");
-	await page.getByRole("button", { exact: true, name: "Descartar" }).click();
+	await expect(discard).toBeEnabled();
+	await discard.press("Enter");
 	await page.waitForURL("/expenses/drafts");
 	await expect(page.getByText(name)).toHaveCount(0);
 	await page.goto(draftUrl);

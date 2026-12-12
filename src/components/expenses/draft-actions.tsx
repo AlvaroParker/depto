@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
 import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
-import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -38,7 +38,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
 	const duplicates = useDuplicateReview();
-	const trigger = useReviewTrigger();
+	const trigger = useConfirmationGesture();
 	const shared = draft.visibility === "household";
 	const unsaved = useUnsavedDraft(draft.id);
 
@@ -211,7 +211,10 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						<Button
 							className="text-danger hover:text-danger-strong w-full"
 							disabled={pending}
-							onClick={() => setConfirming(true)}
+							onClick={(event) => {
+								trigger.remember(event);
+								setConfirming(true);
+							}}
 							variant="ghost"
 						>
 							<Trash2 aria-hidden size={16} /> Descartar borrador
@@ -248,7 +251,14 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 					<Button disabled={pending} onClick={() => setConfirming(false)} variant="secondary">
 						Conservar borrador
 					</Button>
-					<Button disabled={pending} onClick={discard} variant="danger">
+					<Button
+						disabled={pending}
+						onPointerDown={trigger.onPointerDown}
+						onClick={(event) => {
+							if (trigger.accept(event)) discard();
+						}}
+						variant="danger"
+					>
 						{pending && action === "discard" ? "Descartando…" : "Descartar"}
 					</Button>
 				</div>

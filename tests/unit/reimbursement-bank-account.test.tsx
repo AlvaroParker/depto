@@ -80,7 +80,10 @@ describe("reimbursement actions", () => {
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
 		const dialog = screen.getByRole("dialog", { name: "Quitar comprobante" });
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
-		await user.click(within(dialog).getByRole("button", { name: /Quitar comprobante y marcar/ }));
+		within(dialog)
+			.getByRole("button", { name: /Quitar comprobante y marcar/ })
+			.focus();
+		await user.keyboard("{Enter}");
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

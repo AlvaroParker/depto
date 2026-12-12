@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
@@ -55,6 +56,7 @@ export function ReimbursementList({
 	splitMode,
 }: ReimbursementListProps) {
 	const router = useRouter();
+	const gesture = useConfirmationGesture();
 	// Keep a successful local change until the next server snapshot arrives.
 	// A receipt upload refreshes this page too. Leave the active dialog and its file mounted.
 	const [local, setLocal] = useState<{ source: ExpenseShare[]; shares: ExpenseShare[] } | null>(
@@ -313,7 +315,10 @@ export function ReimbursementList({
 										<Button
 											aria-label={`Cambiar monto: ${share.participant.name}`}
 											disabled={pending}
-											onClick={() => openAmountDialog(share)}
+											onClick={(event) => {
+												gesture.remember(event);
+												openAmountDialog(share);
+											}}
 											variant="secondary"
 										>
 											<PencilLine aria-hidden size={16} /> Cambiar monto
@@ -324,7 +329,10 @@ export function ReimbursementList({
 											<Button
 												aria-label={`${share.paymentProof ? "Reemplazar" : "Agregar"} comprobante: ${share.participant.name}`}
 												disabled={pending}
-												onClick={() => openPaymentDialog(share)}
+												onClick={(event) => {
+													gesture.remember(event);
+													openPaymentDialog(share);
+												}}
 												variant="secondary"
 											>
 												<ImagePlus aria-hidden size={16} />
@@ -333,8 +341,9 @@ export function ReimbursementList({
 											<Button
 												aria-label={`Marcar pendiente: ${share.participant.name}`}
 												disabled={pending}
-												onClick={() => {
+												onClick={(event) => {
 													if (!share.paymentProof) return markPending(share);
+													gesture.remember(event);
 													setError("");
 													setDialog({ action: "revert", share });
 												}}
@@ -347,7 +356,10 @@ export function ReimbursementList({
 										<Button
 											aria-label={`Marcar pagado: ${share.participant.name}`}
 											disabled={pending}
-											onClick={() => openPaymentDialog(share)}
+											onClick={(event) => {
+												gesture.remember(event);
+												openPaymentDialog(share);
+											}}
 										>
 											Marcar pagado
 										</Button>
@@ -392,7 +404,13 @@ export function ReimbursementList({
 						<Button disabled={pending} onClick={() => setDialog(null)} variant="ghost">
 							Cancelar
 						</Button>
-						<Button disabled={pending || !amountValue.trim()} onClick={submitAmount}>
+						<Button
+							disabled={pending || !amountValue.trim()}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) submitAmount();
+							}}
+						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
 							Guardar monto
 						</Button>
@@ -445,7 +463,10 @@ export function ReimbursementList({
 						</Button>
 						<Button
 							disabled={pending || readingProof || (paymentShare?.status === "paid" && !file)}
-							onClick={submitPayment}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) submitPayment();
+							}}
 						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
 							{paymentButtonLabel}
@@ -471,7 +492,10 @@ export function ReimbursementList({
 					</Button>
 					<Button
 						disabled={pending}
-						onClick={() => revertShare && markPending(revertShare)}
+						onPointerDown={gesture.onPointerDown}
+						onClick={(event) => {
+							if (revertShare && gesture.accept(event)) markPending(revertShare);
+						}}
 						variant="danger"
 					>
 						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}

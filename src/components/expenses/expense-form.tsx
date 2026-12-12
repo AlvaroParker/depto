@@ -22,7 +22,7 @@ import {
 	type ReceiptUploadStep,
 	useReceiptUpload,
 } from "@/components/expenses/review/receipt-replacement";
-import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
@@ -185,7 +185,7 @@ export function ExpenseForm({
 	const correction = useCorrectionReview(expense, fields.names);
 	const duplicates = useDuplicateReview();
 	const receiptUpload = useReceiptUpload();
-	const trigger = useReviewTrigger();
+	const trigger = useConfirmationGesture();
 
 	// Saving disables whatever had focus, which would leave a keyboard user nowhere.
 	useEffect(() => {

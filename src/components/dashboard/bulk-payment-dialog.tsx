@@ -7,6 +7,7 @@ import { BulkPaymentReview } from "@/components/dashboard/bulk-payment-review";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Dialog } from "@/components/ui/dialog";
 import { fetchBulkPaymentPreview, payAllDebt } from "@/lib/api/bulk-payments";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
@@ -49,6 +50,7 @@ export function BulkPaymentDialog({
 	onClose,
 	onPaid,
 }: BulkPaymentDialogProps) {
+	const gesture = useConfirmationGesture();
 	const router = useRouter();
 	const recipientId = debt.participant.id;
 	const [preview, setPreview] = useState<BulkPaymentPreview | null>(null);
@@ -263,7 +265,10 @@ export function BulkPaymentDialog({
 							disabled={
 								pending || readingProof || !preview || (rejected !== null && !changesReviewed)
 							}
-							onClick={submitPayment}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) submitPayment();
+							}}
 						>
 							{pending ? (
 								<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />

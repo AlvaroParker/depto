@@ -7,10 +7,9 @@ import {
 	ImpactList,
 	purchaseDescription,
 	ReviewActions,
-	ReviewTaps,
 	StaleNotice,
-	useReviewTrigger,
 } from "@/components/expenses/review/review-parts";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,7 +59,7 @@ export function DeleteExpenseButton({
 }) {
 	const router = useRouter();
 	const [opened] = useState(initial);
-	const trigger = useReviewTrigger();
+	const trigger = useConfirmationGesture();
 	const request = useRef(0);
 	const panel = useRef<HTMLDivElement>(null);
 	const retrying = useRef(false);

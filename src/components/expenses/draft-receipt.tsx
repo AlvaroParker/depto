@@ -5,6 +5,7 @@ import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "reac
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { draftReceiptUrl } from "@/lib/api/expense-drafts";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import type { ExpenseDraft } from "@/lib/types/expense-draft";
@@ -47,6 +48,7 @@ export function DraftReceipt({
 	const section = useRef<HTMLDivElement>(null);
 	const hadFocus = useRef(false);
 	const [confirming, setConfirming] = useState<{ file: File | null } | null>(null);
+	const gesture = useConfirmationGesture();
 	const [saving, setSaving] = useState<{ file: File | null; percent: number } | null>(null);
 	const [error, setError] = useState("");
 	const [done, setDone] = useState("");
@@ -111,7 +113,10 @@ export function DraftReceipt({
 					<Button
 						className="-mr-3 px-3"
 						disabled={disabled || saving !== null}
-						onClick={() => start(null)}
+						onClick={(event) => {
+							gesture.remember(event);
+							start(null);
+						}}
 						variant="ghost"
 					>
 						<Trash2 aria-hidden size={16} /> Quitar comprobante
@@ -168,7 +173,10 @@ export function DraftReceipt({
 						{replacement ? "Conservar el actual" : "Conservar comprobante"}
 					</Button>
 					<Button
-						onClick={() => confirming && void commit(confirming.file)}
+						onPointerDown={gesture.onPointerDown}
+						onClick={(event) => {
+							if (confirming && gesture.accept(event)) void commit(confirming.file);
+						}}
 						variant={replacement ? "primary" : "danger"}
 					>
 						{replacement ? "Reemplazar" : "Quitar"}
