@@ -44,7 +44,7 @@ test("pays every pending expense owed to one person from the dashboard", async (
 	}
 
 	await page.goto("/");
-	await page.getByRole("button", { name: /^Pagar todo lo que debes a Camila:/ }).click();
+	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();
 	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await expect(dialog.getByText(/gastos por un total/)).toBeVisible();
 	await dialog.getByRole("button", { name: "Copiar datos bancarios" }).click();
@@ -78,7 +78,7 @@ test("asks to confirm again when an expense changes during the payment review", 
 	);
 	const expenseUrl = page.url();
 	await page.goto("/");
-	await page.getByRole("button", { name: /^Pagar todo lo que debes a Camila:/ }).click();
+	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();
 	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await expect(dialog.getByText(expenseName)).toBeVisible();
 
@@ -95,7 +95,9 @@ test("asks to confirm again when an expense changes during the payment review", 
 	const pay = dialog.getByRole("button", { name: /^Registrar pago de \$/ });
 	await pay.click();
 	await expect(dialog.getByRole("alert")).toContainText("El total sigue siendo");
-	await expect(dialog.getByRole("listitem").filter({ hasText: renamed })).toContainText("Editado");
+	const changedExpense = dialog.getByRole("listitem").filter({ hasText: renamed });
+	await expect(changedExpense).toContainText("Editado");
+	await expect(changedExpense).toContainText(`Antes, ${expenseName} ·`);
 	await expect(pay).toBeDisabled();
 	await dialog.getByRole("checkbox", { name: /Revisé los cambios/ }).check();
 	await pay.click();

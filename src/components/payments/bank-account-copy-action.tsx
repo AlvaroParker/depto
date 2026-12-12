@@ -8,9 +8,10 @@ import { formatBankTransferDetails } from "@/lib/util/bank-accounts";
 
 interface BankAccountCopyActionProps {
 	details: BankTransferDetails | null;
+	disabled?: boolean;
 }
 
-export function BankAccountCopyAction({ details }: BankAccountCopyActionProps) {
+export function BankAccountCopyAction({ details, disabled }: BankAccountCopyActionProps) {
 	const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
 
 	async function copy() {
@@ -32,24 +33,30 @@ export function BankAccountCopyAction({ details }: BankAccountCopyActionProps) {
 					</span>
 					<div className="min-w-0">
 						<p className="text-sm font-semibold">Datos para transferir</p>
-						<p className="text-ink-muted truncate text-xs">
+						<p className="text-ink-muted text-xs [overflow-wrap:anywhere]">
 							{details
 								? `${details.bankName} · ${details.accountType}`
 								: "Sin información disponible"}
 						</p>
 					</div>
 				</div>
-				<Button className="shrink-0" disabled={!details} onClick={copy} variant="secondary">
+				<Button
+					aria-label={details && status !== "copied" ? "Copiar datos bancarios" : undefined}
+					className="min-w-0 sm:w-40 sm:shrink-0"
+					disabled={!details || disabled}
+					onClick={copy}
+					variant="secondary"
+				>
 					{status === "copied" ? <Check aria-hidden size={16} /> : <Copy aria-hidden size={16} />}
-					{details
-						? status === "copied"
-							? "Datos copiados"
-							: "Copiar datos bancarios"
-						: "Datos bancarios no registrados"}
+					{!details
+						? "Datos bancarios no registrados"
+						: status === "copied"
+							? "Copiado"
+							: "Copiar datos"}
 				</Button>
 			</div>
 			{status === "copied" ? (
-				<p className="text-positive-strong mt-3 text-xs" role="status">
+				<p className="sr-only" role="status">
 					Datos bancarios copiados.
 				</p>
 			) : status === "error" ? (

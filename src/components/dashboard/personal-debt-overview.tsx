@@ -96,11 +96,11 @@ export function PersonalDebtOverview({
 							{debt.amountOwedMinor ? (
 								<div className="flex justify-end">
 									<Button
-										aria-label={`Pagar todo lo que debes a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
+										aria-label={`Registrar pago total a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
 										onClick={() => setSelectedDebt(debt)}
 										variant="secondary"
 									>
-										Pagar todo
+										Registrar pago total
 									</Button>
 								</div>
 							) : null}

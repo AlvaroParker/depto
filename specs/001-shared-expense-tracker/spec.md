@@ -108,12 +108,12 @@ the detail plus all dashboard totals after each transition.
 9. **Given** a stored payment proof, **When** any authenticated household user opens it,
    **Then** it is streamed privately; unauthenticated requests receive no content.
 10. **Given** the signed-in participant owes one person through multiple pending expense shares,
-    **When** they select “Pagar todo” and confirm, **Then** every positive pending share owed by
+    **When** they select “Registrar pago total” and confirm, **Then** every positive pending share owed by
     that participant to that person is marked paid with one audit time and actor.
 11. **Given** a bulk payment includes an optional valid payment proof, **When** it succeeds,
     **Then** the proof is visible from every affected expense share while the bytes are stored once.
 12. **Given** two participants owe each other through different expenses, **When** one uses
-    “Pagar todo,” **Then** only their outgoing shares are paid and the opposite debt is unchanged.
+    “Registrar pago total,” **Then** only their outgoing shares are paid and the opposite debt is unchanged.
 13. **Given** a participant is reviewing a bulk payment, **When** any reviewed expense is edited, paid,
     or deleted or a new one is added before they confirm, **Then** nothing is paid, the refreshed
     review points out what changed, and they must confirm it explicitly, even if the total is equal.
@@ -461,7 +461,7 @@ then archive it and verify it no longer appears in normal reads.
   The payment MUST cover exactly the people, shares, remaining amounts, and expense versions the
   actor reviewed, checked in the same transaction that records it. Any difference MUST reject the
   whole payment and return a refreshed review. Repeating a confirmation MUST NOT pay twice.
-- **FR-041**: The personal dashboard MUST expose “Pagar todo” only for outgoing debt, list the
+- **FR-041**: The personal dashboard MUST expose “Registrar pago total” only for outgoing debt, list the
   affected expenses with their count and total before confirmation, and explain any simultaneous
   opposite debt. After a rejected payment it MUST show what changed and require a new confirmation.
 - **FR-042**: A bulk payment MAY include one valid payment proof. The system MUST associate that

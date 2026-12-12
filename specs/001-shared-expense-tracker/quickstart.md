@@ -107,7 +107,7 @@ current proof but cannot change another participant's status or attachment.
 ## Bulk-payment smoke test
 
 1. Sign in as a participant who owes the same person through at least two pending expenses.
-2. In **Deudas por persona**, select **Pagar todo** for that person and verify the dialog lists every
+2. In **Deudas por persona**, select **Registrar pago total** for that person and verify the dialog lists every
    pending expense with the exact count and total. If debt also exists in reverse, verify it is
    explicitly excluded.
 3. With the dialog open, edit one of those expenses from another session and confirm the payment.

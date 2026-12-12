@@ -78,12 +78,15 @@ export function BulkPaymentDialog({
 		if (rejected) noticeRef.current?.focus();
 	}, [rejected]);
 
-	// The dashboard's figures hold the dialog's place until the review loads.
-	const totalAmountMinor = preview?.totalAmountMinor ?? debt.amountOwedMinor;
-	const expenseCount = preview?.expenseCount ?? debt.amountOwedExpenseCount;
 	const nothingPending = preview !== null && preview.confirmationToken === null;
-	const total = formatMoney(totalAmountMinor);
-	const summary = `${expenseCountLabel(expenseCount)} por un total de ${total}. Confirma solo si ya pagaste. Depto no transfiere dinero.`;
+	const total = formatMoney(preview?.totalAmountMinor ?? 0);
+	const amountChanged =
+		rejected && rejected.previous.totalAmountMinor !== preview?.totalAmountMinor;
+	const summary = preview
+		? `${expenseCountLabel(preview.expenseCount)} por un total de ${total}. Confirma solo si ya pagaste. Depto no transfiere dinero.`
+		: loadError
+			? "Falta verificar el monto y los gastos incluidos. No se ha registrado ningún pago."
+			: "Estamos verificando los gastos y el monto pendiente. Depto no transfiere dinero.";
 	const nothingPendingMessage = rejected
 		? undefined // The notice already says so.
 		: `Ya no tienes gastos pendientes con ${recipientName}.`;
@@ -148,11 +151,16 @@ export function BulkPaymentDialog({
 						<div id={noticeId}>
 							<p>{rejected.message}</p>
 							{nothingPending ? null : (
-								<p className="mt-1 font-semibold">
-									{rejected.previous.totalAmountMinor === totalAmountMinor
-										? `El total sigue siendo ${total}.`
-										: `El total pasó de ${formatMoney(rejected.previous.totalAmountMinor)} a ${total}.`}
-								</p>
+								<>
+									<p className="mt-1 font-semibold tabular-nums">
+										{amountChanged
+											? `El total pasó de ${formatMoney(rejected.previous.totalAmountMinor)} a ${total}.`
+											: `El total sigue siendo ${total}.`}
+									</p>
+									{amountChanged ? (
+										<p className="mt-1">Si ya pagaste otro monto, cancela este registro.</p>
+									) : null}
+								</>
 							)}
 						</div>
 					</div>
@@ -168,27 +176,29 @@ export function BulkPaymentDialog({
 							onRetry={retryLoading}
 							previous={rejected?.previous.obligations ?? null}
 						/>
-						<BankAccountCopyAction details={bankTransferDetails} />
+						<BankAccountCopyAction details={bankTransferDetails} disabled={!preview || pending} />
 						{debt.amountDueToMeMinor ? (
 							<p className="border-line bg-paper-strong text-ink-muted rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere]">
 								{recipientName} todavía te deberá{" "}
-								<strong className="text-ink">{formatMoney(debt.amountDueToMeMinor)}</strong>; este
+								<strong className="text-ink">{formatMoney(debt.amountDueToMeMinor)}</strong>. Este
 								pago no compensa esa deuda.
 							</p>
 						) : null}
 						<AttachmentInput
 							accept={PAYMENT_PROOF_CONTENT_TYPES}
-							disabled={pending}
+							disabled={!preview || pending}
 							file={file}
 							hint="JPG, PNG o WebP · máximo 10 MB · privado"
 							id="bulk-payment-proof"
 							label="Comprobante de pago (opcional)"
 							onChange={(selected) => {
 								setError("");
+								setChangesReviewed(false);
 								setFile(selected);
 							}}
 							onClear={() => {
 								setError("");
+								setChangesReviewed(false);
 								setFile(null);
 							}}
 						/>
@@ -214,12 +224,13 @@ export function BulkPaymentDialog({
 							type="checkbox"
 						/>
 						<span className="leading-5">
-							Revisé los cambios y quiero registrar el pago de{" "}
-							<strong className="text-ink">{total}</strong>.
+							Revisé los cambios y confirmo que pagué{" "}
+							<strong className="text-ink tabular-nums">{total}</strong>
+							{file ? " y que el comprobante corresponde a ese monto." : "."}
 						</span>
 					</label>
 				) : null}
-				<div className="flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:justify-end">
 					<Button
 						disabled={pending}
 						onClick={close}
@@ -233,8 +244,14 @@ export function BulkPaymentDialog({
 							disabled={pending || !preview || (rejected !== null && !changesReviewed)}
 							onClick={submitPayment}
 						>
-							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-							{file ? `Registrar ${total} con comprobante` : `Registrar pago de ${total}`}
+							{pending ? (
+								<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />
+							) : null}
+							{!preview
+								? "Registrar pago"
+								: file
+									? `Registrar ${total} con comprobante`
+									: `Registrar pago de ${total}`}
 						</Button>
 					)}
 				</div>

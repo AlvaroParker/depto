@@ -160,8 +160,11 @@ export function AttachmentInput({
 			<p className="text-ink-muted text-xs" id={`${inputId}-hint`}>
 				{hint}
 			</p>
-			<p className="text-ink-faint text-xs" id={`${inputId}-paste-hint`}>
-				También puedes enfocar «Pegar imagen» y presionar Ctrl+V o ⌘V.
+			<p
+				className="text-ink-muted sr-only text-xs pointer-fine:not-sr-only"
+				id={`${inputId}-paste-hint`}
+			>
+				En «Pegar imagen», usa Ctrl+V o ⌘V.
 			</p>
 			{error ? (
 				<p className="text-danger text-sm" role="alert">

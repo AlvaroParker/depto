@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BulkPaymentObligation } from "@/lib/types/bulk-payment";
@@ -18,7 +19,7 @@ function changeLabel(
 		return `Antes ${formatMoney(before.remainingMinor)}`;
 	}
 	// Editing an expense can replace its shares, so compare versions rather than share IDs.
-	return before.expenseVersion === obligation.expenseVersion ? null : "Editado";
+	return before.expenseVersion === obligation.expenseVersion ? null : "Editado · mismo monto";
 }
 
 interface BulkPaymentReviewProps {
@@ -39,13 +40,32 @@ export function BulkPaymentReview({
 	previous,
 }: BulkPaymentReviewProps) {
 	const headingId = useId();
+	const list = useRef<HTMLUListElement>(null);
+	const [moreBelow, setMoreBelow] = useState(false);
+	useEffect(() => {
+		const node = list.current;
+		if (!node) return;
+		const update = () => setMoreBelow(node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+		observer?.observe(node);
+		node.addEventListener("scroll", update);
+		update();
+		return () => {
+			observer?.disconnect();
+			node.removeEventListener("scroll", update);
+		};
+	}, [obligations]);
 	const before = new Map(previous?.map((obligation) => [obligation.expenseId, obligation]));
 	const current = new Set(obligations?.map(({ expenseId }) => expenseId));
 	const removed = previous?.filter(({ expenseId }) => !current.has(expenseId)) ?? [];
-	const rows = obligations?.map((obligation) => ({
-		change: previous ? changeLabel(obligation, before.get(obligation.expenseId)) : null,
-		obligation,
-	}));
+	const rows = obligations?.map((obligation) => {
+		const prior = before.get(obligation.expenseId);
+		return {
+			change: previous ? changeLabel(obligation, prior) : null,
+			obligation,
+			prior,
+		};
+	});
 	// What changed leads the list, so it never waits below the scroll edge.
 	const ordered = rows && [
 		...rows.filter(({ change }) => change),
@@ -54,9 +74,16 @@ export function BulkPaymentReview({
 
 	return (
 		<section aria-busy={!obligations && !error} aria-labelledby={headingId} className="min-w-0">
-			<h3 className="text-ink mb-2 text-sm font-medium" id={headingId}>
-				Gastos incluidos
-			</h3>
+			<div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
+				<h3 className="text-ink text-sm font-medium" id={headingId}>
+					Gastos incluidos
+				</h3>
+				{moreBelow ? (
+					<span aria-hidden className="text-ink-muted inline-flex items-center gap-1 text-xs">
+						Más abajo <ChevronDown size={14} />
+					</span>
+				) : null}
+			</div>
 			{error ? (
 				<div className="border-line grid justify-items-start gap-3 rounded-2xl border p-4">
 					<p className="text-danger text-sm" role="alert">
@@ -67,8 +94,8 @@ export function BulkPaymentReview({
 					</Button>
 				</div>
 			) : ordered ? (
-				<ul aria-labelledby={headingId} className={LIST_CLASS} tabIndex={0}>
-					{ordered.map(({ change, obligation }) => (
+				<ul aria-labelledby={headingId} className={LIST_CLASS} ref={list} tabIndex={0}>
+					{ordered.map(({ change, obligation, prior }) => (
 						<li className={ROW_CLASS} key={obligation.expenseId}>
 							<div className="min-w-0">
 								<p className="text-sm leading-5 font-medium [overflow-wrap:anywhere]">
@@ -77,8 +104,14 @@ export function BulkPaymentReview({
 								<p className="text-ink-muted text-xs leading-4">
 									{formatExpenseDate(obligation.expenseDate)}
 								</p>
+								{prior &&
+								(prior.name !== obligation.name || prior.expenseDate !== obligation.expenseDate) ? (
+									<p className="text-warning-strong text-xs leading-4 [overflow-wrap:anywhere]">
+										Antes, {prior.name} · {formatExpenseDate(prior.expenseDate)}
+									</p>
+								) : null}
 							</div>
-							<div className="text-right">
+							<div className="max-w-32 text-right [overflow-wrap:anywhere]">
 								<p className="text-sm leading-5 font-semibold tabular-nums">
 									{formatMoney(obligation.remainingMinor)}
 								</p>
