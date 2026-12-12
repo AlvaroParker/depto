@@ -12,6 +12,7 @@ interface ShareRow {
 	reimbursed_minor: number;
 	remaining_minor: number;
 	expense_amount_minor: number;
+	expense_currency: string;
 	expense_id: string;
 	expense_payer_id: string;
 	expense_split_mode: ExpenseSplitMode;
@@ -39,16 +40,20 @@ export interface ShareMutationActor {
 	participantId: string;
 }
 
+type ShareMutationDenied =
+	| { kind: "not_found" }
+	| { kind: "payer_immutable" }
+	| { kind: "zero_amount" }
+	| { kind: "unsupported_currency" }
+	| { kind: "forbidden" };
+
 export type ShareMutation =
 	| {
 			kind: "updated";
 			removedProofObjectKey: string | null;
 			share: ExpenseShare;
 	  }
-	| { kind: "not_found" }
-	| { kind: "payer_immutable" }
-	| { kind: "zero_amount" }
-	| { kind: "forbidden" };
+	| ShareMutationDenied;
 
 export type PaymentProofMutation =
 	| {
@@ -56,17 +61,9 @@ export type PaymentProofMutation =
 			previousObjectKey: string | null;
 			share: ExpenseShare;
 	  }
-	| { kind: "not_found" }
-	| { kind: "payer_immutable" }
-	| { kind: "zero_amount" }
-	| { kind: "forbidden" };
+	| ShareMutationDenied;
 
-export type ShareMutationAccess =
-	| { kind: "allowed" }
-	| { kind: "not_found" }
-	| { kind: "payer_immutable" }
-	| { kind: "zero_amount" }
-	| { kind: "forbidden" };
+export type ShareMutationAccess = { kind: "allowed" } | ShareMutationDenied;
 
 export type OpenShareAmountMutation =
 	| { kind: "updated"; shares: ExpenseShare[] }
@@ -75,7 +72,12 @@ export type OpenShareAmountMutation =
 	| { kind: "payer_immutable" }
 	| { kind: "paid_locked" }
 	| { kind: "amount_exceeds_total" }
+	| { kind: "unsupported_currency" }
 	| { kind: "forbidden" };
+
+// Recheck in the batch, including writes that would remove a proof or reverse an allocation.
+const CLP_SHARE = `SELECT s.id FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
+	WHERE s.id = ? AND e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'`;
 
 const SHARE_SELECT = `
 	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
@@ -87,6 +89,7 @@ const SHARE_SELECT = `
 	       proof.uploaded_by_user_id AS proof_uploaded_by_user_id,
 	       proof.uploaded_at AS proof_uploaded_at,
 	       e.amount_minor AS expense_amount_minor,
+	       e.currency AS expense_currency,
 	       e.paid_by_participant_id AS expense_payer_id,
 	       e.split_mode AS expense_split_mode
 	FROM expense_shares s
@@ -172,6 +175,7 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 	if (!row) return { kind: "not_found" };
 	if (row.status === "settled") return { kind: "payer_immutable" };
 	if (!canMutateShare(row, actor)) return { kind: "forbidden" };
+	if (row.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
 	return { kind: "allowed" };
 }
@@ -253,15 +257,17 @@ export async function updateShareStatus(
 				database
 					.prepare(
 						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?
-				WHERE share_id=? AND reversed_at IS NULL
+				WHERE share_id=(${CLP_SHARE}) AND reversed_at IS NULL
 				AND EXISTS(SELECT 1 FROM expense_shares WHERE id=? AND status='paid' AND partial_paid_minor=share_amount_minor)`,
 					)
-					.bind(timestamp, actor.id, id, id),
+					.bind(timestamp, actor.id, id, householdId, id),
 			);
 		}
 		if (status === "pending" && proof) {
 			statements.push(
-				database.prepare("DELETE FROM expense_share_payment_proofs WHERE share_id = ?").bind(id),
+				database
+					.prepare(`DELETE FROM expense_share_payment_proofs WHERE share_id = (${CLP_SHARE})`)
+					.bind(id, householdId),
 			);
 		}
 		statements.push(
@@ -270,7 +276,7 @@ export async function updateShareStatus(
 					`UPDATE expense_shares
 					 SET partial_paid_minor = CASE WHEN ? = 'pending' AND partial_paid_minor = share_amount_minor THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 					     bulk_payment_id = NULL
-					 WHERE id = ? AND status = ? AND share_amount_minor > 0`,
+					 WHERE id = (${CLP_SHARE}) AND status = ? AND share_amount_minor > 0`,
 				)
 				.bind(
 					status,
@@ -279,12 +285,14 @@ export async function updateShareStatus(
 					status === "paid" ? actor.id : null,
 					timestamp,
 					id,
+					householdId,
 					existing.status,
 				),
 		);
 		await expenseActorBatch(database, householdId, actor.id, timestamp, statements);
 		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
+		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		return {
 			kind: "updated",
 			removedProofObjectKey: status === "pending" ? (proof?.objectKey ?? null) : null,
@@ -307,6 +315,7 @@ export async function updateOpenShareAmount(
 		if (existing.expense_split_mode !== "open") return { kind: "not_open" };
 		if (existing.participant_id === existing.expense_payer_id) return { kind: "payer_immutable" };
 		if (!canMutateShare(existing, actor)) return { kind: "forbidden" };
+		if (existing.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		if (existing.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (!Number.isSafeInteger(shareAmountMinor) || shareAmountMinor < 0) {
 			throw new Error("Open share amounts must be non-negative safe integers.");
@@ -344,7 +353,7 @@ export async function updateOpenShareAmount(
 					     SELECT 1 FROM expenses e
 					     WHERE e.id = expense_shares.expense_id
 					       AND e.paid_by_participant_id = ?
-					       AND e.deleted_at IS NULL AND e.split_mode = 'open'
+					       AND e.deleted_at IS NULL AND e.split_mode = 'open' AND e.currency = 'CLP'
 					   )
 					   AND ? <= (
 					     SELECT e.amount_minor - COALESCE(SUM(other.share_amount_minor), 0)
@@ -379,6 +388,7 @@ export async function updateOpenShareAmount(
 
 		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
+		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		if (updated.expense_split_mode !== "open") return { kind: "not_open" };
 		if (updated.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (updated.share_amount_minor !== shareAmountMinor) return { kind: "amount_exceeds_total" };
@@ -413,15 +423,15 @@ export async function attachSharePaymentProof(
 					     marked_by_user_id = CASE WHEN status = 'paid' THEN marked_by_user_id ELSE ? END,
 					     bulk_payment_id = CASE WHEN status = 'paid' THEN bulk_payment_id ELSE NULL END,
 					     updated_at = ?
-					 WHERE id = ? AND status != 'settled'`,
+					 WHERE id = (${CLP_SHARE}) AND status != 'settled'`,
 				)
-				.bind(timestamp, actor.id, timestamp, id),
+				.bind(timestamp, actor.id, timestamp, id, householdId),
 			database
 				.prepare(
 					`INSERT INTO expense_share_payment_proofs
 					 (share_id, object_key, filename, content_type, size_bytes,
 					  uploaded_by_user_id, uploaded_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?)
+					 SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1
 					 ON CONFLICT(share_id) DO UPDATE SET
 					   object_key = excluded.object_key,
 					   filename = excluded.filename,
@@ -442,6 +452,7 @@ export async function attachSharePaymentProof(
 		]);
 		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
+		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		return { kind: "updated", previousObjectKey, share: mapShare(updated) };
 	});
 }

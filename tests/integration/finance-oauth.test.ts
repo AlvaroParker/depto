@@ -22,6 +22,9 @@ vi.mock("@/lib/db/bindings", () => ({
 }));
 
 import { GET as dashboard } from "@/app/api/dashboard/route";
+import { PATCH as changeAmount } from "@/app/api/expense-shares/[id]/amount/route";
+import { PUT as attachProof } from "@/app/api/expense-shares/[id]/proof/route";
+import { PATCH as changeStatus } from "@/app/api/expense-shares/[id]/status/route";
 import { POST as createExpenseRoute } from "@/app/api/expenses/route";
 import { PUT as uploadReceipt } from "@/app/api/expenses/[id]/receipt/route";
 import { PNG_BYTES } from "../fixtures/files";
@@ -298,6 +301,11 @@ describe("finance API OAuth scope integration", () => {
 					name: "Internet",
 					paidByParticipantId: "participant_camila",
 					participantIds: ["participant_alvaro", "participant_camila"],
+					splitMode: "open",
+					shareAllocations: [
+						{ participantId: "participant_alvaro", shareAmountMinor: 1500 },
+						{ participantId: "participant_camila", shareAmountMinor: 1500 },
+					],
 				}),
 			}),
 		);
@@ -305,7 +313,17 @@ describe("finance API OAuth scope integration", () => {
 		const context = { params: Promise.resolve({ paidToParticipantId: "participant_camila" }) };
 		const path = "https://expenses.example/api/reimbursements/pay-all/participant_camila";
 		const preview = () => previewPayAllRoute(new Request(path), context);
-		const { confirmationToken } = (await (await preview()).json()) as { confirmationToken: string };
+		const { confirmationToken, obligations } = (await (await preview()).json()) as {
+			confirmationToken: string;
+			obligations: { shareId: string }[];
+		};
+		const id = obligations[0].shareId;
+		const shareContext = { params: Promise.resolve({ id }) };
+		const shareRequest = (operation: string, body: unknown) =>
+			new Request(`https://expenses.example/api/expense-shares/${id}/${operation}`, {
+				method: operation === "proof" ? "PUT" : "PATCH",
+				body: JSON.stringify(body),
+			});
 		await bindings.database.prepare("UPDATE expenses SET currency='USD'").run();
 		const pay = await payAllRoute(
 			new Request(path, {
@@ -314,7 +332,13 @@ describe("finance API OAuth scope integration", () => {
 			}),
 			context,
 		);
-		for (const response of [await preview(), pay]) {
+		for (const response of [
+			await preview(),
+			pay,
+			await changeAmount(shareRequest("amount", { shareAmountMinor: 500 }), shareContext),
+			await changeStatus(shareRequest("status", { status: "paid" }), shareContext),
+			await attachProof(shareRequest("proof", null), shareContext),
+		]) {
 			expect(response.status).toBe(422);
 			expect(await response.json()).toEqual({
 				code: "UNSUPPORTED_CURRENCY",

@@ -32,6 +32,15 @@ components:
             expenses:write: Create or mutate expenses and receipts.
             reimbursements:write: Mutate reimbursement status, proof, and open-share amounts.
             offline_access: Receive a rotating refresh token.
+  responses:
+    UnsupportedPaymentCurrency:
+      description: >-
+        UNSUPPORTED_CURRENCY. Individual changes require a CLP expense. Bulk reviews and
+        payments require all pending balances between both participants to be in CLP,
+        in both directions. No payment review is returned and no changes are made.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
   schemas:
     ApiError:
       type: object
@@ -859,6 +868,7 @@ paths:
         "401": { description: Unauthenticated }
         "403": { description: Only the share owner or root/admin may mutate it }
         "404": { description: Share not found }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /reimbursements/pay-all/{paidToParticipantId}:
     get:
       operationId: previewPayAllReimbursementsToParticipant
@@ -878,6 +888,7 @@ paths:
         "401": { description: Unauthenticated }
         "403": { description: Required OAuth scope is missing }
         "404": { description: Target participant not found }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
     post:
       operationId: payAllReimbursementsToParticipant
       summary: Atomically pay exactly the reviewed shares owed to one participant
@@ -931,6 +942,7 @@ paths:
                     description: New review to confirm. Omitted for OAuth tokens without expenses:read.
                     $ref: "#/components/schemas/BulkPaymentPreview"
         "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503": { description: Proof storage unavailable }
   /expense-shares/{shareId}/amount:
     patch:
@@ -968,6 +980,7 @@ paths:
         "404": { description: Share not found }
         "409":
           { description: Expense is not open, share is paid, or amount exceeds available total }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /expense-shares/{shareId}/proof:
     put:
       operationId: putExpenseSharePaymentProof
@@ -1001,6 +1014,7 @@ paths:
         "403": { description: Only the share owner or root/admin may upload }
         "404": { description: Share not found }
         "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
     get:
       operationId: getExpenseSharePaymentProof
       summary: Stream current proof for an active expense share to an authenticated household user

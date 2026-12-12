@@ -391,6 +391,7 @@ export async function markMyPaymentPaidWithProofTool(
 		const share = await attachActorPaymentProof(expenseId, file, actor);
 		if (!share)
 			return mcpBusinessError("No pudimos adjuntar el comprobante.", "INVALID_TRANSITION");
+		if ("kind" in share) return reimbursementError(share.kind);
 		return mcpSuccess("Pago marcado y comprobante adjuntado.", { share });
 	} catch {
 		return mcpBusinessError(

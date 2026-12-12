@@ -376,6 +376,31 @@ describe("bulk payments", () => {
 		});
 	});
 
+	it("keeps an existing proof if the currency changes while reopening a share", async () => {
+		const target = await sharedWithCamila("Agua", 6_000);
+		const share = target.shares.find((row) => row.participant.id === ALVARO_ACTOR.participantId)!;
+		await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR);
+		const keys = await storedObjectKeys();
+		expect(keys).toHaveLength(1);
+		state.database = interceptNextBatch(bindings.database, async (commit) => {
+			await bindings.database
+				.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
+				.bind(target.id)
+				.run();
+			return commit();
+		});
+		const result = await setActorPaymentStatus(target.id, "pending", ALVARO_ACTOR);
+		expect(result.ok && result.val).toEqual({ kind: "unsupported_currency" });
+		expect(await paidShareCount()).toBe(1);
+		expect(await storedObjectKeys()).toEqual(keys);
+		expect(
+			await bindings.database
+				.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id=?")
+				.bind(share.id)
+				.first("object_key"),
+		).toBe(keys[0]);
+	});
+
 	it("records concurrent submissions of one confirmation once, with a single proof", async () => {
 		await sharedWithCamila("Internet", 6_000);
 		await sharedWithCamila("Agua", 10_000);

@@ -90,6 +90,14 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
 
+### Payment currency
+
+Individual status, proof, and open-share changes require a CLP expense. Bulk reviews,
+bulk payments, and `record_reimbursement` require all pending balances between the two
+participants to be in CLP, in both directions, even with an explicit `expenseIds` selection.
+Otherwise the tool returns `UNSUPPORTED_CURRENCY` without a preview or changes. Ask the
+installation administrator to review the currency. Previously recorded payments still replay.
+
 ### `set_my_payment_status`
 
 - Scope: `reimbursements:write`
