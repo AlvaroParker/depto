@@ -14,9 +14,9 @@ import type {
 	Transfer,
 	TransferAllocation,
 	TransferApplicationPreview,
-	TransferLine,
 	TransferPreview,
 } from "@/lib/types/transfer";
+import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
 import { createTransferConfirmation } from "@/lib/util/transfers";
 
 /**
@@ -25,15 +25,6 @@ import { createTransferConfirmation } from "@/lib/util/transfers";
  * Only the person who owes the money can change their transfers. Each write repeats that check, and
  * the state the person reviewed, inside the transaction that applies it.
  */
-
-interface LineRow {
-	expenseDate: string;
-	expenseId: string;
-	expenseVersion: number;
-	name: string;
-	remainingMinor: number;
-	shareId: string;
-}
 
 /** Pending shares, oldest first, or in the order given. Binds household, debtor, creditor, ids. */
 const ELIGIBLE_LINES = `SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
@@ -45,33 +36,11 @@ const ELIGIBLE_LINES = `SELECT s.id AS shareId, e.id AS expenseId, e.version AS 
 	  AND (?4 IS NULL OR e.id IN (SELECT value FROM json_each(?4)))
 	ORDER BY position, e.expense_date, e.created_at, e.id`;
 
-/** Spreads an amount over the lines in order. Returns null if they cannot take all of it. */
-function allocate(rows: LineRow[], amountMinor: number): TransferLine[] | null {
-	const lines: TransferLine[] = [];
-	let left = amountMinor;
-	for (const row of rows) {
-		if (left === 0) break;
-		const applied = Math.min(row.remainingMinor, left);
-		left -= applied;
-		lines.push({
-			amountMinor: applied,
-			expenseDate: row.expenseDate,
-			expenseId: row.expenseId,
-			expenseVersion: row.expenseVersion,
-			name: row.name,
-			owedMinor: row.remainingMinor,
-			remainingMinor: row.remainingMinor - applied,
-			shareId: row.shareId,
-		});
-	}
-	return left === 0 ? lines : null;
-}
-
 async function eligibleLines(
 	database: D1Database,
 	people: { creditorId: string; debtorId: string; householdId: string },
 	expenseIds: string[] | undefined,
-): Promise<LineRow[] | null> {
+): Promise<PayableExpense[] | null> {
 	const rows = await database
 		.prepare(ELIGIBLE_LINES)
 		.bind(
@@ -80,7 +49,7 @@ async function eligibleLines(
 			people.creditorId,
 			expenseIds ? JSON.stringify(expenseIds) : null,
 		)
-		.all<LineRow>();
+		.all<PayableExpense>();
 	// A selection that includes something unpayable is refused instead of paying only the rest.
 	return expenseIds && rows.results.length !== expenseIds.length ? null : rows.results;
 }
@@ -101,7 +70,7 @@ export async function previewTransfer(
 			householdId: actor.householdId,
 		};
 		const eligible = await eligibleLines(database, people, input.expenseIds);
-		const lines = eligible && allocate(eligible, input.amountMinor);
+		const lines = eligible && allocateTransfer(eligible, input.amountMinor);
 		if (!lines) return { kind: "insufficient_balance" };
 		return {
 			amountMinor: input.amountMinor,
@@ -272,7 +241,7 @@ export async function previewTransferApplication(
 		const eligible = (await eligibleLines(database, people, input.expenseIds)) ?? [];
 		const owed = eligible.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 		const amountMinor = Math.min(owed, transfer.unappliedMinor);
-		const lines = allocate(eligible, amountMinor) ?? [];
+		const lines = allocateTransfer(eligible, amountMinor) ?? [];
 		return {
 			amountMinor,
 			confirmationToken: lines.length

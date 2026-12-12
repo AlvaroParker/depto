@@ -1,8 +1,49 @@
-import type { z } from "zod";
+import { z } from "zod";
+import { santiagoDate } from "@/lib/util/calendar";
+import type { ApiError } from "@/lib/types/api";
+import type { Participant } from "@/lib/types/participant";
 import type { PaymentProof } from "@/lib/types/payment-proof";
-import type { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
+import {
+	RecordReimbursementSchema,
+	TransferDateSchema,
+	type ExpenseReimbursementSchema,
+	type ReimbursementResultSchema,
+} from "@/lib/types/reimbursement";
 
 type ExpenseReimbursement = z.infer<typeof ExpenseReimbursementSchema>;
+
+/** What to pay, before anything is recorded. The date only helps to find a possible duplicate. */
+export const TransferPreviewInputSchema = RecordReimbursementSchema.pick({
+	amountMinor: true,
+	expenseIds: true,
+	paidOn: true,
+	paidToParticipantId: true,
+});
+
+/** On the web, whoever records the transfer states the day it was made in Chile. */
+export const RecordTransferSchema = RecordReimbursementSchema.extend({
+	confirmationToken: z.string().min(1).max(128),
+	paidOn: TransferDateSchema.refine(
+		(date) => date <= santiagoDate(),
+		"La fecha de la transferencia no puede ser futura.",
+	),
+});
+
+export const TransferApplicationInputSchema = RecordReimbursementSchema.pick({ expenseIds: true });
+export const ApplyTransferSchema = TransferApplicationInputSchema.extend({
+	confirmationToken: z.string().min(1).max(128),
+});
+
+export const VoidTransferSchema = z.object({
+	activeAllocationIds: z.array(z.number().int().positive()).max(10_000),
+});
+
+export const TransferListQuerySchema = z.object({
+	/** `open` lists what the person sent and can still resolve: unapplied or held money. */
+	filter: z.enum(["all", "sent", "received", "open"]).catch("all"),
+	page: z.coerce.number().int().min(1).max(100_000).catch(1),
+});
+export type TransferListQuery = z.infer<typeof TransferListQuerySchema>;
 
 /** One pending share that a transfer would pay, at the expense version the person reviewed. */
 export interface TransferLine {
@@ -70,4 +111,94 @@ export interface Transfer {
 	unappliedMinor: number;
 	voidedAt: string | null;
 	voidedByUserId: string | null;
+}
+
+/** Someone on either end of a transfer. Former members keep their name and their money. */
+export interface TransferPerson {
+	id: string;
+	/** Whether the person still belongs to the household. */
+	member: boolean;
+	name: string;
+}
+
+/** One row of a person's history. `direction` is theirs. */
+export interface TransferSummary {
+	amountMinor: number;
+	counterparty: TransferPerson;
+	direction: "received" | "sent";
+	/** How many expenses it pays now, counting deleted ones that hold its money. */
+	expenseCount: number;
+	/** The first few of them. */
+	expenseNames: string[];
+	hasProof: boolean;
+	heldMinor: number;
+	id: string;
+	paidOn: string | null;
+	recordedAt: string;
+	source: ExpenseReimbursement["source"];
+	unappliedMinor: number;
+	voidedAt: string | null;
+}
+
+export interface TransferListPage {
+	page: number;
+	pageSize: number;
+	total: number;
+	transfers: TransferSummary[];
+}
+
+/** A transfer with the names and current balances that explain what correcting it would do. */
+export interface TransferDetail extends Transfer {
+	creditor: TransferPerson;
+	debtor: TransferPerson;
+	/** Each expense it pays now, by share ID, as it stands today. */
+	shares: Record<string, { expenseDate: string; reimbursedMinor: number; remainingMinor: number }>;
+	/** Names of everyone who recorded, released, voided, or attached something, by user ID. */
+	userNames: Record<string, string>;
+}
+
+/** Money already sent to one person that no expense uses, across their transfers. */
+export interface UnappliedMoney {
+	amountMinor: number;
+	/** Oldest first. */
+	transferIds: string[];
+}
+
+/** A recorded transfer that could be the one being entered. */
+export interface SimilarTransfer {
+	id: string;
+	paidOn: string | null;
+	recordedAt: string;
+}
+
+/** Everything a person should see before a transfer is recorded. */
+export interface TransferReview extends TransferPreview {
+	/** Debt in the opposite direction. This transfer does not reduce it. */
+	amountDueToMeMinor: number;
+	paidToParticipant: Participant;
+	/** What the person would still owe the recipient afterwards. */
+	remainingDebtMinor: number;
+	similar: SimilarTransfer[];
+	/** Money from earlier transfers to the same person that should be applied first. */
+	unapplied: UnappliedMoney | null;
+}
+
+export interface RecordedTransfer {
+	payment: z.infer<typeof ReimbursementResultSchema>;
+	/** True when this form had already recorded it. Nothing changed now, including its proof. */
+	replayed: boolean;
+}
+
+export interface ChangedTransfer {
+	replayed: boolean;
+	transfer: Transfer;
+}
+
+export interface TransferError extends ApiError {
+	/** What can be paid at most, when the amount exceeds it. */
+	availableMinor?: number;
+	/** The review to confirm instead, when the debt changed. */
+	review?: TransferReview;
+	/** The transfer this form already recorded, when the data no longer matches it. */
+	transferId?: string;
 }

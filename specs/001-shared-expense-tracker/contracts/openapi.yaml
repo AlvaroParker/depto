@@ -14,6 +14,19 @@ servers:
 security:
   - sessionCookie: []
 components:
+  parameters:
+    TransferId: { in: path, name: transferId, required: true, schema: { type: string } }
+  responses:
+    ChangedTransfer:
+      description: Done, now or by an earlier identical request
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [replayed, transfer]
+            properties:
+              replayed: { type: boolean }
+              transfer: { $ref: "#/components/schemas/Transfer" }
   securitySchemes:
     sessionCookie:
       type: apiKey
@@ -365,6 +378,135 @@ components:
           minimum: 0
           description: Part of recordedMinor that no expense uses since shares were reopened or edited.
         voidedAt: { type: [string, "null"], format: date-time }
+    TransferSelection:
+      type: array
+      minItems: 1
+      maxItems: 100
+      uniqueItems: true
+      description: Expenses to pay, in this order.
+      items: { type: string }
+    TransferLine:
+      type: object
+      required:
+        [
+          shareId,
+          expenseId,
+          expenseVersion,
+          name,
+          expenseDate,
+          owedMinor,
+          amountMinor,
+          remainingMinor,
+        ]
+      properties:
+        shareId: { type: string }
+        expenseId: { type: string }
+        expenseVersion: { type: integer }
+        name: { type: string }
+        expenseDate: { type: string, format: date }
+        owedMinor: { type: integer, description: Debt before the transfer }
+        amountMinor: { type: integer, description: What the transfer pays }
+        remainingMinor: { type: integer, description: Debt afterwards }
+    TransferReview:
+      type: object
+      required:
+        [
+          kind,
+          amountMinor,
+          confirmationToken,
+          lines,
+          paidToParticipant,
+          remainingDebtMinor,
+          amountDueToMeMinor,
+          similar,
+          unapplied,
+        ]
+      properties:
+        kind: { const: preview }
+        amountMinor: { type: integer }
+        confirmationToken:
+          type: string
+          description: Identifies exactly these people, expenses, versions, and amounts.
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/TransferLine" }
+        paidToParticipant: { $ref: "#/components/schemas/Participant" }
+        remainingDebtMinor: { type: integer, description: Owed to that person afterwards }
+        amountDueToMeMinor: { type: integer, description: Reciprocal debt. Never offset. }
+        similar:
+          type: array
+          description: Recorded transfers to the same person that could be this one.
+          items:
+            type: object
+            required: [id, paidOn, recordedAt]
+            properties:
+              id: { type: string }
+              paidOn: { type: [string, "null"], format: date }
+              recordedAt: { type: string, format: date-time }
+        unapplied:
+          description: Money already sent to that person that no expense uses. Apply it first.
+          type: [object, "null"]
+          required: [amountMinor, transferIds]
+          properties:
+            amountMinor: { type: integer }
+            transferIds: { type: array, items: { type: string } }
+    TransferError:
+      allOf:
+        - $ref: "#/components/schemas/ApiError"
+        - type: object
+          properties:
+            availableMinor: { type: integer }
+            review: { $ref: "#/components/schemas/TransferReview" }
+            transferId: { type: string }
+    RecordedTransfer:
+      type: object
+      required: [payment, replayed]
+      properties:
+        replayed: { type: boolean }
+        payment:
+          type: object
+          description: The transfer as first recorded, plus what became of it since.
+          required:
+            [
+              id,
+              paidAt,
+              paidOn,
+              amountMinor,
+              remainingMinor,
+              proofAttached,
+              unappliedMinor,
+              voidedAt,
+              allocations,
+            ]
+          properties:
+            id: { type: string }
+            paidAt: { type: string, format: date-time, description: When it was recorded }
+            paidOn: { type: [string, "null"], format: date, description: When the money moved }
+            amountMinor: { type: integer }
+            remainingMinor: { type: integer }
+            proofAttached: { type: boolean, description: Whether it was recorded with a proof }
+            unappliedMinor: { type: integer }
+            voidedAt: { type: [string, "null"], format: date-time }
+            allocations: { type: array, items: { type: object } }
+    Transfer:
+      type: object
+      description: >-
+        A transfer, everything it was ever applied to, and where its money is now. See
+        docs/transfer-ledger.md.
+      required: [id, amountMinor, appliedMinor, heldMinor, unappliedMinor, allocations, proofs]
+      properties:
+        id: { type: string }
+        debtorId: { type: string }
+        creditorId: { type: string }
+        amountMinor: { type: integer }
+        appliedMinor: { type: integer }
+        heldMinor: { type: integer, description: Kept by deleted expenses }
+        unappliedMinor: { type: integer }
+        paidOn: { type: [string, "null"], format: date }
+        recordedAt: { type: string, format: date-time }
+        voidedAt: { type: [string, "null"], format: date-time }
+        allocations: { type: array, items: { type: object } }
+        proofs: { type: array, items: { type: object } }
     ExpenseSummary:
       type: object
       required:
@@ -1328,6 +1470,234 @@ paths:
         "413": { description: Proof exceeds 10 MB }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503": { description: Proof storage unavailable }
+  /transfers/preview:
+    post:
+      operationId: previewTransfer
+      summary: Show what an exact or partial transfer would pay, without recording it
+      description: >-
+        Session-only, like every /transfers operation. The sender is always the signed-in member of
+        the selected household. Without expenseIds the oldest pending expenses are paid first;
+        otherwise they are paid in the order given.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paidToParticipantId, amountMinor]
+              properties:
+                paidToParticipantId: { type: string }
+                amountMinor: { type: integer, minimum: 1 }
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+                paidOn:
+                  type: string
+                  format: date
+                  description: Only used to find a possible duplicate.
+      responses:
+        "200":
+          description: Lines, balance left, and everything to check before confirming
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferReview" }
+        "400": { description: "Invalid input, or the actor chose themselves" }
+        "401": { description: "Unauthenticated, including any bearer token" }
+        "404": { description: Recipient not found in this household }
+        "422":
+          description: >-
+            The amount exceeds availableMinor (INSUFFICIENT_BALANCE), or a chosen expense is not
+            pending with that person (SELECTION_UNAVAILABLE)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferError" }
+  /transfers:
+    post:
+      operationId: recordTransfer
+      summary: Record a reviewed transfer that was already made outside Depto
+      description: >-
+        Repeating the request with the same idempotencyKey, data, and file returns the original
+        transfer with its current state, even if it was released or voided. It never records twice
+        and never replaces the original proof.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [transfer]
+              properties:
+                transfer:
+                  type: string
+                  contentMediaType: application/json
+                  contentSchema:
+                    type: object
+                    required:
+                      [paidToParticipantId, amountMinor, paidOn, idempotencyKey, confirmationToken]
+                    properties:
+                      paidToParticipantId: { type: string }
+                      amountMinor: { type: integer, minimum: 1 }
+                      expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+                      paidOn:
+                        type: string
+                        format: date
+                        description: Day the money moved. Not later than today in America/Santiago.
+                      idempotencyKey: { type: string, minLength: 1, maxLength: 128 }
+                      confirmationToken: { type: string }
+                proof:
+                  type: string
+                  contentEncoding: binary
+                  description: Optional JPG, PNG, or WebP of up to 10 MB. Part of the retried data.
+      responses:
+        "200":
+          description: Already recorded by an earlier request with this key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordedTransfer" }
+        "201":
+          description: Recorded now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordedTransfer" }
+        "400": { description: Invalid data or proof }
+        "401": { description: "Unauthenticated, including any bearer token" }
+        "403": { description: The actor left the household }
+        "404": { description: Recipient not found in this household }
+        "409":
+          description: >-
+            Nothing was recorded. TRANSFER_CHANGED carries the review to confirm instead.
+            TRANSFER_CONFLICT means the key already recorded other data, in transferId.
+            INSUFFICIENT_BALANCE and SELECTION_UNAVAILABLE mean it can no longer be paid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferError" }
+        "413": { description: Proof exceeds 10 MB }
+        "503": { description: Storage unavailable. Safe to retry with the same key. }
+  /transfers/{transferId}/application/preview:
+    post:
+      operationId: previewTransferApplication
+      summary: Show which pending expenses a transfer's unapplied money would pay
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+      responses:
+        "200":
+          description: >-
+            Lines to apply. confirmationToken is null when nothing can be applied, including when a
+            chosen expense is no longer pending.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, amountMinor, lines, unappliedAfterMinor, confirmationToken]
+                properties:
+                  kind: { const: preview }
+                  amountMinor: { type: integer }
+                  unappliedAfterMinor: { type: integer }
+                  confirmationToken: { type: [string, "null"] }
+                  lines:
+                    type: array
+                    items: { $ref: "#/components/schemas/TransferLine" }
+        "404": { description: Not a transfer the actor sent }
+  /transfers/{transferId}/application:
+    post:
+      operationId: applyTransfer
+      summary: Apply a transfer's unapplied money exactly as previewed
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmationToken]
+              properties:
+                confirmationToken: { type: string }
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409":
+          { description: Something reviewed changed and nothing was applied (TRANSFER_CHANGED) }
+  /transfers/{transferId}/allocations/{allocationId}/release:
+    post:
+      operationId: releaseTransferAllocation
+      summary: Stop applying a transfer to one expense, which is owed again
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+        - { in: path, name: allocationId, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409": { description: A deleted expense holds the money (TRANSFER_HELD) }
+  /transfers/{transferId}/void:
+    post:
+      operationId: voidTransfer
+      summary: Declare that a transfer never happened. This cannot be undone.
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [activeAllocationIds]
+              properties:
+                activeAllocationIds:
+                  type: array
+                  description: Every active allocation the person reviewed. Empty if there are none.
+                  items: { type: integer }
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409":
+          description: >-
+            Nothing was voided. The allocations changed (TRANSFER_CHANGED) or a deleted expense
+            holds part of the money (TRANSFER_HELD).
+  /transfers/{transferId}/proofs:
+    post:
+      operationId: addTransferProof
+      summary: Add a proof to a recorded transfer. Repeating the same file adds nothing.
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [proof]
+              properties:
+                proof: { type: string, contentEncoding: binary }
+      responses:
+        "204": { description: Attached }
+        "400": { description: Invalid proof }
+        "404": { description: Not a transfer the actor sent }
+        "409": { description: The transfer was voided }
+        "413": { description: Proof exceeds 10 MB }
+        "503": { description: Storage unavailable }
+  /transfers/{transferId}/proofs/{proofId}:
+    get:
+      operationId: readTransferProof
+      summary: Read a transfer's proof, even after its expense was deleted or it was voided
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+        - { in: path, name: proofId, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Private image
+          content:
+            image/jpeg: { schema: { type: string, contentEncoding: binary } }
+            image/png: { schema: { type: string, contentEncoding: binary } }
+            image/webp: { schema: { type: string, contentEncoding: binary } }
+        "404": { description: "Not found, or the actor neither sent nor received the transfer" }
   /expense-shares/{shareId}/amount:
     patch:
       operationId: updateOpenExpenseShareAmount

@@ -1,0 +1,387 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+	database: null as D1Database | null,
+	receipts: null as R2Bucket | null,
+	userId: "",
+}));
+
+vi.mock("@/lib/db/bindings", () => ({
+	getBindings: () => ({ DB: state.database, RECEIPTS: state.receipts }),
+	getDatabase: () => state.database!,
+}));
+vi.mock("@/auth", () => ({
+	auth: async () => ({
+		user: { displayName: state.userId, id: state.userId, username: state.userId },
+	}),
+}));
+
+import { POST as release } from "@/app/api/transfers/[id]/allocations/[allocationId]/release/route";
+import { POST as applyMoney } from "@/app/api/transfers/[id]/application/route";
+import { GET as readProof } from "@/app/api/transfers/[id]/proofs/[proofId]/route";
+import { POST as addProof } from "@/app/api/transfers/[id]/proofs/route";
+import { POST as voidRoute } from "@/app/api/transfers/[id]/void/route";
+import { POST as preview } from "@/app/api/transfers/preview/route";
+import { POST as record } from "@/app/api/transfers/route";
+import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { findTransferDetail, listTransfers } from "@/lib/db/transfer-history";
+import type { TransferReview } from "@/lib/types/transfer";
+import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
+import { PNG_BYTES } from "../fixtures/files";
+import { insertTestHousehold, insertTestUser } from "../fixtures/households";
+import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+
+const ORIGIN = "https://expenses.example";
+const ALVARO = "participant_alvaro";
+const CAMILA = "participant_camila";
+const TRINIDAD = "participant_trinidad";
+const OTHER_PNG = Uint8Array.from([...PNG_BYTES, 0]);
+
+describe("transfers on the web", () => {
+	let bindings: TestBindings;
+	let database: D1Database;
+
+	beforeEach(async () => {
+		bindings = await createTestBindings();
+		database = bindings.database;
+		state.database = database;
+		state.receipts = bindings.receipts;
+		state.userId = "user_alvaro";
+		for (const [id, displayName, participantId, role] of [
+			["user_alvaro", "Alvaro", ALVARO, "member"],
+			["user_camila", "Camila", CAMILA, "member"],
+			["user_trinidad", "Trinidad", TRINIDAD, "admin"],
+		] as const)
+			await insertTestUser(database, { displayName, id, participantId, role });
+	});
+
+	afterEach(async () => {
+		const mismatched = await database
+			.prepare("SELECT * FROM expense_share_coverage WHERE uncovered_minor <> 0")
+			.all();
+		expect(mismatched.results).toEqual([]);
+		await bindings.dispose();
+	});
+
+	const fields = (name: string, amountMinor: number, expenseDate: string) => ({
+		amountMinor,
+		currency: "CLP" as const,
+		expenseDate,
+		kindId: "kind-other",
+		name,
+		paidByParticipantId: CAMILA,
+		participantIds: [ALVARO, CAMILA],
+	});
+
+	/** An expense Camila paid, where Alvaro owes half. */
+	const owe = async (name: string, shareMinor: number, date = "2026-07-12") =>
+		(
+			await createExpense(
+				TEST_HOUSEHOLD_ID,
+				fields(name, shareMinor * 2, date),
+				"user_camila",
+				database,
+			)
+		).unwrap().id;
+
+	const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+		new Request(ORIGIN + path, { body: JSON.stringify(body), headers, method: "POST" });
+	const params = <T>(value: T) => ({ params: Promise.resolve(value) });
+
+	const review = async (input: object): Promise<TransferReview> => {
+		const response = await preview(
+			json("/api/transfers/preview", {
+				paidOn: "2026-07-13",
+				paidToParticipantId: CAMILA,
+				...input,
+			}),
+		);
+		expect(response.status).toBe(200);
+		return (await response.json()) as TransferReview;
+	};
+
+	const submission = (transfer: object, proof?: File) => {
+		const body = new FormData();
+		body.set(
+			"transfer",
+			JSON.stringify({
+				idempotencyKey: "form",
+				paidOn: "2026-07-13",
+				paidToParticipantId: CAMILA,
+				...transfer,
+			}),
+		);
+		if (proof) body.set("proof", proof);
+		return new Request(`${ORIGIN}/api/transfers`, { body, method: "POST" });
+	};
+	const png = (bytes: Uint8Array = PNG_BYTES, name = "transferencia.png") =>
+		new File([bytes as Uint8Array<ArrayBuffer>], name, { type: "image/png" });
+
+	const send = async (transfer: object, proof?: File) => {
+		const response = await record(submission(transfer, proof));
+		return { body: (await response.json()) as Record<string, never>, status: response.status };
+	};
+	const storedFiles = async () => (await bindings.receipts.list()).objects.length;
+	const alvaro = { householdId: TEST_HOUSEHOLD_ID, participantId: ALVARO };
+	const detail = async (id: string) => (await findTransferDetail(alvaro, id)).unwrap()!;
+
+	const voidAll = async (id: string) =>
+		voidRoute(
+			json(`/api/transfers/${id}/void`, {
+				activeAllocationIds: (await detail(id)).allocations
+					.filter(({ releasedAt }) => !releasedAt)
+					.map((allocation) => allocation.id),
+			}),
+			params({ id }),
+		);
+
+	it("records the reviewed lines once, whatever is retried with the same key", async () => {
+		const older = await owe("Luz", 3_000, "2026-06-01");
+		await owe("Agua", 5_000, "2026-07-01");
+		const { confirmationToken, lines, remainingDebtMinor } = await review({ amountMinor: 4_000 });
+		expect(lines).toMatchObject([
+			{ amountMinor: 3_000, expenseId: older, remainingMinor: 0 },
+			{ amountMinor: 1_000, name: "Agua", remainingMinor: 4_000 },
+		]);
+		expect(remainingDebtMinor).toBe(4_000);
+
+		const transfer = { amountMinor: 4_000, confirmationToken };
+		const attempts = await Promise.all([send(transfer, png()), send(transfer, png())]);
+		expect(attempts.map(({ status }) => status).sort()).toEqual([200, 201]);
+		const id = (attempts[0].body.payment as { id: string }).id;
+		expect(await storedFiles()).toBe(1);
+
+		// Another file, no file, or another amount is not the same transfer, so it is not reported as one.
+		for (const [changed, proof] of [
+			[transfer, png(OTHER_PNG)],
+			[transfer, undefined],
+			[{ ...transfer, amountMinor: 5_000 }, png()],
+		] as const) {
+			expect(await send(changed, proof)).toMatchObject({
+				body: { code: "TRANSFER_CONFLICT", transferId: id },
+				status: 409,
+			});
+		}
+		expect(await storedFiles()).toBe(1);
+
+		// A very late retry tells what became of the transfer. Its proof is still the original.
+		expect((await voidAll(id)).status).toBe(200);
+		expect(await send(transfer, png())).toMatchObject({
+			body: { payment: { id, proofAttached: true, voidedAt: expect.any(String) }, replayed: true },
+			status: 200,
+		});
+		expect((await detail(id)).proofs).toHaveLength(1);
+		expect((await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().total).toBe(1);
+	});
+
+	it("stores nothing and returns the new review when the debt changed", async () => {
+		const id = await owe("Luz", 3_000);
+		const stale = await review({ amountMinor: 3_000 });
+		const rename = (name: string) =>
+			updateExpense(
+				TEST_HOUSEHOLD_ID,
+				id,
+				{ ...fields(name, 6_000, "2026-07-12"), resetPaidReimbursements: false },
+				{ householdRole: "member", source: "session", userId: "user_camila" },
+				database,
+			);
+		(await rename("Luz de julio")).unwrap();
+		const refused = await send(
+			{ amountMinor: 3_000, confirmationToken: stale.confirmationToken },
+			png(),
+		);
+		expect(refused).toMatchObject({
+			body: { code: "TRANSFER_CHANGED", review: { lines: [{ name: "Luz de julio" }] } },
+			status: 409,
+		});
+
+		// The same change after the file was uploaded, right before the payment is written.
+		const current = await review({ amountMinor: 3_000 });
+		state.receipts = {
+			delete: bindings.receipts.delete.bind(bindings.receipts),
+			put: async (key: string, value: ArrayBuffer) => {
+				const stored = await bindings.receipts.put(key, value);
+				(await rename("Luz corregida")).unwrap();
+				return stored;
+			},
+		} as unknown as R2Bucket;
+		expect(
+			await send({ amountMinor: 3_000, confirmationToken: current.confirmationToken }, png()),
+		).toMatchObject({ body: { code: "TRANSFER_CHANGED" }, status: 409 });
+		expect(await storedFiles()).toBe(0);
+		expect((await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().total).toBe(0);
+	});
+
+	it("explains amounts and selections that cannot be paid", async () => {
+		const luz = await owe("Luz", 3_000);
+		const agua = await owe("Agua", 5_000);
+		const refused = async (input: object) => {
+			const response = await preview(
+				json("/api/transfers/preview", { paidToParticipantId: CAMILA, ...input }),
+			);
+			return { body: await response.json(), status: response.status };
+		};
+		expect(await refused({ amountMinor: 8_001 })).toMatchObject({
+			body: { availableMinor: 8_000, code: "INSUFFICIENT_BALANCE" },
+			status: 422,
+		});
+		expect(await refused({ amountMinor: 3_001, expenseIds: [luz] })).toMatchObject({
+			body: { availableMinor: 3_000 },
+			status: 422,
+		});
+		(await softDeleteExpense(TEST_HOUSEHOLD_ID, agua, "user_camila", database)).unwrap();
+		expect(await refused({ amountMinor: 1_000, expenseIds: [agua, luz] })).toMatchObject({
+			body: { code: "SELECTION_UNAVAILABLE" },
+			status: 422,
+		});
+		expect(await refused({ amountMinor: 1_000, paidToParticipantId: ALVARO })).toMatchObject({
+			status: 400,
+		});
+	});
+
+	it("refuses a future day in Chile and a file that is not the image it claims", async () => {
+		await owe("Luz", 3_000);
+		vi.useFakeTimers({ now: new Date("2026-07-14T02:30:00.000Z"), toFake: ["Date"] });
+		try {
+			const { confirmationToken } = await review({ amountMinor: 1_000 });
+			const transfer = { amountMinor: 1_000, confirmationToken };
+			// Already the 14th in UTC, still the 13th in Santiago.
+			expect(await send({ ...transfer, paidOn: "2026-07-14" })).toMatchObject({
+				body: { errors: { paidOn: [expect.stringContaining("futura")] } },
+				status: 400,
+			});
+			expect(await send(transfer, png(Uint8Array.from([1, 2, 3])))).toMatchObject({ status: 400 });
+			expect(await storedFiles()).toBe(0);
+			expect(await send(transfer)).toMatchObject({ status: 201 });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("warns about money already sent before recording more", async () => {
+		const id = await owe("Luz", 3_000);
+		await owe("Agua", 5_000);
+		const first = await review({ amountMinor: 3_000, expenseIds: [id] });
+		const { body } = await send({
+			amountMinor: 3_000,
+			confirmationToken: first.confirmationToken,
+			expenseIds: [id],
+		});
+		const transferId = (body.payment as { id: string }).id;
+		expect(first).toMatchObject({ similar: [], unapplied: null });
+
+		const [allocation] = (await detail(transferId)).allocations;
+		const path = `/api/transfers/${transferId}/allocations/${allocation.id}/release`;
+		const releasing = () =>
+			release(json(path, {}), params({ allocationId: String(allocation.id), id: transferId }));
+		state.userId = "user_camila";
+		expect((await releasing()).status).toBe(404);
+		state.userId = "user_alvaro";
+		expect((await releasing()).status).toBe(200);
+
+		expect(await review({ amountMinor: 3_000 })).toMatchObject({
+			similar: [{ id: transferId, paidOn: "2026-07-13" }],
+			unapplied: { amountMinor: 3_000, transferIds: [transferId] },
+		});
+		expect((await review({ amountMinor: 3_000, paidOn: "2026-07-12" })).similar).toEqual([]);
+		const open = async (participantId: string) =>
+			(await listTransfers({ ...alvaro, participantId }, { filter: "open", page: 1 })).unwrap()
+				.total;
+		expect(await open(ALVARO)).toBe(1);
+		expect(await open(CAMILA)).toBe(0);
+
+		const stale = await applyMoney(
+			json(`/api/transfers/${transferId}/application`, { confirmationToken: "t1.other" }),
+			params({ id: transferId }),
+		);
+		expect(stale.status).toBe(409);
+	});
+
+	it("shows a transfer and its proofs only to the two people it concerns", async () => {
+		const expense = await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 3_000 });
+		const { body } = await send({ amountMinor: 3_000, confirmationToken }, png());
+		const { id } = body.payment as { id: string };
+		const proofId = String((await detail(id)).proofs[0].id);
+		const read = async (userId: string) => {
+			state.userId = userId;
+			return (
+				await readProof(
+					new Request(`${ORIGIN}/api/transfers/${id}/proofs/${proofId}`),
+					params({ id, proofId }),
+				)
+			).status;
+		};
+		expect(await read("user_trinidad")).toBe(404);
+		expect((await findTransferDetail({ ...alvaro, participantId: TRINIDAD }, id)).unwrap()).toBe(
+			null,
+		);
+		expect((await findTransferDetail({ ...alvaro, householdId: "other" }, id)).unwrap()).toBe(null);
+
+		// The file outlives the expense, and the recipient keeps their name after leaving.
+		(await softDeleteExpense(TEST_HOUSEHOLD_ID, expense, "user_camila", database)).unwrap();
+		expect(await read("user_camila")).toBe(200);
+		await database.prepare("UPDATE participants SET active = 0 WHERE id = ?").bind(CAMILA).run();
+		expect(await read("user_camila")).toBe(403);
+		expect((await listTransfers(alvaro, { filter: "open", page: 1 })).unwrap()).toMatchObject({
+			total: 1,
+			transfers: [
+				{
+					counterparty: { member: false, name: "Camila" },
+					direction: "sent",
+					expenseNames: ["Luz"],
+					hasProof: true,
+					heldMinor: 3_000,
+				},
+			],
+		});
+	});
+
+	it("adds a proof later, once per file, and never to a voided transfer", async () => {
+		await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 1_000 });
+		const { body } = await send({ amountMinor: 1_000, confirmationToken });
+		const { id } = body.payment as { id: string };
+		const attach = async (bytes?: Uint8Array) => {
+			const form = new FormData();
+			form.set("proof", png(bytes));
+			return (
+				await addProof(
+					new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
+					params({ id }),
+				)
+			).status;
+		};
+		expect(await Promise.all([attach(), attach()])).toEqual([204, 204]);
+		expect(await attach(OTHER_PNG)).toBe(204);
+		expect((await detail(id)).proofs).toHaveLength(2);
+		expect(await storedFiles()).toBe(2);
+		state.userId = "user_camila";
+		expect(await attach()).toBe(404);
+		state.userId = "user_alvaro";
+		expect((await voidAll(id)).status).toBe(200);
+		expect(await attach(Uint8Array.from([...PNG_BYTES, 1]))).toBe(409);
+		expect((await detail(id)).proofs).toHaveLength(2);
+	});
+
+	it("acts only for the signed-in member of the household the page was showing", async () => {
+		await owe("Luz", 3_000);
+		await insertTestHousehold(database, "household-other", "Otra casa", "other-");
+		await database
+			.prepare(
+				`INSERT INTO participants
+				   (id, name, slug, sort_order, active, created_at, updated_at, household_id, user_id,
+				    role, joined_at)
+				 VALUES ('other_alvaro', 'Alvaro', 'other', 9, 1, 'x', 'x', 'household-other',
+				         'user_alvaro', 'admin', 'x')`,
+			)
+			.run();
+		const input = { amountMinor: 1_000, paidToParticipantId: CAMILA };
+		const inHousehold = (household: string) =>
+			preview(json("/api/transfers/preview", input, { "x-depto-household": household }));
+		expect((await inHousehold(TEST_HOUSEHOLD_ID)).status).toBe(200);
+		expect((await inHousehold("household-other")).status).toBe(404);
+		const bearer = { authorization: `Bearer ${"a".repeat(43)}` };
+		expect((await preview(json("/api/transfers/preview", input, bearer))).status).toBe(401);
+	});
+});
