@@ -84,13 +84,15 @@ la instalación puede marcar el correo como verificado.
      "SELECT username, email, verified_email, disabled_at FROM app_users WHERE username = 'usuario'"
    ```
 
-3. Márcalo como verificado. Si el correo está vacío o es incorrecto, corrígelo en `email` antes.
+3. Si el correo está vacío o no coincide, detente. Usa el nombre de usuario y la dirección que
+   acabas de confirmar para que una modificación posterior del correo deje la operación sin efecto.
 
    ```bash
    pnpm exec wrangler d1 execute expenses-db --remote --command \
      "UPDATE app_users
       SET verified_email = email, email_verified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE username = 'usuario' AND email IS NOT NULL AND disabled_at IS NULL"
+      WHERE username = 'usuario' AND email = 'correo-confirmado@example.org' AND disabled_at IS NULL"
    ```
 
-4. Pídele que use **¿Olvidaste tu contraseña?** en la pantalla de ingreso.
+4. Comprueba que se actualizó una sola cuenta. Pídele que use **¿Olvidaste tu contraseña?** en la
+   pantalla de ingreso.
