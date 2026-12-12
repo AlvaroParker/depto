@@ -31,7 +31,7 @@ import {
 } from "@/lib/db/expected-expenses";
 import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
 import { DraftVersionSchema, ExpenseDraftVisibilitySchema } from "@/lib/types/expense-draft";
-import { AcknowledgedDuplicateIdsSchema } from "@/lib/types/expense-review";
+import { AcknowledgedDuplicatesSchema } from "@/lib/types/expense-review";
 import {
 	DraftContentInputSchema,
 	DraftDuplicateSchema,
@@ -590,8 +590,8 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{
 			draftId,
 			version,
-			acknowledgedDuplicateIds: AcknowledgedDuplicateIdsSchema.default([]).describe(
-				"expenseId de los gastos parecidos que el usuario revisó y confirmó como otras compras. Nunca los agregues sin preguntar.",
+			acknowledgedDuplicates: AcknowledgedDuplicatesSchema.default([]).describe(
+				"Copia expenseId, reason y version de cada coincidencia que el usuario revisó y confirmó como otra compra. Nunca las agregues sin preguntar.",
 			),
 		},
 		{

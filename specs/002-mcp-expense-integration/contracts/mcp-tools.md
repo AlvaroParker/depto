@@ -277,7 +277,7 @@ no tool accepts one.
 | `create_expense_draft`  | `drafts:read`, `drafts:write`                   | `content`, `idempotencyKey`, optional `receipt` or `receiptInline`                           |
 | `update_expense_draft`  | `drafts:read`, `drafts:write`                   | `draftId`, `version` and one kind of change                                                  |
 | `discard_expense_draft` | `drafts:read`, `drafts:write`                   | `draftId`, `version`                                                                         |
-| `publish_expense_draft` | `drafts:read`, `drafts:write`, `expenses:write` | `draftId`, `version`, `acknowledgedDuplicateIds?`                                            |
+| `publish_expense_draft` | `drafts:read`, `drafts:write`, `expenses:write` | `draftId`, `version`, `acknowledgedDuplicates?`                                              |
 
 A tool requires every scope listed. Writing needs `drafts:read` because each write returns the draft.
 When one is missing, request the whole list in the [challenge](#common-result).
@@ -336,8 +336,9 @@ only with `expenses:read`. Emails follow the draft's `sendEmailNotifications`, w
 
 A draft that looks like an expense already recorded returns `POSSIBLE_DUPLICATE` and stays open. With
 `expenses:read` the answer lists the `duplicates`. Show them to the user. If it is another purchase,
-publish again with each `expenseId` in `acknowledgedDuplicateIds`. A match that was not in that list
-stops the publication again. Without `expenses:read` the answer gives no details of the other expenses,
+publish again with `acknowledgedDuplicates` containing the `expenseId`, `reason` and `version` from
+each confirmed match. New matches, changes to the expense or a different matching reason stop
+publication again. Without `expenses:read` the answer gives no details of the other expenses,
 only `reviewUrl` and a challenge for that scope.
 
 ### Errors

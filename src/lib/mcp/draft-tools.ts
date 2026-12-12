@@ -24,7 +24,7 @@ import {
 	expenseDraftReviewUrl,
 	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
-import type { PossibleDuplicate } from "@/lib/types/expense-review";
+import type { AcknowledgedDuplicate, PossibleDuplicate } from "@/lib/types/expense-review";
 import { sanitizeReceiptFilename } from "@/lib/util/receipts";
 import {
 	acquireFile,
@@ -340,25 +340,25 @@ function possibleDuplicates(
 			_meta: denied._meta,
 		};
 	return mcpBusinessError(
-		`${message} Muestra las coincidencias al usuario. Solo si confirma que es otra compra, publica de nuevo con sus expenseId en acknowledgedDuplicateIds.`,
+		`${message} Muestra las coincidencias al usuario. Solo si confirma que es otra compra, publica de nuevo con expenseId, reason y version de cada coincidencia en acknowledgedDuplicates.`,
 		"POSSIBLE_DUPLICATE",
 		{ duplicates, reviewUrl },
 	);
 }
 
 export async function publishExpenseDraftTool(
-	input: { acknowledgedDuplicateIds: string[]; draftId: string; version: number },
+	input: { acknowledgedDuplicates: AcknowledgedDuplicate[]; draftId: string; version: number },
 	actor: OAuthActor,
 ) {
 	const denied = requireScopes(actor, DRAFT_PUBLISH_SCOPES);
 	if (denied) return denied;
-	const { acknowledgedDuplicateIds, draftId, version } = input;
+	const { acknowledgedDuplicates, draftId, version } = input;
 	const result = await publishDraftForActor(
 		actor,
 		draftId,
 		version,
 		undefined,
-		acknowledgedDuplicateIds,
+		acknowledgedDuplicates,
 	);
 	if (result.kind === "possible_duplicate")
 		return possibleDuplicates(result.duplicates, draftId, actor);

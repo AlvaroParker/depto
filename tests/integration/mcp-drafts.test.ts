@@ -12,7 +12,12 @@ import {
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
 import { changeSplitPreset } from "@/lib/db/split-presets";
-import { DraftReviewSchema, DraftSchema, PresetSchema } from "@/lib/mcp/draft-schemas";
+import {
+	DraftDuplicateSchema,
+	DraftReviewSchema,
+	DraftSchema,
+	PresetSchema,
+} from "@/lib/mcp/draft-schemas";
 import { ExpenseSchema } from "@/lib/mcp/schemas";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import type { OAuthScope } from "@/lib/types/oauth";
@@ -435,9 +440,9 @@ describe("MCP expense drafts and split presets", () => {
 
 	it("stops similar purchases until the user confirms them, without leaking them", async () => {
 		const camila = await connect("camila");
-		const publish = async (client: Client, acknowledgedDuplicateIds?: string[]) => {
+		const publish = async (client: Client) => {
 			const { id, version } = await create(client);
-			return { acknowledgedDuplicateIds, draftId: id, version };
+			return { draftId: id, version };
 		};
 		const first = await call(camila, "publish_expense_draft", await publish(camila));
 
@@ -447,10 +452,16 @@ describe("MCP expense drafts and split presets", () => {
 			possibleDuplicates: [match],
 			review: { ready: true },
 		});
-		expect(await fail(camila, "publish_expense_draft", repeated)).toMatchObject({
+		const stopped = await fail(camila, "publish_expense_draft", repeated);
+		expect(stopped).toMatchObject({
 			code: "POSSIBLE_DUPLICATE",
 			duplicates: [match],
 		});
+		const [{ expenseId, reason, version, currency }] = z
+			.array(DraftDuplicateSchema)
+			.parse(stopped.duplicates);
+		expect(currency).toBe("CLP");
+		const acknowledgedDuplicates = [{ expenseId, reason, version }];
 		expect(await countExpenses()).toBe(1);
 
 		// Drafts and expense creation do not include reading other expenses.
@@ -465,7 +476,7 @@ describe("MCP expense drafts and split presets", () => {
 		});
 		expect(JSON.stringify(hidden)).not.toContain(String(first.expenseId));
 
-		const confirmed = { ...repeated, acknowledgedDuplicateIds: [first.expenseId] };
+		const confirmed = { ...repeated, acknowledgedDuplicates };
 		const second = await call(blind, "publish_expense_draft", confirmed);
 		expect(second).toMatchObject({ replayed: false });
 		expect(second).not.toHaveProperty("expense");
@@ -476,7 +487,7 @@ describe("MCP expense drafts and split presets", () => {
 		});
 
 		// Confirming one match says nothing about another recorded since.
-		const third = await publish(camila, [String(first.expenseId)]);
+		const third = { ...(await publish(camila)), acknowledgedDuplicates };
 		expect(await fail(camila, "publish_expense_draft", third)).toMatchObject({
 			code: "POSSIBLE_DUPLICATE",
 			duplicates: [{ expenseId: second.expenseId }],

@@ -5,7 +5,11 @@ import {
 	ExpenseDraftPatchSchema,
 	ExpenseDraftVisibilitySchema,
 } from "@/lib/types/expense-draft";
-import type { DuplicateConfidence, DuplicateField } from "@/lib/types/expense-review";
+import {
+	type DuplicateConfidence,
+	type DuplicateField,
+	DuplicateReasonSchema,
+} from "@/lib/types/expense-review";
 import { FileMetadataSchema, ParticipantSchema } from "./schemas";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -128,6 +132,7 @@ const duplicateField = z.enum([
 
 export const DraftDuplicateSchema = z.object({
 	amountMinor: money,
+	currency: z.string(),
 	confidence: z.enum(["high", "medium", "low"] satisfies [
 		DuplicateConfidence,
 		...DuplicateConfidence[],
@@ -139,7 +144,9 @@ export const DraftDuplicateSchema = z.object({
 	merchantName: z.string().nullable(),
 	name: z.string(),
 	payerName: z.string(),
+	reason: DuplicateReasonSchema,
 	registeredByName: z.string().nullable(),
+	version: z.number().int().positive(),
 });
 
 export function toDraftDto(draft: ExpenseDraft, url: string) {

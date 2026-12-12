@@ -37,7 +37,7 @@
     opens the draft in its own household. Edit it there, confirm the old version is refused, and
     publish the current one twice. Both calls return the same `expenseId`.
 12. Publish a second draft with the same data and confirm `POSSIBLE_DUPLICATE`. Repeat with the
-    reviewed IDs in `acknowledgedDuplicateIds`.
+    reviewed `expenseId`, `reason` and `version` of each match in `acknowledgedDuplicates`.
 13. Connect with only the first four scopes. Confirm the draft tools return `INSUFFICIENT_SCOPE`, then
     connect again with the draft scopes and confirm they work.
 
