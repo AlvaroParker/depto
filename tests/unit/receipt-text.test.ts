@@ -60,6 +60,8 @@ describe("parseReceiptText", () => {
 		["Pan 1.290\nDescuentos de oferta -90", ["product", "Pan", 1_200, "1290-90"]],
 		["Queso 5.990\n- Oferta -1.000", ["product", "Queso", 4_990, "5990-1000"]],
 		["Descuento tarjeta -1.000", ["discount", 1_000]],
+		["Promo pack 1.000", ["product", "Promo pack", 1_000]],
+		["Pan 1.290\nDcto. Oferta: -90", ["product", "Pan", 1_200, "1290-90"]],
 		["Huevos (30 un) 7.990 (todos)", ["product", "Huevos (30 un)", 7_990]],
 	])("accepts %j", (text, expected) => {
 		expect(read(text)).toEqual([expected]);
@@ -76,6 +78,9 @@ describe("parseReceiptText", () => {
 		],
 		["a global promotion", "Queso 5.000\nDescuento global promoción -1.500", /toda la/],
 		["a loyalty discount", "Queso 5.990\nDescuento Club Ahorro -1.000", /toda la/],
+		["a points redemption", "Queso 5.000\nAhorro por puntos -1.000", /toda la/],
+		["an unfamiliar promotion", "Queso 5.000\nPromoción Bienvenida -1.000", /toda la/],
+		["a loyalty offer without a minus", "Queso 5.000\nPromo Club 1.000", /signo menos/],
 		["an offer above the price", "Queso 500\nAhorro -1.000", /supera el precio/],
 		["a promotion that can be from the bank", "Queso 5.990\nPromo Banco Sur -1.000", /toda la/],
 		["a prefixed card promotion", "Queso 5.990\nDescuento promoción Visa -1.000", /toda la/],
@@ -139,6 +144,7 @@ describe("parseReceiptText", () => {
 		["Pan 12.5", /pesos enteros/],
 		["Queso 5.9.90 -1.000", /precio/],
 		["Queso -1.000", /precio/],
+		["Descuento 500", /signo menos/],
 		["Total 0", /mayor que cero/],
 		["Total 1.000 -500", /total.*descuento/i],
 		["Pan 9.007.199.254.740.993", /demasiado grande/],

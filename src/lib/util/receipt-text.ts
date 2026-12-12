@@ -37,9 +37,9 @@ const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${P
 const DECIMALS = /\d[.,]\d{1,2}$|\d,\d+$/;
 /** A minus alone cannot tell us whether a price is missing or the whole purchase is cheaper. */
 const GLOBAL_DISCOUNT = /^[\s•*·–-]*(?:dcto|dscto|desc|descuento|rebaja|cupon|bonificacion)s?\b/;
-/** Words that make an offer look like one for the payment or the whole purchase. */
+/** In a positive line distinguish "Promo pack" from a promotion missing its minus. */
 const WHOLE_RECEIPT =
-	/\b(amex|banco\w*|bci|bco|boleta|cencosud|club|cmr|compra|credito|cuenta|cupon|debito|falabella|global(?:es)?|itau|master\s?card|mercado pago|medio de pago|ripley|santander|scotiabank|socios?|tarj\w*|tenpo|total|visa)\b/;
+	/\b(amex|banco\w*|bci|bco|boleta|canje\w*|cencosud|club|cmr|compra|credito|cuenta|cupon|debito|falabella|fidelidad|global(?:es)?|itau|lealtad|master\s?card|mercado pago|medio de pago|puntos?|ripley|santander|scotiabank|socios?|tarj\w*|tenpo|total|visa)\b/;
 /** A minus before or after the last amount, readable or not, even apart from it. */
 const WRITTEN_MINUS = /(?:[-−–]\s*\$?\s*\d[\d.,]*|\d\s*[-−–])\s*(?:\([^()]*\))?$/;
 
@@ -63,7 +63,9 @@ function isOffer(text: string): boolean {
  * If that prefix introduces other words too, a global discount is also plausible. */
 function plainOffer(label: string): boolean {
 	const subject = fold(label).replace(GLOBAL_DISCOUNT, "");
-	return /^[\s.:•*·–-]*(?:(?:de|en|por)\s+)?(?:oferta|promo|promocion|ahorro)s?$/.test(subject);
+	return /^[\s.:•*·–-]*(?:(?:de|en|por)\s+)?(?:oferta|promo|promocion|ahorro)s?[.:]*$/.test(
+		subject,
+	);
 }
 
 function toPesos(digits: string): number {
@@ -161,6 +163,8 @@ function parseLine(source: string, participants: Participant[]): ParsedLine {
 		return { amountMinor: price.amount, kind: "total", source };
 	}
 	if (!label) return fail("Falta el nombre antes del precio.");
+	if (!discount && GLOBAL_DISCOUNT.test(fold(label)) && !isOffer(label))
+		return fail("Escribe el descuento con signo menos junto al monto, como «Descuento -500».");
 	if (label.length > 200) return fail("El nombre admite hasta 200 caracteres.");
 	if (discount && discount.amount > price.amount) return fail("El descuento supera el precio.");
 	const item: DraftItem = {
@@ -187,8 +191,9 @@ function readOffer(
 	if (!isOffer(parsed.kind === "off" ? parsed.label : parsed.source)) return null;
 	if (parsed.kind === "off") {
 		const amount = formatMoney(parsed.amount).replace("$", "-");
-		const label = fold(parsed.label);
-		return WHOLE_RECEIPT.test(label) || (GLOBAL_DISCOUNT.test(label) && !plainOffer(label))
+		// Only an unqualified offer names the preceding product unambiguously. A
+		// store can qualify a promotion in ways we have never seen before.
+		return !plainOffer(parsed.label)
 			? {
 					error: `No sabemos si «${parsed.label}» es del producto o de toda la boleta. Para el producto, escribe «Oferta ${amount}» justo debajo. Para toda la boleta, escribe «Descuento ${amount}».`,
 					unsure: false,
@@ -198,7 +203,8 @@ function readOffer(
 	const minus = WRITTEN_MINUS.test(parsed.source);
 	if (parsed.kind === "error") return { error: parsed.error, unsure: !minus };
 	if (parsed.kind !== "line" || parsed.item.lineDiscountMinor) return null;
-	if (!minus && !plainOffer(parsed.item.label) && !GLOBAL_DISCOUNT.test(fold(parsed.item.label)))
+	const label = fold(parsed.item.label);
+	if (!minus && !plainOffer(label) && !GLOBAL_DISCOUNT.test(label) && !WHOLE_RECEIPT.test(label))
 		return null;
 	return {
 		error:

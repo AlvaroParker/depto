@@ -59,8 +59,9 @@ a normal expense exactly once.
   discarded, even with the panel closed. It stays in the memory of the tab like other unsaved edits,
   and never goes into a draft or an expense. A trailing unfinished product can wait in that panel.
   If there are products after it, correct it first to preserve the order used for rounding.
-  A promotion that might cover the whole purchase waits for clarification. Write "Oferta -500"
-  under the product or "Descuento -500" for the whole receipt.
+  Only a plain offer belongs to the preceding product automatically. Promotions with additional
+  wording, including loyalty points, wait for clarification. Write "Oferta -500" under the product
+  or "Descuento -500" for the whole receipt.
 - **Lines behind another split.** Lines, a receipt discount, or unreadable amounts written before
   choosing another split wait in "Por productos", and Back brings them back there. They stay in the
   memory of the tab and are never sent while another split is chosen. Saving asks before leaving them
