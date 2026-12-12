@@ -12,7 +12,8 @@ import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { HouseholdRegistrationInputSchema } from "@/lib/types/user";
 import { getClientAddress } from "@/lib/util/request";
 
-const RATE_LIMIT = { blockMs: 15 * 60_000, limit: 10, windowMs: 60 * 60_000 };
+const HOUR_MS = 60 * 60_000;
+const RATE_LIMIT = { blockMs: HOUR_MS, limit: 10, windowMs: HOUR_MS };
 
 function refusal(status: number, code: string, message: string) {
 	return NextResponse.json({ code, message }, { status });
@@ -58,7 +59,7 @@ export async function POST(request: Request): Promise<Response> {
 		const response = refusal(
 			429,
 			"TOO_MANY_ATTEMPTS",
-			"Hubo demasiados intentos desde tu conexión. Espera 15 minutos e inténtalo nuevamente.",
+			"Hubo demasiados intentos desde tu conexión. Espera una hora e inténtalo nuevamente.",
 		);
 		response.headers.set("Retry-After", String(RATE_LIMIT.blockMs / 1000));
 		return response;

@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 
-export default function RegisterError({ reset }: { error: Error; reset: () => void }) {
+export default function RegisterError({ retry }: { retry: () => void }) {
 	return (
 		<div className="grid min-h-screen place-items-center px-5">
 			<div className="border-line bg-paper max-w-md rounded-3xl border p-8 text-center">
@@ -10,7 +10,7 @@ export default function RegisterError({ reset }: { error: Error; reset: () => vo
 				<p className="text-ink-muted mt-3 mb-6 text-sm">
 					Revisa tu conexión y vuelve a intentarlo. Abrir el enlace no gasta la invitación.
 				</p>
-				<Button onClick={reset}>Volver a intentar</Button>
+				<Button onClick={retry}>Volver a intentar</Button>
 			</div>
 		</div>
 	);

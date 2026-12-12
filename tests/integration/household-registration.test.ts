@@ -103,7 +103,20 @@ describe("household registration without an account", () => {
 			.first<Record<"accounts" | "households" | "kinds" | "members" | "used", number>>();
 	}
 
-	const ONE_HOUSEHOLD = { accounts: 1, households: 1, kinds: 17, members: 1, used: 0 };
+	const ONE_HOUSEHOLD = {
+		accounts: 1,
+		households: 1,
+		kinds: DEFAULT_EXPENSE_KINDS.length,
+		members: 1,
+		used: 0,
+	};
+	const AFTER_CREATION = {
+		accounts: 2,
+		households: 2,
+		kinds: DEFAULT_EXPENSE_KINDS.length * 2,
+		members: 2,
+		used: 1,
+	};
 
 	it.each([undefined, "", "private", "PUBLIC", "invite-only"])(
 		"keeps registration closed when the mode is %j, even with a valid link",
@@ -135,11 +148,10 @@ describe("household registration without an account", () => {
 		expect(kinds.results.map(({ name }) => name)).toEqual(
 			DEFAULT_EXPENSE_KINDS.map(({ name }) => name),
 		);
-		const after = { accounts: 2, households: 2, kinds: 34, members: 2, used: 1 };
-		expect(await totals()).toEqual(after);
+		expect(await totals()).toEqual(AFTER_CREATION);
 
 		expect((await post({ ...person("carla"), token })).status).toBe(410);
-		expect(await totals()).toEqual(after);
+		expect(await totals()).toEqual(AFTER_CREATION);
 	});
 
 	it("lets only one of two simultaneous registrations use a link", async () => {
@@ -151,7 +163,7 @@ describe("household registration without an account", () => {
 			"created",
 			"invalid_invitation",
 		]);
-		expect(await totals()).toEqual({ accounts: 2, households: 2, kinds: 34, members: 2, used: 1 });
+		expect(await totals()).toEqual(AFTER_CREATION);
 	});
 
 	it("creates one account when the same person submits twice, and keeps the spare link", async () => {
@@ -163,7 +175,7 @@ describe("household registration without an account", () => {
 			"created",
 			"username_taken",
 		]);
-		expect(await totals()).toEqual({ accounts: 2, households: 2, kinds: 34, members: 2, used: 1 });
+		expect(await totals()).toEqual(AFTER_CREATION);
 	});
 
 	it("leaves nothing behind when the link is revoked while the form is being processed", async () => {
@@ -223,7 +235,7 @@ describe("household registration without an account", () => {
 		}
 		const limited = await post(person("carla"));
 		expect(limited.status).toBe(429);
-		expect(limited.headers.get("retry-after")).toBe("900");
+		expect(limited.headers.get("retry-after")).toBe("3600");
 		expect((await post(person("carla"), { "cf-connecting-ip": "203.0.113.11" })).status).toBe(201);
 	});
 
