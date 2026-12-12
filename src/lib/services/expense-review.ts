@@ -13,7 +13,7 @@ import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { type HouseholdBalance, listHouseholdBalances } from "@/lib/db/expense-review";
 import {
 	type ExpenseCreationExtras,
-	findExpenseById,
+	findExpenseForReview,
 	previewExpenseUpdate,
 } from "@/lib/db/expenses";
 import { foldText } from "@/lib/db/text-fold";
@@ -22,7 +22,6 @@ import {
 	createIdempotentExpenseForActor,
 	type ExpenseServiceDependencies,
 } from "@/lib/services/expenses";
-import { findStoredReceipt } from "@/lib/services/files";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import {
 	type ExpenseCreateInput,
@@ -41,7 +40,6 @@ import type {
 	PersonImpact,
 	PossibleDuplicate,
 } from "@/lib/types/expense-review";
-import type { StoredReceipt } from "@/lib/types/receipt";
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 import { expenseFacts, receiptLineFacts, splitLabel } from "@/lib/util/expense-review";
 import { withoutDepartureNote } from "@/lib/util/participant-names";
@@ -236,6 +234,9 @@ function describeImpact(
 				isViewer: id === viewerId,
 				name,
 				paymentMinor: change?.paymentMinor ?? 0,
+				proofFilename: change?.proofRemoved
+					? expense.shares.find((share) => share.participant.id === id)?.paymentProof?.filename
+					: undefined,
 				proofRemoved: change?.proofRemoved ?? false,
 				shareAfterMinor: change?.shareAfterMinor ?? null,
 				shareBeforeMinor: change?.shareBeforeMinor ?? null,
@@ -310,7 +311,7 @@ function factsAfter(
 	kindName: string,
 	household: HouseholdBalance[],
 ): ExpenseFacts {
-	const paid = new Map(before.people.map(({ id, paidMinor }) => [id, paidMinor]));
+	const recorded = new Map(before.people.map((person) => [person.id, person]));
 	const { attachment, receiptLines } = before;
 	return {
 		amountMinor: input.amountMinor,
@@ -331,7 +332,8 @@ function factsAfter(
 						{
 							id,
 							name,
-							paidMinor: (paid.get(id) ?? 0) - change.paymentMinor,
+							paidMinor: (recorded.get(id)?.paidMinor ?? 0) - change.paymentMinor,
+							proof: change.proofRemoved ? null : recorded.get(id)?.proof,
 							shareMinor: change.shareAfterMinor,
 						},
 					];
@@ -376,13 +378,11 @@ export async function reviewExpenseCorrection(
 	database: D1Database = getDatabase(),
 	openedVersion?: number,
 ): Promise<CorrectionReviewResult> {
-	const found = await findExpenseById(actor.householdId, expenseId, database);
+	const found = await findExpenseForReview(actor.householdId, expenseId, database);
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
 	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
-	const attachment = await findStoredReceipt(actor.householdId, expenseId, database);
-	if (attachment.err) return { kind: "storage_error" };
 	const stale = openedVersion !== undefined && openedVersion !== expense.version;
 	let household: HouseholdBalance[];
 	try {
@@ -390,15 +390,7 @@ export async function reviewExpenseCorrection(
 	} catch {
 		return { kind: "storage_error" };
 	}
-	const planned = await planCorrection(
-		actor,
-		expense,
-		attachment.val,
-		correction,
-		stale,
-		household,
-		database,
-	);
+	const planned = await planCorrection(actor, expense, correction, stale, household, database);
 	if (
 		stale &&
 		(planned.kind === "forbidden" ||
@@ -417,7 +409,6 @@ export async function reviewExpenseCorrection(
 async function planCorrection(
 	actor: AuthenticatedActor,
 	expense: ExpenseDetail,
-	attachment: StoredReceipt | null,
 	correction: ExpenseCorrection,
 	stale: boolean,
 	household: HouseholdBalance[],
@@ -508,7 +499,7 @@ async function planCorrection(
 		kind: "review",
 		review: {
 			after: factsAfter(before, input, changes, kind?.val?.name ?? expense.kind.name, household),
-			attachment,
+			attachment: before.attachment,
 			before,
 			input: { ...input, resetPaidReimbursements: preview.requiresPaidReset },
 			people: describeImpact(
@@ -536,7 +527,7 @@ export async function reviewExpenseDeletion(
 	expenseId: string,
 	database: D1Database = getDatabase(),
 ): Promise<DeletionReviewResult> {
-	const found = await findExpenseById(actor.householdId, expenseId, database);
+	const found = await findExpenseForReview(actor.householdId, expenseId, database);
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };

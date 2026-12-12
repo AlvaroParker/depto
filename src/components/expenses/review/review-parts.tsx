@@ -92,15 +92,16 @@ function PaymentConsequence({
 	if (person.paymentMinor === 0 && !person.proofRemoved) return null;
 	const amount = formatMoney(person.paymentMinor, currency);
 	const whose = person.isViewer ? "tu" : "su";
+	const proof = person.proofFilename ? ` «${person.proofFilename}»` : "";
 	return (
 		<p className="text-warning-strong mt-2 flex gap-2 text-sm leading-5">
 			<Undo2 aria-hidden className="mt-0.5 shrink-0" size={16} />
-			<span className="min-w-0">
+			<span className="min-w-0 [overflow-wrap:anywhere]">
 				{action === "delete"
 					? `Lo pagado por ${whose} parte (${amount}) deja de contar. Sigue en el historial.`
 					: person.paymentMinor > 0
-						? `Se anula lo pagado por ${whose} parte: ${amount}${person.proofRemoved ? ". También se quita su comprobante" : ""}.`
-						: `Se quita ${whose} comprobante de pago.`}
+						? `Se anula lo pagado por ${whose} parte: ${amount}${person.proofRemoved ? `. También se quita ${whose} comprobante${proof}` : ""}.`
+						: `Se quita ${whose} comprobante de pago${proof}.`}
 				{action === "correct" && !person.active && person.paymentMinor > 0
 					? " Como ya no está en la casa, no podrá registrarlo otra vez."
 					: null}
@@ -205,9 +206,7 @@ export function StaleNotice({
 					<FieldChanges changes={changes} />
 				</div>
 			) : (
-				<p className="mt-1">
-					Cambió un detalle que no aparece aquí, como el folio o un comprobante de pago.
-				</p>
+				<p className="mt-1">Cambió un detalle que no aparece aquí, como el folio.</p>
 			)}
 			<a
 				className="text-warning-strong focus-visible:outline-ink -mb-2 inline-flex min-h-11 items-center gap-1.5 font-semibold underline-offset-4 hover:underline focus-visible:outline-2"

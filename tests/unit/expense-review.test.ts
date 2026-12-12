@@ -4,8 +4,10 @@ import type { ExpenseFacts } from "@/lib/types/expense-review";
 import {
 	competingChanges,
 	correctionChanges,
+	describeFieldChanges,
 	describeOutsideChanges,
 	expenseFacts,
+	requiresCorrectionReview,
 } from "@/lib/util/expense-review";
 
 const people = ["ana", "beto"].map((id, sortOrder) => ({ id, name: id, slug: id, sortOrder }));
@@ -83,6 +85,40 @@ it("names the receipt lines as competing when both people added or removed them 
 	// Only their name changed, and the correction keeps it.
 	const renamed = { name: "Queso" };
 	expect(competing(plain, { ...plain, ...renamed }, { ...itemized("té"), ...renamed })).toEqual([]);
+});
+
+it("reviews exchanged products even at equal totals and identifies repeated labels and default recipients", () => {
+	const before = expenseFacts(stored);
+	before.people.push({ id: "luz", name: "Luz", paidMinor: 0, shareMinor: 1001 });
+	const line = { charge: false, label: "Pan", lineDiscountMinor: 0, priceMinor: 1001 };
+	before.amountMinor = 2002;
+	before.receiptLines = {
+		discountMinor: 0,
+		lines: [
+			{ ...line, id: "one", recipientIds: null },
+			{ ...line, id: "two", recipientIds: ["luz"] },
+		],
+		recipientIds: ["ana", "beto"],
+	};
+	const after = structuredClone(before);
+	const [one, two] = after.receiptLines!.lines;
+	one.label = "Pan de molde";
+	expect(requiresCorrectionReview({ before, after, people: [] })).toBe(false);
+	one.label = "Pan";
+	[one.recipientIds, two.recipientIds] = [two.recipientIds, one.recipientIds];
+	expect(requiresCorrectionReview({ before, after, people: [] })).toBe(true);
+	expect(describeFieldChanges(before, after)).toMatchObject([
+		{
+			label: expect.stringContaining("Línea 1"),
+			before: expect.stringContaining("ana y beto"),
+			after: "Luz",
+		},
+		{
+			label: expect.stringContaining("Línea 2"),
+			before: "Luz",
+			after: expect.stringContaining("ana y beto"),
+		},
+	]);
 });
 
 describe("correction changes", () => {

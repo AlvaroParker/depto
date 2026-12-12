@@ -8,7 +8,7 @@ import type {
 	ReceiptLineFacts,
 } from "@/lib/types/expense-review";
 import { formatCount, formatExpenseDate, formatFileSize, formatMoney } from "@/lib/util/format";
-import { participantNames } from "@/lib/util/participant-names";
+import { comparableName, participantNames } from "@/lib/util/participant-names";
 import { type ReceiptVersion, receiptVersion } from "@/lib/util/receipt-lines";
 
 const SPLIT_LABELS: Record<ExpenseSplitMode, string> = {
@@ -46,9 +46,7 @@ export function expenseFacts(
 	const receipt = receiptVersion(expense);
 	return {
 		amountMinor: expense.amountMinor,
-		attachment: expense.receiptFilename
-			? { filename: expense.receiptFilename, sizeBytes: expense.receiptSizeBytes ?? 0 }
-			: null,
+		attachment: expense.reviewedReceipt ?? null,
 		currency: expense.currency,
 		description: expense.description,
 		expenseDate: expense.expenseDate,
@@ -60,11 +58,49 @@ export function expenseFacts(
 			id: share.participant.id,
 			name: names.get(share.participant.id) ?? share.participant.name,
 			paidMinor: share.reimbursedMinor ?? 0,
+			proof: share.paymentProof?.uploadId
+				? {
+						filename: share.paymentProof.filename,
+						id: share.paymentProof.uploadId,
+						sizeBytes: share.paymentProof.sizeBytes,
+					}
+				: null,
 			shareMinor: share.shareAmountMinor,
 		})),
 		receiptLines: receipt && receiptLineFacts(receipt),
 		splitLabel: splitLabel(expense.splitMode, Boolean(expense.itemization)),
 	};
+}
+
+/** A swap between equal-priced products changes the assignment even when every total stays put.
+ * Include the line order and default/explicit choice, but allow a simple rename without a stop. */
+function lineAssignments(receipt: ExpenseFacts["receiptLines"]) {
+	if (!receipt) return null;
+	return JSON.stringify([
+		receipt.discountMinor,
+		[...receipt.recipientIds].sort(),
+		receipt.lines.map((line) => [
+			line.id,
+			line.charge,
+			line.priceMinor,
+			line.lineDiscountMinor,
+			line.recipientIds && [...line.recipientIds].sort(),
+		]),
+	]);
+}
+
+export function requiresCorrectionReview({
+	after,
+	before,
+	people,
+}: Pick<ExpenseCorrectionReview, "after" | "before" | "people">): boolean {
+	return (
+		people.length > 0 ||
+		after.amountMinor !== before.amountMinor ||
+		after.payerName !== before.payerName ||
+		after.splitLabel !== before.splitLabel ||
+		lineAssignments(after.receiptLines) !== lineAssignments(before.receiptLines)
+	);
 }
 
 export interface FactChange {
@@ -88,31 +124,48 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	}
 	const money = (amount: number) => formatMoney(amount, after.currency);
 	const names = new Map([...before.people, ...after.people].map(({ id, name }) => [id, name]));
-	const people = (ids: string[] | null) =>
-		ids
-			? listFormat.format(ids.map((id) => names.get(id) ?? "Otra persona").sort())
-			: "Todas las personas del recibo";
-	const parts = (line: ReceiptLineFacts) => [
+	const people = (ids: string[]) =>
+		listFormat.format(ids.map((id) => names.get(id) ?? "Otra persona").sort());
+	const parts = (line: ReceiptLineFacts, defaults: string[]) => [
 		line.label,
 		money(line.priceMinor),
 		line.lineDiscountMinor ? `Oferta de ${money(line.lineDiscountMinor)}` : "Sin oferta",
 		line.charge ? "Cargo" : "Producto",
-		people(line.recipientIds),
+		line.recipientIds ? people(line.recipientIds) : `Por defecto · ${people(defaults)}`,
 	];
 	/** The name is already the title of the row, and an offer or a charge is the exception. */
-	const summary = (line: ReceiptLineFacts) =>
-		parts(line)
+	const summary = (line: ReceiptLineFacts, defaults: string[]) =>
+		parts(line, defaults)
 			.slice(1)
 			.filter((part) => part !== "Sin oferta" && part !== "Producto")
 			.join(" · ");
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
+	const labels = new Map<string, Set<string>>();
+	for (const line of [...was.lines, ...is.lines]) {
+		const name = comparableName(line.label);
+		const ids = labels.get(name) ?? new Set();
+		ids.add(line.id);
+		labels.set(name, ids);
+	}
+	const oldOrder = was.lines.filter((line) => current.has(line.id));
+	const newOrder = is.lines.filter((line) => previous.has(line.id));
+	const moved = new Set(
+		oldOrder.filter((line, i) => line.id !== newOrder[i].id).map((line) => line.id),
+	);
 	const lines = [...new Set([...previous.keys(), ...current.keys()])].flatMap((id) => {
 		const [old, next] = [previous.get(id), current.get(id)];
-		const row = { key: `line:${id}`, label: `Línea «${(old ?? next)!.label}»` };
-		if (!old) return [{ ...row, after: summary(next!), before: "No estaba" }];
-		if (!next) return [{ ...row, after: "Se quita", before: summary(old) }];
-		const [oldParts, nextParts] = [parts(old), parts(next)];
+		const line = (old ?? next)!;
+		const repeated = labels.get(comparableName(line.label))!.size > 1;
+		const position = repeated ? ` ${(old ? was : is).lines.indexOf(line) + 1}` : "";
+		const row = { key: `line:${id}`, label: `Línea${position} «${line.label}»` };
+		if (!old) return [{ ...row, after: summary(next!, is.recipientIds), before: "No estaba" }];
+		if (!next) return [{ ...row, after: "Se quita", before: summary(old, was.recipientIds) }];
+		const [oldParts, nextParts] = [parts(old, was.recipientIds), parts(next, is.recipientIds)];
+		if (moved.has(id)) {
+			oldParts.push(`Posición ${was.lines.indexOf(old) + 1}`);
+			nextParts.push(`Posición ${is.lines.indexOf(next) + 1}`);
+		}
 		const differs = oldParts.map((part, index) => part !== nextParts[index]);
 		const pick = (values: string[]) => values.filter((_, index) => differs[index]).join(" · ");
 		return differs.includes(true)
@@ -136,13 +189,19 @@ function describeLineChanges(before: ExpenseFacts, after: ExpenseFacts): FactCha
 	];
 }
 
+function fileChange(before: ExpenseFacts["attachment"], after: ExpenseFacts["attachment"]) {
+	const file = (value: ExpenseFacts["attachment"]) =>
+		value ? `${value.filename} · ${formatFileSize(value.sizeBytes)}` : "Sin comprobante";
+	const replaced = before && after && before.id !== after.id && file(before) === file(after);
+	return {
+		before: file(before),
+		after: replaced ? `Otro archivo · ${file(after)}` : file(after),
+	};
+}
+
 /** The fields that differ, in the order people read an expense. People are compared separately. */
 export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts): FactChange[] {
 	const money = (amount: number) => formatMoney(amount, after.currency);
-	const file = (attachment: ExpenseFacts["attachment"]) =>
-		attachment
-			? `${attachment.filename} · ${formatFileSize(attachment.sizeBytes)}`
-			: "Sin comprobante";
 	const rows: FactChange[] = [
 		{ after: after.name, before: before.name, key: "name", label: "Nombre" },
 		{
@@ -173,8 +232,7 @@ export function describeFieldChanges(before: ExpenseFacts, after: ExpenseFacts):
 			label: "Descripción",
 		},
 		{
-			after: file(after.attachment),
-			before: file(before.attachment),
+			...fileChange(before.attachment, after.attachment),
 			key: "attachment",
 			label: "Comprobante",
 		},
@@ -205,6 +263,12 @@ export function describeOutsideChanges(before: ExpenseFacts, after: ExpenseFacts
 				before: money(was?.paidMinor ?? 0),
 				key: `paid:${id}`,
 				label: `Pagado por ${name}`,
+			});
+		if (was?.proof?.id !== is?.proof?.id)
+			rows.push({
+				...fileChange(was?.proof ?? null, is?.proof ?? null),
+				key: `proof:${id}`,
+				label: `Comprobante de pago de ${name}`,
 			});
 		return rows;
 	});

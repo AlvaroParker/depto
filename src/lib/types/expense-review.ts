@@ -136,7 +136,7 @@ export interface ReceiptLineFacts {
 /** What an expense says at one point in time, ready to compare with another version of it. */
 export interface ExpenseFacts {
 	amountMinor: number;
-	attachment: Omit<StoredReceipt, "id"> | null;
+	attachment: StoredReceipt | null;
 	currency: string;
 	description: string | null;
 	expenseDate: string;
@@ -144,7 +144,14 @@ export interface ExpenseFacts {
 	merchantName: string | null;
 	name: string;
 	payerName: string;
-	people: Array<{ id: string; name: string; paidMinor: number; shareMinor: number }>;
+	people: Array<{
+		id: string;
+		name: string;
+		paidMinor: number;
+		/** Only the file on this share, never the proof of a separate transfer. */
+		proof?: StoredReceipt | null;
+		shareMinor: number;
+	}>;
 	/** Receipt lines, when they decide the split. */
 	receiptLines: {
 		discountMinor: number;
@@ -168,6 +175,7 @@ export interface PersonImpact {
 	name: string;
 	/** Recorded payments that a correction reverses, or that a deletion stops counting. */
 	paymentMinor: number;
+	proofFilename?: string;
 	proofRemoved: boolean;
 	/** Null when the person has no part in that version of the expense. */
 	shareAfterMinor: number | null;

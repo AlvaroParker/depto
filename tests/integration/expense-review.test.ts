@@ -6,6 +6,7 @@ import { GET as getReceipt, PUT as putReceipt } from "@/app/api/expenses/[id]/re
 import { POST as reviewExpense } from "@/app/api/expenses/[id]/review/route";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpenseDraft } from "@/lib/db/expense-drafts";
+import { attachSharePaymentProof } from "@/lib/db/expense-shares";
 import { findExpenseById } from "@/lib/db/expenses";
 import { endHouseholdMembership } from "@/lib/db/households";
 import { recordReimbursement } from "@/lib/db/reimbursements";
@@ -711,6 +712,43 @@ describe("expense reviews", () => {
 		const attached = async (id: string) =>
 			(await reviewCorrection(await read(id), {})).body.attachment;
 		const files = async () => (await bindings.receipts.list()).objects.length;
+
+		it("identifies replaced receipts and share proofs even if filenames and sizes match", async () => {
+			const expense = await record();
+			const share = expense.shares.find(({ participant }) => participant.id === CAMILA)!;
+			const attachProof = async (objectKey: string) => {
+				const result = await attachSharePaymentProof(
+					HOME,
+					share.id,
+					{
+						contentType: "image/png",
+						filename: "pago.png",
+						objectKey,
+						sizeBytes: PNG_BYTES.byteLength,
+					},
+					{ id: "camila", participantId: CAMILA },
+				);
+				expect(result.unwrap().kind).toBe("updated");
+			};
+			await attachProof("fixture/first-payment");
+			expect((await upload(expense.id, "feria.png")).ok).toBe(true);
+			const correction = { amountMinor: 10500 };
+			const { body: first } = await reviewCorrection(expense, correction);
+			await attachProof("fixture/new-payment");
+			expect((await upload(expense.id, "feria.png", first.attachment!.id)).ok).toBe(true);
+			expect((await save(expense.id, first)).status).toBe(409);
+
+			const { body: next } = await reviewCorrection(expense, correction);
+			expect(JSON.stringify(next)).not.toContain("fixture/");
+			expect(describeOutsideChanges(first.before, next.before)).toMatchObject([
+				{ key: "attachment", after: expect.stringContaining("feria.png") },
+				{ key: `proof:${CAMILA}`, after: expect.stringContaining("pago.png") },
+			]);
+			expect(next.people.find(({ id }) => id === CAMILA)).toMatchObject({
+				proofRemoved: true,
+				proofFilename: "pago.png",
+			});
+		});
 
 		it("lets only one of two simultaneous replacements through and keeps its file", async () => {
 			const { id } = await record();

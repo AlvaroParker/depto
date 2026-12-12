@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
-import { startTransition, useState } from "react";
+import { startTransition, useLayoutEffect, useRef, useState } from "react";
 import { ReviewActions } from "@/components/expenses/review/review-parts";
 import { Dialog } from "@/components/ui/dialog";
 import { uploadReceipt } from "@/lib/api/receipts";
@@ -158,6 +158,14 @@ export function ReceiptReplacementDialog({
 	progress: number | null;
 	question: ReplacementQuestion | null;
 }) {
+	const comparison = useRef<HTMLDivElement>(null);
+	const changedUpload = question?.changed ? question.current.id : null;
+	useLayoutEffect(() => {
+		// A second Enter must not authorize replacement of a newly arrived file.
+		if (!changedUpload) return;
+		comparison.current?.focus({ preventScroll: true });
+		comparison.current?.scrollIntoView?.({ block: "start" });
+	}, [changedUpload]);
 	return (
 		<Dialog
 			description={
@@ -174,8 +182,18 @@ export function ReceiptReplacementDialog({
 		>
 			{question ? (
 				<div className="grid min-w-0 gap-5">
-					{/* Announced again when a retry finds yet another file. */}
-					<div aria-live="polite">
+					<div
+						aria-label={
+							changedUpload
+								? "El comprobante cambió. Revisa los dos archivos."
+								: "Archivos a comparar"
+						}
+						className="focus-visible:outline-accent min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
+						data-dialog-initial-focus={changedUpload ? "" : undefined}
+						ref={comparison}
+						role="group"
+						tabIndex={-1}
+					>
 						<ReceiptReplacement {...question} key={question.current.id} />
 					</div>
 					<ReviewActions

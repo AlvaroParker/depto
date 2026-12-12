@@ -29,6 +29,7 @@ import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { createId } from "@/lib/util/ids";
 import { receiptDiscount, reviseReceipt } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
@@ -85,6 +86,7 @@ interface ShareRow {
 	participant_sort_order: number;
 	proof_content_type: PaymentProofContentType | null;
 	proof_filename: string | null;
+	proof_object_key?: string | null;
 	proof_size_bytes: number | null;
 	proof_uploaded_at: string | null;
 	proof_uploaded_by_user_id: string | null;
@@ -294,6 +296,7 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 async function findShares(
 	database: D1Database,
 	expenseIds: string[],
+	reviewFiles = false,
 ): Promise<Map<string, ExpenseShare[]>> {
 	const grouped = new Map<string, ExpenseShare[]>();
 	if (expenseIds.length === 0) return grouped;
@@ -304,6 +307,7 @@ async function findShares(
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,
+			        ${reviewFiles ? "proof.object_key AS proof_object_key," : ""}
 			        proof.filename AS proof_filename, proof.content_type AS proof_content_type,
 			        proof.size_bytes AS proof_size_bytes, proof.uploaded_at AS proof_uploaded_at,
 			        proof.uploaded_by_user_id AS proof_uploaded_by_user_id
@@ -317,7 +321,10 @@ async function findShares(
 		.all<ShareRow>();
 	for (const row of result.results) {
 		const shares = grouped.get(row.expense_id) ?? [];
-		shares.push(mapShare(row));
+		const share = mapShare(row);
+		if (share.paymentProof && row.proof_object_key)
+			share.paymentProof.uploadId = await sha256Base64Url(row.proof_object_key);
+		shares.push(share);
 		grouped.set(row.expense_id, shares);
 	}
 	return grouped;
@@ -327,6 +334,7 @@ async function findExpense(
 	database: D1Database,
 	householdId: string,
 	id: string,
+	reviewFiles = false,
 ): Promise<ExpenseDetail | null> {
 	const row = await database
 		.prepare(
@@ -336,10 +344,21 @@ async function findExpense(
 		.first<ExpenseRow>();
 	if (!row) return null;
 	const [shares, reimbursements] = await Promise.all([
-		findShares(database, [id]),
+		findShares(database, [id], reviewFiles),
 		expenseReimbursements(database, id),
 	]);
-	return { ...mapDetail(row, shares.get(id) ?? []), reimbursements };
+	const detail = mapDetail(row, shares.get(id) ?? []);
+	if (reviewFiles) {
+		detail.reviewedReceipt =
+			row.receipt_object_key && row.receipt_filename && row.receipt_size_bytes
+				? {
+						filename: row.receipt_filename,
+						id: await sha256Base64Url(row.receipt_object_key),
+						sizeBytes: row.receipt_size_bytes,
+					}
+				: null;
+	}
+	return { ...detail, reimbursements };
 }
 
 /** Writes that must commit in the same transaction as the new expense, or not at all. */
@@ -631,6 +650,15 @@ export async function createExpenseIdempotently(
 			throw cause;
 		}
 	});
+}
+
+/** Read the receipt with the version it belongs to. The browser gets upload IDs, never R2 keys. */
+export async function findExpenseForReview(
+	householdId: string,
+	id: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<ExpenseDetail | null, DbError>> {
+	return safeDbCall(() => findExpense(database, householdId, id, true));
 }
 
 export async function findExpenseById(

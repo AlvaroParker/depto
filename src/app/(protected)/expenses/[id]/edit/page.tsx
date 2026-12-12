@@ -8,7 +8,7 @@ import { canManageHousehold } from "@/lib/const/roles";
 import { DeleteExpenseButton } from "@/components/expenses/delete-expense-button";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
-import { findExpenseById } from "@/lib/db/expenses";
+import { findExpenseForReview } from "@/lib/db/expenses";
 import { findAvailablePayersForExpense, findParticipantsForExpense } from "@/lib/db/participants";
 import { readPresetCatalog } from "@/lib/db/split-presets";
 import { expenseFacts } from "@/lib/util/expense-review";
@@ -20,7 +20,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 	const { actor, membership } = await requireHouseholdPage();
 	const id = (await params).id;
 	const [expense, participants, payers, expenseKinds, presets] = await Promise.all([
-		findExpenseById(actor.householdId, id),
+		findExpenseForReview(actor.householdId, id),
 		findParticipantsForExpense(actor.householdId, id),
 		findAvailablePayersForExpense(actor.householdId, id),
 		listExpenseKinds(actor.householdId),

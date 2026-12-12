@@ -50,7 +50,9 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   them to the current expense, so saving a new name never restores an old total.
 - **Receipt lines.** `division.opened` is the receipt as the person opened it. When the expense
   changed since `openedVersion`, only the lines, discount, people, and payer they edited replace the
-  stored ones. Lines are matched by ID. The total becomes the sum of the result.
+  stored ones. Lines are matched by ID. The total becomes the sum of the result. Swapping
+  products at the same price still requires review. Repeated product labels include the line
+  number. A line using the default group names the people in that group.
 - **Competing edits.** Where both people changed the same thing, the review lists it under "Cambios
   que reemplazas" and the button says "Guardar mi versión". Names, prices, offers, charges, and the
   people of each line are compared, even when every total stays the same.
@@ -67,7 +69,10 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   was opened. Other edits save directly, still against the version on screen.
 - **Stale reviews.** Recording a payment changes the version. If the write answers
   `409 VERSION_CONFLICT`, the client requests a new review, shows what changed, and asks again.
-  Closing a review accepts nothing: the next one is compared with the opened version again.
+  Closing a review accepts nothing. The next one is compared with the opened version again.
+  Opaque upload IDs distinguish replacements even when the name and size match. The review
+  names the current share proof if the correction would remove it. Proofs on separate transfers
+  stay with those transfers.
 - **Lost answers.** The form says when it cannot confirm a save. A retry reviews the stored expense
   first, so a correction that went through is not applied twice.
 - **Permissions.** Any member can correct an expense. Only an admin, in the app, can recalculate an
@@ -82,7 +87,8 @@ here, because a payment recorded during the upload would stop it for no reason.
 
 - **Nothing newer is lost.** The write checks the stored file in the same statement that replaces it.
   If it is another one, the answer is `409 RECEIPT_CHANGED` with the current file and the person
-  decides again. The answer to a saved correction is never used to update what was reviewed.
+  decides again. Focus returns to the file comparison each time, so pressing Enter again cannot
+  confirm a new file. The answer to a saved correction is never used to update what was reviewed.
 - **Cleanup.** The previous object is deleted only after D1 confirms that nothing uses it. If D1 does
   not say whether the write happened, both objects stay and the answer is
   `503 RECEIPT_UNCONFIRMED`. That can leave an unused object behind. `RECEIPT_NOT_SAVED` is certain.

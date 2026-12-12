@@ -92,6 +92,10 @@ test("shows every newer file before replacing it", async ({ page }) => {
 	await attachElsewhere("de-trinidad.pdf");
 	await dialog.getByRole("button", { name: "Reemplazar comprobante" }).click();
 	await expect(dialog.getByText("de-trinidad.pdf")).toBeVisible();
+	// A second Enter must not replace a different file before its details have been reviewed.
+	await expect(dialog.getByRole("group", { name: /Revisa los dos archivos/ })).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(dialog.getByText("de-trinidad.pdf")).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(dialog).not.toBeVisible();
 	await expect(save).toBeFocused();

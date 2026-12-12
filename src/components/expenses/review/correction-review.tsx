@@ -26,6 +26,7 @@ import {
 	describeOutsideChanges,
 	expenseFacts,
 	type FactChange,
+	requiresCorrectionReview,
 } from "@/lib/util/expense-review";
 import { formatCount } from "@/lib/util/format";
 
@@ -48,16 +49,6 @@ type CorrectionView =
 			retried: boolean;
 			review: ExpenseCorrectionReview;
 	  };
-
-/** Renaming an expense or fixing its date moves no money, so only the rest asks for a review. */
-function changesMoney({ after, before, people }: ExpenseCorrectionReview): boolean {
-	return (
-		people.length > 0 ||
-		after.amountMinor !== before.amountMinor ||
-		after.payerName !== before.payerName ||
-		after.splitLabel !== before.splitLabel
-	);
-}
 
 /**
  * Saves a correction against the version the person has seen. When money moves, when a file would be
@@ -120,15 +111,13 @@ export function useCorrectionReview(
 			const { attachment } = next;
 			const edited = wasEdited();
 			if (!file || !attachment) return { edited, kind: "saved", replaces: null };
-			const changed =
-				attachment.filename !== expense?.receiptFilename ||
-				attachment.sizeBytes !== expense.receiptSizeBytes;
+			const changed = attachment.id !== expense?.reviewedReceipt?.id;
 			return { attachment, changed, edited, kind: "saved_unasked" };
 		}
 		// Dismissing a review does not accept the values shown in it.
 		const stale = next.version !== expense?.version;
 		const replaces = Boolean(file && next.attachment);
-		if (!stale && !replaces && !changesMoney(next)) return save(id, next);
+		if (!stale && !replaces && !requiresCorrectionReview(next)) return save(id, next);
 		// Open with the completed preview so Escape and the decisions work from the first frame.
 		startTransition(() => {
 			setError("");
@@ -190,6 +179,7 @@ function ReviewedCorrection({
 		(change) => !named.has(change.key),
 	);
 	const payments = review.people.filter((person) => person.paymentMinor > 0).length;
+	const retained = review.after.people.some((person) => person.paidMinor > 0);
 	const replaces = Boolean(file && review.attachment);
 	return (
 		<>
@@ -244,7 +234,7 @@ function ReviewedCorrection({
 				variant={payments > 0 || replaces ? "danger" : "primary"}
 			>
 				{payments > 0
-					? "Depto solo cambia el registro: no mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si el pago sigue siendo válido, pueden registrarlo otra vez."
+					? `${retained ? "Los demás pagos de este gasto se mantienen. " : ""}Depto solo cambia el registro. No mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si el pago sigue siendo válido, pueden registrarlo otra vez.`
 					: null}
 			</ReviewActions>
 		</>
