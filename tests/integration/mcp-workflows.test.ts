@@ -721,25 +721,28 @@ describe("Authenticated MCP SDK workflows", () => {
 			},
 		});
 
-		// A newer Worker can apply part of the released $500 to the third expense.
+		// Applying $125 of the released $500 leaves $825 outstanding, distinct from the original $850.
 		// A retry still describes the two original allocations, including the reversed one.
 		const [applied] = await bindings.database.batch([
 			bindings.database
 				.prepare(
 					`INSERT INTO reimbursement_allocations
 					(reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, applied_at)
-				SELECT ?, expense_id, id, 100, remaining_minor - 100, ?
+				SELECT ?, expense_id, id, 125, remaining_minor - 125, ?
 				FROM expense_shares WHERE expense_id = ? AND participant_id = 'participant_alvaro'`,
 				)
 				.bind(receipt.id, new Date().toISOString(), third.id),
 			bindings.database
 				.prepare(
-					`UPDATE expense_shares SET partial_paid_minor = partial_paid_minor + 100
+					`UPDATE expense_shares SET partial_paid_minor = partial_paid_minor + 125
 					 WHERE expense_id = ? AND participant_id = 'participant_alvaro'`,
 				)
 				.bind(third.id),
 		]);
 		expect(applied.meta.changes).toBeGreaterThan(0);
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: { amountOwedMinor: 825 },
+		});
 		const replay = await call(client, "record_reimbursement", args);
 		expect(replay.structuredContent).toMatchObject({
 			replayed: true,
