@@ -117,6 +117,11 @@ test("edits a recorded receipt without overwriting a newer version", async ({ pa
 	await page.getByLabel("Nombre del gasto").fill(uniqueName("Feria"));
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
 	await page.getByRole("radio", { name: /Por productos/ }).check();
+	// Other tests add people to this home, and the amounts below are for three.
+	const people = page.getByRole("group", { name: "¿Entre quiénes se divide?" });
+	for (const person of await people.getByRole("checkbox").all()) await person.uncheck();
+	for (const name of ["Alvaro", "Camila", "Trinidad"])
+		await people.getByRole("checkbox", { name }).check();
 
 	// Typed with the keyboard alone: Enter goes from the name to the price and on to a new line.
 	await page.getByLabel("Nombre del producto 1").focus();
