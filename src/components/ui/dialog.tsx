@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 const focusableSelector = [
@@ -40,6 +40,8 @@ interface DialogProps {
 
 export function Dialog({ children, description, onClose, open, title }: DialogProps) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
+	const headingRef = useRef<HTMLDivElement>(null);
+	const [pinHeading, setPinHeading] = useState(false);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const titleId = useId();
 	const descriptionId = useId();
@@ -83,7 +85,18 @@ export function Dialog({ children, description, onClose, open, title }: DialogPr
 		document.body.style.overflow = "hidden";
 		dialog.querySelector<HTMLElement>("[data-dialog-close]")?.focus();
 
+		// With large text or a long recipient, let the heading scroll away instead of
+		// shrinking the form to a sliver. Recheck when the content or viewport changes.
+		const heading = headingRef.current;
+		const observer =
+			heading && typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(() => setPinHeading(heading.offsetHeight < dialog.clientHeight / 2))
+				: null;
+		if (heading) observer?.observe(heading);
+		observer?.observe(dialog);
+
 		return () => {
+			observer?.disconnect();
 			if (dialog.open) {
 				if (typeof dialog.close === "function") dialog.close();
 				else dialog.removeAttribute("open");
@@ -112,8 +125,11 @@ export function Dialog({ children, description, onClose, open, title }: DialogPr
 					className="flex h-full min-h-0 items-end justify-center pt-[env(safe-area-inset-top)] sm:items-center sm:p-6"
 					onMouseDown={(event) => event.currentTarget === event.target && onClose()}
 				>
-					<div className="animate-rise border-line bg-paper flex max-h-full w-full min-w-0 flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:max-w-lg sm:rounded-3xl">
-						<div className="flex shrink-0 items-start justify-between gap-4 px-5 pt-5 pb-4 sm:px-6 sm:pt-6">
+					<div className="animate-rise border-line bg-paper flex max-h-full w-full min-w-0 flex-col overflow-y-auto overscroll-contain rounded-t-3xl border shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:max-w-lg sm:rounded-3xl">
+						<div
+							ref={headingRef}
+							className="flex shrink-0 items-start justify-between gap-4 px-5 pt-5 pb-4 sm:px-6 sm:pt-6"
+						>
 							<div className="min-w-0">
 								<h2
 									className="font-display text-ink text-2xl font-semibold [overflow-wrap:anywhere]"
@@ -140,7 +156,9 @@ export function Dialog({ children, description, onClose, open, title }: DialogPr
 								<X aria-hidden size={20} />
 							</Button>
 						</div>
-						<div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
+						<div
+							className={`px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6 ${pinHeading ? "min-h-0 overflow-y-auto overscroll-contain" : "shrink-0"}`}
+						>
 							{children}
 						</div>
 					</div>

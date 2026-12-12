@@ -25,14 +25,14 @@ export function BankAccountCopyAction({ details, disabled }: BankAccountCopyActi
 	}
 
 	return (
-		<div className="border-line bg-paper-strong rounded-2xl border px-4 py-4">
-			<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+		<div className="border-line bg-paper-strong @container rounded-2xl border px-4 py-4">
+			<div className="flex flex-col gap-3 @min-[24rem]:flex-row @min-[24rem]:items-center @min-[24rem]:justify-between">
 				<div className="flex min-w-0 items-center gap-3">
-					<span className="bg-accent/10 text-accent-strong grid size-10 shrink-0 place-items-center rounded-xl">
+					<span className="bg-accent/10 text-accent-strong grid size-10 shrink-0 place-items-center rounded-xl @max-[12rem]:hidden">
 						<Landmark aria-hidden size={18} />
 					</span>
 					<div className="min-w-0">
-						<p className="text-sm font-semibold">Datos para transferir</p>
+						<p className="text-sm font-semibold [overflow-wrap:anywhere]">Datos para transferir</p>
 						<p className="text-ink-muted text-xs [overflow-wrap:anywhere]">
 							{details
 								? `${details.bankName} · ${details.accountType}`
@@ -42,7 +42,7 @@ export function BankAccountCopyAction({ details, disabled }: BankAccountCopyActi
 				</div>
 				<Button
 					aria-label={details && status !== "copied" ? "Copiar datos bancarios" : undefined}
-					className="min-w-0 sm:w-40 sm:shrink-0"
+					className="min-w-0 py-1 @max-[12rem]:px-2 @min-[24rem]:w-40 @min-[24rem]:shrink-0"
 					disabled={!details || disabled}
 					onClick={copy}
 					variant="secondary"

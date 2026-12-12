@@ -115,6 +115,7 @@ export function AttachmentInput({
 				<Button
 					aria-busy={disabled}
 					aria-describedby={`${inputId}-hint`}
+					className="py-1 max-sm:px-2"
 					disabled={disabled || reading}
 					onClick={() => input.current?.click()}
 					variant="secondary"
@@ -124,6 +125,7 @@ export function AttachmentInput({
 				<Button
 					aria-busy={reading}
 					aria-describedby={`${inputId}-paste-hint`}
+					className="py-1 max-sm:px-2"
 					disabled={disabled || reading}
 					onClick={readClipboard}
 					variant="secondary"

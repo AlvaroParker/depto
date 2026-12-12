@@ -138,7 +138,7 @@ export function BulkPaymentDialog({
 			open
 			title={`Registrar pago a ${recipientName}`}
 		>
-			<div className="grid gap-5">
+			<div className="grid grid-cols-1 gap-5">
 				{rejected ? (
 					<div
 						aria-labelledby={noticeId}
@@ -215,7 +215,7 @@ export function BulkPaymentDialog({
 					</p>
 				) : null}
 				{rejected && !nothingPending ? (
-					<label className="border-warning/25 bg-warning/8 grid cursor-pointer grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
+					<label className="border-warning/25 bg-warning/8 grid cursor-pointer grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm [overflow-wrap:anywhere]">
 						<input
 							checked={changesReviewed}
 							className="accent-accent mt-0.5 size-4"
@@ -240,7 +240,7 @@ export function BulkPaymentDialog({
 					</Button>
 					{nothingPending ? null : (
 						<Button
-							className="max-w-full min-w-0 text-center [overflow-wrap:anywhere]"
+							className="min-w-0 py-1 max-sm:px-3"
 							disabled={pending || !preview || (rejected !== null && !changesReviewed)}
 							onClick={submitPayment}
 						>

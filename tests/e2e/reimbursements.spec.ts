@@ -93,6 +93,14 @@ test("asks to confirm again when an expense changes during the payment review", 
 	await otherContext.close();
 
 	const pay = dialog.getByRole("button", { name: /^Registrar pago de \$/ });
+	// Large text can make the payment heading taller than the visible sheet.
+	// The review and confirmation must still be reachable below it.
+	await page.setViewportSize({ width: 360, height: 390 });
+	await page.evaluate(() => {
+		document.documentElement.style.fontSize = "200%";
+	});
+	await pay.scrollIntoViewIfNeeded();
+	await expect(pay).toBeInViewport({ ratio: 0.95 });
 	await pay.click();
 	await expect(dialog.getByRole("alert")).toContainText("El total sigue siendo");
 	const changedExpense = dialog.getByRole("listitem").filter({ hasText: renamed });

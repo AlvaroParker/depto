@@ -7,7 +7,8 @@ import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 
 /** Tall enough to show that a longer list continues below the edge. */
 const LIST_CLASS = "border-line divide-line max-h-52 divide-y overflow-y-auto rounded-2xl border";
-const ROW_CLASS = "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 px-4 py-2.5";
+const ROW_CLASS =
+	"grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 px-4 py-2.5 @max-[16rem]:grid-cols-1 @max-[16rem]:gap-1";
 const MAX_PLACEHOLDER_ROWS = 4;
 
 function changeLabel(
@@ -73,7 +74,11 @@ export function BulkPaymentReview({
 	];
 
 	return (
-		<section aria-busy={!obligations && !error} aria-labelledby={headingId} className="min-w-0">
+		<section
+			aria-busy={!obligations && !error}
+			aria-labelledby={headingId}
+			className="@container min-w-0"
+		>
 			<div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
 				<h3 className="text-ink text-sm font-medium" id={headingId}>
 					Gastos incluidos
@@ -129,8 +134,8 @@ export function BulkPaymentReview({
 						{Array.from({ length: Math.min(expectedCount, MAX_PLACEHOLDER_ROWS) }, (_, index) => (
 							<div className={ROW_CLASS} key={index}>
 								<div className="grid h-9 content-center gap-1.5">
-									<Skeleton className="h-3.5 w-32" />
-									<Skeleton className="h-3 w-20" />
+									<Skeleton className="h-3.5 w-32 max-w-full" />
+									<Skeleton className="h-3 w-20 max-w-full" />
 								</div>
 								<Skeleton className="mt-1 h-3.5 w-16" />
 							</div>
