@@ -319,6 +319,12 @@ describe("expense reviews", () => {
 					expect(predicted.get(CAMILA)).toMatchObject({ isViewer: true, paymentMinor: 1000 });
 					expect(predicted.get(TRINIDAD)).toMatchObject({ active: false, paymentMinor: 0 });
 				}
+				// Trinidad owes the same, but to someone else, which their net balance cannot show.
+				if (changes.paidByParticipantId)
+					expect(predicted.get(TRINIDAD)?.creditorChange).toEqual({
+						after: review.after.payerName,
+						before: review.before.payerName,
+					});
 				expect((await save(expense.id, review)).status).toBe(200);
 				for (const [id, person] of predicted)
 					expect(await dashboardBalance(id)).toBe(person.balanceAfterMinor);

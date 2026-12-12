@@ -188,11 +188,17 @@ function describeImpact(
 		payerAfterId,
 		[...changes].map(([id, change]) => [id, change.remainingAfterMinor]),
 	);
+	const payerAfter = household.find((person) => person.id === payerAfterId);
 	return household.flatMap(({ active, balanceMinor, id, name }) => {
 		const change = changes.get(id);
 		const balanceAfterMinor = balanceMinor - (before.get(id) ?? 0) + (after.get(id) ?? 0);
+		const creditorChange =
+			payerAfter && payerAfterId !== expense.payer.id && change && change.remainingAfterMinor > 0
+				? { after: payerAfter.name, before: id === expense.payer.id ? null : expense.payer.name }
+				: null;
 		if (
 			balanceAfterMinor === balanceMinor &&
+			!creditorChange &&
 			(!change ||
 				(change.shareBeforeMinor === change.shareAfterMinor &&
 					change.paymentMinor === 0 &&
@@ -204,6 +210,7 @@ function describeImpact(
 				active,
 				balanceAfterMinor,
 				balanceBeforeMinor: balanceMinor,
+				creditorChange,
 				id,
 				isViewer: id === viewerId,
 				name,

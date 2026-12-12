@@ -45,7 +45,11 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 							Editar gasto
 						</h1>
 					</div>
-					<DeleteExpenseButton expenseId={id} expenseName={expense.val.name} />
+					<DeleteExpenseButton
+						expenseId={id}
+						expenseName={expense.val.name}
+						peopleCount={expense.val.shares.length}
+					/>
 				</header>
 			</div>
 			{expense.val.currency === DEFAULT_CURRENCY ? (

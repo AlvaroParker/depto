@@ -507,7 +507,10 @@ describe("expense form with saved divisions", () => {
 });
 
 describe("expense form payer and share recipients", () => {
-	afterEach(cleanup);
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
 
 	it("keeps receipt line allocations out of preset replacement", () => {
 		const participantIds = participants.slice(0, 2).map((p) => p.id);
@@ -609,6 +612,32 @@ describe("expense form payer and share recipients", () => {
 		const recipients = screen.getByRole("group", { name: "¿Entre quiénes se divide?" });
 		expect(within(recipients).queryByRole("checkbox", { name: "Alvaro" })).not.toBeInTheDocument();
 		expect(within(recipients).getByRole("checkbox", { name: "Camila" })).toBeChecked();
+	});
+
+	it("retries a lost save with the same key, and starts over once the purchase changes", async () => {
+		const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline"));
+		vi.stubGlobal("fetch", fetcher);
+		renderForm();
+		fireEvent.change(screen.getByLabelText("Nombre del gasto"), { target: { value: "Pan" } });
+		fireEvent.change(screen.getByLabelText("Monto (CLP)"), { target: { value: "3000" } });
+		fireEvent.change(screen.getByLabelText("¿Quién pagó?"), {
+			target: { value: "participant_alvaro" },
+		});
+		const save = async () => {
+			const calls = fetcher.mock.calls.length;
+			fireEvent.click(await screen.findByRole("button", { name: "Guardar gasto" }));
+			await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(calls + 1));
+			await screen.findByText(/No pudimos conectarnos/);
+			const body = JSON.parse(fetcher.mock.calls[calls][1]!.body as string) as {
+				idempotencyKey: string;
+			};
+			return body.idempotencyKey;
+		};
+		const key = await save();
+		expect(key).toEqual(expect.any(String));
+		expect(await save()).toBe(key);
+		fireEvent.change(screen.getByLabelText("Monto (CLP)"), { target: { value: "3500" } });
+		expect(await save()).not.toBe(key);
 	});
 });
 

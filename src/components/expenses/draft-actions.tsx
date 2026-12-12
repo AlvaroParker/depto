@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
+import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -35,6 +36,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 	const [error, setError] = useState<ExpenseDraftApiError | null>(null);
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
+	const duplicates = useDuplicateReview();
 	const shared = draft.visibility === "household";
 	const unsaved = useUnsavedDraft(draft.id);
 
@@ -60,8 +62,15 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 
 	function publish() {
 		run("publish", async () => {
-			const result = await publishDraft(draft.id, draft.version);
-			if (result.err) return fail(result.val);
+			const { acknowledgedDuplicateIds } = duplicates.begin(`${draft.id}:${draft.version}`);
+			const result = await publishDraft(draft.id, draft.version, acknowledgedDuplicateIds);
+			if (result.err) {
+				if (duplicates.handle(result.val)) return;
+				// The page underneath shows the draft as it is now, next to what went wrong.
+				duplicates.close();
+				return fail(result.val);
+			}
+			duplicates.close();
 			router.replace(`/expenses/${result.val.expenseId}`);
 			router.refresh();
 		});
@@ -200,6 +209,16 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 				) : null}
 			</div>
 
+			<DuplicateDialog
+				{...duplicates.dialog}
+				action="publish"
+				onClose={duplicates.close}
+				onConfirm={() => {
+					duplicates.acknowledge();
+					publish();
+				}}
+				pending={pending}
+			/>
 			<Dialog
 				description={
 					shared

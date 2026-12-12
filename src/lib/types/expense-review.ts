@@ -100,6 +100,8 @@ export interface PersonImpact {
 	balanceAfterMinor: number;
 	/** What they are owed minus what they owe, across every active expense of the household. */
 	balanceBeforeMinor: number;
+	/** Set when someone who still owes their part would owe it to a different person. */
+	creditorChange: { after: string; before: string | null } | null;
 	id: string;
 	isViewer: boolean;
 	name: string;

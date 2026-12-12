@@ -28,6 +28,31 @@ export async function selectExpenseParticipants(page: Page, names: string[]): Pr
 	}
 }
 
+/**
+ * Records the purchase on screen. Every spec shares one household and runs once per viewport, so a
+ * similar expense is often there already, and recording another one is deliberate.
+ */
+async function recordPurchase(page: Page, submit: string, confirm: string): Promise<void> {
+	const repeat = page.getByRole("button", { name: confirm });
+	const saved = page.waitForURL(/\/expenses\/(?!new$|drafts)[^/]+$/);
+	await page.getByRole("button", { name: submit }).click();
+	const similar = await Promise.race([
+		saved.then(() => false),
+		repeat.waitFor().then(
+			() => true,
+			() => false,
+		),
+	]);
+	if (similar) await repeat.click();
+	await saved;
+}
+
+export const saveNewExpense = (page: Page) =>
+	recordPurchase(page, "Guardar gasto", "Es otra compra, guardar");
+
+export const publishCurrentDraft = (page: Page) =>
+	recordPurchase(page, "Publicar gasto", "Es otra compra, publicar");
+
 /** Admin tools live in the sidebar on desktop, so check the Settings card that every viewport has. */
 export async function expectHouseholdAdmin(page: Page, admin: boolean): Promise<void> {
 	await page.goto("/settings");

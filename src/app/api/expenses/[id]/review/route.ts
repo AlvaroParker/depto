@@ -37,7 +37,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 		case "storage_error":
 			return databaseErrorResponse();
 		case "not_found":
-			return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
+			return NextResponse.json(
+				{ message: "Este gasto ya no está disponible. Quizás alguien lo eliminó." },
+				{ status: 404 },
+			);
 		case "forbidden":
 			return NextResponse.json(
 				{

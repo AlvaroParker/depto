@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { pressHistoryButton, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { pressHistoryButton, publishCurrentDraft, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 // Contrast is only meaningful once a transition ends, so the pages skip them.
@@ -322,9 +322,8 @@ test("takes an unfinished draft from saving to a single published expense", asyn
 	await expect(page.getByText("$15.001")).toBeVisible();
 	await expect(page.getByText("$15.000")).toBeVisible();
 	await checkPage(page, "draft ready to publish");
-	await page.getByRole("button", { name: "Publicar gasto" }).click();
+	await publishCurrentDraft(page);
 
-	await page.waitForURL(/\/expenses\/(?!drafts)[^/]+$/);
 	const expenseUrl = page.url();
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	await expect(page.getByRole("link", { name: /Ver boleta\.pdf/ })).toBeVisible();

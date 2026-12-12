@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 
 test("creates an expense with exact participant-specific amounts", async ({ page }) => {
 	await signIn(page);
@@ -14,7 +14,7 @@ test("creates an expense with exact participant-specific amounts", async ({ page
 	await expect(page.getByText("Excede por $2.000", { exact: true })).toBeVisible();
 	await page.getByLabel("Monto de Camila").fill("3.000");
 	await expect(page.getByText("Total completo", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	await expect(page.getByText("Montos específicos", { exact: true })).toBeVisible();
 	await expect(page.getByText("$7.000")).toBeVisible();
@@ -63,7 +63,7 @@ test("creates and reopens a custom expense whose payer is outside the share reci
 	const createRequest = page.waitForRequest(
 		(request) => request.url().endsWith("/api/expenses") && request.method() === "POST",
 	);
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	expect((await createRequest).postDataJSON()).toMatchObject({
 		paidByParticipantId: alvaroId,
 		participantIds: [camilaId, trinidadId],
@@ -96,7 +96,7 @@ test("lets an open-share owner adjust their amount while the payer absorbs the r
 	await page.getByLabel("Cuenta abierta").check();
 	await page.getByLabel("Monto de Camila").fill("3000");
 	await expect(page.getByLabel("Monto de Alvaro")).toHaveValue("7000");
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	const expenseUrl = page.url();
 

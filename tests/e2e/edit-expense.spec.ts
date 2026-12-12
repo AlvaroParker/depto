@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
+import { saveNewExpense, signIn, uniqueName } from "./helpers";
 
 test("edits and deletes an expense with explicit confirmation", async ({ page }) => {
 	await signIn(page);
@@ -13,7 +13,7 @@ test("edits and deletes an expense with explicit confirmation", async ({ page })
 		mimeType: "application/pdf",
 		name: "original.pdf",
 	});
-	await page.getByRole("button", { name: "Guardar gasto" }).click();
+	await saveNewExpense(page);
 	await page.getByRole("link", { name: "Editar" }).click();
 	await page.getByLabel("Nombre del gasto").fill(`${name} editado`);
 	await page.getByLabel("Comprobante (opcional)").setInputFiles({

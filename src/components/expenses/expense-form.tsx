@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, FilePenLine, Save } from "lucide-react";
+import { FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -11,16 +11,23 @@ import {
 	usePresetRoster,
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
+import {
+	CorrectionDialog,
+	type CorrectionStep,
+	useCorrectionReview,
+} from "@/components/expenses/review/correction-review";
+import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
-import { apiRequest } from "@/lib/api/client";
 import { createDraft, type CreatedDraft, uploadDraftReceipt } from "@/lib/api/expense-drafts";
+import { createReviewedExpense } from "@/lib/api/expense-review";
 import { uploadReceipt } from "@/lib/api/receipts";
 import { DEFAULT_EXPENSE_KIND_ID } from "@/lib/const/expense-kinds";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import { useUnsavedChanges } from "@/lib/hooks/use-unsaved-changes";
 import type { PresetCatalog } from "@/lib/split-presets";
-import type { ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
+import type { ApiError } from "@/lib/types/api";
+import type { ExpenseCreateInput, ExpenseDetail, ExpenseInput } from "@/lib/types/expense";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
@@ -156,8 +163,8 @@ export function ExpenseForm({
 		router.refresh();
 	}
 
-	const [conflict, setConflict] = useState(false);
-	const [editUnconfirmed, setEditUnconfirmed] = useState(false);
+	const correction = useCorrectionReview(expense);
+	const duplicates = useDuplicateReview();
 	const receiptEditor = useRef<ReceiptEditorHandle>(null);
 	const content = draftContentFromFields(fields);
 	const [initialContent] = useState(content);
@@ -182,7 +189,6 @@ export function ExpenseForm({
 		setErrors({});
 		setFormError("");
 		if (fields.focusAmountError()) return false;
-		setConflict(false);
 		const receiptError = receipt && receiptFileError(receipt);
 		if (receiptError) setErrors({ receipt: [receiptError] });
 		return !receiptError;
@@ -212,7 +218,43 @@ export function ExpenseForm({
 		};
 	}
 
-	function submit(formData: FormData) {
+	function fail(error: ApiError) {
+		setErrors(error.errors ?? {});
+		setFormError(error.message);
+	}
+
+	/** The expense is saved. What is left is its file, which can fail without losing the expense. */
+	async function finish(id: string) {
+		correction.close();
+		duplicates.close();
+		const href = `/expenses/${id}`;
+		if (receipt) {
+			setReceiptProgress(0);
+			const upload = await uploadReceipt(id, receipt, setReceiptProgress);
+			setReceiptProgress(null);
+			if (upload.err) {
+				setSaved({ href, label: "Ir al gasto para subirlo" });
+				setFormError(
+					"El gasto se guardó sin el comprobante. Abre el gasto para volver a subir el archivo.",
+				);
+				return;
+			}
+		}
+		leaveTo(href);
+	}
+
+	async function continueCorrection(step: CorrectionStep) {
+		if (step.kind === "saved") await finish(expense!.id);
+		else if (step.kind === "failed") fail(step.error);
+	}
+
+	async function create(input: ExpenseCreateInput) {
+		const result = await createReviewedExpense(input, duplicates.begin(JSON.stringify(input)));
+		if (result.ok) return finish(result.val.id);
+		if (!duplicates.handle(result.val)) fail(result.val);
+	}
+
+	function submit() {
 		if (!resetErrors()) return;
 		if (!Number.isSafeInteger(fields.amountMinor) || fields.amountMinor <= 0) {
 			setErrors({ amountMinor: ["Ingresa un monto válido en pesos enteros."] });
@@ -247,49 +289,16 @@ export function ExpenseForm({
 			...divisionInput(),
 		};
 		setSaving("expense");
-		startTransition(async () => {
-			const result = await apiRequest<ExpenseDetail>(
-				expense ? `/api/expenses/${expense.id}` : "/api/expenses",
-				{
-					body: JSON.stringify({
-						...input,
-						...(expense
-							? {
-									expectedVersion: expense.version,
-									resetPaidReimbursements: formData.get("resetPaidReimbursements") === "on",
-								}
-							: {
-									initialPaidParticipantIds: fields.initialPaidParticipantIds,
-									sendEmailNotifications: fields.sendEmailNotifications,
-								}),
-					}),
-					method: expense ? "PATCH" : "POST",
-				},
-			);
-			if (result.err) {
-				setErrors(result.val.errors ?? {});
-				if (result.val.code === "VERSION_CONFLICT") return setConflict(true);
-				// Only the answer is known to be missing. The edit may have been saved.
-				if (result.val.code === "NETWORK_ERROR" || (result.val.httpStatus ?? 0) >= 500)
-					setEditUnconfirmed(true);
-				setFormError(result.val.message);
-				return;
-			}
-			const href = `/expenses/${result.val.id}`;
-			if (receipt) {
-				setReceiptProgress(0);
-				const upload = await uploadReceipt(result.val.id, receipt, setReceiptProgress);
-				setReceiptProgress(null);
-				if (upload.err) {
-					setSaved({ href, label: "Ir al gasto para revisarlo" });
-					setFormError(
-						"El gasto se guardó, pero no pudimos confirmar que el comprobante se subiera. Abre el gasto para revisar el archivo.",
-					);
-					return;
-				}
-			}
-			leaveTo(href);
-		});
+		if (expense) {
+			startTransition(async () => continueCorrection(await correction.submit(input)));
+			return;
+		}
+		const purchase: ExpenseCreateInput = {
+			...input,
+			initialPaidParticipantIds: fields.initialPaidParticipantIds,
+			sendEmailNotifications: fields.sendEmailNotifications,
+		};
+		startTransition(() => create(purchase));
 	}
 
 	function saveAsDraft() {
@@ -348,7 +357,7 @@ export function ExpenseForm({
 			className="max-w-full min-w-0"
 			onSubmit={(event) => {
 				event.preventDefault();
-				submit(new FormData(event.currentTarget));
+				submit();
 			}}
 		>
 			<ExpenseFields
@@ -402,25 +411,6 @@ export function ExpenseForm({
 					/>
 				}
 			>
-				{expense?.shares.some((share) => share.status === "paid" || share.reimbursedMinor) &&
-				!fields.financialFieldsLocked ? (
-					<label className="border-warning/25 bg-warning/8 grid grid-cols-[auto_1fr] gap-3 rounded-2xl border p-4 text-sm">
-						<input
-							className="mt-1 size-4"
-							disabled={locked}
-							name="resetPaidReimbursements"
-							type="checkbox"
-						/>
-						<span>
-							<strong className="text-warning-strong block">Confirmar recálculo financiero</strong>
-							<span className="text-ink-muted mt-1 block leading-6">
-								Los cambios financieros reiniciarán reembolsos pagados y eliminarán sus
-								comprobantes.
-							</span>
-						</span>
-					</label>
-				) : null}
-
 				{formError ? (
 					<p
 						className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere] outline-none"
@@ -431,45 +421,6 @@ export function ExpenseForm({
 						{formError}
 					</p>
 				) : null}
-
-				{conflict && expense ? (
-					<div
-						className="border-danger/20 bg-danger/8 grid gap-3 rounded-2xl border p-4 text-sm leading-6"
-						role="alert"
-					>
-						<p>
-							<strong className="block">
-								{editUnconfirmed
-									? "El gasto guardado ya no es el que abriste"
-									: "El gasto cambió mientras lo editabas"}
-							</strong>
-							{editUnconfirmed
-								? "Un intento anterior quedó sin respuesta, así que tus cambios pueden estar ya guardados. También pudo cambiarlo otra persona. Este último intento no cambió nada."
-								: "Este intento no se guardó, para no borrar esos cambios."}{" "}
-							Lo que escribiste sigue aquí. Compáralo con la versión guardada antes de cargarla.
-						</p>
-						{receipt ? (
-							<p className="[overflow-wrap:anywhere]">
-								No subimos «{receipt.name}». Si la versión guardada ya tiene lo que necesitas, sube
-								el archivo desde la página del gasto.
-							</p>
-						) : null}
-						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-							<a
-								className="border-line-strong bg-paper hover:bg-paper-strong focus-visible:outline-ink inline-flex min-h-11 items-center justify-center gap-2 rounded-full border px-5 font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
-								href={`/expenses/${expense.id}`}
-								rel="noreferrer"
-								target="_blank"
-							>
-								Ver versión guardada <ExternalLink aria-hidden size={15} />
-							</a>
-							<Button onClick={() => window.location.reload()} variant="ghost">
-								Descartar lo mío y cargarla
-							</Button>
-						</div>
-					</div>
-				) : null}
-
 				{draftUnconfirmed ? (
 					<p className="text-sm leading-6">
 						Es posible que tu borrador ya esté guardado. Vuelve a guardar el borrador o revisa la
@@ -540,6 +491,27 @@ export function ExpenseForm({
 					) : null}
 				</div>
 			</ExpenseFields>
+			{expense ? (
+				<CorrectionDialog
+					{...correction.dialog}
+					onClose={correction.close}
+					onConfirm={() =>
+						startTransition(async () => continueCorrection(await correction.confirm()))
+					}
+					pending={pending}
+				/>
+			) : (
+				<DuplicateDialog
+					{...duplicates.dialog}
+					action="save"
+					onClose={duplicates.close}
+					onConfirm={() => {
+						duplicates.acknowledge();
+						submit();
+					}}
+					pending={pending}
+				/>
+			)}
 		</form>
 	);
 }
