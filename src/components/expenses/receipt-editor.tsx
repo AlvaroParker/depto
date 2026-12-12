@@ -28,7 +28,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { PeoplePicker } from "@/components/expenses/people-picker";
-import { amountColumns, LINE_GRID, ReceiptLineRow } from "@/components/expenses/receipt-line-row";
+import { LINE_GRID, ReceiptLineRow } from "@/components/expenses/receipt-line-row";
 import {
 	type OriginalPlace,
 	type ReceiptOriginal,
@@ -617,7 +617,6 @@ export function ReceiptEditor({
 			<section
 				aria-labelledby="receipt-lines-title"
 				className="border-line bg-paper shadow-card @container min-w-0 overflow-clip rounded-[1.75rem] border"
-				style={amountColumns(items, unreadable)}
 			>
 				<h2 className="sr-only" id="receipt-lines-title">
 					Líneas de la boleta
@@ -816,7 +815,7 @@ export function ReceiptEditor({
 							<dt>
 								<label htmlFor="receipt-discount">Descuento de la boleta</label>
 							</dt>
-							<dd className="w-42">
+							<dd className="w-60 max-w-full">
 								<MoneyInput
 									aria-describedby="receipt-discount-hint"
 									aria-invalid={totals.discountExceedsProducts || discountMistaken}

@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, X } from "lucide-react";
-import { type CSSProperties, memo } from "react";
+import { memo } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import type { DraftItem } from "@/lib/types/expense-draft";
 import { cn } from "@/lib/util/cn";
@@ -11,7 +11,6 @@ import {
 	describeProblems,
 	lineProblems,
 	linePrice,
-	type UnreadableAmounts,
 	withLineAmounts,
 } from "@/lib/util/receipt-lines";
 
@@ -20,7 +19,7 @@ import {
  * 39rem of available width. The column headings in the editor use the same tracks.
  */
 export const LINE_GRID =
-	"grid grid-cols-[2.75rem_minmax(0,0.5fr)_minmax(0,1fr)_minmax(0,0.76fr)_2.75rem] items-center gap-x-1 gap-y-1.5 @max-[20rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] @[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_var(--price)_var(--discount)_7.25rem_2.25rem]";
+	"grid grid-cols-[2.75rem_minmax(0,0.5fr)_minmax(0,1fr)_minmax(0,0.76fr)_2.75rem] items-center gap-x-1 gap-y-1.5 @max-[20rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] @[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_7.75rem_7.75rem_7.25rem_2.25rem]";
 
 /** How much of the field an amount takes up, with its sign and separators. */
 function written(amount: number | null | undefined, unreadable: string | undefined): number {
@@ -30,20 +29,8 @@ function written(amount: number | null | undefined, unreadable: string | undefin
 /** Beyond `$999.999` two amounts no longer fit beside the people on a phone. */
 const COMPACT_LENGTH = 8;
 
-/** On one line every amount column is as wide as its longest amount, so the digits still line up. */
-export function amountColumns(items: DraftItem[], unreadable: UnreadableAmounts): CSSProperties {
-	const column = (amount: "discount" | "price", minimum: number) => {
-		const longest = items.reduce((length, item) => {
-			const value = amount === "price" ? linePrice(item) : item.lineDiscountMinor;
-			return Math.max(length, written(value, unreadable[amountFieldId(item.id!, amount)]));
-		}, 0);
-		return `${Math.max(minimum, 1.75 + longest * 0.54)}rem`;
-	};
-	return {
-		"--discount": column("discount", 5.5),
-		"--price": column("price", 6.25),
-	} as CSSProperties;
-}
+/** Above $999.999.999, use another row for this product without squeezing every name. */
+const SINGLE_ROW_LENGTH = 12;
 
 // The base styles make every control inherit its font, so a smaller size needs the `!`.
 /** Keeps a focused control clear of the sticky bars above and below the lines. */
@@ -105,9 +92,10 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	const describedBy = flagged ? problemId : undefined;
 	const price = linePrice(item);
 	const discount = item.lineDiscountMinor ?? null;
-	const long =
-		Math.max(written(price, unreadablePrice), written(discount, unreadableDiscount)) >
-		COMPACT_LENGTH;
+	const length = Math.max(written(price, unreadablePrice), written(discount, unreadableDiscount));
+	const long = length > COMPACT_LENGTH;
+	const wide = length > SINGLE_ROW_LENGTH;
+	const amountSpace = wide && "@max-[29rem]:col-span-4 @[39rem]:col-span-2";
 	return (
 		<li
 			className={cn(
@@ -120,6 +108,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 				className={cn(
 					LINE_GRID,
 					long && "@max-[39rem]:grid-cols-[2.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem]",
+					wide &&
+						"@[39rem]:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,1fr)_2.25rem_7.25rem_2.25rem]",
 				)}
 			>
 				<label className="relative grid min-h-11 cursor-pointer place-items-center @[39rem]:min-h-10">
@@ -147,6 +137,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					className={cn(
 						"col-span-3 min-w-0 @max-[20rem]:col-span-2 @[39rem]:col-span-1",
 						long && "@max-[39rem]:col-span-2",
+						wide && "@[39rem]:col-span-4",
 					)}
 				>
 					<input
@@ -164,7 +155,12 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						value={item.label}
 					/>
 				</div>
-				<div className="col-span-2 min-w-0 @max-[12rem]:col-span-4 @[39rem]:col-span-1">
+				<div
+					className={cn(
+						"col-span-2 min-w-0 @max-[12rem]:col-span-4 @[39rem]:col-span-1",
+						amountSpace,
+					)}
+				>
 					<MoneyInput
 						aria-describedby={describedBy}
 						aria-invalid={flagged && problems.includes("price")}
@@ -185,8 +181,9 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 				</div>
 				<div
 					className={cn(
-						"min-w-0 @max-[20rem]:col-span-2 @max-[12rem]:col-span-4",
-						long && "@max-[39rem]:col-span-2 @max-[12rem]:col-span-4",
+						"min-w-0 @max-[12rem]:col-span-4",
+						long ? "@max-[39rem]:col-span-2" : "@max-[20rem]:col-span-2",
+						amountSpace,
 					)}
 				>
 					<MoneyInput
@@ -222,6 +219,7 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						CLEAR_OF_BARS,
 						"hover:bg-ink/6 focus-visible:outline-accent col-span-2 flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-left text-sm! transition-colors focus-visible:outline-2 @max-[20rem]:col-span-4 @[39rem]:col-span-1 @[39rem]:min-h-10",
 						long && "@max-[39rem]:col-span-4",
+						wide && "@[39rem]:col-span-2",
 						item.participantIds ? "text-accent-strong font-semibold" : "text-ink-muted",
 						flagged && problems.includes("people") && "text-danger",
 					)}
