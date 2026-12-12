@@ -42,7 +42,14 @@ import { mcpBusinessError, mcpSuccess } from "./results";
 type DraftContentPatch = Partial<ExpenseDraftContent>;
 
 function draftDto(draft: ExpenseDraft, actor: OAuthActor) {
-	return toDraftDto(draft, expenseDraftReviewUrl(getOAuthOrigin(), actor.householdId, draft.id));
+	const canDiscard =
+		draft.status === "open" &&
+		draft.canDiscard &&
+		DRAFT_WRITE_SCOPES.every((scope) => actor.scopes.has(scope));
+	return toDraftDto(
+		{ ...draft, canDiscard },
+		expenseDraftReviewUrl(getOAuthOrigin(), actor.householdId, draft.id),
+	);
 }
 
 const toIssues = (errors: DraftErrors) =>
@@ -202,7 +209,7 @@ async function attachFirstReceipt(
 	return {
 		draft,
 		warning: file
-			? "El borrador se guardó, pero un problema temporal impidió guardar el recibo. El archivo es válido: reintenta con la misma clave."
+			? "El borrador se guardó. No pudimos confirmar si se adjuntó el recibo. Reintenta con la misma clave o pide al usuario que lo revise en draft.reviewUrl antes de publicar."
 			: `${INVALID_RECEIPT} El borrador se guardó sin recibo. Reintenta con la misma clave o usa update_expense_draft.`,
 	};
 }

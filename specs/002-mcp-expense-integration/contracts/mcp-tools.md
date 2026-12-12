@@ -292,6 +292,8 @@ a charge (`type: "charge"`), or name its own `participantIds`.
 Creating, reading and updating return:
 
 - `household` and `draft`, with its `version`, `content`, people, receipt metadata and `reviewUrl`.
+- `draft.canDiscard` is true only for an open draft that both the connected person and the current
+  token can discard. A read-only connection always receives false.
 - `review`: the exact shares that publishing would record, or the `issues` that prevent it. It is
   `null` for a closed draft.
 - `possibleDuplicates`: similar expenses, when the draft is ready and the connection has
@@ -315,6 +317,8 @@ household, and grants no access by itself. After publication it opens the expens
   receipt, or `removeReceipt: true`.
 - Only the creator can change `visibility`. `household` lets every member see, edit and publish the
   draft. Share it only when the user asks.
+- For a manual split, supply at most one amount per person in `shareAllocations`. Omit a person
+  whose amount is unknown. An explicit zero means they pay nothing.
 - Only the creator can discard a draft, or also an admin once it is shared. This erases its content
   and its receipt.
 - Every change names the `version` the user was looking at. If it is no longer current, nothing

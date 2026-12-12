@@ -279,7 +279,7 @@ describe("MCP expense drafts and split presets", () => {
 			expenseId: expense.id,
 		});
 		expect(await call(camila, "get_expense_draft", { draftId: shared.id })).toMatchObject({
-			draft: { publishedExpenseId: expense.id, status: "published" },
+			draft: { canDiscard: false, publishedExpenseId: expense.id, status: "published" },
 			review: null,
 		});
 		expect(await call(camila, "list_expense_drafts")).toMatchObject({ drafts: [], total: 0 });
@@ -408,6 +408,10 @@ describe("MCP expense drafts and split presets", () => {
 
 		const reader = await connect("camila", ["drafts:read"]);
 		expect(await call(reader, "list_expense_drafts")).toMatchObject({ total: 1 });
+		expect(await call(reader, "get_expense_draft", { draftId: draft.id })).toMatchObject({
+			draft: { canDiscard: false },
+		});
+		expect(draft.canDiscard).toBe(true);
 		for (const name of [
 			"create_expense_draft",
 			"discard_expense_draft",
@@ -686,7 +690,7 @@ describe("MCP expense drafts and split presets", () => {
 			onUpload(() => Promise.reject(new Error("R2 is down")));
 			const failed = DraftResult.parse(await call(camila, "create_expense_draft", request));
 			expect(failed.draft).toMatchObject({ receipt: null, version: 1 });
-			expect(failed.warning).toContain("problema temporal");
+			expect(failed.warning).toMatch(/no pudimos confirmar.*misma clave/i);
 			expect(failed.warning).not.toContain("JPG");
 
 			// The answer to the write is lost after it was committed.
