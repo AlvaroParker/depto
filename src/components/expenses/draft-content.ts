@@ -5,7 +5,7 @@ import type {
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
-import { DEBT_FIELDS, manualAmounts } from "@/lib/util/expense-shares";
+import { DEBT_FIELDS, manualAmounts, unsettledMarks } from "@/lib/util/expense-shares";
 import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
@@ -241,12 +241,29 @@ export function compareRevisions(
 	const theirs = storedContent(latest);
 	// If there are unseen revisions we cannot tell whether a collaborator undid our
 	// edit. With one new revision, only a change since opening or confirming it matters.
-	const disputed = edit?.fields.filter(
-		(field) =>
-			latest.version > edit.from.version + 1 ||
-			!sameField(field, original, base) ||
-			!sameField(field, base, theirs),
-	);
+	const disputed =
+		edit?.fields.filter(
+			(field) =>
+				latest.version > edit.from.version + 1 ||
+				!sameField(field, original, base) ||
+				!sameField(field, base, theirs),
+		) ?? [];
+	// Both editors can finish the same receipt but disagree about a payment. Reconfirming a mark
+	// for a new amount or payer is a decision even when the list of paid IDs stayed the same.
+	if (
+		base.initialPaidParticipantIds.length &&
+		!sameField("initialPaidParticipantIds", mine, theirs) &&
+		DEBT_FIELDS.every((field) => sameField(field, mine, theirs))
+	) {
+		const people = [...(edit?.from ?? opened).participants, ...latest.participants];
+		const order = new Set(people.sort((a, b) => a.sortOrder - b.sortOrder).map(({ id }) => id));
+		const contested = unsettledMarks(base, mine, [...order]).some(
+			({ participantId }) =>
+				mine.initialPaidParticipantIds.includes(participantId) !==
+				theirs.initialPaidParticipantIds.includes(participantId),
+		);
+		if (contested) disputed.push("initialPaidParticipantIds");
+	}
 	return compareDrafts(base, mine, theirs, disputed);
 }
 

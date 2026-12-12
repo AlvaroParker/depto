@@ -540,6 +540,43 @@ describe("editing a stored draft", () => {
 			expect(mark()).toBeEnabled();
 		});
 
+		it("asks on return when both editors finish the same receipt but only one reconfirms payment", async () => {
+			const shared = { ...bread, netAmountMinor: 6_000, participantIds: [ALVARO, CAMILA] };
+			const version = (number: number, recipients: string[], paid: string[]) =>
+				draftWith(number, {
+					amountMinor: 9_000,
+					initialPaidParticipantIds: paid,
+					itemization: {
+						discountMinor: 1_000,
+						items: [shared, { ...meat, netAmountMinor: 4_000, participantIds: recipients }],
+					},
+				});
+			const base = version(1, [], [CAMILA]);
+			const mine = version(1, [ALVARO], [CAMILA]);
+			keepUnsaved({ base, content: mine.content });
+			const saves = serve(version(3, [ALVARO], [CAMILA]));
+			const user = edit(version(2, [ALVARO], []));
+
+			const choice = within(screen.getByRole("group", { name: "Quién ya pagó su parte" }));
+			expect(choice.getByRole("radio", { name: /Guardado por.*Nadie/ })).toBeVisible();
+			await user.click(choice.getByRole("radio", { name: /Tu cambio.*Camila \$2\.700/ }));
+			await user.click(screen.getByRole("button", { name: /Guardar lo elegido/ }));
+			expect(saves[0]).toMatchObject({
+				version: 2,
+				content: { initialPaidParticipantIds: [CAMILA] },
+			});
+		});
+
+		it("keeps a collaborator's payment change when both editors only renamed a product", () => {
+			const base = draftWith(1, { ...receipt([bread, meat]), initialPaidParticipantIds: [CAMILA] });
+			const renamed = receipt([{ ...bread, label: "Pan integral" }, meat]);
+			keepUnsaved({ base, content: { ...base.content, ...renamed, description: "Del sábado" } });
+			edit(draftWith(2, renamed));
+			expect(screen.queryByRole("region", { name: /guardó cambios/ })).not.toBeInTheDocument();
+			expect(mark()).not.toBeChecked();
+			expect(description()).toHaveValue("Del sábado");
+		});
+
 		it("keeps an unassigned payment through an unrelated save until explicitly unchecked", async () => {
 			const draft = draftWith(1, {
 				...receipt([{ ...meat, netAmountMinor: 6_000 }]),
