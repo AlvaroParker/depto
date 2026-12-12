@@ -277,7 +277,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"create_expense",
 		"expenses:write",
-		"Crea un gasto en CLP con división equal, custom u open. Usa una clave nueva por gasto y reutiliza la misma en reintentos. Envía avisos por correo salvo sendEmailNotifications=false. Si falla el recibo, reintenta la misma clave o usa attach_expense_receipt.",
+		"Crea un gasto en CLP con división equal, custom u open. Usa una clave nueva por gasto y reutiliza la misma en reintentos. Envía avisos por correo salvo sendEmailNotifications=false. Si no se confirma el recibo, revisa el archivo antes de reemplazarlo.",
 		{
 			...expenseInputShape,
 			...fileInput,

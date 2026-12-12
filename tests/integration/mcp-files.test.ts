@@ -29,7 +29,12 @@ import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { PNG_BASE64, PNG_BYTES } from "../fixtures/files";
-import { createExpenseTool } from "@/lib/mcp/tools";
+import {
+	attachReceiptTool,
+	createExpenseTool,
+	markMyPaymentPaidWithProofTool,
+	recordReimbursementTool,
+} from "@/lib/mcp/tools";
 
 describe("MCP private file services", () => {
 	let bindings: TestBindings;
@@ -90,7 +95,7 @@ describe("MCP private file services", () => {
 			{ base64: PNG_BASE64, filename: "first.png", mimeType: "image/png" },
 			new Set(["image/png"]),
 		);
-		expect(await attachMcpReceipt(actor, expenseId, first)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, first)).toBe("attached");
 		const firstMetadata = await findExpenseReceipt(TEST_HOUSEHOLD_ID, expenseId, bindings.database);
 		if (firstMetadata.err || !firstMetadata.val) throw new Error("Missing first receipt");
 		expect(await bindings.receipts.get(firstMetadata.val.objectKey)).not.toBeNull();
@@ -99,7 +104,7 @@ describe("MCP private file services", () => {
 			{ base64: PNG_BASE64, filename: "second.png", mimeType: "image/png" },
 			new Set(["image/png"]),
 		);
-		expect(await attachMcpReceipt(actor, expenseId, second)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, second)).toBe("attached");
 		const secondMetadata = await findExpenseReceipt(
 			TEST_HOUSEHOLD_ID,
 			expenseId,
@@ -113,7 +118,7 @@ describe("MCP private file services", () => {
 
 	it("keeps the original receipt when the uploader loses access before replacement", async () => {
 		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "original.png" };
-		expect(await attachMcpReceipt(actor, expenseId, file)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, file)).toBe("attached");
 		const original = (
 			await findExpenseReceipt(actor.householdId, expenseId, bindings.database)
 		).unwrap()!;
@@ -121,7 +126,10 @@ describe("MCP private file services", () => {
 			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
 			.bind(actor.participantId)
 			.run();
-		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(false);
+		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(
+			"failed",
+		);
+		expect(await attachActorPaymentProof(expenseId, file, actor)).toBeNull();
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
 		).toEqual(original);
@@ -129,6 +137,67 @@ describe("MCP private file services", () => {
 			original.objectKey,
 		]);
 	});
+
+	it.each([
+		["receipt", "SELECT receipt_object_key AS object_key FROM expenses WHERE id = ?"],
+		["payment", "SELECT object_key FROM expense_share_payment_proofs"],
+		["transfer", "SELECT proof_key AS object_key FROM reimbursements"],
+	] as const)(
+		"keeps a %s file and asks for verification if D1 commits after the reply",
+		async (kind, sql) => {
+			const db = bindings.database;
+			const file = { base64: PNG_BASE64, filename: "feria.png", mimeType: "image/png" };
+			const transfer = {
+				amountMinor: 500,
+				idempotencyKey: "pago-feria",
+				paidToParticipantId: "participant_alvaro",
+			};
+			let finish: () => Promise<unknown> = () => {
+				throw new Error("Expected a pending write");
+			};
+			const interrupt = async (commit: () => Promise<unknown>) => {
+				finish = commit;
+				throw new Error("Lost write response");
+			};
+			// A receipt uses one conditional update. Payments store the proof and the money together.
+			state.database = {
+				batch: (statements: D1PreparedStatement[]) => interrupt(() => db.batch(statements)),
+				prepare: (query: string) => {
+					const statement = db.prepare(query);
+					if (!query.startsWith("UPDATE expenses SET receipt_object_key")) return statement;
+					return {
+						bind: (...values: unknown[]) => ({
+							run: () => interrupt(() => statement.bind(...values).run()),
+						}),
+					};
+				},
+			} as unknown as D1Database;
+			const response = await (kind === "receipt"
+				? attachReceiptTool(expenseId, file, actor)
+				: kind === "payment"
+					? markMyPaymentPaidWithProofTool(expenseId, file, actor)
+					: recordReimbursementTool(transfer, file, actor));
+			state.database = db;
+			await finish();
+			expect(response.structuredContent).toMatchObject({
+				code: "TEMPORARILY_UNAVAILABLE",
+				message: expect.stringMatching(/no pudimos confirmar.*revisa/i),
+			});
+			const query = db.prepare(sql);
+			const key = await (kind === "receipt" ? query.bind(expenseId) : query).first<string>(
+				"object_key",
+			);
+			expect(key).toBeTruthy();
+			expect(await bindings.receipts.get(key!)).not.toBeNull();
+			if (kind === "transfer")
+				expect(
+					(await recordReimbursementTool(transfer, file, actor)).structuredContent,
+				).toMatchObject({
+					replayed: true,
+					payment: { proofAttached: true, amountMinor: 500, remainingMinor: 1000 },
+				});
+		},
+	);
 
 	it("atomically marks the caller share paid with safe proof metadata", async () => {
 		const proof = await acquireMcpFile(
@@ -152,7 +221,7 @@ describe("MCP private file services", () => {
 	});
 	it("preserves the new receipt if cleaning the previous object fails", async () => {
 		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "first.png" };
-		expect(await attachMcpReceipt(actor, expenseId, file)).toBe(true);
+		expect(await attachMcpReceipt(actor, expenseId, file)).toBe("attached");
 		state.receipts = new Proxy(bindings.receipts, {
 			get(target, key) {
 				if (key === "delete")
@@ -168,7 +237,7 @@ describe("MCP private file services", () => {
 				...file,
 				filename: "replacement.png",
 			}),
-		).toBe(true);
+		).toBe("attached");
 		const metadata = await findExpenseReceipt(TEST_HOUSEHOLD_ID, expenseId, bindings.database);
 		if (metadata.err || !metadata.val) throw new Error("Missing receipt");
 		expect(metadata.val.filename).toBe("replacement.png");

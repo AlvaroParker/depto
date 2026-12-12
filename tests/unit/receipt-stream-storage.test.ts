@@ -79,7 +79,7 @@ describe("streamed receipt storage reconciliation", () => {
 				receiptStream(),
 				{ database, receipts },
 			),
-		).resolves.toEqual({ kind: "failed" });
+		).resolves.toEqual({ kind: "unconfirmed" });
 
 		expect(receiptMocks.findExpenseReceipt).toHaveBeenCalledTimes(2);
 		expect(put).toHaveBeenCalledOnce();
@@ -102,7 +102,7 @@ describe("streamed receipt storage reconciliation", () => {
 				receiptStream(),
 				{ database, receipts },
 			),
-		).resolves.toEqual({ kind: "failed" });
+		).resolves.toEqual({ kind: "unconfirmed" });
 
 		expect(receiptMocks.findExpenseReceipt).toHaveBeenCalledTimes(2);
 		expect(put).toHaveBeenCalledOnce();

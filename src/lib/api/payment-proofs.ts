@@ -1,5 +1,6 @@
 import { Err, Ok, type Result } from "ts-results";
 import { householdRequestHeaders } from "@/lib/api/household-header";
+import { PAYMENT_PROOF_UNCONFIRMED } from "@/lib/const/payment-proofs";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseShare } from "@/lib/types/expense";
 
@@ -28,20 +29,22 @@ export function uploadPaymentProof(
 				payload = null;
 			}
 			if (request.status >= 200 && request.status < 300) {
-				resolve(Ok(payload as ExpenseShare));
+				resolve(
+					payload && typeof payload === "object" && "id" in payload && payload.id === shareId
+						? Ok(payload as ExpenseShare)
+						: Err(PAYMENT_PROOF_UNCONFIRMED),
+				);
 				return;
 			}
 			resolve(
 				Err(
 					typeof payload === "object" && payload && "message" in payload
 						? (payload as ApiError)
-						: { message: "No pudimos subir el comprobante de pago." },
+						: PAYMENT_PROOF_UNCONFIRMED,
 				),
 			);
 		});
-		request.addEventListener("error", () =>
-			resolve(Err({ message: "Se perdió la conexión durante la carga." })),
-		);
+		request.addEventListener("error", () => resolve(Err(PAYMENT_PROOF_UNCONFIRMED)));
 		request.send(file);
 	});
 }

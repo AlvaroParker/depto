@@ -120,6 +120,12 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
 
+If an upload times out, the file may still be saved. For `create_expense`, the expense is
+already recorded and the response includes a warning. For `attach_expense_receipt` and
+`mark_my_payment_paid_with_proof`, an unanswered write returns `TEMPORARILY_UNAVAILABLE`.
+Check the expense, payment and file in Depto before replacing anything. To retry
+`record_reimbursement`, send the original data and idempotency key.
+
 ### Payment currency
 
 Expense edit previews, updates, deletions, and individual status, proof, and open-share changes

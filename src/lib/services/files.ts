@@ -35,8 +35,10 @@ export interface ReceiptStorageDependencies {
 	receipts: R2Bucket;
 }
 
-export type ReceiptStreamAttachmentOutcome =
-	{ kind: "already_attached" } | { kind: "attached" } | { kind: "failed" } | { kind: "not_found" };
+type ReceiptWrite = "attached" | "failed" | "unconfirmed";
+export type ReceiptStreamAttachmentOutcome = {
+	kind: ReceiptWrite | "already_attached" | "not_found";
+};
 
 export async function readExactReceiptBytes(
 	stream: unknown,
@@ -113,11 +115,11 @@ export async function attachReceiptStreamIfMissing(
 	);
 	if (result.err) {
 		const reconciled = await findExpenseReceipt(householdId, expenseId, dependencies.database);
-		if (reconciled.err) return { kind: "failed" };
+		if (reconciled.err) return { kind: "unconfirmed" };
 		if (reconciled.val?.objectKey === objectKey) {
 			return { kind: "attached" };
 		}
-		return reconciled.val ? { kind: "already_attached" } : { kind: "failed" };
+		return { kind: "unconfirmed" };
 	}
 	if (result.val.kind !== "attached")
 		await dependencies.receipts.delete(objectKey).catch(() => undefined);
@@ -129,7 +131,7 @@ export async function attachMcpReceipt(
 	expenseId: string,
 	file: AcquiredMcpFile,
 	onlyIfMissing = false,
-) {
+): Promise<ReceiptWrite> {
 	const bindings = getBindings();
 	const metadata = validateReceiptMetadata({ ...file, sizeBytes: file.bytes.byteLength });
 	validateReceiptSignature(file.bytes, metadata.contentType);
@@ -146,7 +148,9 @@ export async function attachMcpReceipt(
 			}),
 			{ database: bindings.DB, receipts: bindings.RECEIPTS },
 		);
-		return outcome.kind === "attached" || outcome.kind === "already_attached";
+		if (outcome.kind === "not_found") return "failed";
+		// Another upload can win between expense creation and attaching this file.
+		return outcome.kind === "already_attached" ? "unconfirmed" : outcome.kind;
 	}
 	const contentType = metadata.contentType;
 	const objectKey = createReceiptObjectKey(expenseId, contentType);
@@ -156,7 +160,7 @@ export async function attachMcpReceipt(
 		});
 	} catch {
 		await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
-		return false;
+		return "failed";
 	}
 	const result = await attachExpenseReceipt(actor, expenseId, {
 		contentType,
@@ -167,15 +171,15 @@ export async function attachMcpReceipt(
 	if (result.err) {
 		// D1 may commit before or after this check. Keep both objects if we cannot confirm.
 		const stored = await findExpenseReceipt(actor.householdId, expenseId);
-		return stored.ok && stored.val?.objectKey === objectKey;
+		return stored.ok && stored.val?.objectKey === objectKey ? "attached" : "unconfirmed";
 	}
 	if (!result.val.attached) {
 		await bindings.RECEIPTS.delete(objectKey).catch(() => undefined);
-		return false;
+		return "failed";
 	}
 	if (result.val.previousObjectKey)
 		await bindings.RECEIPTS.delete(result.val.previousObjectKey).catch(() => undefined);
-	return true;
+	return "attached";
 }
 
 /** What a person may see of the stored file, with an identity that does not reveal its key. */
@@ -208,8 +212,7 @@ async function deleteReceiptObjectIfUnreferenced(objectKey: string): Promise<voi
 }
 
 export type ReviewedReceiptOutcome =
-	| { kind: "attached" | "failed" | "not_found" | "unconfirmed" }
-	| { kind: "changed"; receipt: StoredReceipt | null };
+	{ kind: ReceiptWrite | "not_found" } | { kind: "changed"; receipt: StoredReceipt | null };
 
 /**
  * Attaches a file only while the expense still has the one the person agreed to replace, or none.
@@ -329,8 +332,8 @@ export async function attachPaymentProofToShare(
 		{ id: actor.userId, participantId: actor.participantId },
 	);
 	if (result.err) {
-		if (isExpenseActorForbidden(result.val.cause))
-			await deletePaymentProofObjectIfUnreferenced(objectKey);
+		if (!isExpenseActorForbidden(result.val.cause)) return { kind: "unconfirmed" } as const;
+		await deletePaymentProofObjectIfUnreferenced(objectKey);
 		return null;
 	}
 	if (result.val.kind !== "updated") {

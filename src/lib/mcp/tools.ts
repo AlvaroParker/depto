@@ -328,7 +328,11 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 		} else {
 			try {
 				const file = await acquireFile(receipt.data, receiptTypes);
-				if (!(await attachMcpReceipt(actor, created.expense.id, file, true))) {
+				const outcome = await attachMcpReceipt(actor, created.expense.id, file, true);
+				if (outcome === "unconfirmed") {
+					warning =
+						"El gasto se creó, pero no pudimos confirmar el recibo. Revisa el archivo en Depto antes de volver a adjuntarlo. Si repites la creación, usa la misma clave.";
+				} else if (outcome === "failed") {
 					warning = "El gasto se creó, pero no pudimos adjuntar el recibo.";
 				} else {
 					const refreshed = await getExpenseForActor(expense.id, actor);
@@ -343,7 +347,7 @@ export async function createExpenseTool(input: Record<string, unknown>, actor: O
 			}
 		}
 	}
-	return mcpSuccess("Gasto creado correctamente.", {
+	return mcpSuccess(warning ?? "Gasto creado correctamente.", {
 		expense,
 		...(created.kind === "created" ? { notification: created.notification } : {}),
 		replayed: created.kind === "replayed",
@@ -379,7 +383,14 @@ export async function markMyPaymentPaidWithProofTool(
 		const share = await attachActorPaymentProof(expenseId, file, actor);
 		if (!share)
 			return mcpBusinessError("No pudimos adjuntar el comprobante.", "INVALID_TRANSITION");
-		if ("kind" in share) return reimbursementError(share.kind);
+		if ("kind" in share) {
+			if (share.kind === "unconfirmed")
+				return mcpBusinessError(
+					"No pudimos confirmar si se guardaron el pago y su comprobante. Revisa el gasto y el archivo en Depto antes de volver a intentarlo.",
+					"TEMPORARILY_UNAVAILABLE",
+				);
+			return reimbursementError(share.kind);
+		}
 		return mcpSuccess("Pago marcado y comprobante adjuntado.", { share });
 	} catch {
 		return mcpBusinessError(
@@ -549,8 +560,17 @@ export async function attachReceiptTool(expenseId: string, input: unknown, actor
 	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	try {
-		if (!(await attachMcpReceipt(actor, expenseId, await acquireFile(file.data, receiptTypes))))
-			return mcpBusinessError("No pudimos guardar el recibo.");
+		const outcome = await attachMcpReceipt(
+			actor,
+			expenseId,
+			await acquireFile(file.data, receiptTypes),
+		);
+		if (outcome === "unconfirmed")
+			return mcpBusinessError(
+				"No pudimos confirmar si se guardó el recibo. Revisa el archivo del gasto en Depto antes de reemplazarlo.",
+				"TEMPORARILY_UNAVAILABLE",
+			);
+		if (outcome === "failed") return mcpBusinessError("No pudimos guardar el recibo.");
 	} catch {
 		return mcpBusinessError(
 			"No pudimos leer el recibo. Adjunta JPG, PNG, WebP o PDF de hasta 10 MB.",
@@ -693,12 +713,16 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 		}
 	}
 	const result = await recordReimbursement(data, actor, hash, metadata).catch(async (cause) => {
-		if (metadata && isExpenseActorForbidden(cause))
-			await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
+		if (!isExpenseActorForbidden(cause)) return null;
+		if (metadata) await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
 		throw cause;
 	});
-	// If the call throws, the batch may still commit with this proof. Only clean up
-	// after an answered refusal or a replay, checking for the winning payment first.
+	if (!result)
+		return mcpBusinessError(
+			"No pudimos confirmar si se registró el reembolso. Revisa el pago en Depto. Si vuelves a intentarlo, usa la misma clave y los mismos datos.",
+			"TEMPORARILY_UNAVAILABLE",
+		);
+	// Only clean up after an answered refusal or a replay, checking for the winning payment first.
 	if (metadata && (result.kind !== "recorded" || result.replayed))
 		await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
 	if (result.kind === "unsupported_currency") return reimbursementError(result.kind);

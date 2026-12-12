@@ -7,6 +7,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
+import { PAYMENT_PROOF_UNCONFIRMED } from "@/lib/const/payment-proofs";
 import {
 	authorizeSharePaymentProofUpload,
 	findSharePaymentProof,
@@ -89,7 +90,11 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 			{ status: 503 },
 		);
 	}
-	if ("kind" in attached) return accessErrorResponse(attached);
+	if ("kind" in attached) {
+		if (attached.kind === "unconfirmed")
+			return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
+		return accessErrorResponse(attached);
+	}
 	return NextResponse.json(attached);
 }
 
