@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftEditor } from "@/components/expenses/draft-form";
 import { DraftSummary } from "@/components/expenses/draft-summary";
 import { forgetUnsaved, keepUnsaved } from "@/components/expenses/draft-unsaved";
+import { allocateSplitPreset, type SplitPreset } from "@/lib/split-presets";
 import {
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
@@ -960,6 +961,45 @@ describe("editing a stored draft", () => {
 		await user.type(total(), "30.000");
 		expect(screen.getByLabelText("Monto de Camila")).toHaveValue("10000");
 		expect(screen.getByRole("checkbox", { name: /Camila\s*\$10\.000/ })).toBeChecked();
+	});
+
+	it("keeps the reviewed amounts beside the same names when Apply replaces a former namesake", async () => {
+		const other = { id: "other", name: "Camila", slug: "other", sortOrder: 3 };
+		const former = { id: "former", name: "Camila", slug: "former", sortOrder: 0, active: false };
+		const active = [...participants, other];
+		const draft = draftWith(1, { amountMinor: 10_000, participantIds: [CAMILA, former.id] });
+		draft.participants.push(former);
+		const split: SplitPreset = {
+			id: "internet",
+			version: 1,
+			name: "Internet",
+			method: "percentage",
+			defaults: {},
+			members: [
+				{ participantId: CAMILA, value: 7000 },
+				{ participantId: other.id, value: 3000 },
+			],
+		};
+		const people = active.map((person) => ({ ...person, active: true }));
+		vi.stubGlobal("fetch", async () => Response.json(allocateSplitPreset(split, 10_000, people)));
+		const user = userEvent.setup();
+		render(
+			<DraftEditor
+				draft={draft}
+				participants={active}
+				expenseKinds={[]}
+				presets={{ people, presets: [split], rules: [] }}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Ver divisiones" }));
+		expect(screen.getByRole("region", { name: "Reparto por persona" })).toHaveTextContent(
+			/Camila \(1\).*\$7\.000.*Camila \(2\).*\$3\.000/,
+		);
+		await user.click(screen.getByRole("button", { name: "Aplicar división" }));
+		expect(screen.getByLabelText("Monto de Camila (1)")).toHaveValue("7000");
+		expect(screen.getByLabelText("Monto de Camila (2)")).toHaveValue("3000");
+		const marks = within(screen.getByRole("group", { name: "¿Quién ya pagó su parte?" }));
+		expect(marks.getByRole("checkbox", { name: /Camila \(1\).*7\.000/ })).toBeVisible();
 	});
 
 	it("keeps the household namesake numbers when only some people are on a draft", () => {

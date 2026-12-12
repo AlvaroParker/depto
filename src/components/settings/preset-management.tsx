@@ -7,9 +7,9 @@ import { PresetEditor } from "@/components/settings/preset-editor";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/api/client";
+import { foldText } from "@/lib/db/text-fold";
 import {
 	type PresetCatalog,
-	presetMemberNames,
 	presetRuleLabel,
 	type SplitPreset,
 	type SplitPresetInput,
@@ -17,11 +17,14 @@ import {
 	unavailableMembers,
 } from "@/lib/split-presets";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
+import { participantNames } from "@/lib/util/participant-names";
 
 interface ManagementProps {
 	catalog: PresetCatalog;
 	kinds: ExpenseKind[];
 }
+
+type ListCheck = { message: string; attemptedName?: string };
 
 export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const router = useRouter();
@@ -29,7 +32,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const catalog = recovered?.from === loaded ? recovered.catalog : loaded;
 	const [editor, setEditor] = useState<{ preset?: SplitPreset; deleting?: boolean } | null>(null);
 	const [pending, startTransition] = useTransition();
-	const [error, setError] = useState<{ message: string } | null>(null);
+	const [error, setError] = useState<{ message: string; retry?: ListCheck } | null>(null);
 	const [status, setStatus] = useState("");
 	const [confirming, setConfirming] = useState(false);
 	const dirty = useRef(false);
@@ -37,7 +40,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 	const deleteAlert = useRef<HTMLParagraphElement>(null);
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const current = catalog.presets.find((p) => p.id === editor?.preset?.id);
-	const names = presetMemberNames(catalog.people);
+	const names = participantNames(catalog.people);
 
 	// A retry after a lost response can confirm that the deletion already took effect.
 	if (editor?.deleting && !current) {
@@ -97,8 +100,35 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 		if (status && document.activeElement === document.body) statusRef.current?.focus();
 	}, [catalog, status]);
 
+	// A full navigation during an outage can discard the form. Refresh only the list,
+	// checking the original name even if the person has edited it in the meantime.
+	async function checkList(check: ListCheck) {
+		const list = await apiRequest<PresetCatalog>("/api/split-presets", {
+			cache: "no-store",
+			signal: AbortSignal.timeout(8000),
+		});
+		if (list.err || !Array.isArray(list.val?.presets)) {
+			setError({ message: `${check.message} No se pudo consultar la lista.`, retry: check });
+			return;
+		}
+		setRecovered({ from: loaded, catalog: list.val });
+		const name = check.attemptedName;
+		if (!name) {
+			setError({ message: check.message });
+			return;
+		}
+		const saved = list.val.presets.find((item) => foldText(item.name) === foldText(name));
+		setError({
+			message: saved
+				? `Ya existe «${saved.name}». Revisa la división guardada antes de crear otra.`
+				: `«${name}» no aparece en la lista actualizada. Puedes volver a guardar.`,
+		});
+	}
+
+	const retry = error?.retry;
+	const onCheck = retry ? () => startTransition(() => checkList(retry)) : undefined;
+
 	function save(input?: SplitPresetInput) {
-		// After a refusal the page is refreshed and the editor explains what saving now replaces.
 		const action = editor?.deleting ? "delete" : current ? "update" : "create";
 		setError(null);
 		startTransition(async () => {
@@ -110,20 +140,14 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 				const { code, httpStatus, message } = result.val;
 				const uncertain =
 					action === "create" && (code === "NETWORK_ERROR" || (httpStatus ?? 0) >= 500);
-				setError({
-					message: uncertain
-						? "No pudimos confirmar si se guardó. Revisa la lista antes de cambiar el nombre para evitar crear otra división."
-						: message,
-				});
-				if (uncertain) {
-					// A page refresh during an outage can navigate away from the unsaved form.
-					// Read only the list, so even a second failure leaves the editor intact.
-					const list = await apiRequest<PresetCatalog>("/api/split-presets", {
-						cache: "no-store",
-						signal: AbortSignal.timeout(8000),
+				if (uncertain)
+					await checkList({
+						message:
+							"No pudimos confirmar si se guardó. Revisa la lista antes de cambiar el nombre.",
+						attemptedName: input?.name,
 					});
-					if (list.ok) setRecovered({ from: loaded, catalog: list.val });
-				} else if (httpStatus === 409) router.refresh();
+				else if (httpStatus === 409) await checkList({ message });
+				else setError({ message });
 				return;
 			}
 			setStatus(action === "delete" ? "División eliminada." : "División guardada.");
@@ -236,6 +260,11 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 								</p>
 							) : null}
 							<div className="flex flex-wrap justify-end gap-2">
+								{onCheck ? (
+									<Button variant="secondary" disabled={pending} onClick={onCheck}>
+										Revisar lista
+									</Button>
+								) : null}
 								<Button variant="secondary" disabled={pending} onClick={() => show(null)}>
 									Cancelar
 								</Button>
@@ -251,6 +280,7 @@ export function PresetManagement({ catalog: loaded, kinds }: ManagementProps) {
 							dirtyRef={dirty}
 							error={error}
 							kinds={kinds}
+							onCheck={onCheck}
 							onDiscard={() => show(null)}
 							onResume={() => setConfirming(false)}
 							onSave={save}

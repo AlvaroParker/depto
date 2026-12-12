@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PresetManagement } from "@/components/settings/preset-management";
 import type { PresetCatalog, SplitPreset } from "@/lib/split-presets";
 
-const refresh = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const preset: SplitPreset = {
 	defaults: { merchantName: "Feria" },
@@ -35,7 +34,8 @@ const answer = (status: number, body: unknown) =>
 		status,
 	});
 const fetcher = vi.fn();
-const sent = () => JSON.parse(fetcher.mock.lastCall![1].body);
+const writes = () => fetcher.mock.calls.filter(([, init]) => init.method === "POST");
+const sent = () => JSON.parse(writes().at(-1)![1].body);
 
 describe("saved division editor", () => {
 	beforeEach(() => {
@@ -146,19 +146,43 @@ describe("saved division editor", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});
 
+	it("checks for a saved division inside the editor after both the save and the list lost their responses", async () => {
+		const user = userEvent.setup();
+		render(<PresetManagement catalog={catalog()} kinds={[]} />);
+		await user.click(screen.getByRole("button", { name: "Nueva división" }));
+		const field = screen.getByLabelText("Nombre de la división");
+		await user.type(field, "Internet");
+		await user.click(screen.getByRole("checkbox", { name: "Alvaro" }));
+		fetcher
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockImplementationOnce(async () => answer(200, catalog(preset)));
+		await user.click(save());
+		const dialog = within(screen.getByRole("dialog"));
+		await user.click(await dialog.findByRole("button", { name: "Revisar lista" }));
+		await waitFor(() =>
+			expect(dialog.getByRole("alert")).toHaveTextContent(/Ya existe «Internet»/),
+		);
+		expect(dialog.getByRole("alert")).toHaveFocus();
+		expect(field).toHaveValue("Internet");
+		expect(dialog.getByRole("checkbox", { name: "Alvaro" })).toBeChecked();
+		await user.click(save());
+		expect(field).toHaveFocus();
+		expect(field).toHaveAccessibleDescription(/Ya existe una división/);
+	});
+
 	it("keeps the edits when someone else changed the division, and only then replaces it", async () => {
-		const { rerender, user } = await edit(preset);
+		const { user } = await edit(preset);
 		await user.clear(screen.getByLabelText("Nombre de la división"));
 		await user.type(screen.getByLabelText("Nombre de la división"), "Internet y luz");
-		fetcher.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }));
+		fetcher
+			.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }))
+			.mockImplementationOnce(async () =>
+				answer(200, catalog({ ...preset, name: "Wifi", version: 2 })),
+			);
 		await user.click(save());
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
 		expect(sent()).toMatchObject({ action: "update", version: 1 });
-		expect(refresh).toHaveBeenCalled();
-
-		rerender(
-			<PresetManagement catalog={catalog({ ...preset, name: "Wifi", version: 2 })} kinds={[]} />,
-		);
 		const dialog = within(screen.getByRole("dialog"));
 		expect(dialog.getByText(/Ahora dice «Wifi»/)).toBeInTheDocument();
 		expect(dialog.getByLabelText("Nombre de la división")).toHaveValue("Internet y luz");
@@ -167,12 +191,13 @@ describe("saved division editor", () => {
 	});
 
 	it("requires an explicit choice to create a division deleted during editing", async () => {
-		const { rerender, user } = await edit(preset);
+		const { user } = await edit(preset);
 		await user.type(screen.getByLabelText("Nombre de la división"), " y luz");
-		fetcher.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }));
+		fetcher
+			.mockImplementationOnce(async () => answer(409, { message: "No se guardó." }))
+			.mockImplementationOnce(async () => answer(200, catalog()));
 		await user.click(save());
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
-		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
 		expect(screen.getByRole("alert")).toHaveTextContent(/ya no existe/);
 		expect(screen.getByRole("alert")).toHaveFocus();
 		await user.click(screen.getByRole("button", { name: "Guardar como nueva división" }));
@@ -195,7 +220,7 @@ describe("saved division editor", () => {
 			expenseName: null,
 			payerId: null,
 		};
-		const { rerender } = render(
+		render(
 			<PresetManagement
 				catalog={{
 					...catalog(),
@@ -209,15 +234,16 @@ describe("saved division editor", () => {
 		await user.click(screen.getByRole("checkbox", { name: "Alvaro" }));
 		expect(screen.getByRole("option", { name: "Luz · Sur · luz-sur" })).toBeVisible();
 		await user.selectOptions(screen.getByLabelText("Regla recurrente"), "luz");
-		fetcher.mockImplementationOnce(async () => answer(409, { message: "Revisa la división." }));
+		fetcher
+			.mockImplementationOnce(async () => answer(409, { message: "Revisa la división." }))
+			.mockImplementationOnce(async () => answer(200, catalog()));
 		await user.click(save());
 		await screen.findByRole("alert");
-		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
 		const field = screen.getByLabelText("Regla recurrente");
 		expect(field).toHaveFocus();
 		expect(field).toHaveAccessibleDescription(/inactiva/i);
 		await user.click(save());
-		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(writes()).toHaveLength(1);
 		await user.selectOptions(field, "");
 		expect(field).toHaveFocus();
 		expect(field).toHaveValue("");
@@ -232,15 +258,15 @@ describe("saved division editor", () => {
 
 	it("closes a refused deletion when the refreshed list confirms it is gone", async () => {
 		const user = userEvent.setup();
-		const { rerender } = render(<PresetManagement catalog={catalog(preset)} kinds={[]} />);
+		render(<PresetManagement catalog={catalog(preset)} kinds={[]} />);
 		await user.click(screen.getByRole("button", { name: "Eliminar Internet" }));
-		fetcher.mockImplementationOnce(async () => answer(409, { message: "Revisa la lista." }));
+		fetcher
+			.mockImplementationOnce(async () => answer(409, { message: "Revisa la lista." }))
+			.mockImplementationOnce(async () => answer(200, catalog()));
 		await user.click(screen.getByRole("button", { name: "Eliminar división" }));
-		await screen.findByRole("alert");
-		rerender(<PresetManagement catalog={catalog()} kinds={[]} />);
-		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(screen.getByRole("status")).toHaveTextContent(/ya no está guardada/);
-		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(writes()).toHaveLength(1);
 	});
 
 	it("names the division that already has a suggestion", async () => {

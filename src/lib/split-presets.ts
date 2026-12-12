@@ -81,14 +81,6 @@ export interface PresetCatalog {
 	rules: PresetRule[];
 }
 
-/** Former members in other divisions must not renumber the people available today. */
-export function presetMemberNames(people: PresetMember[]) {
-	return new Map([
-		...participantNames(people.filter((person) => person.active)),
-		...participantNames(people.filter((person) => !person.active)),
-	]);
-}
-
 export function presetRuleLabel(rules: PresetRule[], key: string) {
 	const rule = rules.find((r) => r.ruleKey === key);
 	if (!rule) return "Regla inactiva";
@@ -100,7 +92,7 @@ export function presetRuleLabel(rules: PresetRule[], key: string) {
 export function unavailableMembers(
 	preset: SplitPresetInput,
 	people: PresetMember[],
-	names = presetMemberNames(people),
+	names = participantNames(people),
 ) {
 	return preset.members.flatMap(({ participantId }) => {
 		const person = people.find((p) => p.id === participantId);

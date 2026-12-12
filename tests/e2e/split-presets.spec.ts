@@ -176,6 +176,11 @@ test("keeps a division editable while both saving and reading the list are offli
 	} finally {
 		await page.context().setOffline(false);
 	}
+	await page.getByRole("button", { name: "Revisar lista" }).click();
+	await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+		"no aparece en la lista actualizada",
+	);
+	await expect(fixed).toHaveValue("3.500");
 	await save.click();
 	await expect(page.getByRole("listitem").filter({ hasText: name })).toBeVisible();
 });

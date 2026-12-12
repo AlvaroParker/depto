@@ -5,24 +5,26 @@ export function comparableName(name: string): string {
 	return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
-/** Number namesakes in household order, counting each person once across draft revisions. */
+/** Keep current namesakes' numbers stable when a draft stops referencing a former member.
+ * Former members have their own suffix and use household order within that group. */
 export function participantNames(
 	people: readonly (Participant & { active?: boolean })[],
 ): Map<string, string> {
 	const unique = new Map(people.map((person) => [person.id, person]));
 	const ordered = [...unique.values()].sort((a, b) => a.sortOrder - b.sortOrder);
 	const groups = new Map<string, string[]>();
-	for (const { id, name } of ordered) {
-		const key = comparableName(name);
+	const group = (name: string, active?: boolean) =>
+		`${active === false ? "former" : "current"}:${comparableName(name)}`;
+	for (const { id, name, active } of ordered) {
+		const key = group(name, active);
 		const matches = groups.get(key);
 		if (matches) matches.push(id);
 		else groups.set(key, [id]);
 	}
 	return new Map(
 		ordered.map(({ id, name, active }) => {
-			const matches = groups.get(comparableName(name))!;
+			const matches = groups.get(group(name, active))!;
 			const label = matches.length > 1 ? `${name} (${matches.indexOf(id) + 1})` : name;
-			// Annotate former participants only after resolving who shares their name.
 			return [id, active === false ? `${label} (ya no está en la casa)` : label];
 		}),
 	);

@@ -10,7 +10,6 @@ import {
 	formatBasisPoints,
 	MAX_PRESET_MEMBERS,
 	type PresetCatalog,
-	presetMemberNames,
 	presetRuleLabel,
 	type SplitPreset,
 	type SplitPresetInput,
@@ -21,6 +20,7 @@ import type { ExpenseKind } from "@/lib/types/expense-kind";
 import { cn } from "@/lib/util/cn";
 import { parseClpAmount } from "@/lib/util/clp-input";
 import { formatCount, formatMoney } from "@/lib/util/format";
+import { participantNames } from "@/lib/util/participant-names";
 
 type Method = SplitPreset["method"];
 type ValueMethod = Exclude<Method, "equal">;
@@ -46,6 +46,7 @@ interface EditorProps {
 	dirtyRef: RefObject<boolean>;
 	error: { message: string } | null;
 	kinds: ExpenseKind[];
+	onCheck?: () => void;
 	onDiscard: () => void;
 	onResume: () => void;
 	onSave: (input: SplitPresetInput) => void;
@@ -168,6 +169,7 @@ export function PresetEditor({
 	dirtyRef,
 	error,
 	kinds,
+	onCheck,
 	onDiscard,
 	onResume,
 	onSave,
@@ -185,7 +187,7 @@ export function PresetEditor({
 	const lastField = useRef<HTMLElement>(null);
 
 	const { method } = form;
-	const names = presetMemberNames(catalog.people);
+	const names = participantNames(catalog.people);
 	const people = catalog.people.filter((person) => person.active);
 	const members = people.filter((person) => form.selected.includes(person.id));
 	const gone = form.selected.flatMap((id) => {
@@ -612,15 +614,22 @@ export function PresetEditor({
 									: error?.message}
 							</p>
 						) : null}
-						<Button disabled={pending} type="submit">
-							{pending
-								? "Guardando…"
-								: removed
-									? "Guardar como nueva división"
-									: replaced && current
-										? "Reemplazar y guardar"
-										: "Guardar división"}
-						</Button>
+						<div className="flex flex-wrap gap-2">
+							{onCheck ? (
+								<Button variant="secondary" disabled={pending} onClick={onCheck} type="button">
+									{pending ? "Revisando…" : "Revisar lista"}
+								</Button>
+							) : null}
+							<Button className="flex-1" disabled={pending} type="submit">
+								{pending && !onCheck
+									? "Guardando…"
+									: removed
+										? "Guardar como nueva división"
+										: replaced && current
+											? "Reemplazar y guardar"
+											: "Guardar división"}
+							</Button>
+						</div>
 					</>
 				)}
 			</div>

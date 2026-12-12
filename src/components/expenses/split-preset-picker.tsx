@@ -117,10 +117,13 @@ export function SplitPresetPicker({
 	const suggestion = suggestSplitPreset(catalog, context);
 	const selected = catalog.presets.find((p) => p.id === selectedId);
 	// Number namesakes against the people the form will show after applying.
-	// A former member in another preset must not change anyone's number.
+	// Unavailable members use the same labels as the catalog's warning.
 	const names = useMemo(() => {
 		const selectedIds = new Set(selected?.members.map((m) => m.participantId));
-		return participantNames([...roster, ...catalog.people.filter((p) => selectedIds.has(p.id))]);
+		const selectedPeople = catalog.people.filter((p) => selectedIds.has(p.id));
+		return participantNames(
+			selectedPeople.some((p) => !p.active) ? catalog.people : [...roster, ...selectedPeople],
+		);
 	}, [catalog.people, roster, selected]);
 	const proposal = selected ? propose(selected) : null;
 
@@ -260,7 +263,7 @@ export function SplitPresetPicker({
 	const { snapshot } = proposal ?? {};
 	// Every division gets the room of the largest, so comparing them never moves the selector.
 	const size = {
-		"--people": Math.max(1, ...loadedCatalog.presets.map((p) => p.members.length)),
+		"--people": Math.max(1, ...catalog.presets.map((p) => p.members.length)),
 	} as CSSProperties;
 
 	return (

@@ -48,11 +48,13 @@ preferencias de la casa.
 - Para reutilizar la vista previa, pasa el catálogo, las personas del formulario y los datos
   actuales a `SplitPresetPicker`. Si falla la primera lectura, el usuario puede volver a
   intentarlo sin salir del gasto. Las personas con el mismo nombre conservan su número al
-  aplicar la división, aunque haya exintegrantes en otras divisiones.
+  aplicar la división. Se numera aparte a quienes ya no están en la casa, incluso si
+  figuraban en el borrador antes de aplicar la división.
   `GET /api/split-presets` actualiza la lista para la sesión y casa activas sin guardar una copia
   en caché. La consulta no cambia las partes del gasto. Si se pierde la respuesta al crear
   una división, la misma consulta permite revisar la lista sin recargar la página ni perder
-  los cambios. Si otra persona eliminó la división editada, el formulario indica que al
+  los cambios. Si también falla la consulta, pulsa «Revisar lista» dentro del formulario
+  para comprobar el nombre original antes de volver a guardar. Si otra persona eliminó la división editada, el formulario indica que al
   guardar se creará una nueva.
   Solo `onApply` reemplaza el reparto. El servidor vuelve a validar la versión y las personas
   antes de copiar los montos. Si ya no puede aplicarse, responde 409 con el `catalog` actual, para
