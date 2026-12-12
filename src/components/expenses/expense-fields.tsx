@@ -506,7 +506,9 @@ export function ExpenseFields({
 		unusedLineCount,
 	} = fields;
 	const allocationDifference = amountMinor - allocatedTotal;
-	const sharesUnknown = fields.hasAmountErrors || Boolean(receiptTotals?.discountExceedsProducts);
+	const sharesUnknown =
+		fields.hasAmountErrors ||
+		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);

@@ -75,6 +75,7 @@ describe("parseReceiptText", () => {
 		["Pan", /Falta el precio/],
 		["Pan 1.290,50", /pesos enteros/],
 		["Pan 12.5", /pesos enteros/],
+		["Pan 9.007.199.254.740.993", /demasiado grande/],
 		["Pan; 1.290; 90", /signo menos/],
 		["Pan 500 -900", /supera el precio/],
 		["1.290", /Falta el nombre/],

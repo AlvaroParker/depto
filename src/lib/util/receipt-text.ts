@@ -24,7 +24,7 @@ export type ReceiptTextEntry = { source: string } & (
 	| { amountMinor: number; kind: "total" }
 );
 
-const PESOS = String.raw`(\d{1,3}(?:\.\d{3})+|\d{1,12})`;
+const PESOS = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)`;
 const PRICE = new RegExp(String.raw`(?:^|\s)\$?\s?${PESOS}$`);
 /** `-500`, and `500-` as some tills print it. The minus touches the number: `Pan - 500` is a price. */
 const DISCOUNT = new RegExp(String.raw`(?:^|\s)(?:\$?[-−–]\$?${PESOS}|\$?${PESOS}[-−–])$`);
@@ -86,6 +86,11 @@ function parseLine(
 	const discount = takeAmount(rest, DISCOUNT);
 	if (discount) rest = discount.rest;
 	const price = takeAmount(rest, PRICE);
+	if (
+		(price && !Number.isSafeInteger(price.amount)) ||
+		(discount && !Number.isSafeInteger(discount.amount))
+	)
+		return fail("El monto es demasiado grande. Revisa los dígitos de la línea.");
 	if (!price) {
 		if (discount && !charge) {
 			if (!rest) return fail("Falta el nombre antes del descuento.");

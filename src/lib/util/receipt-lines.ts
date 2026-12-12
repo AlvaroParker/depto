@@ -187,16 +187,17 @@ export function toItemizationInput({
 }
 
 export interface ReceiptTotals {
-	chargesMinor: number;
+	chargesMinor: bigint;
 	/** The whole-receipt discount is larger than the products it applies to. */
 	discountExceedsProducts: boolean;
 	discountMinor: number;
-	lineDiscountsMinor: number;
+	lineDiscountsMinor: bigint;
 	/** Products at their printed price. */
-	productsMinor: number;
+	productsMinor: bigint;
 	/** What each person would owe for the lines written so far. */
 	shares: Record<string, number>;
-	sumMinor: number;
+	sumMinor: bigint;
+	exceedsLimit: boolean;
 }
 
 /** Adds up the lines as they are being written, with the same engine that records the expense. */
@@ -208,36 +209,43 @@ export function sumReceipt(
 	const lines = items
 		.filter((item) => !isBlankLine(item))
 		.map((item) => ({ ...item, netAmountMinor: item.netAmountMinor ?? 0 }));
-	const add = (amounts: number[]) => amounts.reduce((sum, amount) => sum + amount, 0);
+	// Only individual inputs and the final expense have to fit in a safe integer.
+	// A discount can bring a larger subtotal back within that limit.
+	const add = (amounts: number[]) => amounts.reduce((sum, amount) => sum + BigInt(amount), 0n);
 	const products = lines.filter((item) => !isCharge(item));
 	const productsNet = add(products.map((item) => item.netAmountMinor));
 	const chargesMinor = add(lines.filter(isCharge).map((item) => item.netAmountMinor));
 	const discountExceedsProducts = discount > productsNet;
+	const sumMinor = productsNet + chargesMinor - BigInt(discount);
+	const exceedsLimit = sumMinor > Number.MAX_SAFE_INTEGER;
 
 	// Lines that nobody shares yet still count for the total, but belong to no one.
 	const shared = lines.filter((item) => (item.participantIds ?? participantIds).length > 0);
 	const applied = discountExceedsProducts ? 0 : discount;
+	const sharedTotal = add(shared.map((item) => item.netAmountMinor)) - BigInt(applied);
 	let shares: Record<string, number> = {};
-	try {
-		const { shareAllocations } = allocateReceipt({
-			amountMinor: add(shared.map((item) => item.netAmountMinor)) - applied,
-			itemization: {
-				discountMinor: applied,
-				items: shared.map(({ id, label, netAmountMinor, participantIds: people, type }) => ({
-					id,
-					label,
-					netAmountMinor,
-					participantIds: people,
-					type,
-				})),
-			},
-			participantIds,
-		});
-		shares = Object.fromEntries(
-			shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-		);
-	} catch {
-		// Nothing to divide yet.
+	if (sharedTotal > 0n && sharedTotal <= Number.MAX_SAFE_INTEGER) {
+		try {
+			const { shareAllocations } = allocateReceipt({
+				amountMinor: Number(sharedTotal),
+				itemization: {
+					discountMinor: applied,
+					items: shared.map(({ id, label, netAmountMinor, participantIds: people, type }) => ({
+						id,
+						label,
+						netAmountMinor,
+						participantIds: people,
+						type,
+					})),
+				},
+				participantIds,
+			});
+			shares = Object.fromEntries(
+				shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
+			);
+		} catch {
+			// Unfinished lines can still be missing recipients for a global discount.
+		}
 	}
 	return {
 		chargesMinor,
@@ -248,7 +256,8 @@ export function sumReceipt(
 		),
 		productsMinor: add(products.map((item) => linePrice(item) ?? 0)),
 		shares,
-		sumMinor: productsNet + chargesMinor - discount,
+		sumMinor,
+		exceedsLimit,
 	};
 }
 

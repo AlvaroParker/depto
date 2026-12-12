@@ -32,6 +32,16 @@ describe("receipt lines being written", () => {
 		expect(withLineAmounts(tooMuch, 400, null)).toEqual(line("Café", 400));
 	});
 
+	it("takes the discount off the exact subtotal even when the subtotal exceeds the safe total", () => {
+		const limit = Number.MAX_SAFE_INTEGER;
+		const totals = sumReceipt(
+			{ discountMinor: 2, items: [line("Un producto", limit), line("Otro", 2)] },
+			["ana"],
+		);
+		expect(totals.productsMinor).toBe(BigInt(limit) + 2n);
+		expect(totals.shares).toEqual({ ana: limit });
+	});
+
 	it("adds up what each person owes before the receipt is complete", () => {
 		const totals = sumReceipt(
 			{
@@ -48,11 +58,11 @@ describe("receipt lines being written", () => {
 			["ana", "luis"],
 		);
 		expect(totals).toMatchObject({
-			chargesMinor: 2_000,
-			lineDiscountsMinor: 1_000,
-			productsMinor: 11_700,
+			chargesMinor: 2_000n,
+			lineDiscountsMinor: 1_000n,
+			productsMinor: 11_700n,
 			shares: { ana: 3_250, luis: 7_750 },
-			sumMinor: 11_700,
+			sumMinor: 11_700n,
 		});
 	});
 });

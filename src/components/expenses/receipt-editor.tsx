@@ -194,37 +194,43 @@ export function ReceiptEditor({
 	const written = items.filter((item) => !isBlankLine(item, unreadable));
 	const unfinished = written.filter((item) => lineProblems(item, unreadable).length > 0);
 	const chosen = items.filter((item) => selected.has(item.id!));
-	const difference = amountMinor - totals.sumMinor;
+	const difference = BigInt(amountMinor) - totals.sumMinor;
 	const unreadableDiscount = unreadable[RECEIPT_DISCOUNT_ID];
 	const [discountLeft, setDiscountLeft] = useState(unreadableDiscount !== undefined);
 	const unreadableAmount = unreadableFields(itemization, unreadable).length > 0;
 	const nobodyShares = written.length > 0 && participantIds.length === 0;
 	// Dividing without this discount would contradict the receipt.
-	const sharesUnknown = totals.discountExceedsProducts || unreadableDiscount !== undefined;
+	const discountInvalid = totals.discountExceedsProducts || unreadableDiscount !== undefined;
+	const sharesUnknown = discountInvalid || totals.exceedsLimit;
 	const discountMistaken = discountLeft && unreadableDiscount !== undefined;
 	const balanced =
 		written.length > 0 &&
 		amountMinor > 0 &&
-		difference === 0 &&
+		difference === 0n &&
+		unfinished.length === 0 &&
 		!unreadableAmount &&
 		!nobodyShares &&
 		!totals.discountExceedsProducts;
 	const status =
 		written.length === 0
 			? "Agrega la primera línea"
-			: totals.discountExceedsProducts
-				? "El descuento supera los productos"
-				: amountMinor === 0
-					? "Falta el total de la boleta"
-					: difference > 0
-						? `Faltan ${formatMoney(difference)} por anotar`
-						: difference < 0
-							? `Las líneas superan el total por ${formatMoney(-difference)}`
-							: unreadableAmount
-								? "Hay montos por corregir"
-								: nobodyShares
-									? "Falta elegir a las personas"
-									: "Cuadra con el total";
+			: totals.exceedsLimit
+				? "La suma supera el máximo por gasto"
+				: totals.discountExceedsProducts
+					? "El descuento supera los productos"
+					: amountMinor === 0
+						? "Falta el total de la boleta"
+						: difference > 0
+							? `Faltan ${formatMoney(difference)} por anotar`
+							: difference < 0
+								? `Las líneas superan el total por ${formatMoney(-difference)}`
+								: unreadableAmount
+									? "Hay montos por corregir"
+									: nobodyShares
+										? "Falta elegir a las personas"
+										: unfinished.length > 0
+											? "Hay líneas por corregir"
+											: "Cuadra con el total";
 
 	// Read out the result once the person pauses, not on every digit.
 	const spoken = sharesUnknown
@@ -291,7 +297,12 @@ export function ReceiptEditor({
 		if (showProblems()) return block("Termina las líneas marcadas antes de guardar.");
 		if (totals.discountExceedsProducts)
 			return block("Revisa el descuento de la boleta.", "#receipt-discount");
-		if (difference !== 0)
+		if (totals.exceedsLimit)
+			return block(
+				"La suma supera el máximo por gasto. Revisa los precios y descuentos.",
+				'[data-cell="price"]',
+			);
+		if (difference !== 0n)
 			return block("Las líneas deben sumar el total de la boleta.", "[data-use-sum]");
 		if (nobodyShares) {
 			choosePeople();
@@ -595,14 +606,14 @@ export function ReceiptEditor({
 	// The first thing to fix, next to the status. Choosing it goes there.
 	const pendingFix = unfinished.length
 		? `${countLines(unfinished.length)} sin terminar`
-		: sharesUnknown
+		: discountInvalid
 			? "Revisar el descuento"
 			: nobodyShares
 				? "Elegir personas"
 				: null;
 	function goToFix() {
 		if (unfinished.length) showProblems();
-		else if (sharesUnknown) document.getElementById(RECEIPT_DISCOUNT_ID)?.focus();
+		else if (discountInvalid) document.getElementById(RECEIPT_DISCOUNT_ID)?.focus();
 		else choosePeople();
 	}
 
@@ -755,6 +766,7 @@ export function ReceiptEditor({
 					{paste.open ? (
 						<ReceiptPaste
 							capacity={MAX_RECEIPT_LINES - written.length}
+							currentDiscountMinor={discountMinor ?? 0}
 							currentTotalMinor={amountMinor}
 							focusOnMount={pasteOpened}
 							onAdd={addPasted}
@@ -861,14 +873,11 @@ export function ReceiptEditor({
 						/>
 					</dl>
 					<div className="mt-2 flex min-h-11 items-center justify-end px-2">
-						{totals.sumMinor > 0 &&
-						difference !== 0 &&
-						!unreadableAmount &&
-						!totals.discountExceedsProducts ? (
+						{totals.sumMinor > 0 && difference !== 0n && !unreadableAmount && !sharesUnknown ? (
 							<Button
 								className="px-4"
 								data-use-sum
-								onClick={() => onAmountChange(totals.sumMinor)}
+								onClick={() => onAmountChange(Number(totals.sumMinor))}
 								variant="secondary"
 							>
 								Usar {formatMoney(totals.sumMinor)} como total
@@ -910,7 +919,7 @@ export function ReceiptEditor({
 							<p
 								className={cn(
 									"flex min-w-0 items-start gap-1.5 font-semibold",
-									balanced && unfinished.length === 0
+									balanced
 										? "text-positive-strong"
 										: totals.discountExceedsProducts || (amountMinor > 0 && difference < 0)
 											? "text-danger"
