@@ -44,13 +44,15 @@ export async function listHouseholdBalances(
 		.bind(householdId)
 		.all<Participant & { active: number; balance: number }>();
 	// Use the same roster as the editor, even when the payer has no share.
-	const names = participantNames([
-		expense.payer,
-		...expense.shares.map(({ participant }) => participant),
-		...rows.results
-			.filter(({ active }) => active === 1)
-			.map(({ id, name, slug, sortOrder }) => ({ id, name, slug, sortOrder })),
+	const referenced = new Set([
+		expense.payer.id,
+		...expense.shares.map(({ participant }) => participant.id),
 	]);
+	const names = participantNames(
+		rows.results
+			.filter(({ id, active }) => active === 1 || referenced.has(id))
+			.map((person) => ({ ...person, active: person.active === 1 })),
+	);
 	return rows.results.map(({ active, balance, id, name }) => ({
 		active: active === 1,
 		balanceMinor: balance,

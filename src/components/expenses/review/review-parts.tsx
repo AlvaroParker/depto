@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
 import type { FactChange } from "@/lib/util/expense-review";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 
 export function purchaseDescription(expense: ExpenseFacts, householdName?: string): string {
 	return [
@@ -132,7 +133,9 @@ export function ImpactList({
 				{people.map((person) => (
 					<li className="min-w-0 py-3" key={person.id}>
 						<p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 leading-6 font-semibold">
-							<span className="min-w-0 [overflow-wrap:anywhere]">{person.name}</span>
+							<span className="min-w-0 [overflow-wrap:anywhere]">
+								{person.active ? person.name : withoutDepartureNote(person.name)}
+							</span>
 							{person.isViewer ? <Badge className="py-0.5">Tú</Badge> : null}
 							{person.active ? null : <Badge className="py-0.5">Ya no está en la casa</Badge>}
 						</p>

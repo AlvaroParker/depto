@@ -43,6 +43,7 @@ import type {
 import type { StoredReceipt } from "@/lib/types/receipt";
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 import { expenseFacts, receiptLineFacts, splitLabel } from "@/lib/util/expense-review";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 import { applyReceiptEdits, receiptVersion } from "@/lib/util/receipt-lines";
 
 type StorageError = { kind: "storage_error" };
@@ -431,7 +432,10 @@ async function planCorrection(
 	const missing = (ids: string[], present: string[]) =>
 		household
 			.filter(({ id }) => ids.includes(id) && !available.has(id) && !present.includes(id))
-			.map((person) => `${person.name} ya no está en la casa. Elige a otra persona.`);
+			.map(
+				(person) =>
+					`${withoutDepartureNote(person.name)} ya no está en la casa. Elige a otra persona.`,
+			);
 	const participants = [
 		...input.participantIds,
 		...(input.itemization?.items.flatMap((item) => item.participantIds ?? []) ?? []),

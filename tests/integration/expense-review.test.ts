@@ -380,6 +380,10 @@ describe("expense reviews", () => {
 			const paid = await read(expense.id);
 			// Trinidad leaves owing money. Their part and their balance stay in the accounts.
 			await endHouseholdMembership(HOME, "trinidad");
+			await state
+				.database!.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+				.bind(TRINIDAD)
+				.run();
 
 			for (const changes of [
 				{ amountMinor: 12_000 },
@@ -398,8 +402,19 @@ describe("expense reviews", () => {
 					if (!predicted.has(id)) untouched.set(id, await dashboardBalance(id));
 				if (current.version === paid.version) {
 					expect(review.resetsPayments).toBe(true);
-					expect(predicted.get(CAMILA)).toMatchObject({ isViewer: true, paymentMinor: 1000 });
-					expect(predicted.get(TRINIDAD)).toMatchObject({ active: false, paymentMinor: 0 });
+					expect(predicted.get(CAMILA)).toMatchObject({
+						name: "Camila",
+						isViewer: true,
+						paymentMinor: 1000,
+					});
+					expect(predicted.get(TRINIDAD)).toMatchObject({
+						name: "Camila (ya no está en la casa)",
+						active: false,
+						paymentMinor: 0,
+					});
+					for (const facts of [review.before, review.after]) {
+						for (const { id, name } of facts.people) expect(name).toBe(predicted.get(id)?.name);
+					}
 				}
 				// Trinidad owes the same, but to someone else, which their net balance cannot show.
 				if (changes.paidByParticipantId)
