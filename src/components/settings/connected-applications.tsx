@@ -44,13 +44,15 @@ export function ConnectedApplications({
 				const response = await fetch(`/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
 					method: "DELETE",
 				});
-				if (!response.ok) {
+				// A previous disconnect may have succeeded before the connection dropped.
+				const gone = response.status === 404 && (await response.json()).code === "GRANT_NOT_FOUND";
+				if (!response.ok && !gone) {
 					setError(`No pudimos desconectar ${grant.clientName}. Inténtalo nuevamente.`);
 					return;
 				}
 				setDisconnected((current) => [...current, grant.id]);
 				setDisconnectingGrant(null);
-				setNotice(`La aplicación ${grant.clientName} fue desconectada.`);
+				setNotice(`${grant.clientName} ya no tiene acceso a ${grant.householdName}.`);
 			} catch {
 				setError(
 					`No pudimos desconectar ${grant.clientName}. Revisa tu conexión e inténtalo nuevamente.`,
@@ -145,6 +147,7 @@ export function ConnectedApplications({
 									</ul>
 								</div>
 								<Button
+									aria-label={`Desconectar aplicación ${grant.clientName} de ${grant.householdName}`}
 									disabled={pending}
 									onClick={() => {
 										setError(null);
@@ -165,7 +168,7 @@ export function ConnectedApplications({
 				fallbackFocus={noticeRef}
 				description={
 					disconnectingGrant
-						? `${disconnectingGrant.clientName} dejará de acceder a tu información y de actuar en tu nombre.`
+						? `${disconnectingGrant.clientName} dejará de acceder a tu información y de actuar en tu nombre en ${disconnectingGrant.householdName}.`
 						: undefined
 				}
 				onClose={closeDialog}
@@ -177,7 +180,7 @@ export function ConnectedApplications({
 						{error}
 					</p>
 				) : null}
-				<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
 					<Button disabled={pending} onClick={closeDialog} variant="secondary">
 						Cancelar
 					</Button>

@@ -60,10 +60,23 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
 	const disconnectDialog = page.getByRole("dialog", { name: "Desconectar aplicación" });
 	await expect(disconnectDialog).toContainText(approvedName);
+	await expect(disconnectDialog).toContainText("Casa E2E");
 	await expectNoHorizontalOverflowWithin(disconnectDialog, "disconnect dialog at 200x700");
-	await disconnectDialog.getByRole("button", { name: "Desconectar aplicación" }).click();
+	const disconnect = disconnectDialog.getByRole("button", { name: "Desconectar aplicación" });
+	await page.route(
+		"**/api/oauth/grants/*",
+		async (route) => {
+			const result = await route.fetch();
+			expect(result.status()).toBe(204);
+			await route.abort("failed");
+		},
+		{ times: 1 },
+	);
+	await disconnect.click();
+	await expect(disconnectDialog.getByRole("alert")).toContainText("Revisa tu conexión");
+	await disconnect.click();
 	const notice = page.getByRole("region", { name: "Aplicaciones conectadas" }).getByRole("status");
-	await expect(notice).toHaveText(`La aplicación ${approvedName} fue desconectada.`);
+	await expect(notice).toHaveText(`${approvedName} ya no tiene acceso a Casa E2E.`);
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();
 	await expect(page.getByText(deniedName)).not.toBeVisible();
