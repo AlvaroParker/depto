@@ -98,7 +98,8 @@ export function allocateSplitPreset(
 	amountMinor: number,
 	people: PresetMember[],
 ): PresetAllocation {
-	const preset = SplitPresetInputSchema.parse(input);
+	const { name, method, members, defaults } = input;
+	const preset = SplitPresetInputSchema.parse({ name, method, members, defaults });
 	const missing = unavailableMembers(preset, people);
 	if (missing.length)
 		throw new Error(
