@@ -49,8 +49,14 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	const authenticated = await authenticateRequestActor(request, {
 		requiredScope: "reimbursements:write",
 	});
-	if (authenticated.kind !== "authenticated")
-		return actorAuthenticationErrorResponse(authenticated, request);
+	if (authenticated.kind !== "authenticated") {
+		const error = actorAuthenticationErrorResponse(authenticated, request);
+		// This request stopped before reading the file. Keep the request ID
+		// and retry guidance while telling the editor it can keep the selection.
+		return authenticated.kind === "storage_error"
+			? NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: error.status, headers: error.headers })
+			: error;
+	}
 	const shareId = (await params).id;
 	const actor = authenticated.actor;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {

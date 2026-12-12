@@ -152,6 +152,18 @@ describe("finance API OAuth scope integration", () => {
 		expect((await dashboard(bearerRequest("/api/dashboard", readToken))).status).toBe(401);
 	});
 
+	it("distinguishes a failed session lookup from an unanswered proof write", async () => {
+		state.auth.mockResolvedValue({ storageUnavailable: true });
+		const response = await attachProof(
+			new Request("https://expenses.example/api/expense-shares/part/proof", { method: "PUT" }),
+			{ params: Promise.resolve({ id: "part" }) },
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("x-request-id")).toBeTruthy();
+		expect(response.headers.get("retry-after")).toBe("5");
+		expect(await response.json()).toMatchObject({ code: "PAYMENT_PROOF_NOT_SAVED" });
+	});
+
 	it("preserves session access and limits expense creation to write scope", async () => {
 		state.auth.mockResolvedValue(FINANCE_SESSION);
 		expect((await dashboard(new Request("https://expenses.example/api/dashboard"))).status).toBe(
