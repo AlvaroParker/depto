@@ -503,12 +503,18 @@ async function planCorrection(
 		// The initial conversion might never have arrived. Do not merge two unrelated receipts,
 		// or claim we can turn a recorded receipt back into a plain split.
 		if (!correction.division?.itemization) return { kind: "itemization_required" };
-		const attempted = new Set(opened.itemization.items.map((line) => line.id));
+		// A later unanswered save may have replaced every line of the first one.
+		const attempted = new Set([
+			...opened.itemization.items.map((line) => line.id),
+			...opened.revisit.lineIds,
+		]);
 		if (!expense.itemization.items.some((line) => line.id && attempted.has(line.id)))
 			return {
 				kind: "invalid",
 				errors: {
-					itemization: ["El recibo actual no conserva ninguna de las líneas del intento anterior."],
+					itemization: [
+						"El recibo actual no conserva ninguna de las líneas de tus intentos anteriores.",
+					],
 				},
 			};
 	}

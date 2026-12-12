@@ -948,8 +948,9 @@ paths:
                             and booleans `discount`, `participants` and `payer`. They identify
                             earlier edits to include even if the user restored the original values.
                             Optional `firstReceipt: true` in `revisit` means the unanswered save
-                            introduced the lines in `opened`. A stored receipt with no matching
-                            line IDs requires a new review from the current expense.
+                            introduced the lines in `opened`. A stored receipt sharing no line IDs
+                            with any unanswered attempt (`opened` or `revisit.lineIds`) requires
+                            a new review from the current expense.
                 - type: object
                   additionalProperties: false
                   required: [action]

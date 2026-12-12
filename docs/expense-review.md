@@ -87,8 +87,9 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   resends those fields. For a receipt, `division.opened.revisit` names the affected `lineIds`
   and flags changes to the `discount`, default `participants` and `payer`. A payer-only retry
   keeps the current recorded shares. When the attempt added the first receipt, the form sets
-  `revisit.firstReceipt` and compares later edits against those attempted lines. If the stored
-  receipt shares no line IDs with the attempt, the person must reopen it before editing.
+  `revisit.firstReceipt` and compares later edits against those attempted lines. The review
+  shows changes to the recipients even when their totals stayed the same. If the stored
+  receipt shares no line IDs with any unanswered attempt, the person must reopen it before editing.
   A recheck can fail and be retried. It never authorizes a pending upload on its own.
 - **Departures during review.** If a new payer or recipient leaves before confirmation, the
   write fails with `400 PARTICIPANT_UNAVAILABLE`. The app requests a new review. When the

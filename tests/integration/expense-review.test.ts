@@ -755,6 +755,30 @@ describe("expense reviews", () => {
 			},
 		);
 
+		it("recognizes a later unanswered conversion even after every original line was replaced", async () => {
+			const opened = await read((await record({})).id);
+			const lost = correctionChanges(opened, { ...FAIR, ...withLines(bought) });
+			const replacement = [line("new", "Manzanas", ALVARO), line("fresh", "Piñas", CAMILA)];
+			const changed = withLines(replacement);
+			const proposed = await reviewCorrection(opened, changed, lost);
+			expect((await save(opened.id, proposed.body)).status).toBe(200);
+			const second = correctionChanges(opened, { ...FAIR, ...changed }, lost);
+			expect(await reviewCorrection(opened, changed, second)).toMatchObject({
+				status: 200,
+				body: { unchanged: true },
+			});
+			const [apple, pineapple] = replacement;
+			const next = await reviewCorrection(
+				opened,
+				withLines([{ ...apple, netAmountMinor: 3500 }, pineapple]),
+				second,
+			);
+			expect(next).toMatchObject({
+				status: 200,
+				body: { unchanged: false, after: { amountMinor: 6500 } },
+			});
+		});
+
 		it("cannot mistake another editor's first receipt for an unanswered conversion", async () => {
 			const opened = await read((await record({})).id);
 			const lost = correctionChanges(opened, { ...FAIR, ...withLines(bought) });

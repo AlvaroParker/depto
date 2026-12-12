@@ -170,6 +170,8 @@ export function selectionErrors(
 }
 
 export interface ReviewComparison {
+	/** The last unanswered conversion is the first evidence of who received each product. */
+	attemptedReceipt?: ExpenseFacts["receiptLines"];
 	/** The editor may still display a namesake who is absent from the stored expense. */
 	names?: ReadonlyMap<string, string>;
 	/** Local positions can differ from both stored and merged receipts. */
@@ -401,7 +403,7 @@ export function describeFieldChanges(
 export function describeOutsideChanges(
 	before: ExpenseFacts,
 	after: ExpenseFacts,
-	{ names = reviewNames(new Map(), before, after), local }: ReviewComparison = {},
+	{ names = reviewNames(new Map(), before, after), local, attemptedReceipt }: ReviewComparison = {},
 ): FactChange[] {
 	const money = (amount: number) => formatMoney(amount, after.currency);
 	const previous = new Map(before.people.map((person) => [person.id, person]));
@@ -435,7 +437,12 @@ export function describeOutsideChanges(
 			return rows;
 		},
 	);
-	return [...describeFieldChanges(before, after, { names, local }), ...people];
+	// Only the lines need a baseline from the editor. Keep the original split, amount and payments.
+	const baseline =
+		!before.receiptLines && after.receiptLines && attemptedReceipt
+			? { ...before, receiptLines: attemptedReceipt }
+			: before;
+	return [...describeFieldChanges(baseline, after, { names, local }), ...people];
 }
 
 /**

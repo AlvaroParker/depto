@@ -168,6 +168,25 @@ it("reviews exchanged products even at equal totals and identifies repeated labe
 		},
 	]);
 
+	// The first save added these lines to a plain split and lost its answer. A collaborator
+	// exchanged the equal-price purchases before the next review, with all shares unchanged.
+	const plain = { ...before, receiptLines: null, splitLabel: "Montos específicos" };
+	const change = describeOutsideChanges(plain, after, { attemptedReceipt: before.receiptLines });
+	expect(change).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				key: "line:one",
+				before: "Por defecto · ana y beto",
+				after: "Luz",
+			}),
+			expect.objectContaining({
+				key: "line:two",
+				before: "Luz",
+				after: "Por defecto · ana y beto",
+			}),
+		]),
+	);
+
 	// Remove the first Pan and add another at the end. The second Pan moves into first place.
 	// The total and every person's share are unchanged, so neither can identify these lines.
 	after.receiptLines!.lines = [after.receiptLines!.lines[0], two, { ...one, id: "new" }];

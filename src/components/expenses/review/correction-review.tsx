@@ -28,6 +28,7 @@ import {
 	expenseFacts,
 	type ExpenseSelection,
 	type FactChange,
+	receiptLineFacts,
 	requiresCorrectionReview,
 	type ReviewComparison,
 	reviewImpacts,
@@ -120,6 +121,14 @@ export function useCorrectionReview(
 		const uncertain = Boolean(unconfirmed.current);
 		const result = await reviewCorrection(id, changes, expense?.version);
 		const opened = expenseFacts(expense!, names);
+		const attempted = unconfirmed.current?.division;
+		const attemptedReceipt =
+			!opened.receiptLines && attempted?.itemization
+				? receiptLineFacts({
+						itemization: attempted.itemization,
+						participantIds: attempted.participantIds,
+					})
+				: null;
 		// The submitted receipt omits blank rows. They still occupy positions in the editor.
 		const local =
 			selection.itemization?.items.map(({ id, type, label }) => ({
@@ -138,6 +147,7 @@ export function useCorrectionReview(
 				? `Tu corrección ya no se puede aplicar al gasto actual. ${missing.join(" ")}`
 				: result.val.message;
 			const outside = describeOutsideChanges(opened, before, {
+				attemptedReceipt,
 				names: reviewNames(names, opened, before),
 				local,
 			});
@@ -164,7 +174,11 @@ export function useCorrectionReview(
 		if (!rechecking && !stale && !fileDecision && !requiresCorrectionReview(next))
 			return save(id, next, changes);
 		// Open with the completed preview so Escape and the decisions work from the first frame.
-		const comparison = { names: reviewNames(names, opened, next.before, next.after), local };
+		const comparison = {
+			names: reviewNames(names, opened, next.before, next.after),
+			local,
+			attemptedReceipt,
+		};
 		startTransition(() => {
 			setError("");
 			setView({
@@ -194,7 +208,7 @@ export function useCorrectionReview(
 				: await save(expense!.id, view.review, view.changes);
 			if (step.kind === "failed" && !step.error.unavailable) {
 				setError(step.error.message);
-				setView({ ...view, recheck: true });
+				setView({ ...view, recheck: true, unconfirmed: Boolean(unconfirmed.current) });
 			}
 			return step;
 		},
@@ -245,14 +259,21 @@ function ReviewedCorrection({
 	}, [outside, rechecked, review]);
 	return (
 		<>
+			{unconfirmed && recheck && !outside ? (
+				<p className="text-sm leading-6">
+					El intento anterior puede haberse guardado. Vuelve a revisar el gasto antes de continuar.
+				</p>
+			) : null}
 			{outside ? (
 				<StaleNotice changes={outside} expenseId={expenseId}>
-					{unconfirmed
-						? "Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
-						: "Tu corrección todavía no se guarda."}{" "}
-					Abajo ves cómo quedaría sobre la versión actual.
+					{unconfirmed && recheck
+						? "El intento anterior puede haberse guardado. Estos son los cambios que vimos antes de ese intento."
+						: unconfirmed
+							? "Algunos de estos cambios pueden ser de tu intento anterior, que no pudimos confirmar."
+							: "Tu corrección todavía no se guarda."}{" "}
+					Abajo ves cómo quedaría sobre la última versión que revisaste.
 				</StaleNotice>
-			) : rechecked ? (
+			) : rechecked && !recheck ? (
 				<p className="text-sm leading-6" tabIndex={-1} ref={refreshed}>
 					Revisamos el gasto otra vez. Confirma los cambios que aún quieres guardar.
 				</p>
