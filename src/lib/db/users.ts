@@ -3,7 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import type { AccountInput, AppUser, ProfileInput } from "@/lib/types/user";
+import type { AccountInput, AppUser, EmailChangeInput, ProfileInput } from "@/lib/types/user";
 import { createId } from "@/lib/util/ids";
 import { hashPassword, verifyPassword } from "@/lib/util/password";
 
@@ -15,10 +15,11 @@ interface AppUserRow {
 	password_hash: string;
 	session_version: number;
 	username: string;
+	verified_email: string | null;
 }
 
 const APP_USER_COLUMNS =
-	"id, username, password_hash, display_name, email, disabled_at, session_version";
+	"id, username, password_hash, display_name, email, verified_email, disabled_at, session_version";
 
 export function normalizeUsername(username: string): string {
 	return username.trim().toLocaleLowerCase("es-CL");
@@ -33,6 +34,7 @@ function mapAppUser(row: AppUserRow): AppUser {
 		disabledAt: row.disabled_at,
 		displayName: row.display_name,
 		email: row.email,
+		emailVerified: row.email !== null && row.verified_email === row.email,
 		id: row.id,
 		passwordHash: row.password_hash,
 		sessionVersion: row.session_version,
@@ -108,18 +110,86 @@ export async function changeOwnPassword(
 }
 
 /**
+ * The email can recover the account, so changing it takes the current password, like changing the
+ * password itself. The new address starts unverified and links sent to the old one stop working.
+ */
+export async function changeOwnEmail(
+	userId: string,
+	input: EmailChangeInput,
+	database: D1Database = getDatabase(),
+	now: Date = new Date(),
+): Promise<Result<"changed" | "unchanged" | "wrong_password" | "email_taken", DbError>> {
+	return safeDbCall(async () => {
+		const user = await database
+			.prepare("SELECT password_hash, email FROM app_users WHERE id = ? AND disabled_at IS NULL")
+			.bind(userId)
+			.first<{ email: string | null; password_hash: string }>();
+		if (!user || !(await verifyPassword(input.currentPassword, user.password_hash))) {
+			return "wrong_password";
+		}
+		const email = normalizeEmail(input.email);
+		if (email === user.email) return "unchanged";
+		const emailTaken = async () =>
+			Boolean(
+				await database
+					.prepare("SELECT 1 FROM app_users WHERE email = ? COLLATE NOCASE AND id <> ?")
+					.bind(email, userId)
+					.first(),
+			);
+		if (await emailTaken()) return "email_taken";
+		try {
+			const [changed] = await database.batch([
+				database
+					.prepare(
+						`UPDATE app_users
+						 SET email = ?, verified_email = NULL, email_verified_at = NULL, updated_at = ?
+						 WHERE id = ? AND password_hash = ? AND disabled_at IS NULL
+						 RETURNING id`,
+					)
+					.bind(email, now.toISOString(), userId, user.password_hash),
+				database
+					.prepare(
+						`UPDATE account_email_tokens SET closed_at = ?
+						 WHERE user_id = ? AND closed_at IS NULL AND email <> ?`,
+					)
+					.bind(now.toISOString(), userId, email),
+			]);
+			return changed.results.length === 1 ? "changed" : "wrong_password";
+		} catch (cause) {
+			if (await emailTaken()) return "email_taken";
+			throw cause;
+		}
+	});
+}
+
+/**
  * Only the account owner edits its profile. Every current membership shows the new name; former
- * households keep the name they knew.
+ * households keep the name they knew. The email has its own change, which takes the password.
  */
 export async function updateOwnProfile(
 	userId: string,
 	input: ProfileInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<"updated" | "not_found" | AccountConflict, DbError>> {
+): Promise<Result<"updated" | "not_found" | "email_locked" | "username_taken", DbError>> {
 	return safeDbCall(async () => {
-		const conflict = await findAccountConflict(input, database, userId);
-		if (conflict) return conflict;
+		const current = await database
+			.prepare("SELECT email FROM app_users WHERE id = ? AND disabled_at IS NULL")
+			.bind(userId)
+			.first<{ email: string | null }>();
+		if (!current) return "not_found";
+		// Pages loaded before an update still send the email along with the other fields.
+		if (input.email !== undefined && normalizeEmail(input.email) !== current.email) {
+			return "email_locked";
+		}
+		const usernameTaken = async () =>
+			Boolean(
+				await database
+					.prepare("SELECT 1 FROM app_users WHERE username = ? COLLATE NOCASE AND id <> ?")
+					.bind(normalizeUsername(input.username), userId)
+					.first(),
+			);
+		if (await usernameTaken()) return "username_taken";
 		const displayName = input.displayName.trim();
 		const timestamp = now.toISOString();
 		let updated: D1Result;
@@ -127,16 +197,10 @@ export async function updateOwnProfile(
 			[updated] = await database.batch([
 				database
 					.prepare(
-						`UPDATE app_users SET username = ?, display_name = ?, email = ?, updated_at = ?
+						`UPDATE app_users SET username = ?, display_name = ?, updated_at = ?
 						 WHERE id = ? AND disabled_at IS NULL`,
 					)
-					.bind(
-						normalizeUsername(input.username),
-						displayName,
-						normalizeEmail(input.email),
-						timestamp,
-						userId,
-					),
+					.bind(normalizeUsername(input.username), displayName, timestamp, userId),
 				database
 					.prepare(
 						`UPDATE participants SET name = ?, updated_at = ?
@@ -146,8 +210,7 @@ export async function updateOwnProfile(
 					.bind(displayName, timestamp, userId, userId, timestamp),
 			]);
 		} catch (cause) {
-			const raced = await findAccountConflict(input, database, userId);
-			if (raced) return raced;
+			if (await usernameTaken()) return "username_taken";
 			throw cause;
 		}
 		return updated.meta.changes === 1 ? "updated" : "not_found";
@@ -159,17 +222,14 @@ export type AccountConflict = "email_taken" | "username_taken";
 export async function findAccountConflict(
 	input: { email: string; username: string },
 	database: D1Database,
-	excludeUserId?: string,
 ): Promise<AccountConflict | null> {
 	const row = await database
 		.prepare(
 			`SELECT
-			   EXISTS (SELECT 1 FROM app_users WHERE username = ?1 COLLATE NOCASE AND id IS NOT ?3)
-			     AS username_taken,
-			   EXISTS (SELECT 1 FROM app_users WHERE email = ?2 COLLATE NOCASE AND id IS NOT ?3)
-			     AS email_taken`,
+			   EXISTS (SELECT 1 FROM app_users WHERE username = ?1 COLLATE NOCASE) AS username_taken,
+			   EXISTS (SELECT 1 FROM app_users WHERE email = ?2 COLLATE NOCASE) AS email_taken`,
 		)
-		.bind(normalizeUsername(input.username), normalizeEmail(input.email), excludeUserId ?? null)
+		.bind(normalizeUsername(input.username), normalizeEmail(input.email))
 		.first<{ email_taken: number; username_taken: number }>();
 	if (row?.username_taken) return "username_taken";
 	if (row?.email_taken) return "email_taken";

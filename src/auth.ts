@@ -1,14 +1,21 @@
 import NextAuth from "next-auth";
+import { encode } from "next-auth/jwt";
 import Credentials from "next-auth/providers/credentials";
 import { z } from "zod";
-import { SESSION_MAX_AGE_SECONDS } from "@/lib/const/auth";
+import { SESSION_REMEMBERED_DAYS } from "@/lib/const/auth";
 import { authenticateCredentials } from "@/lib/auth/authenticate";
 import { getSecureCookieOverride } from "@/lib/auth/cookies";
-import { findAppUserById } from "@/lib/db/users";
+import {
+	endAccountSession,
+	resumeAccountSession,
+	startAccountSession,
+} from "@/lib/db/account-sessions";
+import { describeDevice } from "@/lib/util/device-label";
 import { getClientAddress } from "@/lib/util/request";
 
 const signInSchema = z.object({
 	password: z.string().min(8).max(128),
+	remember: z.string().optional(),
 	username: z.string().trim().min(3).max(32),
 });
 
@@ -17,21 +24,29 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		async jwt({ token, user }) {
 			if (user) {
 				token.displayName = user.displayName;
+				token.sessionExpiresAt = user.sessionExpiresAt;
+				token.sessionId = user.sessionId;
+				// Not read here. It keeps the cookie valid if the previous release is restored.
 				token.sessionVersion = user.sessionVersion;
 				token.username = user.username;
 				return token;
 			}
 
-			if (!token.sub) return null;
-			const currentUser = await findAppUserById(token.sub);
-			if (currentUser.err || !currentUser.val || currentUser.val.disabledAt) return null;
-			// A password change bumps the version and ends every session issued before it.
-			if (currentUser.val.sessionVersion !== (token.sessionVersion ?? 0)) return null;
-			token.displayName = currentUser.val.displayName;
-			token.username = currentUser.val.username;
+			// Cookies from releases without session records cannot be listed or ended, so they expire.
+			if (!token.sub || typeof token.sessionId !== "string") return null;
+			// A session ends with its record, a password change, or its account being disabled.
+			const current = await resumeAccountSession(token.sessionId, token.sub);
+			if (current.err || !current.val) return null;
+			token.displayName = current.val.displayName;
+			token.sessionExpiresAt = current.val.expiresAt.getTime();
+			token.username = current.val.username;
 			return token;
 		},
 		session({ session, token }) {
+			session.sessionId = token.sessionId ?? "";
+			if (token.sessionExpiresAt) {
+				Object.assign(session, { expires: new Date(token.sessionExpiresAt).toISOString() });
+			}
 			session.user.id = token.sub ?? "";
 			session.user.displayName =
 				typeof token.displayName === "string" ? token.displayName : (session.user.name ?? "");
@@ -39,11 +54,30 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 			return session;
 		},
 	},
+	events: {
+		async signOut(message) {
+			if (!("token" in message) || !message.token?.sub || !message.token.sessionId) return;
+			const ended = await endAccountSession(message.token.sub, message.token.sessionId);
+			if (ended.err) console.error(JSON.stringify({ event: "session_end_failed" }));
+		},
+	},
+	jwt: {
+		// Auth.js has one lifetime for every cookie, so each token carries its own session's expiry.
+		encode: (params) =>
+			encode({
+				...params,
+				maxAge: Math.max(
+					1,
+					Math.floor(((params.token?.sessionExpiresAt ?? 0) - Date.now()) / 1000),
+				),
+			}),
+	},
 	pages: { signIn: "/login" },
 	providers: [
 		Credentials({
 			credentials: {
 				password: { label: "Contraseña", type: "password" },
+				remember: { label: "Mantener la sesión iniciada", type: "checkbox" },
 				username: { label: "Usuario", type: "text" },
 			},
 			async authorize(credentials, request) {
@@ -59,10 +93,23 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 					return null;
 				}
 				if (!result.val) return null;
+				const session = await startAccountSession({
+					deviceLabel: describeDevice(request.headers.get("user-agent")),
+					remembered: parsed.data.remember === "true",
+					sessionVersion: result.val.sessionVersion,
+					userId: result.val.id,
+				});
+				if (session.err) {
+					console.error("Credentials authentication failed because storage is unavailable.");
+					return null;
+				}
+				if (!session.val) return null;
 				return {
 					displayName: result.val.displayName,
 					id: result.val.id,
 					name: result.val.displayName,
+					sessionExpiresAt: session.val.expiresAt.getTime(),
+					sessionId: session.val.id,
 					sessionVersion: result.val.sessionVersion,
 					username: result.val.username,
 				};
@@ -70,7 +117,8 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 		}),
 	],
 	secret: process.env.AUTH_SECRET,
-	session: { maxAge: SESSION_MAX_AGE_SECONDS, strategy: "jwt" },
+	// Only bounds how long browsers keep the cookie. Each session's record decides when it ends.
+	session: { maxAge: SESSION_REMEMBERED_DAYS.max * 24 * 60 * 60, strategy: "jwt" },
 	trustHost: true,
 	useSecureCookies: getSecureCookieOverride({
 		nextjsEnv: process.env.NEXTJS_ENV,

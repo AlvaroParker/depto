@@ -5,11 +5,14 @@ import type { DefaultSession } from "next-auth";
 declare module "next-auth" {
 	interface User {
 		displayName: string;
+		sessionExpiresAt: number;
+		sessionId: string;
 		sessionVersion: number;
 		username: string;
 	}
 
 	interface Session {
+		sessionId: string;
 		user: {
 			displayName: string;
 			id: string;
@@ -21,6 +24,9 @@ declare module "next-auth" {
 declare module "next-auth/jwt" {
 	interface JWT {
 		displayName: string;
+		/** Epoch milliseconds. */
+		sessionExpiresAt?: number;
+		sessionId?: string;
 		sessionVersion?: number;
 		username: string;
 	}

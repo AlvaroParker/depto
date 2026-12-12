@@ -5,7 +5,7 @@ import {
 	setHouseholdMemberRole,
 } from "@/lib/db/households";
 import { findActiveParticipants } from "@/lib/db/participants";
-import { changeOwnPassword, hasAnyAccount, updateOwnProfile } from "@/lib/db/users";
+import { changeOwnEmail, changeOwnPassword, hasAnyAccount, updateOwnProfile } from "@/lib/db/users";
 import { hashPassword } from "@/lib/util/password";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
@@ -140,7 +140,7 @@ describe("bootstrap and household members", () => {
 
 		const renamed = await updateOwnProfile(
 			"invitada",
-			{ displayName: "  Invitada renovada  ", email: "RENOVADA@EXAMPLE.COM", username: "renovada" },
+			{ displayName: "  Invitada renovada  ", username: "renovada" },
 			bindings.database,
 		);
 		expect(renamed.unwrap()).toBe("updated");
@@ -152,17 +152,19 @@ describe("bootstrap and household members", () => {
 			{ id: "elsewhere_invitada", name: "Invitada" },
 			{ id: "participant_invitada", name: "Invitada renovada" },
 		]);
-		for (const [conflict, input] of [
-			["username_taken", { email: "renovada@example.com", username: "OCUPADO" }],
-			["email_taken", { email: "OCUPADO@example.com", username: "renovada" }],
-		] as const) {
-			const result = await updateOwnProfile(
-				"invitada",
-				{ displayName: "Invitada", ...input },
-				bindings.database,
-			);
-			expect(result.unwrap()).toBe(conflict);
-		}
+		const taken = await updateOwnProfile(
+			"invitada",
+			{ displayName: "Invitada", username: "OCUPADO" },
+			bindings.database,
+		);
+		expect(taken.unwrap()).toBe("username_taken");
+		// The email recovers the account, so the profile form alone can no longer replace it.
+		const unconfirmed = await updateOwnProfile(
+			"invitada",
+			{ displayName: "Invitada", email: "ajeno@example.com", username: "renovada" },
+			bindings.database,
+		);
+		expect(unconfirmed.unwrap()).toBe("email_locked");
 
 		// The owner changes their own password only by proving the current one.
 		await bindings.database
@@ -181,5 +183,17 @@ describe("bootstrap and household members", () => {
 			bindings.database,
 		);
 		expect(changed.unwrap()).toBe("changed");
+		for (const [outcome, currentPassword, email] of [
+			["wrong_password", "clave-user-original", "nueva@example.com"],
+			["email_taken", "clave-nueva-propia", "OCUPADO@example.com"],
+			["changed", "clave-nueva-propia", "NUEVA@example.com"],
+		] as const) {
+			const result = await changeOwnEmail(
+				"invitada",
+				{ currentPassword, email },
+				bindings.database,
+			);
+			expect(result.unwrap()).toBe(outcome);
+		}
 	});
 });

@@ -21,6 +21,10 @@ const sessionOnlyRoutes = [
 	"src/app/api/household-information/[id]/route.ts",
 	"src/app/api/oauth/grants/route.ts",
 	"src/app/api/oauth/grants/[id]/route.ts",
+	"src/app/api/profile/email/route.ts",
+	"src/app/api/profile/email/verification/route.ts",
+	"src/app/api/profile/sessions/route.ts",
+	"src/app/api/profile/sessions/[id]/route.ts",
 ];
 
 describe("security gates", () => {
@@ -35,7 +39,7 @@ describe("security gates", () => {
 	it("keeps privileged and grant-management routes session-only", async () => {
 		for (const route of sessionOnlyRoutes) {
 			const source = await readFile(path.join(process.cwd(), route), "utf8");
-			if (route.includes("/oauth/grants")) {
+			if (route.includes("/oauth/grants") || route.includes("/api/profile/")) {
 				expect(source, route).toMatch(/await authenticateRequestAccount\(request\)/);
 				expect(source, route).toMatch(/unauthorizedResponse\(\)/);
 			} else {

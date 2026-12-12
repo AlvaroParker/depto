@@ -41,7 +41,7 @@ export function isCrossOriginWrite(request: Request): boolean {
 }
 
 type AccountAuthenticationResult =
-	{ account: SessionUser; kind: "authenticated" } | { kind: "unauthenticated" };
+	{ account: SessionUser; kind: "authenticated"; sessionId: string } | { kind: "unauthenticated" };
 
 /**
  * Resolves who is acting and in which household. Bearer tokens act in the household bound to
@@ -137,5 +137,6 @@ export async function authenticateRequestAccount(
 			username: session.user.username,
 		},
 		kind: "authenticated",
+		sessionId: session.sessionId,
 	};
 }
