@@ -188,7 +188,7 @@ describe("saving a new draft", () => {
 	});
 
 	it.each(["offline", "gateway"])(
-		"attaches the file only to the untouched draft after a %s failure",
+		"attaches the file only to the untouched draft after a failed save (%s)",
 		async (failure) => {
 			const fetcher = vi
 				.fn()
@@ -205,7 +205,7 @@ describe("saving a new draft", () => {
 			const list = screen.getByRole("link", { name: /Revisar borradores en otra pestaña/ });
 			expect(list).toHaveAttribute("href", "/expenses/drafts");
 			expect(list).toHaveAttribute("target", "_blank");
-			expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled();
+			await waitFor(() => expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled());
 			await user.click(save());
 			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
 			expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
