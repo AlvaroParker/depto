@@ -44,7 +44,8 @@ export default async function ExpenseHistoryPage({
 				</h1>
 				<p className="text-ink-muted mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
 					<strong className="text-ink">{formatMoney(expense.amountMinor, expense.currency)}</strong>{" "}
-					· {expense.kindName} · {formatExpenseDate(expense.expenseDate)} · Pagó {expense.payerName}
+					· {expense.kindName} · {formatExpenseDate(expense.expenseDate)} · Pagó&nbsp;
+					{expense.payerName}
 				</p>
 			</header>
 
@@ -59,9 +60,14 @@ export default async function ExpenseHistoryPage({
 			/>
 
 			<section aria-labelledby="history-title" className="mt-10 min-w-0">
-				<h2 className="font-display mb-4 text-2xl font-semibold" id="history-title">
-					{before ? "Historial anterior" : "Historial"}
-				</h2>
+				<div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+					<h2 className="font-display text-2xl font-semibold" id="history-title">
+						{before ? "Historial anterior" : "Historial"}
+					</h2>
+					{entries.length > 1 ? (
+						<p className="text-ink-muted text-sm">Más recientes primero</p>
+					) : null}
+				</div>
 				{entries.length ? (
 					<ExpenseHistoryList entries={entries} />
 				) : (

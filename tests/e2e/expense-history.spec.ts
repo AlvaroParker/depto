@@ -64,6 +64,9 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await review.press("Enter");
 	const dialog = page.getByRole("dialog", { name: "¿Restaurar este gasto?" });
 	await expect(dialog).toContainText(/Camila te debe.*\$/);
+	await expect(dialog).toContainText(/Deudas que vuelven a contar.*\$6\.000/);
+	await page.keyboard.press("Tab");
+	await expect(dialog.getByRole("region")).toBeFocused();
 	// Contrast is only meaningful once the entrance animation is over.
 	await dialog.locator(":scope > div > div").evaluate(async (element) => {
 		await Promise.all(element.getAnimations().map((animation) => animation.finished));
@@ -88,6 +91,7 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	const confirm = dialog.getByRole("button", { name: "Restaurar gasto" });
 	await confirm.press("Enter");
 	await expect(dialog.getByRole("alert")).toContainText("El gasto cambió mientras lo revisabas");
+	await expect(dialog).toContainText("Los pagos revertidos siguen anulados.");
 	await expect(confirm).toHaveAttribute("aria-disabled", "false");
 	await expect(confirm).toBeFocused();
 	await page.keyboard.press("Enter");

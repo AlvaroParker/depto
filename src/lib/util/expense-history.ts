@@ -120,11 +120,7 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 				});
 				break;
 			case "item_updated":
-				entry.items.push({
-					after: after ? describeItem(after, person, money) : "Quitada",
-					before: before ? describeItem(before, person, money) : "No estaba",
-					label: text(latest, "label") ?? "Línea del recibo",
-				});
+				entry.items.push(describeItemChange(before, after, person, money));
 				break;
 		}
 	}
@@ -232,7 +228,51 @@ function describeShareState(
 	return `por pagar a ${creditor}`;
 }
 
-function describeItem(
+/** Show the recorded price and offer separately. Editing them need not change the final share. */
+function describeItemChange(
+	before: Snapshot,
+	after: Snapshot,
+	person: (id: string | null) => string,
+	money: (minor: number) => string,
+): HistoryChange {
+	const label = text(after ?? before, "label") ?? "Línea del recibo";
+	const changes: [string, string][] = [];
+	function compare(field: string, previous: string, next: string) {
+		if (previous !== next) changes.push([`${field} ${previous}`, `${field} ${next}`]);
+	}
+	if (before && after) {
+		compare("Nombre", text(before, "label") ?? "Sin nombre", label);
+		const kind = (line: Snapshot) => (text(line, "type") === "charge" ? "Cargo" : "Producto");
+		compare("Tipo", kind(before), kind(after));
+		const fields = [
+			["Precio impreso", "originalAmountMinor"],
+			["Oferta del producto", "lineDiscountMinor"],
+			["Importe de la línea", "netAmountMinor"],
+			["Descuento de la boleta", "discountMinor"],
+		] as const;
+		for (const [title, field] of fields) {
+			const price = (line: Snapshot) =>
+				typeof line?.[field] === "number" ? money(line[field]) : "sin desglose";
+			compare(title, price(before), price(after));
+		}
+		const recipients = (line: Snapshot) =>
+			Array.isArray(line?.participantIds)
+				? line.participantIds.map(person).join(", ")
+				: "División predeterminada";
+		compare("Personas", recipients(before), recipients(after));
+	}
+	const previous = before ? describeItemTotal(before, person, money) : "No estaba";
+	const next = after ? describeItemTotal(after, person, money) : "Quitada";
+	if (!changes.length) return { label, before: previous, after: next };
+	compare("Total", previous, next);
+	return {
+		label,
+		before: changes.map(([value]) => value).join("\n"),
+		after: changes.map(([, value]) => value).join("\n"),
+	};
+}
+
+function describeItemTotal(
 	item: Snapshot,
 	person: (id: string | null) => string,
 	money: (minor: number) => string,

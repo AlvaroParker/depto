@@ -34,7 +34,7 @@ function Changes({ changes }: { changes: HistoryChange[] }) {
 		<dl className="grid min-w-0 gap-3">
 			{changes.map(({ after, before, label, note }, index) => (
 				<div
-					className="grid min-w-0 gap-x-4 gap-y-0.5 text-sm leading-5 md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]"
+					className="relative grid min-w-0 gap-x-4 gap-y-0.5 text-sm leading-5 tabular-nums md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]"
 					key={`${label}-${index}`}
 				>
 					<dt className="text-ink-muted [overflow-wrap:anywhere]">{label}</dt>
@@ -59,7 +59,9 @@ function Changes({ changes }: { changes: HistoryChange[] }) {
 							)}
 							{after}
 						</span>
-						{note ? <span className="text-pending-strong mt-0.5 block text-xs">{note}</span> : null}
+						{note ? (
+							<span className="text-pending-strong mt-1 block font-medium">{note}</span>
+						) : null}
 					</dd>
 				</div>
 			))}
@@ -109,10 +111,10 @@ export function ExpenseHistoryList({ entries }: { entries: HistoryEntry[] }) {
 							<div className="min-w-0">
 								<h3 className="leading-6 font-semibold">{entry.title}</h3>
 								<p className="text-ink-muted mt-0.5 text-sm leading-5 [overflow-wrap:anywhere]">
-									{entry.actorName ?? "Sin autor registrado"}
+									{entry.actorName ? `Por ${entry.actorName}` : "Sin autor registrado"}
 								</p>
 								<time className="text-ink-muted block text-sm leading-5" dateTime={entry.at}>
-									{formatDateTime(entry.at)}
+									{formatDateTime(entry.at, "medium")}
 								</time>
 							</div>
 						</div>

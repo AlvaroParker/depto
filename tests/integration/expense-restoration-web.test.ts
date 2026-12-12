@@ -304,6 +304,42 @@ describe("web expense history and restoration", () => {
 		});
 	});
 
+	it("shows the previous label, price and offer even when the final shares stay the same", async () => {
+		const receipt = (label: string, price: number) => ({
+			...DETAILS,
+			amountMinor: 900,
+			itemization: {
+				items: [
+					{
+						id: "cafe",
+						label,
+						originalAmountMinor: price,
+						lineDiscountMinor: price - 900,
+						netAmountMinor: 900,
+					},
+				],
+			},
+		});
+		const expense = (
+			await createExpense(HOME, receipt("Café", 1_000), "alvaro", database)
+		).unwrap();
+		const result = await updateExpense(
+			HOME,
+			expense.id,
+			{ ...receipt("Café molido", 1_200), resetPaidReimbursements: false },
+			{ householdRole: "admin", source: "session", userId: "alvaro" },
+			database,
+		);
+		expect(result.unwrap().kind).toBe("updated");
+		const [change] = (await view(expense.id)).entries;
+		expect(change.items).toEqual([
+			expect.objectContaining({
+				before: expect.stringMatching(/Café.*\$1\.000.*\$100/s),
+				after: expect.stringMatching(/Café molido.*\$1\.200.*\$300/s),
+			}),
+		]);
+	});
+
 	it("says when tracking started instead of inventing earlier events", async () => {
 		const expense = await create();
 		await remove(expense.id);

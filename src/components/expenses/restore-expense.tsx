@@ -1,12 +1,15 @@
 "use client";
 
-import { ArrowRight, CheckCircle2, LoaderCircle, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { ReviewActions } from "@/components/expenses/review/review-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/api/client";
+import { UNSUPPORTED_RESTORATION_CURRENCY } from "@/lib/const/currencies";
+import type { ApiError } from "@/lib/types/api";
 import type {
 	RestorationDebt,
 	RestorationReview,
@@ -48,16 +51,20 @@ export function RestoreExpense({
 }: RestoreExpenseProps) {
 	const router = useRouter();
 	const [open, setOpen] = useState(false);
-	const [error, setError] = useState("");
+	const [error, setError] = useState<ApiError | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
 	const [submitting, startSubmit] = useTransition();
 	const [refreshing, startRefresh] = useTransition();
 	const busy = submitting || refreshing;
+	const unavailable =
+		error?.httpStatus !== undefined &&
+		[401, 403, 404, 409, 422].includes(error.httpStatus) &&
+		error.code !== "VERSION_CONFLICT";
 
 	function restore() {
-		if (!review || busy) return;
+		if (!review || busy || unavailable) return;
 		const confirmedVersion = review.version;
-		setError("");
+		setError(null);
 		startSubmit(async () => {
 			const result = await apiRequest<RestoreExpenseResponse>(
 				`/api/expenses/${expenseId}/restore`,
@@ -65,11 +72,14 @@ export function RestoreExpense({
 			);
 			if (result.err) {
 				if (result.val.code === "VERSION_CONFLICT") {
-					setError(`${result.val.message} Revisa el impacto actualizado y confirma otra vez.`);
+					setError({
+						...result.val,
+						message: `${result.val.message} Revisa el impacto actualizado y confirma otra vez.`,
+					});
 					// Confirming stays disabled until the new impact is on screen.
 					startRefresh(() => router.refresh());
 				} else {
-					setError(result.val.message);
+					setError(result.val);
 				}
 				return;
 			}
@@ -88,6 +98,13 @@ export function RestoreExpense({
 				expenseId={expenseId}
 				outcome={outcome}
 			/>
+		);
+	}
+	if (deletedAt && currency !== "CLP") {
+		return (
+			<p className="bg-paper-strong mt-6 rounded-xl p-4 text-sm leading-6">
+				Este gasto sigue eliminado. {UNSUPPORTED_RESTORATION_CURRENCY.message}
+			</p>
 		);
 	}
 	if (!review) return null;
@@ -117,14 +134,14 @@ export function RestoreExpense({
 						</>
 					) : null}
 					{owedMinor
-						? `Si lo restauras, vuelven a contar ${formatMoney(owedMinor, currency)} en deudas pendientes.`
+						? `Restaurarlo suma ${formatMoney(owedMinor, currency)} a las deudas.`
 						: "Si lo restauras, no vuelve ninguna deuda pendiente."}
 				</p>
 			</div>
 			<Button
 				className="sm:justify-self-end"
 				onClick={() => {
-					setError("");
+					setError(null);
 					setOpen(true);
 				}}
 			>
@@ -132,17 +149,24 @@ export function RestoreExpense({
 			</Button>
 
 			<Dialog
-				description={`“${expenseName}” volverá a las listas y a los saldos de toda la casa.`}
+				description={`“${expenseName}” volverá a los gastos de la casa.`}
 				onClose={() => !busy && setOpen(false)}
 				open={open}
+				scrollableReview
 				title="¿Restaurar este gasto?"
 			>
 				<div className="grid min-w-0 gap-5">
 					<dl className="border-line divide-line min-w-0 divide-y border-y text-sm">
 						<div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-3">
-							<dt>Total que vuelve a los gastos</dt>
+							<dt>Total del gasto</dt>
 							<dd className="font-semibold [overflow-wrap:anywhere]">
 								{formatMoney(review.expenseTotalMinor, currency)}
+							</dd>
+						</div>
+						<div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-3">
+							<dt>Deudas que vuelven a contar</dt>
+							<dd className="ml-auto font-semibold [overflow-wrap:anywhere] tabular-nums">
+								{formatMoney(owedMinor, currency)}
 							</dd>
 						</div>
 					</dl>
@@ -152,13 +176,13 @@ export function RestoreExpense({
 							<dl className="divide-line mt-1 divide-y">
 								{review.debts.map((debt) => (
 									<div
-										className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-2.5"
+										className="relative flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 py-2.5"
 										key={`${debt.from.id}-${debt.to.id}`}
 									>
 										<dt className="min-w-0 [overflow-wrap:anywhere]">
 											{debtLabel(debt, currentParticipantId)}
 										</dt>
-										<dd className="ml-auto text-right [overflow-wrap:anywhere]">
+										<dd className="ml-auto text-right [overflow-wrap:anywhere] tabular-nums">
 											<span className="sr-only">Hoy: </span>
 											<span className="text-ink-muted">
 												{formatMoney(debt.resultingMinor - debt.addedMinor, currency)}
@@ -172,6 +196,9 @@ export function RestoreExpense({
 											<strong className="font-semibold">
 												{formatMoney(debt.resultingMinor, currency)}
 											</strong>
+											<span className="text-ink-muted ml-2 inline-block">
+												(+{formatMoney(debt.addedMinor, currency)})
+											</span>
 										</dd>
 									</div>
 								))}
@@ -186,40 +213,19 @@ export function RestoreExpense({
 								: "ya no participan en la casa, pero lo que deben o les deben aquí vuelve a contar."}
 						</p>
 					) : null}
-					{/* The message replaces the note, so the buttons stay where they were. */}
-					<div className="min-h-15 text-sm leading-5 sm:min-h-10">
-						{error ? (
-							<p className="text-danger" role="alert">
-								{error}
-							</p>
-						) : (
-							<p className="text-ink-muted">
-								{review.debts.length
-									? null
-									: "Nadie tiene pagos pendientes en este gasto, así que las deudas no cambian. "}
-								Los pagos, los comprobantes y el historial se conservan.
-							</p>
-						)}
-					</div>
-					<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-						<Button disabled={busy} onClick={() => setOpen(false)} variant="secondary">
-							Cancelar
-						</Button>
-						{/* Not `disabled`, which would drop keyboard focus just before a retry. */}
-						<Button
-							aria-busy={busy}
-							aria-disabled={busy}
-							className="aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
-							onClick={restore}
-						>
-							{busy ? (
-								<LoaderCircle aria-hidden className="animate-spin" size={16} />
-							) : (
-								<RotateCcw aria-hidden size={16} />
-							)}
-							Restaurar gasto
-						</Button>
-					</div>
+					<ReviewActions
+						cancelLabel="Cancelar"
+						confirmLabel={unavailable ? "Volver a gastos eliminados" : "Restaurar gasto"}
+						error={error?.message ?? ""}
+						onCancel={() => setOpen(false)}
+						onConfirm={unavailable ? () => router.push("/expenses/deleted") : restore}
+						pending={busy}
+						pendingLabel={refreshing ? "Actualizando…" : "Restaurando…"}
+					>
+						{review.debts.length ? null : "Las deudas no cambian. "}
+						Se conservan los pagos vigentes, los comprobantes y el historial. Los pagos revertidos
+						siguen anulados.
+					</ReviewActions>
 				</div>
 			</Dialog>
 		</section>
