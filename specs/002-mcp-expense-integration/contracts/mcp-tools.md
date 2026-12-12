@@ -2,9 +2,11 @@
 
 ## Upgrade to 2.1.0
 
-Refresh the connector to see the authorized household on reference data, balances, payment
-reviews, debt details and reports. All 29 tools retain their scopes. Existing grants keep their
-consented household and need no migration or new consent.
+Refresh the connector's tool definitions after deployment. Clients that validate results against
+cached 2.0.0 schemas may reject the new `household` field on reference data, balances, payment
+reviews, debt details and reports. `initialize` now reports `serverInfo.version` as `2.1.0`.
+All 29 tools retain their scopes. Existing grants keep their consented household and need no
+migration or new consent.
 
 ## Upgrade to 2.0.0
 
@@ -52,9 +54,10 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - The household comes from OAuth consent. Its current name and the caller's active membership role
   are resolved on each call, so renames and role changes appear on the same connection. Browser
   household selection only affects the web app. Membership removal ends access to that household.
-- `get_my_balance`, `preview_pay_all_my_debt`, `get_my_debt_breakdown` and `get_expense_report` also return the same
-  top-level `household` object alongside the requested figures. Use its ID when several houses
-  have the same name.
+- `get_my_balance`, `preview_pay_all_my_debt`, `get_my_debt_breakdown`, `get_expense_report`,
+  `get_expense_comparison`, `get_expense_trends` and `get_my_spending_report` also return the
+  same top-level `household` object alongside the requested figures. Use its ID when several
+  houses have the same name.
 
 ### `get_my_balance`
 

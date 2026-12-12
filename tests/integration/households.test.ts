@@ -650,15 +650,6 @@ describe("households, memberships, and roles", () => {
 			await sha256Base64Url(crypto.randomUUID()),
 		);
 		expect(refused.unwrap()).toBeNull();
-		// Consenting for another household leaves this household's pending code usable.
-		const homeGrant = await grant(
-			HOME,
-			"ana",
-			homeScopes,
-			await sha256Base64Url(crypto.randomUUID()),
-		);
-		expect((await findAuthorizationCode(cabinCodeHash, database)).unwrap()).not.toBeNull();
-
 		async function connect(grantId: string, scopes: OAuthScope[], browserHouseholdId: string) {
 			const token = createOAuthCredential();
 			(
@@ -691,6 +682,14 @@ describe("households, memberships, and roles", () => {
 			return mcp;
 		}
 		const cabinMcp = await connect(cabinGrant.unwrap()!.grantId, cabinScopes, HOME);
+		// A second consent must preserve both the outstanding code and the existing connection.
+		const homeGrant = await grant(
+			HOME,
+			"ana",
+			homeScopes,
+			await sha256Base64Url(crypto.randomUUID()),
+		);
+		expect((await findAuthorizationCode(cabinCodeHash, database)).unwrap()).not.toBeNull();
 		const homeMcp = await connect(homeGrant.unwrap()!.grantId, homeScopes, CABIN);
 		const reference = (mcp: Client) =>
 			mcp.callTool({ arguments: {}, name: "get_expense_reference_data" });

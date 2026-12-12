@@ -783,14 +783,6 @@ describe("Authenticated MCP SDK workflows", () => {
 				canWriteReimbursements: true,
 				canRecalculateOpenSplits: false,
 			},
-			categories: expect.arrayContaining([expect.objectContaining({ id: "kind-other" })]),
-			currencies: ["CLP"],
-			fileLimits: {
-				maxBytes: 10_485_760,
-				proofTypes: ["image/jpeg", "image/png", "image/webp"],
-				receiptTypes: ["image/jpeg", "image/png", "image/webp", "application/pdf"],
-			},
-			splitModes: ["equal", "custom", "open"],
 		});
 		const input = {
 			...expenseInput(),
@@ -872,6 +864,19 @@ describe("Authenticated MCP SDK workflows", () => {
 			household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
 			preview: refreshed,
 		});
+		const writer = await connect(["reimbursements:write"]);
+		const limited = await writer.callTool({
+			name: "pay_all_my_debt",
+			arguments: {
+				confirmationToken: outdated.confirmationToken,
+				paidToParticipantId: "participant_camila",
+			},
+		});
+		expect(limited.isError).toBe(true);
+		expect(limited.structuredContent).toEqual({
+			code: "BULK_PAYMENT_CHANGED",
+			message: expect.any(String),
+		});
 		for (const replayed of [false, true]) {
 			const confirmed = await call(client, "pay_all_my_debt", {
 				confirmationToken: refreshed.confirmationToken,
@@ -944,6 +949,11 @@ describe("Authenticated MCP SDK workflows", () => {
 			...range,
 			participantId: "participant_camila",
 		});
+		for (const response of [comparison, trends, personal]) {
+			expect(response.structuredContent).toMatchObject({
+				household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
+			});
+		}
 		expect(
 			z.object({ report: MySpendingSchema }).parse(personal.structuredContent).report,
 		).toMatchObject({

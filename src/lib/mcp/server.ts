@@ -443,7 +443,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Compara gastos de la casa entre period y baseline: totales, variación en pesos CLP y porcentaje, y aportes por categoría. Resuelve fechas relativas según la zona horaria del usuario y explicita si comparas meses completos o hasta el día actual. Máximo 60 meses por período; revisa coversFullMonths y sameDayCount. Un porcentaje null indica base cero. Consulta categorías con get_expense_reference_data y gastos concretos con list_expenses usando las mismas fechas, kind y payer. Solo refleja gastos registrados.",
 		ExpenseComparisonInputSchema.shape,
-		{ comparison: ExpenseComparisonSchema },
+		{ comparison: ExpenseComparisonSchema, household },
 		(input) => handlers.getExpenseComparisonTool(input, actor),
 	);
 	register(
@@ -451,7 +451,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Obtiene la evolución mensual de gastos de la casa en pesos CLP, con totales y categorías, hasta 60 meses. Incluye meses sin registros con total cero. Las fechas son inclusivas; los meses de los extremos se recortan al rango solicitado y coversFullMonths indica si están completos. Resuelve fechas relativas según la zona horaria del usuario. Cero registros no demuestra que se hayan ingresado todas las cuentas.",
 		ExpenseTrendsInputSchema.shape,
-		{ trends: ExpenseTrendsSchema },
+		{ trends: ExpenseTrendsSchema, household },
 		(input) => handlers.getExpenseTrendsTool(input, actor),
 	);
 	register(
@@ -459,7 +459,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		"expenses:read",
 		"Informa cuánto le correspondió pagar al usuario conectado, cuánto pagó por adelantado y sus reembolsos pagados, recibidos y pendientes, por categoría en pesos CLP. Usa las partes asignadas, incluyendo divisiones abiertas actuales. Filtra por fecha del gasto, no por fecha de transferencia; los reembolsos reflejan el estado actual incluso si ocurrieron después del período. Resuelve fechas relativas según la zona horaria del usuario. Máximo 60 meses; no admite consultar como otra persona.",
 		MySpendingInputSchema.shape,
-		{ report: MySpendingSchema },
+		{ report: MySpendingSchema, household },
 		(input) => handlers.getMySpendingReportTool(input, actor),
 	);
 	server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: definitions }));

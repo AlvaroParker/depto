@@ -813,7 +813,8 @@ export async function getExpenseComparisonTool(input: unknown, actor: OAuthActor
 	if (!parsed.success) return mcpValidationError(parsed.error);
 	const result = await getExpenseComparison(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos comparar los gastos.");
-	return mcpSuccess("Comparación de gastos registrados entre los períodos indicados.", {
+	return mcpSuccess(`Comparación de gastos de ${actor.householdName} entre ambos períodos.`, {
+		household: connectedHousehold(actor),
 		comparison: result.val,
 	});
 }
@@ -826,8 +827,9 @@ export async function getExpenseTrendsTool(input: unknown, actor: OAuthActor) {
 	const result = await getExpenseTrends(actor.householdId, parsed.data);
 	if (result.err) return mcpBusinessError("No pudimos calcular la evolución de gastos.");
 	return mcpSuccess(
-		"Evolución mensual de gastos registrados; los meses sin registros suman cero.",
+		`Evolución mensual de gastos de ${actor.householdName}. Los meses sin registros suman cero.`,
 		{
+			household: connectedHousehold(actor),
 			trends: result.val,
 		},
 	);
@@ -841,7 +843,7 @@ export async function getMySpendingReportTool(input: unknown, actor: OAuthActor)
 	const result = await getMySpendingReport(actor.householdId, parsed.data, actor.participantId);
 	if (result.err) return mcpBusinessError("No pudimos calcular tu informe de gastos.");
 	return mcpSuccess(
-		"Tus partes y pagos para gastos del período. Los reembolsos reflejan su estado actual, aunque se hayan pagado después.",
-		{ report: result.val },
+		`Tus partes y pagos en ${actor.householdName} para los gastos del período. Los reembolsos reflejan su estado actual, aunque se hayan pagado después.`,
+		{ household: connectedHousehold(actor), report: result.val },
 	);
 }
