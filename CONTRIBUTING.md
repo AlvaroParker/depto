@@ -53,5 +53,6 @@ checkout de pruebas si necesitas conservar tus datos de desarrollo.
    interfaz, incluye capturas cuando ayuden a revisar el cambio. Si cambias el esquema, agrega una
    migración numerada en `migrations/` y comprueba que se puede aplicar a una base existente.
 
-Consulta el [plan de MCP](specs/002-mcp-expense-integration/plan.md) y el
-[contrato de Telegram](docs/telegram-conversation-rpc.md) si vas a trabajar en esas integraciones.
+Para trabajar en la integración con asistentes, consulta el
+[plan de MCP](specs/002-mcp-expense-integration/plan.md) y el
+[contrato de herramientas](specs/002-mcp-expense-integration/contracts/mcp-tools.md).

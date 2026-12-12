@@ -9,8 +9,6 @@ Depto es una aplicación privada para llevar los gastos compartidos de un hogar 
   También puedes llevar el estado de los reembolsos.
 - **Con MCP**, conecta un asistente compatible mediante OAuth para gestionar gastos y pagos propios,
   consultar tu saldo y comparar gastos entre períodos.
-- **En Telegram**, usa un bot privado para registrar gastos con comprobantes opcionales y consultar
-  deudas y saldos desde el chat.
 
 ## Despliegue en Cloudflare
 
@@ -92,19 +90,13 @@ Una casa activa siempre conserva al menos una persona administradora. Si alguien
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
 
-## Activar las integraciones
+## Conectar un asistente por MCP
 
-- Para conectar **MCP**, añade `https://gastos.example.com/mcp` con el dominio de tu instalación en
-  un cliente compatible con Streamable HTTP y OAuth. Inicia sesión, elige la casa a la que tendrá
-  acceso y concede los permisos solicitados. La conexión queda ligada a esa casa aunque después
-  cambies de casa en el navegador. Puedes revocarla en **Ajustes → Aplicaciones conectadas**.
-  [Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
-- Para activar **Telegram**, despliega Depto primero. Configura un binding de servicio en el Worker
-  de tu bot que apunte al Worker de Depto y al entrypoint `TelegramExpenses`. Luego publica el bot.
-  Cada persona debe guardar su propio ID numérico en **Ajustes → Telegram**. Si participa en varias
-  casas, el bot debe enviar `householdId` en las operaciones de gastos y saldos. Los métodos del
-  aviso de privacidad corresponden a la cuenta y no aceptan `householdId`.
-  [Contrato de integración](docs/telegram-conversation-rpc.md)
+Añade `https://gastos.example.com/mcp` con el dominio de tu instalación en un cliente compatible
+con Streamable HTTP y OAuth. Inicia sesión, elige la casa a la que tendrá acceso y concede los
+permisos solicitados. La conexión queda ligada a esa casa aunque después cambies de casa en el
+navegador. Puedes revocarla en **Ajustes → Aplicaciones conectadas**.
+[Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
 
 ## Contribuciones y licencia
 

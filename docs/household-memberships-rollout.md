@@ -26,8 +26,6 @@ deja la parte pendiente. Este botón da por pagado todo el saldo restante.
    `pnpm run`: `pnpm deploy` es otro comando de pnpm y no publica el Worker. El código anterior
    escribe columnas que la migración retira, así que entre los pasos 3 y 4 fallarán los inicios de
    sesión y las escrituras. Ejecútalos seguidos, en un momento de poco uso.
-5. Si usas el bot de Telegram, publícalo después de Depto. No necesita cambios mientras cada persona
-   participe en una sola casa.
 
 ## Qué pasa con las cuentas existentes
 
@@ -65,7 +63,7 @@ deja la parte pendiente. Este botón da por pagado todo el saldo restante.
 
 - Las conexiones OAuth existentes quedan ligadas a la casa inicial con los mismos permisos. Los
   agentes conectados no necesitan reconectarse.
-- Los registros de reintento de MCP, Telegram y reembolsos quedan en la casa inicial. Un reintento
+- Los registros de reintento de gastos y reembolsos quedan en la casa inicial. Un reintento
   después de la migración repite el resultado original y no duplica el gasto ni el pago.
 
 ## Pasos después de desplegar
@@ -92,8 +90,5 @@ deja la parte pendiente. Este botón da por pagado todo el saldo restante.
 5. Avisa que cada persona revisa sus datos en **Ajustes → Tus datos** y cambia su contraseña en
    **Ajustes → Tu contraseña**. Si un administrador eligió la contraseña de alguien antes de esta
    versión, esa persona debe cambiarla.
-6. Si alguien participará en más de una casa, actualiza antes el bot de Telegram para que envíe
-   `householdId` y maneje `household_required`. Consulta el
-   [contrato de Telegram](telegram-conversation-rpc.md).
-7. La tabla `household_migration_accounts` solo sirve para la comprobación del paso 1. La aplicación
+6. La tabla `household_migration_accounts` solo sirve para la comprobación del paso 1. La aplicación
    no la usa, y una migración posterior puede eliminarla.
