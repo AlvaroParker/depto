@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
+import { selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
 async function debtFromCamila(page: Page): Promise<number> {
@@ -25,6 +25,8 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await page.getByLabel("Nombre del gasto").fill(name);
 	await page.getByLabel("Monto (CLP)").fill("9000");
 	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
+	// Other specs add members, so fix who splits it.
+	await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
 	await page.getByRole("button", { name: "Guardar gasto" }).click();
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 	const expenseUrl = page.url();
@@ -38,7 +40,7 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	const corrected = page.getByRole("listitem").filter({ hasText: "Gasto corregido" });
 	await expect(corrected).toContainText("Alvaro");
 	await expect(corrected).toContainText(/\$9\.000.*\$12\.000/);
-	await expect(corrected).toContainText(/Parte de Camila.*\$3\.000.*\$4\.000, por pagar a Alvaro/);
+	await expect(corrected).toContainText(/Parte de Camila.*\$4\.500.*\$6\.000, por pagar a Alvaro/);
 	await expect(page.getByRole("button", { name: "Revisar y restaurar" })).toHaveCount(0);
 
 	expect((await page.request.delete(`/api${new URL(expenseUrl).pathname}`)).status()).toBe(204);
@@ -89,8 +91,8 @@ test("reviews a deleted expense, rejects a stale confirmation and restores it", 
 	await expectNoHorizontalOverflow(page, "restored expense");
 	await expectNoAccessibilityViolations(page, "restored expense");
 
-	// The correction raised her share by 1.000, and restoring brings exactly that share back.
-	expect(await debtFromCamila(page)).toBe(debtWithExpense + 1_000);
+	// The correction raised her share by 1.500, and restoring brings exactly that share back.
+	expect(await debtFromCamila(page)).toBe(debtWithExpense + 1_500);
 	await page.goto(expenseUrl);
 	await expect(page.getByRole("heading", { name })).toBeVisible();
 });
