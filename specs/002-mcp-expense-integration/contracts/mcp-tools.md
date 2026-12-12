@@ -1,5 +1,11 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.1.0
+
+Refresh the connector to see the authorized household on reference data, balances, payment
+reviews, debt details and reports. All 29 tools retain their scopes. Existing grants keep their
+consented household and need no migration or new consent.
+
 ## Upgrade to 2.0.0
 
 Version 2.0.0 adds no migration. `pay_all_my_debt` now requires the `confirmationToken` from the
@@ -46,7 +52,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - The household comes from OAuth consent. Its current name and the caller's active membership role
   are resolved on each call, so renames and role changes appear on the same connection. Browser
   household selection only affects the web app. Membership removal ends access to that household.
-- `get_my_balance`, `get_my_debt_breakdown` and `get_expense_report` also return the same
+- `get_my_balance`, `preview_pay_all_my_debt`, `get_my_debt_breakdown` and `get_expense_report` also return the same
   top-level `household` object alongside the requested figures. Use its ID when several houses
   have the same name.
 
@@ -107,8 +113,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Scope: `expenses:read`
 - Annotation: read-only, non-destructive, idempotent
 - Input: `paidToParticipantId`
-- Output: `{preview}` with `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
-- Show the recipient, total, and expenses to the user before paying.
+- Output: `{household, preview}`. The preview contains `paidToParticipant`, `expenseCount`, `totalAmountMinor`, every `obligation` (`expenseId`, `shareId`, `name`, `expenseDate`, `remainingMinor`, `expenseVersion`), and `confirmationToken`. The token is `null` when the caller owes that person nothing. The separate `amountDueToMeMinor` shows debt in the opposite direction and never reduces the amount to record.
+- Show the household, recipient, total, and expenses to the user before paying.
 
 ### `pay_all_my_debt`
 
@@ -117,7 +123,7 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Input: `paidToParticipantId`, `confirmationToken` from the approved preview, and at most one of `proof` or `proofInline`.
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
-- `BULK_PAYMENT_CHANGED` includes a refreshed `preview` when the connection also has `expenses:read`. Show it and ask the user to confirm again before sending its token.
+- `BULK_PAYMENT_CHANGED` includes the consented `household` and a refreshed `preview` when the connection also has `expenses:read`. Show them and ask the user to confirm again before sending the new token.
 - Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. Once every share in the payment has been reopened, the token is stale and requires a new review.
 
 ## Additional tools

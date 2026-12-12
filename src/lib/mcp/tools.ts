@@ -723,7 +723,7 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 		preview.confirmationToken
 			? "Revisa la persona, el total y los gastos antes de confirmar el pago."
 			: "No tienes deuda pendiente con esa persona.",
-		{ preview },
+		{ household: connectedHousehold(actor), preview },
 	);
 }
 
@@ -763,7 +763,7 @@ export async function payAllMyDebtTool(
 		return mcpBusinessError(
 			bulkPaymentChangedMessage(preview),
 			BULK_PAYMENT_CHANGED_CODE,
-			preview ? { preview } : undefined,
+			preview ? { household: connectedHousehold(actor), preview } : undefined,
 		);
 	}
 	if (result.val.kind !== "paid") return invalidPaymentTarget();

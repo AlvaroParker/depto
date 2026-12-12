@@ -50,7 +50,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.0.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.1.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -394,9 +394,9 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"preview_pay_all_my_debt",
 		"expenses:read",
-		"Muestra, sin cambiar nada, todos los gastos que el usuario conectado pagaría a una persona con pay_all_my_debt: monto pendiente y versión de cada uno, total y confirmationToken. Presenta el destinatario, el total y los gastos al usuario antes de confirmar. confirmationToken es null si no debe nada.",
+		"Muestra los gastos pendientes del usuario con una persona, el monto y la versión de cada gasto, el total y el confirmationToken para pay_all_my_debt. Presenta la casa, el destinatario, el total y los gastos antes de confirmar. El token es null si no debe nada.",
 		{ paidToParticipantId },
-		{ preview: BulkPaymentPreviewSchema },
+		{ household, preview: BulkPaymentPreviewSchema },
 		(input) => handlers.previewPayAllMyDebtTool(input.paidToParticipantId, actor),
 	);
 	register(
@@ -415,7 +415,10 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		(input) => handlers.payAllMyDebtTool(input, input.proof ?? input.proofInline, actor),
 		{
 			...write,
-			errorDetails: { preview: BulkPaymentPreviewSchema.optional() },
+			errorDetails: {
+				household: household.optional(),
+				preview: BulkPaymentPreviewSchema.optional(),
+			},
 			fileParams: ["proof"],
 		},
 	);

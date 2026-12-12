@@ -136,6 +136,9 @@ describe("Authenticated MCP SDK workflows", () => {
 		const reviewed = await call(client, "preview_pay_all_my_debt", {
 			paidToParticipantId: "participant_camila",
 		});
+		expect(reviewed.structuredContent).toMatchObject({
+			household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
+		});
 		return z.object({ preview: BulkPaymentPreviewSchema }).parse(reviewed.structuredContent)
 			.preview;
 	}
@@ -866,6 +869,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(rejected.isError).toBe(true);
 		expect(rejected.structuredContent).toMatchObject({
 			code: "BULK_PAYMENT_CHANGED",
+			household: { id: TEST_HOUSEHOLD_ID, name: "Casa de prueba" },
 			preview: refreshed,
 		});
 		for (const replayed of [false, true]) {
