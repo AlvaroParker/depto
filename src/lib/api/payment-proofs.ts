@@ -1,6 +1,7 @@
 import { Err, type Result } from "ts-results";
 import { sendReceiptFile } from "@/lib/api/receipts";
 import {
+	EXPECTED_REMAINING_HEADER,
 	PAYMENT_PROOF_NOT_SAVED,
 	PAYMENT_PROOF_UNCONFIRMED,
 	PAYMENT_REVIEW_HEADER,
@@ -19,7 +20,10 @@ export async function uploadPaymentProof(
 		`/api/expense-shares/${share.id}/proof`,
 		file,
 		onProgress,
-		{ [PAYMENT_REVIEW_HEADER]: paymentReview(share) },
+		{
+			[PAYMENT_REVIEW_HEADER]: paymentReview(share),
+			[EXPECTED_REMAINING_HEADER]: String(share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0)),
+		},
 	);
 	if (
 		result.err &&

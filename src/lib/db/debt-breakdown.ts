@@ -20,6 +20,8 @@ export interface DebtBreakdown {
 	expenses: DebtExpense[];
 	totalAmountMinor: number;
 	totalExpenseCount: number;
+	/** Transfers in this direction that no expense uses now. The total above does not subtract it. */
+	unappliedMinor: number;
 }
 
 interface DebtExpense {
@@ -58,7 +60,7 @@ export async function findDebtBreakdown(
 			input.direction === "due_to_caller" ? input.counterpartyId : input.callerParticipantId;
 		const creditorId =
 			input.direction === "due_to_caller" ? input.callerParticipantId : input.counterpartyId;
-		const [aggregateResult, expensesResult] = await database.batch([
+		const [aggregateResult, expensesResult, unappliedResult] = await database.batch([
 			database
 				.prepare(
 					`SELECT COALESCE(SUM(s.remaining_minor), 0) AS total_amount_minor,
@@ -74,7 +76,18 @@ export async function findDebtBreakdown(
 					 LIMIT ? OFFSET ?`,
 				)
 				.bind(input.householdId, debtorId, creditorId, input.pageSize, offset),
+			database
+				.prepare(
+					`SELECT COALESCE(SUM(t.unapplied_minor), 0) AS unapplied_minor
+					 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+					 WHERE r.household_id = ? AND r.debtor_id = ? AND r.creditor_id = ?`,
+				)
+				.bind(input.householdId, debtorId, creditorId),
 		]);
+		const unapplied = unappliedResult.results[0] as unknown as { unapplied_minor: number };
+		if (!Number.isSafeInteger(unapplied.unapplied_minor)) {
+			throw new Error("The unapplied amount is unsafe.");
+		}
 		const aggregate = aggregateResult.results[0] as unknown as DebtAggregateRow | undefined;
 		if (
 			!aggregate ||
@@ -102,6 +115,7 @@ export async function findDebtBreakdown(
 			expenses,
 			totalAmountMinor: aggregate.total_amount_minor,
 			totalExpenseCount: aggregate.total_expense_count,
+			unappliedMinor: unapplied.unapplied_minor,
 		};
 	});
 }

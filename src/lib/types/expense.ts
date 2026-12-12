@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "@/lib/const/currencies";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
-import type { PaymentProof } from "@/lib/types/payment-proof";
+import type { PaymentProof, PreviousPaymentProof } from "@/lib/types/payment-proof";
 import type { StoredReceipt } from "@/lib/types/receipt";
 
 import { allocateReceipt, ItemizationSchema, type AllocatedReceipt } from "./itemization";
@@ -223,7 +223,11 @@ export const ExpenseListQueryWithStateSchema = withValidDateRange(
 	ExpenseQueryFields.extend({ state: z.enum(["active", "deleted"]).optional() }),
 );
 
+export const ExpectedRemainingSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
 export const ShareStatusInputSchema = z.object({
+	/** What the person reviewed. A payment is refused if the share owes a different amount. */
+	expectedRemainingMinor: ExpectedRemainingSchema.optional(),
 	status: z.enum(["pending", "paid"]),
 });
 
@@ -275,6 +279,7 @@ export interface ExpenseDetail extends ExpenseSummary, ReceiptIdentity {
 	reviewedReceipt?: StoredReceipt | null;
 	version?: number;
 	reimbursements?: z.infer<typeof ExpenseReimbursementSchema>[];
+	previousPaymentProofs?: PreviousPaymentProof[];
 	itemization?: AllocatedReceipt | null;
 	receiptFilename: string | null;
 	receiptContentType: string | null;

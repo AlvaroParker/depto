@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import {
+	SHARE_CHANGED_CODE,
+	SHARE_CHANGED_MESSAGE,
+	SHARE_NOT_FOUND_CODE,
+} from "@/lib/const/payment-proofs";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
 import { serializeOAuthScopes } from "@/lib/oauth/validation";
 import type { PossibleDuplicate, PossibleDuplicateApiError } from "@/lib/types/expense-review";
@@ -87,6 +92,21 @@ export function unsupportedPaymentCurrencyResponse() {
 		status: 422,
 		headers: { "Cache-Control": "private, no-store" },
 	});
+}
+
+
+export function shareNotFoundResponse() {
+	return NextResponse.json(
+		{ code: SHARE_NOT_FOUND_CODE, message: "No encontramos ese reembolso." },
+		{ status: 404 },
+	);
+}
+
+export function shareChangedResponse() {
+	return NextResponse.json(
+		{ code: SHARE_CHANGED_CODE, message: SHARE_CHANGED_MESSAGE },
+		{ status: 409 },
+	);
 }
 
 export function databaseErrorResponse() {

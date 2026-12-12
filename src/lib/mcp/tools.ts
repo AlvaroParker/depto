@@ -46,9 +46,9 @@ import {
 	listExpensesForActor,
 } from "@/lib/services/expenses";
 import {
-	attachPaymentProofToShare,
 	attachMcpReceipt,
-	deletePaymentProofObjectsIfUnreferenced,
+	attachPaymentProofToShare,
+	deletePaymentProofObjectIfUnreferenced,
 } from "@/lib/services/files";
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
@@ -77,11 +77,12 @@ import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-sear
 import {
 	lookupReimbursement,
 	recordReimbursement,
+	findExpensePaymentProof,
 	findReimbursementProof,
 } from "@/lib/db/reimbursements";
 import { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
-import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
+import { SHARE_CHANGED_CODE, SHARE_CHANGED_MESSAGE } from "@/lib/const/payment-proofs";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
 import {
@@ -127,13 +128,14 @@ function reimbursementError(kind: string) {
 		zero_amount: "Una parte de $0 no admite pagos ni comprobantes.",
 		not_open: "Este gasto no tiene división abierta; consulta su detalle antes de cambiar montos.",
 		paid_locked:
-			"La parte ya está pagada. Para modificarla, confirma primero si deseas volverla a pendiente y quitar su comprobante.",
+			"La parte ya está pagada. Para modificarla, confirma primero si deseas volverla a pendiente. El pago y su comprobante se conservan en el historial.",
+		changed: SHARE_CHANGED_MESSAGE,
 		amount_exceeds_total:
 			"El monto supera el saldo disponible del gasto. Consulta el detalle y ajusta tu parte.",
 	};
 	return mcpBusinessError(
 		messages[kind] ?? "No pudimos aplicar el cambio de reembolso.",
-		kind.toUpperCase(),
+		kind === "changed" ? SHARE_CHANGED_CODE : kind.toUpperCase(),
 	);
 }
 
@@ -388,6 +390,7 @@ export async function markMyPaymentPaidWithProofTool(
 	expenseId: string,
 	proof: unknown,
 	actor: OAuthActor,
+	expectedRemainingMinor?: number,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
@@ -406,20 +409,23 @@ export async function markMyPaymentPaidWithProofTool(
 	if (access.val.kind !== "allowed") return reimbursementError(access.val.kind);
 	try {
 		const file = await acquireFile(parsed.data, proofTypes);
-		const share = await attachPaymentProofToShare(access.val.target, file, actor);
-		if (!share)
+		const attached = await attachPaymentProofToShare(
+			access.val.target,
+			file,
+			actor,
+			expectedRemainingMinor,
+		);
+		if (attached.kind === "failed")
 			return mcpBusinessError("No pudimos adjuntar el comprobante.", "INVALID_TRANSITION");
-		if ("kind" in share) {
-			if (share.kind === "changed")
-				return mcpBusinessError(PAYMENT_CHANGED.message, PAYMENT_CHANGED.code);
-			if (share.kind === "unconfirmed")
-				return mcpBusinessError(
-					"No pudimos confirmar si se guardaron el pago y su comprobante. Revisa el gasto y el archivo en Depto antes de volver a intentarlo.",
-					"TEMPORARILY_UNAVAILABLE",
-				);
-			return reimbursementError(share.kind);
-		}
-		return mcpSuccess("Pago marcado y comprobante adjuntado.", { share });
+		if (attached.kind === "changed")
+			return mcpBusinessError(PAYMENT_CHANGED.message, PAYMENT_CHANGED.code);
+		if (attached.kind === "unconfirmed")
+			return mcpBusinessError(
+				"No pudimos confirmar si se guardaron el pago y su comprobante. Revisa el gasto y el archivo en Depto antes de volver a intentarlo.",
+				"TEMPORARILY_UNAVAILABLE",
+			);
+		if (attached.kind === "unsupported_currency") return reimbursementError(attached.kind);
+		return mcpSuccess("Pago marcado y comprobante adjuntado.", { share: attached.share });
 	} catch {
 		return mcpBusinessError(
 			"No pudimos leer el comprobante. Usa una imagen JPG, PNG o WebP de hasta 10 MB e inténtalo nuevamente.",
@@ -432,10 +438,11 @@ export async function setMyPaymentStatusTool(
 	expenseId: string,
 	status: "paid" | "pending",
 	actor: OAuthActor,
+	expectedRemainingMinor?: number,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
-	const result = await setActorPaymentStatus(expenseId, status, actor);
+	const result = await setActorPaymentStatus(expenseId, status, actor, expectedRemainingMinor);
 	if (result.err) return writeError(result.val.cause, "se actualizó el reembolso");
 	if (!result.val || !("kind" in result.val) || result.val.kind !== "updated") {
 		return reimbursementError(result.val && "kind" in result.val ? result.val.kind : "not_found");
@@ -535,7 +542,6 @@ export async function updateExpenseTool(
 			"PAID_RESET_REQUIRED",
 		);
 	if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
-	await deletePaymentProofObjectsIfUnreferenced(result.val.removedPaymentProofObjectKeys);
 	return mcpSuccess("Gasto actualizado.", { expense: result.val.expense });
 }
 
@@ -635,6 +641,7 @@ export async function readExpenseFileTool(
 		expenseId: string;
 		kind: "receipt" | "payment_proof" | "reimbursement_proof";
 		shareId?: string;
+		proofId?: number;
 		reimbursementId?: string;
 	},
 	actor: OAuthActor,
@@ -646,10 +653,11 @@ export async function readExpenseFileTool(
 	if (!expense.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	if (
 		input.kind === "payment_proof" &&
+		input.proofId === undefined &&
 		!expense.val.shares.some((share) => share.id === input.shareId)
 	)
 		return mcpBusinessError(
-			"Selecciona una parte de este gasto mediante shareId.",
+			"Selecciona una parte de este gasto mediante shareId, o un comprobante anterior mediante proofId.",
 			"VALIDATION_ERROR",
 		);
 	if (input.kind === "reimbursement_proof" && !input.reimbursementId)
@@ -659,7 +667,9 @@ export async function readExpenseFileTool(
 			? await findReimbursementProof(actor, input.expenseId, input.reimbursementId!)
 			: input.kind === "receipt"
 				? await findExpenseReceipt(actor.householdId, input.expenseId)
-				: await findSharePaymentProof(actor.householdId, input.shareId!);
+				: input.proofId !== undefined
+					? await findExpensePaymentProof(actor.householdId, input.expenseId, input.proofId)
+					: await findSharePaymentProof(actor.householdId, input.shareId!);
 	if (file.err) return mcpBusinessError("No pudimos cargar el archivo.");
 	if (!file.val)
 		return mcpBusinessError(
@@ -699,6 +709,15 @@ export async function readExpenseFileTool(
 	}
 }
 
+/** A retry reports the original payment, so say when it no longer pays everything it did. */
+function alreadyRecordedMessage(payment: { unappliedMinor: number; voidedAt: string | null }) {
+	if (payment.voidedAt)
+		return "Este pago ya estaba registrado y después se anuló. No registramos uno nuevo.";
+	if (payment.unappliedMinor > 0)
+		return "Este pago ya estaba registrado. Después se liberó una parte, que ya no cubre ningún gasto. No registramos uno nuevo.";
+	return "Este pago ya estaba registrado.";
+}
+
 export async function recordReimbursementTool(input: unknown, proof: unknown, actor: OAuthActor) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
@@ -716,6 +735,8 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 			amount: data.amountMinor,
 			expenses: data.expenseIds ?? null,
 			proof: descriptor && "file_id" in descriptor ? descriptor.file_id : (descriptor ?? null),
+			// Omitted when absent, so requests first sent before this field existed still match.
+			paidOn: data.paidOn,
 		}),
 	);
 	const existing = await lookupReimbursement(
@@ -728,7 +749,10 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	if (existing)
 		return existing.kind === "conflict"
 			? conflict()
-			: mcpSuccess("Pago ya registrado.", { payment: existing.payment, replayed: true });
+			: mcpSuccess(alreadyRecordedMessage(existing.payment), {
+					payment: existing.payment,
+					replayed: true,
+				});
 	const target = await findHouseholdParticipant(actor.householdId, data.paidToParticipantId);
 	if (target.err) return mcpBusinessError("No pudimos validar a la persona.");
 	if (!target.val) return mcpBusinessError("Selecciona a otra persona.", "INVALID_TARGET");
@@ -842,7 +866,7 @@ export async function payAllMyDebtTool(
 	const { replayed, ...payment } = result.val.payment;
 	return mcpSuccess(
 		replayed
-			? "Este pago ya estaba registrado."
+			? alreadyRecordedMessage(payment)
 			: "Los gastos revisados fueron marcados como pagados.",
 		{ payment, replayed },
 	);

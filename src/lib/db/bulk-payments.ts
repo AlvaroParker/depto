@@ -30,6 +30,8 @@ interface ParticipantRow {
 interface RecordedPaymentRow extends ParticipantRow {
 	paid_at: string;
 	proof_attached: number;
+	unapplied_minor: number;
+	voided_at: string | null;
 }
 
 async function creditor(database: D1Database, householdId: string, row: ParticipantRow) {
@@ -109,8 +111,10 @@ export async function previewBulkPayment(
 }
 
 /**
- * Finds the payment this confirmation already recorded for this actor. Shares reopened or
- * recalculated later no longer carry it, so once none are left the confirmation is simply stale.
+ * Finds the payment this confirmation already recorded for this actor, even if all of it was
+ * reopened, recalculated, or voided since. A late retry must never look like a new payment.
+ *
+ * Payments confirmed before the transfer ledger are found through the shares that still carry them.
  */
 export async function findRecordedBulkPayment(
 	actor: MemberActor,
@@ -123,8 +127,20 @@ export async function findRecordedBulkPayment(
 		if (!confirmed) return null;
 		const row = await database
 			.prepare(
-				`SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at) AS paid_at,
-				        s.bulk_payment_id = ?6 AS proof_attached
+				// Triggers record each bulk payment as one transfer under its confirmation. The space
+				// keeps that key apart from the keys clients send.
+				`SELECT p.id, p.name, p.slug, p.sort_order, r.created_at AS paid_at,
+				        r.idempotency_key = ' bulk:' || ?6 AS proof_attached,
+				        t.unapplied_minor, r.voided_at
+				 FROM reimbursements r
+				 JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+				 JOIN participants p ON p.id = r.creditor_id
+				 WHERE r.user_id = ?5 AND r.idempotency_key IN (' bulk:' || ?1, ' bulk:' || ?6)
+				   AND r.debtor_id = ?2 AND r.creditor_id = ?3 AND r.household_id = ?4
+				   AND r.debtor_id = (${activeParticipantIdSql("?4", "?5")})
+				 UNION ALL
+				 SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at), s.bulk_payment_id = ?6,
+				        0, NULL
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
 				 JOIN participants p ON p.id = s.paid_to_participant_id
@@ -132,7 +148,8 @@ export async function findRecordedBulkPayment(
 				   AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
 				   AND e.household_id = ?4
 				   AND s.participant_id = (${activeParticipantIdSql("?4", "?5")})
-				 GROUP BY p.id, p.name, p.slug, p.sort_order, s.bulk_payment_id`,
+				 GROUP BY p.id, p.name, p.slug, p.sort_order, s.bulk_payment_id
+				 LIMIT 1`,
 			)
 			.bind(
 				confirmationToken,
@@ -151,6 +168,8 @@ export async function findRecordedBulkPayment(
 			paidToParticipant: await creditor(database, actor.householdId, row),
 			proofAttached: Boolean(row.proof_attached),
 			replayed: true,
+			unappliedMinor: row.unapplied_minor,
+			voidedAt: row.voided_at,
 		};
 	});
 }
@@ -241,6 +260,8 @@ export async function payReviewedObligations(
 			paidToParticipant: reviewed.paidToParticipant,
 			proofAttached: Boolean(proof),
 			replayed: false,
+			unappliedMinor: 0,
+			voidedAt: null,
 		};
 	});
 }

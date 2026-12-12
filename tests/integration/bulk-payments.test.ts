@@ -262,7 +262,7 @@ describe("bulk payments", () => {
 		}
 	});
 
-	it("stores one proof object and keeps it until its final share association is removed", async () => {
+	it("stores one proof object and keeps it after every share is reopened", async () => {
 		const first = await expense("Internet", 6_000, "participant_camila", [
 			"participant_alvaro",
 			"participant_camila",
@@ -288,9 +288,8 @@ describe("bulk payments", () => {
 		expect(await bindings.receipts.get(objectKey)).not.toBeNull();
 
 		await setActorPaymentStatus(first.id, "pending", ALVARO_ACTOR);
-		expect(await bindings.receipts.get(objectKey)).not.toBeNull();
 		await setActorPaymentStatus(second.id, "pending", ALVARO_ACTOR);
-		expect(await bindings.receipts.get(objectKey)).toBeNull();
+		expect(await storedObjectKeys()).toEqual([objectKey]);
 	});
 
 	// Each change lands after the confirmation was checked and its proof uploaded, so only the
@@ -484,7 +483,9 @@ describe("bulk payments", () => {
 		expect(await storedObjectKeys()).toEqual([]);
 		// A proof attached to an individual expense later is not part of the original payment.
 		const share = expense.shares.find((s) => s.participant.id === ALVARO_ACTOR.participantId)!;
-		expect(await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR)).not.toBeNull();
+		expect((await attachPaymentProofToShare(share.id, PROOF, ALVARO_ACTOR, 0)).kind).toBe(
+			"attached",
+		);
 		const retry = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
 		expect(retry.ok && retry.val).toMatchObject({
 			kind: "paid",
@@ -492,7 +493,7 @@ describe("bulk payments", () => {
 		});
 	});
 
-	it("replays a retry without touching later debt, until the payment is fully reopened", async () => {
+	it("replays a retry without touching later debt, even after the payment is fully reopened", async () => {
 		const first = await sharedWithCamila("Internet", 6_000);
 		const second = await sharedWithCamila("Agua", 10_000);
 		const token = await reviewedToken();
@@ -512,11 +513,19 @@ describe("bulk payments", () => {
 		expect(await review()).toMatchObject({ expenseCount: 2, totalAmountMinor: 4_000 });
 
 		await setActorPaymentStatus(second.id, "pending", ALVARO_ACTOR);
-		const stale = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
-		expect(stale.ok && stale.val).toMatchObject({
-			kind: "changed",
-			preview: { expenseCount: 3, totalAmountMinor: 9_000 },
+		const late = await payAllActorDebt("participant_camila", token, null, ALVARO_ACTOR);
+		expect(late.ok && late.val).toMatchObject({
+			kind: "paid",
+			payment: {
+				amountPaidMinor: 8_000,
+				paidAt: retried.ok && retried.val.kind === "paid" ? retried.val.payment.paidAt : "",
+				paidExpenseCount: 2,
+				proofAttached: true,
+				replayed: true,
+				unappliedMinor: 8_000,
+			},
 		});
+		expect(await review()).toMatchObject({ expenseCount: 3, totalAmountMinor: 9_000 });
 		expect(await paidShareCount()).toBe(0);
 	});
 

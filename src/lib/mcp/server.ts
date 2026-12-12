@@ -10,7 +10,11 @@ import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
-import { ExpenseShareAllocationSchema, ExpenseDateSchema } from "@/lib/types/expense";
+import {
+	ExpectedRemainingSchema,
+	ExpenseShareAllocationSchema,
+	ExpenseDateSchema,
+} from "@/lib/types/expense";
 import {
 	ExpenseComparisonInputSchema,
 	ExpenseComparisonSchema,
@@ -63,7 +67,7 @@ import {
 } from "./schemas";
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.2.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.3.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -139,6 +143,9 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
 	const household = z.object({ id: z.string(), name: z.string() });
+	const expectedRemainingMinor = ExpectedRemainingSchema.optional().describe(
+		"remainingMinor de la parte que el usuario revisó. Si la parte ya debe otro monto, no se registra el pago y se devuelve SHARE_CHANGED.",
+	);
 	const write = { mutation: true };
 	const destructive = { mutation: true, destructive: true };
 	const fileInput = {
@@ -297,23 +304,30 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"set_my_payment_status",
 		"reimbursements:write",
-		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente elimina su comprobante de pago.",
-		{ expenseId, status: z.enum(["paid", "pending"]) },
+		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente deja el pago sin aplicar a este gasto; el pago y su comprobante se conservan en el historial. No mueve dinero.",
+		{ expenseId, status: z.enum(["paid", "pending"]), expectedRemainingMinor },
 		{ share: ShareSchema },
-		(input) => handlers.setMyPaymentStatusTool(input.expenseId, input.status, actor),
+		(input) =>
+			handlers.setMyPaymentStatusTool(
+				input.expenseId,
+				input.status,
+				actor,
+				input.expectedRemainingMinor,
+			),
 		destructive,
 	);
 	register(
 		"mark_my_payment_paid_with_proof",
 		"reimbursements:write",
-		"Marca la parte del usuario conectado como pagada y reemplaza su comprobante. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
-		{ expenseId, ...proofInput },
+		"Marca la parte del usuario conectado como pagada y reemplaza el comprobante que muestra; los anteriores se conservan. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
+		{ expenseId, expectedRemainingMinor, ...proofInput },
 		{ share: ShareSchema },
 		(input) =>
 			handlers.markMyPaymentPaidWithProofTool(
 				input.expenseId,
 				input.proof ?? input.proofInline,
 				actor,
+				input.expectedRemainingMinor,
 			),
 		{ ...destructive, fileParams: ["proof"], idempotent: false },
 	);
@@ -387,10 +401,11 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"read_expense_file",
 		"expenses:read",
-		"Lee una boleta o un comprobante. Para payment_proof usa el shareId de get_expense. Para reimbursement_proof usa reimbursementId. Solo quien envió o recibió la transferencia puede ver su comprobante. Devuelve la imagen o el PDF sin enlaces públicos.",
+		"Lee un recibo o comprobante sin enlaces públicos. Todo el hogar puede ver los recibos y comprobantes de las partes. Para payment_proof usa shareId de get_expense o proofId de previousPaymentProofs. Para reimbursement_proof usa reimbursementId. Solo quien pagó o recibió la transferencia puede leer su archivo. Si no hay uno visible, devuelve el último comprobante de esa transferencia adjuntado a este gasto.",
 		{
 			expenseId,
 			kind: z.enum(["receipt", "payment_proof", "reimbursement_proof"]),
+			proofId: z.number().int().positive().optional(),
 			reimbursementId: z.string().min(1).optional(),
 			shareId: z.string().min(1).optional(),
 		},

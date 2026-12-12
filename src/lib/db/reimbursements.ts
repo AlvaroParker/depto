@@ -12,14 +12,20 @@ import {
 	ReimbursementResultSchema,
 	ExpenseReimbursementSchema,
 } from "@/lib/types/reimbursement";
-import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+import type { PaymentProofStorageMetadata, PreviousPaymentProof } from "@/lib/types/payment-proof";
 
+/**
+ * Every transfer applied to an expense, including amounts released since. A transfer that returned
+ * to the expense after being released appears once for each time it was applied.
+ */
 export async function expenseReimbursements(database: D1Database, id: string) {
 	const rows = await database
 		.prepare(
-			`SELECT r.id,r.created_at AS paidAt,r.debtor_id AS debtorId,r.creditor_id AS creditorId,
-		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.amount_minor AS amountMinor,r.proof_key IS NOT NULL AS proofAttached FROM reimbursement_allocations a
-		JOIN reimbursements r ON r.id=a.reimbursement_id WHERE a.expense_id=? ORDER BY r.created_at,r.id`,
+			`SELECT r.id,r.created_at AS paidAt,r.paid_on AS paidOn,r.voided_at AS voidedAt,r.source,r.evidence,
+		r.debtor_id AS debtorId,r.creditor_id AS creditorId,
+		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.release_reason AS releaseReason,a.amount_minor AS amountMinor,
+		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id) AS proofAttached FROM reimbursement_allocations a
+		JOIN reimbursements r ON r.id=a.reimbursement_id WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
 		)
 		.bind(id)
 		.all();
@@ -28,6 +34,7 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 	);
 }
 
+/** Finds a transfer's file: the one recorded with it, or else the last one attached to a share. */
 export function findReimbursementProof(
 	actor: MemberActor,
 	expenseId: string,
@@ -37,20 +44,68 @@ export function findReimbursementProof(
 	return safeDbCall(() =>
 		database
 			.prepare(
-				`SELECT r.proof_key AS objectKey,r.proof_filename AS filename,r.proof_type AS contentType,r.proof_size AS sizeBytes
-		FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id=r.id JOIN expenses e ON e.id=a.expense_id
-		WHERE e.household_id=?1 AND r.household_id=e.household_id AND e.id=?2 AND e.deleted_at IS NULL
-		  AND r.id=?3 AND r.proof_key IS NOT NULL AND ?4 IN (r.debtor_id, r.creditor_id)
-		  AND ?4 = (${activeParticipantIdSql("?1", "?5")})`,
+				`SELECT p.object_key AS objectKey,p.filename,p.content_type AS contentType,p.size_bytes AS sizeBytes
+		FROM reimbursement_proofs p JOIN reimbursements r ON r.id=p.reimbursement_id
+		WHERE r.household_id=?1 AND r.id=?3
+		  AND ?4 = (${activeParticipantIdSql("?1", "?5")})
+		  AND (p.expense_id = ?2 OR (p.expense_id IS NULL AND ?4 IN (r.debtor_id, r.creditor_id)))
+		  AND EXISTS (
+		    SELECT 1 FROM reimbursement_allocations a JOIN expenses e ON e.id=a.expense_id
+		    WHERE a.reimbursement_id=r.id AND e.id=?2 AND e.household_id=?1 AND e.deleted_at IS NULL)
+		ORDER BY p.expense_id IS NULL DESC,p.id DESC LIMIT 1`,
 			)
 			.bind(actor.householdId, expenseId, id, actor.participantId, actor.userId)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }
 
+/** The expense's proofs that no share shows anymore, newest first. Their files are kept. */
+export async function previousPaymentProofs(database: D1Database, expenseId: string) {
+	const rows = await database
+		.prepare(
+			`SELECT p.id, p.share_id AS shareId, p.reimbursement_id AS reimbursementId, p.filename,
+			        p.content_type AS contentType, p.size_bytes AS sizeBytes,
+			        p.uploaded_at AS uploadedAt, p.uploaded_by_user_id AS uploadedByUserId,
+			        member.name AS uploadedByName
+			 FROM reimbursement_proofs p
+			 JOIN expenses e ON e.id = p.expense_id
+			 LEFT JOIN participants member
+			   ON member.household_id = e.household_id AND member.user_id = p.uploaded_by_user_id
+			 WHERE p.expense_id = ? AND NOT EXISTS (
+			   SELECT 1 FROM expense_share_payment_proofs shown
+			   WHERE shown.share_id = p.share_id AND shown.object_key = p.object_key
+			 )
+			 ORDER BY p.id DESC`,
+		)
+		.bind(expenseId)
+		.all<PreviousPaymentProof>();
+	return rows.results;
+}
+
+/** Finds any proof ever attached to the expense, whether or not a share still shows it. */
+export function findExpensePaymentProof(
+	householdId: string,
+	expenseId: string,
+	proofId: number,
+	database = getDatabase(),
+) {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT p.object_key AS objectKey, p.filename, p.content_type AS contentType,
+				        p.size_bytes AS sizeBytes
+				 FROM reimbursement_proofs p JOIN expenses e ON e.id = p.expense_id
+				 WHERE p.id = ? AND e.id = ? AND e.household_id = ? AND e.deleted_at IS NULL`,
+			)
+			.bind(proofId, expenseId, householdId)
+			.first<PaymentProofStorageMetadata>(),
+	);
+}
+
 /**
- * Replays a recorded payment for the same key. A key first used in another household is a
- * conflict, so retries never cross the household boundary or reveal another household's payment.
+ * Replays a recorded payment for the same key, with the amounts it was first applied to even if
+ * they were released or voided since. A key first used in another household is a conflict, so
+ * retries never cross the household boundary or reveal another household's payment.
  */
 export async function lookupReimbursement(
 	householdId: string,
@@ -61,7 +116,8 @@ export async function lookupReimbursement(
 ) {
 	const row = await database
 		.prepare(
-			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached
+			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,paid_on AS paidOn,voided_at AS voidedAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached,
+			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=reimbursements.id) AS unappliedMinor
 			 FROM reimbursements WHERE user_id=?1 AND idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
@@ -75,11 +131,7 @@ export async function lookupReimbursement(
 	// reversed originals, but never count a subsequent use of the money twice.
 	const lines = await database
 		.prepare(
-			`SELECT expense_id AS expenseId, share_id AS shareId, amount_minor AS amountMinor,
-			        remaining_minor AS remainingMinor
-			 FROM reimbursement_allocations
-			 WHERE reimbursement_id=? AND applied_at IS NULL
-			 ORDER BY rowid`,
+			`SELECT expense_id AS expenseId,share_id AS shareId,amount_minor AS amountMinor,remaining_minor AS remainingMinor,reversed_at AS releasedAt FROM reimbursement_allocations WHERE reimbursement_id=? AND applied_at IS NULL ORDER BY id`,
 		)
 		.bind(row.id)
 		.all();
@@ -111,8 +163,8 @@ export async function recordReimbursement(
 		// before ranking any shares, including those outside the selection.
 		database
 			.prepare(
-				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size)
-			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?
+				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size,paid_on)
+			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
 			WHERE NOT ${HAS_FOREIGN_DEBT} RETURNING id`,
 			)
 			.bind(
@@ -127,6 +179,7 @@ export async function recordReimbursement(
 				proof?.filename ?? null,
 				proof?.contentType ?? null,
 				proof?.sizeBytes ?? null,
+				input.paidOn ?? null,
 			),
 		database
 			.prepare(

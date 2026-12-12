@@ -56,6 +56,18 @@ export const ExpenseSummarySchema = z.object({
 });
 export const ExpenseSchema = ExpenseSummarySchema.extend({
 	reimbursements: z.array(ExpenseReimbursementSchema),
+	previousPaymentProofs: z
+		.array(
+			ProofSchema.extend({
+				id: z.number().int(),
+				reimbursementId: z.string().nullable(),
+				shareId: z.string(),
+				uploadedByName: z.string().nullable(),
+			}),
+		)
+		.describe(
+			"Comprobantes que ya no se muestran en ninguna parte. Lee uno con read_expense_file y su id como proofId.",
+		),
 	merchantName: z.string().nullable(),
 	merchantRut: z.string().nullable(),
 	receiptType: z.string().nullable(),
@@ -109,6 +121,9 @@ export const DebtInputSchema = z.object({
 export const DebtSchema = z.object({
 	totalAmountMinor: money,
 	totalExpenseCount: money,
+	unappliedMinor: money.describe(
+		"Pagos en la misma dirección que hoy no cubren ningún gasto, por ejemplo tras reabrirlo. Es informativo: no está descontado de totalAmountMinor.",
+	),
 	expenses: z.array(
 		z.object({
 			id: z.string(),
@@ -175,6 +190,8 @@ export const PaymentSchema = z.object({
 		.describe(
 			"Indica si el pago original incluyó un comprobante. Un reintento no agrega ni sustituye archivos.",
 		),
+	unappliedMinor: money.describe("Parte del pago que ya no cubre ningún gasto."),
+	voidedAt: z.string().nullable().describe("Fecha en que se anuló el pago, o null."),
 });
 
 export const expenseInputShape = {

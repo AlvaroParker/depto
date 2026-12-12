@@ -35,6 +35,14 @@ export const PAYMENT_PROOF_UNCONFIRMED = {
 
 export const PAYMENT_PROOF_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
+/** Carries what the share owed when it was reviewed, beside a raw image body. */
+export const EXPECTED_REMAINING_HEADER = "x-expected-remaining-minor";
+export const SHARE_CHANGED_CODE = "SHARE_CHANGED";
+/** Editing an expense's amounts replaces its shares, so a page opened earlier may hold an old ID. */
+export const SHARE_NOT_FOUND_CODE = "SHARE_NOT_FOUND";
+export const SHARE_CHANGED_MESSAGE =
+	"No registramos ningún pago porque el monto pendiente cambió. Revisa el monto actualizado y confirma otra vez.";
+
 export type PaymentProofContentType = (typeof PAYMENT_PROOF_CONTENT_TYPES)[number];
 
 export const PAYMENT_PROOF_EXTENSION_BY_TYPE: Record<PaymentProofContentType, string> = {

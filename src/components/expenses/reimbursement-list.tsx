@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { PaymentProofViewer } from "@/components/expenses/payment-proof-viewer";
+import {
+	PaymentProofViewer,
+	PreviousPaymentProofs,
+} from "@/components/expenses/payment-proof-viewer";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Badge } from "@/components/ui/badge";
@@ -26,36 +29,49 @@ import {
 	PAYMENT_PROOF_CONTENT_TYPES,
 	PAYMENT_PROOF_UNCONFIRMED,
 	paymentReview,
+	SHARE_CHANGED_CODE,
+	SHARE_CHANGED_MESSAGE,
+	SHARE_NOT_FOUND_CODE,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { ExpenseShare, ExpenseSplitMode, OpenShareAmountResponse } from "@/lib/types/expense";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
+import type { PreviousPaymentProof } from "@/lib/types/payment-proof";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
 
 interface ReimbursementListProps {
 	amountMinor: number;
 	currency: string;
 	currentUser: { participantId: string };
+	expenseId: string;
 	initialShares: ExpenseShare[];
 	/** The amounts come from the products each person shares. */
 	itemized?: boolean;
 	participantNames?: Record<string, string>;
 	payeeBankTransferDetails: BankTransferDetails | null;
 	payeeName: string;
+	previousProofs: PreviousPaymentProof[];
 	splitMode: ExpenseSplitMode;
+}
+
+/** What the share still owes: zero once it is paid. */
+function remainingMinor(share: ExpenseShare): number {
+	return share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0);
 }
 
 export function ReimbursementList({
 	amountMinor,
 	currency,
 	currentUser,
+	expenseId,
 	initialShares,
 	itemized = false,
 	participantNames,
 	payeeBankTransferDetails,
 	payeeName,
+	previousProofs,
 	splitMode,
 }: ReimbursementListProps) {
 	const router = useRouter();
@@ -188,13 +204,19 @@ export function ReimbursementList({
 			const result = file
 				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
-						body: JSON.stringify({ status: "paid" }),
+						body: JSON.stringify({
+							expectedRemainingMinor: remainingMinor(paymentShare),
+							status: "paid",
+						}),
 						method: "PATCH",
 					});
 			setProgress(null);
 			if (result.err) {
-				setError(result.val.message);
+				const changed =
+					result.val.code === SHARE_CHANGED_CODE || result.val.code === SHARE_NOT_FOUND_CODE;
+				setError(changed ? SHARE_CHANGED_MESSAGE : result.val.message);
 				if (
+					changed ||
 					result.val.code === PAYMENT_CHANGED.code ||
 					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
 				) {
@@ -379,6 +401,7 @@ export function ReimbursementList({
 					);
 				})}
 			</div>
+			<PreviousPaymentProofs expenseId={expenseId} proofs={previousProofs} />
 
 			<Dialog
 				description={
@@ -494,10 +517,10 @@ export function ReimbursementList({
 			</Dialog>
 
 			<Dialog
-				description="El archivo se eliminará de forma permanente y este monto volverá a aparecer como deuda pendiente."
+				description="Este monto volverá a aparecer como deuda pendiente. El pago y su comprobante se conservan en el historial del gasto."
 				onClose={() => !pending && setDialog(null)}
 				open={Boolean(revertShare)}
-				title="Quitar comprobante"
+				title="Marcar como pendiente"
 			>
 				{error ? (
 					<p className="text-danger mb-4 text-sm" role="alert">
@@ -517,7 +540,7 @@ export function ReimbursementList({
 						variant="danger"
 					>
 						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-						Quitar comprobante y marcar pendiente
+						Dejar pendiente
 					</Button>
 				</div>
 			</Dialog>

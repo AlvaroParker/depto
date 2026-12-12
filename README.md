@@ -94,6 +94,11 @@ El Worker anterior sigue funcionando con `0029`. Antes de aplicar `0030`, despli
 Worker que reconoce esta columna. A partir de `0030`, esa es la versión más antigua a la que puedes
 volver sin que un reintento cuente dos veces el dinero reasignado.
 
+
+Desde `0030`, Depto conserva los
+comprobantes de pago reemplazados. Consulta [cómo actualizar y comprobar el registro de
+transferencias](docs/transfer-ledger.md#actualizar-una-instalación).
+
 ## Casas y roles
 
 Una instalación puede alojar varias casas. Cada cuenta participa en una o más, con un rol propio en
@@ -121,8 +126,9 @@ Cualquier integrante puede corregir un gasto dividido en partes iguales o con mo
 Solo un administrador puede recalcular una cuenta abierta desde la aplicación. Antes de guardar una
 corrección que mueve dinero, o de eliminar un gasto, Depto muestra las partes y los saldos de las
 personas afectadas, antes y después. Si la corrección toca partes con pagos registrados, también
-indica qué pagos se anulan y qué comprobantes se quitan. Los demás pagos se conservan. Si alguien
-cambia el gasto mientras lo revisas, no se guarda nada y la revisión se actualiza.
+indica qué montos dejan de cubrirlas. Las transferencias y sus comprobantes se conservan en el
+[historial de pagos](docs/transfer-ledger.md). Depto no mueve dinero. Si alguien cambia el gasto
+mientras lo revisas, no se guarda nada y la revisión se actualiza.
 
 Al agregar un gasto o publicar un borrador, Depto avisa si se parece a uno ya registrado y explica
 por qué. Puedes registrarlo igual si la compra se repitió a propósito.

@@ -1,4 +1,23 @@
 import { z } from "zod";
+import { ExpenseDateSchema } from "./expense";
+
+/** What recorded the transfer: an exact amount, one share, a reviewed set, or a new expense. */
+export const ReimbursementSourceSchema = z.enum(["exact", "mark", "bulk", "initial"]);
+/**
+ * `recorded` was captured as it happened. The others were rebuilt from a payment that predates the
+ * transfer ledger; `reconstructed_unverified` may have originally covered more than it shows.
+ */
+export const ReimbursementEvidenceSchema = z.enum([
+	"recorded",
+	"reconstructed",
+	"reconstructed_unverified",
+]);
+
+/** The day money moved outside Depto. It may be today anywhere in the world, but not later. */
+export const TransferDateSchema = ExpenseDateSchema.refine(
+	(date) => date <= new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10),
+	"La fecha de la transferencia no puede ser futura.",
+);
 
 export const RecordReimbursementSchema = z.object({
 	paidToParticipantId: z.string().min(1),
@@ -10,28 +29,43 @@ export const RecordReimbursementSchema = z.object({
 		.refine((ids) => new Set(ids).size === ids.length, "No repitas gastos.")
 		.optional()
 		.describe("Aplica el pago en este orden. Omitir para pagar primero los gastos más antiguos."),
+	paidOn: TransferDateSchema.optional().describe(
+		"Día exacto en que se hizo la transferencia, YYYY-MM-DD. Envíalo solo si el usuario lo indicó; nunca lo estimes.",
+	),
 	idempotencyKey: z.string().trim().min(1).max(128),
 });
+/** The transfer as it was recorded, plus what became of it since. */
 export const ReimbursementResultSchema = z.object({
 	id: z.string(),
 	paidAt: z.string(),
+	paidOn: z.string().nullable(),
 	amountMinor: z.number(),
 	remainingMinor: z.number(),
 	proofAttached: z.boolean(),
+	/** Money from this transfer that no expense uses now. It does not lower any debt by itself. */
+	unappliedMinor: z.number(),
+	voidedAt: z.string().nullable(),
 	allocations: z.array(
 		z.object({
 			expenseId: z.string(),
 			shareId: z.string(),
 			amountMinor: z.number(),
 			remainingMinor: z.number(),
+			releasedAt: z.string().nullable(),
 		}),
 	),
 });
 export const ExpenseReimbursementSchema = z.object({
 	reversedAt: z.string().nullable(),
 	reversedByUserId: z.string().nullable(),
+	/** Why the amount stopped applying. Null while it applies, and when the reason is unknown. */
+	releaseReason: z.enum(["reopened", "released", "expense_edited", "voided"]).nullable(),
 	id: z.string(),
 	paidAt: z.string(),
+	paidOn: z.string().nullable(),
+	voidedAt: z.string().nullable(),
+	source: ReimbursementSourceSchema,
+	evidence: ReimbursementEvidenceSchema,
 	debtorId: z.string(),
 	creditorId: z.string(),
 	amountMinor: z.number(),

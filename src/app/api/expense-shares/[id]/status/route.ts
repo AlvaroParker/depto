@@ -4,11 +4,12 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	shareChangedResponse,
+	shareNotFoundResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { updateShareStatus } from "@/lib/db/expense-shares";
-import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
 
 interface ShareRouteContext {
@@ -40,11 +41,13 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			id: authenticated.actor.userId,
 			participantId: authenticated.actor.participantId,
 		},
+		undefined,
+		undefined,
+		parsed.data.expectedRemainingMinor,
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
-	if (result.val.kind === "not_found")
-		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });
+	if (result.val.kind === "not_found") return shareNotFoundResponse();
 	if (result.val.kind === "payer_immutable")
 		return NextResponse.json(
 			{ message: "La parte de quien pagó no se puede cambiar." },
@@ -56,8 +59,6 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			{ status: 400 },
 		);
 	if (result.val.kind === "forbidden") return forbiddenResponse();
-	if (result.val.removedProofObjectKey) {
-		await deletePaymentProofObjectIfUnreferenced(result.val.removedProofObjectKey);
-	}
+	if (result.val.kind === "changed") return shareChangedResponse();
 	return NextResponse.json(result.val.share);
 }

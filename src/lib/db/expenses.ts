@@ -38,7 +38,7 @@ import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization"
 
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 
-import { expenseReimbursements } from "./reimbursements";
+import { expenseReimbursements, previousPaymentProofs } from "./reimbursements";
 
 interface ExpenseRow {
 	deleted_at: string | null;
@@ -348,9 +348,10 @@ async function findExpense(
 		.bind(householdId, id)
 		.first<ExpenseRow>();
 	if (!row) return null;
-	const [shares, reimbursements] = await Promise.all([
+	const [shares, reimbursements, previousProofs] = await Promise.all([
 		findShares(database, [id], reviewFiles),
 		expenseReimbursements(database, id),
+		previousPaymentProofs(database, id),
 	]);
 	const detail = mapDetail(row, shares.get(id) ?? []);
 	if (reviewFiles) {
@@ -363,7 +364,7 @@ async function findExpense(
 					}
 				: null;
 	}
-	return { ...detail, reimbursements };
+	return { ...detail, reimbursements, previousPaymentProofs: previousProofs };
 }
 
 /** Writes that must commit in the same transaction as the new expense, or not at all. */
@@ -779,7 +780,7 @@ export async function listExpenses(
 }
 
 export type ExpenseMutation =
-	| { kind: "updated"; expense: ExpenseDetail; removedPaymentProofObjectKeys: string[] }
+	| { kind: "updated"; expense: ExpenseDetail }
 	| { kind: "unsupported_currency" }
 	| { kind: "not_found" }
 	| { kind: "itemization_required" }
@@ -1005,24 +1006,14 @@ export async function updateExpense(
 		const retained = new Set(
 			existing.shares.filter((s) => !affectedIds.has(s.id)).map((s) => s.participant.id),
 		);
-		const removedPaymentProofObjectKeys: string[] = [];
 		if (plan.affected.length) {
 			const placeholders = plan.affected.map(() => "?").join(",");
 			statements.push(
 				database
 					.prepare(
-						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=? WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
+						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?,release_reason='expense_edited' WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
 					)
 					.bind(timestamp, actor.userId, ...affectedIds),
-			);
-			const keys = await database
-				.prepare(
-					`SELECT object_key FROM expense_share_payment_proofs WHERE share_id IN (${placeholders})`,
-				)
-				.bind(...affectedIds)
-				.all<{ object_key: string }>();
-			removedPaymentProofObjectKeys.push(...keys.results.map((row) => row.object_key));
-			statements.push(
 				database
 					.prepare(`DELETE FROM expense_shares WHERE expense_id = ? AND id IN (${placeholders})`)
 					.bind(id, ...affectedIds),
@@ -1088,7 +1079,7 @@ export async function updateExpense(
 		}
 		const updated = await findExpense(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
-		return { kind: "updated", expense: updated, removedPaymentProofObjectKeys };
+		return { kind: "updated", expense: updated };
 	});
 }
 

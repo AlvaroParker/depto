@@ -12,7 +12,6 @@ import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { softDeleteExpense, UnavailableExpenseParticipant, updateExpense } from "@/lib/db/expenses";
 import { getExpenseForActor } from "@/lib/services/expenses";
-import { deletePaymentProofObjectsIfUnreferenced } from "@/lib/services/files";
 import { ExpensePatchSchema } from "@/lib/types/expense";
 
 interface ExpenseRouteContext {
@@ -96,9 +95,6 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 			{ status: 409 },
 		);
 	if (result.val.kind === "forbidden") return forbiddenResponse();
-	if (result.val.removedPaymentProofObjectKeys.length > 0) {
-		await deletePaymentProofObjectsIfUnreferenced(result.val.removedPaymentProofObjectKeys);
-	}
 	return NextResponse.json(result.val.expense);
 }
 

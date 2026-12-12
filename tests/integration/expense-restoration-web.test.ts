@@ -126,7 +126,7 @@ describe("web expense history and restoration", () => {
 			{ bytes: PNG_BYTES, contentType: "image/png", filename: "transferencia.png" },
 			CAMILA,
 		);
-		expect(paid).toMatchObject({ paymentProof: { filename: "transferencia.png" }, status: "paid" });
+		expect(paid).toMatchObject({ kind: "attached", share: { paymentProof: { filename: "transferencia.png" }, status: "paid" } });
 		const original = (await findExpenseById(HOME, expense.id, database)).unwrap()!;
 		await remove(expense.id);
 		const reviewed = (await view(expense.id)).restoration!;

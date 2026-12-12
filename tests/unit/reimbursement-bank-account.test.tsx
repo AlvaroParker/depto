@@ -15,6 +15,8 @@ function reimbursement(share: Partial<ExpenseShare> = {}) {
 			amountMinor={10_000}
 			currency="CLP"
 			currentUser={{ participantId: "participant_camila" }}
+			expenseId="expense"
+			previousProofs={[]}
 			initialShares={[
 				{
 					id: "share_camila",
@@ -91,12 +93,9 @@ describe("reimbursement actions", () => {
 			});
 		const { rerender } = render(payment("2026-12-01T10:00:00Z"));
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
-		const dialog = screen.getByRole("dialog", { name: "Quitar comprobante" });
+		const dialog = screen.getByRole("dialog", { name: "Marcar como pendiente" });
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
-		within(dialog)
-			.getByRole("button", { name: /Quitar comprobante y marcar/ })
-			.focus();
-		await user.keyboard("{Enter}");
+		await user.click(within(dialog).getByRole("button", { name: "Dejar pendiente" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

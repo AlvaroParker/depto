@@ -69,7 +69,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.2.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.3.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {

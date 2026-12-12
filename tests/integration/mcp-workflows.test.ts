@@ -749,7 +749,10 @@ describe("Authenticated MCP SDK workflows", () => {
 			(await call(client, "get_expense", { expenseId: third.id })).structuredContent,
 		).toMatchObject({
 			expense: {
-				reimbursements: [{ amountMinor: 50, reversedAt: null }],
+				reimbursements: [
+					{ amountMinor: 50, releaseReason: null, source: "exact" },
+					{ amountMinor: 450, releaseReason: "reopened", source: "bulk" },
+				],
 				shares: expect.arrayContaining([
 					expect.objectContaining({ remainingMinor: 450, reimbursedMinor: 50, status: "pending" }),
 				]),

@@ -21,6 +21,7 @@ import type { AcquiredMcpFile } from "@/lib/mcp/files";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { MemberActor } from "@/lib/types/actor";
 import { type ReceiptMetadata, REPLACES_NO_RECEIPT, type StoredReceipt } from "@/lib/types/receipt";
+import type { ExpenseShare } from "@/lib/types/expense";
 import {
 	createPaymentProofObjectKey,
 	validatePaymentProofMetadata,
@@ -275,6 +276,10 @@ export async function attachReviewedReceipt(
 	return { kind: "attached" };
 }
 
+/**
+ * Discards an upload that no payment ended up using. Once a payment has used a file it is never
+ * deleted, even if the file is replaced or the payment is reopened.
+ */
 export async function deletePaymentProofObjectIfUnreferenced(objectKey: string): Promise<void> {
 	const references = await countPaymentProofObjectReferences(objectKey);
 	if (references.err || references.val > 0) return;
@@ -285,21 +290,32 @@ export async function deletePaymentProofObjectIfUnreferenced(objectKey: string):
 	}
 }
 
-export async function deletePaymentProofObjectsIfUnreferenced(objectKeys: string[]): Promise<void> {
-	await Promise.all([...new Set(objectKeys)].map(deletePaymentProofObjectIfUnreferenced));
-}
+export type PaymentProofAttachment =
+	| { kind: "attached"; share: ExpenseShare }
+	| { kind: "unsupported_currency" }
+	/** The share was reopened or recalculated after `expectedRemainingMinor` was read. */
+	| { kind: "changed" }
+	| { kind: "unconfirmed" }
+	| { kind: "failed" };
 
+/**
+ * Stores a proof for the actor's own share and marks it paid if it is pending. Pass what the share
+ * owed before the upload began, so a share reopened in the meantime is not paid again.
+ */
 export async function attachPaymentProofToShare(
 	reviewed: string | PaymentProofTarget,
 	file: AcquiredMcpFile,
 	actor: MemberActor,
-) {
+	expectedRemainingMinor?: number,
+): Promise<PaymentProofAttachment> {
 	const user = { id: actor.userId, participantId: actor.participantId };
 	if (typeof reviewed === "string") {
 		const access = await authorizeSharePaymentProofUpload(actor.householdId, reviewed, user);
-		if (access.err || access.val.kind !== "allowed") return null;
+		if (access.err || access.val.kind !== "allowed") return { kind: "failed" };
 		reviewed = access.val.target;
 	}
+	if (expectedRemainingMinor !== undefined && expectedRemainingMinor !== reviewed.share.remainingMinor)
+		return { kind: "changed" };
 	const bindings = getBindings();
 	const metadata = validatePaymentProofMetadata({ ...file, sizeBytes: file.bytes.byteLength });
 	validateReceiptSignature(file.bytes, metadata.contentType);
@@ -311,7 +327,7 @@ export async function attachPaymentProofToShare(
 		});
 	} catch {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return null;
+		return { kind: "failed" };
 	}
 	const result = await attachSharePaymentProof(
 		actor.householdId,
@@ -325,18 +341,14 @@ export async function attachPaymentProofToShare(
 		user,
 	);
 	if (result.err) {
-		if (!isExpenseActorForbidden(result.val.cause)) return { kind: "unconfirmed" } as const;
+		if (!isExpenseActorForbidden(result.val.cause)) return { kind: "unconfirmed" };
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return null;
+		return { kind: "failed" };
 	}
 	if (result.val.kind !== "updated") {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return result.val.kind === "unsupported_currency" || result.val.kind === "changed"
-			? result.val
-			: null;
+		return result.val.kind === "unsupported_currency" ? result.val : { kind: "changed" };
 	}
-	if (result.val.previousObjectKey) {
-		await deletePaymentProofObjectIfUnreferenced(result.val.previousObjectKey);
-	}
-	return result.val.share;
+	// An older proof can still belong to a recorded transfer.
+	return { kind: "attached", share: result.val.share };
 }

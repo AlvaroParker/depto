@@ -4,9 +4,13 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	shareChangedResponse,
+	shareNotFoundResponse,
+	validationErrorResponse,
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
-import { getBindings } from "@/lib/db/bindings";
+import { paymentProofFileResponse } from "@/lib/api/payment-proof-response";
+import { EXPECTED_REMAINING_HEADER } from "@/lib/const/payment-proofs";
 import {
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_NOT_SAVED,
@@ -20,7 +24,8 @@ import {
 	type ShareMutationAccess,
 } from "@/lib/db/expense-shares";
 import { attachPaymentProofToShare, readExactReceiptBytes } from "@/lib/services/files";
-import { receiptContentDisposition, validateReceiptSignature } from "@/lib/util/receipts";
+import { ExpectedRemainingSchema } from "@/lib/types/expense";
+import { validateReceiptSignature } from "@/lib/util/receipts";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 
 interface ProofRouteContext {
@@ -29,9 +34,7 @@ interface ProofRouteContext {
 
 function accessErrorResponse(access: Exclude<ShareMutationAccess, { kind: "allowed" }>): Response {
 	if (access.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
-	if (access.kind === "not_found") {
-		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });
-	}
+	if (access.kind === "not_found") return shareNotFoundResponse();
 	if (access.kind === "forbidden") return forbiddenResponse();
 	if (access.kind === "zero_amount") {
 		return NextResponse.json(
@@ -70,6 +73,12 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
 	if (reviewed !== null && reviewed !== paymentReview(access.val.target.share))
 		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+	const remaining = request.headers.get(EXPECTED_REMAINING_HEADER);
+	const expectedRemaining = ExpectedRemainingSchema.safeParse(
+		remaining === null ? access.val.target.share.remainingMinor : Number(remaining),
+	);
+	if (!expectedRemaining.success) return validationErrorResponse(expectedRemaining.error);
+	if (expectedRemaining.data !== access.val.target.share.remainingMinor) return shareChangedResponse();
 
 	let metadata;
 	try {
@@ -100,15 +109,17 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		access.val.target,
 		{ bytes, contentType: metadata.contentType, filename: metadata.filename },
 		actor,
+		expectedRemaining.data,
 	);
-	if (!attached) return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
-	if ("kind" in attached) {
-		if (attached.kind === "changed") return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
-		if (attached.kind === "unconfirmed")
-			return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
-		return accessErrorResponse(attached);
+	if (attached.kind === "changed")
+		return reviewed === null ? shareChangedResponse() : NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+	if (attached.kind === "unconfirmed")
+		return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
+	if (attached.kind === "failed") {
+		return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
 	}
-	return NextResponse.json(attached);
+	if (attached.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
+	return NextResponse.json(attached.share);
 }
 
 export async function GET(request: Request, { params }: ProofRouteContext): Promise<Response> {
@@ -117,20 +128,5 @@ export async function GET(request: Request, { params }: ProofRouteContext): Prom
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const proof = await findSharePaymentProof(authenticated.actor.householdId, (await params).id);
 	if (proof.err) return databaseErrorResponse();
-	if (!proof.val) {
-		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });
-	}
-	const object = await getBindings().RECEIPTS.get(proof.val.objectKey);
-	if (!object) {
-		return NextResponse.json({ message: "No encontramos ese comprobante." }, { status: 404 });
-	}
-	return new Response(object.body, {
-		headers: {
-			"cache-control": "private, no-store",
-			"content-disposition": receiptContentDisposition(proof.val.filename),
-			"content-length": String(object.size),
-			"content-type": proof.val.contentType,
-			"x-content-type-options": "nosniff",
-		},
-	});
+	return paymentProofFileResponse(proof.val);
 }

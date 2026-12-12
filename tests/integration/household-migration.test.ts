@@ -33,6 +33,7 @@ async function legacyMigrations(): Promise<string[]> {
 	return (await migrationFiles()).filter((file) => file < "0023");
 }
 
+/** Applies everything after 0023, as an upgrade does before the current application runs. */
 async function finishUpgrade(database: D1Database): Promise<void> {
 	await applyMigrations(
 		database,
@@ -248,8 +249,54 @@ describe("household migrations from a legacy installation", () => {
 		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 	});
 
+	it("expands the transfer ledger in 0030 without changing balances, allocations, or history", async () => {
+		// One payment that was recorded and one that was later reversed, as an older Worker left them.
+		await database.batch([
+			database
+				.prepare(
+					`INSERT INTO reimbursements (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor, applied_minor, remaining_minor, created_at, household_id, proof_key, proof_filename, proof_type, proof_size)
+					 VALUES ('reversed-payment', 'beto', 'p-beto', 'p-ana', 'reversed-key', 'h', 500, 500, 0, ?, ?, 'proofs/exact.png', 'pago.png', 'image/png', 3)`,
+				)
+				.bind(T, INITIAL),
+			database
+				.prepare(
+					`INSERT INTO reimbursement_allocations (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, reversed_at, reversed_by_user_id)
+					 VALUES ('reversed-payment', 'legacy-expense', 'share-beto', 500, 0, ?, 'beto')`,
+				)
+				.bind(T),
+		]);
+		before = await snapshot(database);
+
+		await applyMigrations(database, ["0024_retire_telegram.sql", "0030_reimbursement_ledger.sql"]);
+
+		const after = await snapshot(database);
+		expect({ ...after, allocations: [] }).toEqual({ ...before, allocations: [] });
+		expect(after.allocations).toEqual(
+			before.allocations.map((allocation) => expect.objectContaining(allocation as object)),
+		);
+		const totals = await database
+			.prepare(
+				"SELECT reimbursement_id, applied_minor, unapplied_minor FROM reimbursement_totals ORDER BY reimbursement_id",
+			)
+			.all();
+		expect(totals.results).toEqual([
+			{ applied_minor: 1000, reimbursement_id: "legacy-payment", unapplied_minor: 0 },
+			{ applied_minor: 0, reimbursement_id: "reversed-payment", unapplied_minor: 500 },
+		]);
+		const proofs = await database
+			.prepare("SELECT object_key, reimbursement_id FROM reimbursement_proofs ORDER BY object_key")
+			.all();
+		expect(proofs.results).toEqual([
+			{ object_key: "proofs/exact.png", reimbursement_id: "reversed-payment" },
+			// Nobody recorded a transfer for this mark, so the file is not attributed to one.
+			{ object_key: "proofs/old.png", reimbursement_id: null },
+		]);
+		expect((await database.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+	});
+
 	it("preserves expenses, shares, balances, allocations, files, and audit history", async () => {
 		expect(await snapshot(database)).toEqual(before);
+		await finishUpgrade(database);
 		// Ana is still owed the 2000 that Beto has not repaid; the disabled account keeps its debt.
 		const anaBalance = await getDashboardSummary({
 			currentParticipantId: "p-ana",
@@ -389,6 +436,7 @@ describe("household migrations from a legacy installation", () => {
 	});
 
 	it("lets former privileged accounts participate without inheriting anyone's history", async () => {
+		await finishUpgrade(database);
 		const rootParticipant = (await database
 			.prepare("SELECT participant_id FROM household_migration_accounts WHERE user_id = 'root'")
 			.first<string>("participant_id"))!;

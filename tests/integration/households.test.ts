@@ -347,6 +347,7 @@ describe("households, memberships, and roles", () => {
 			share.id,
 			{ bytes: PNG_BYTES, contentType: "image/png", filename: "pago.png" },
 			{ householdId: CABIN, participantId: ACCOUNTS.ana.cabin, userId: "ana" },
+			share.remainingMinor!,
 		);
 		const proof = (householdId: string) =>
 			getProofRoute(

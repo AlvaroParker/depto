@@ -134,7 +134,7 @@ describe("MCP private file services", () => {
 		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(
 			"failed",
 		);
-		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toBeNull();
+		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toEqual({ kind: "failed" });
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
 		).toEqual(original);
@@ -344,18 +344,14 @@ describe("MCP private file services", () => {
 		);
 		const updated = await attachPaymentProofToShare((await myShare()).id, proof, actor);
 		expect(updated).toMatchObject({
-			participant: { id: "participant_camila" },
-			paymentProof: { contentType: "image/png", filename: "proof.png" },
-			status: "paid",
+			kind: "attached",
+			share: {
+				participant: { id: "participant_camila" },
+				paymentProof: { contentType: "image/png", filename: "proof.png" },
+				status: "paid",
+			},
 		});
-		const stored = await findShareByExpenseAndParticipant(
-			TEST_HOUSEHOLD_ID,
-			expenseId,
-			"participant_camila",
-			bindings.database,
-		);
-		if (stored.err) throw stored.val;
-		expect(stored.val?.status).toBe("paid");
+		expect((await myShare()).status).toBe("paid");
 	});
 	it("preserves the new receipt if cleaning the previous object fails", async () => {
 		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "first.png" };

@@ -244,6 +244,55 @@ components:
         sizeBytes: { type: integer, minimum: 1, maximum: 10485760 }
         uploadedAt: { type: string, format: date-time }
         uploadedByUserId: { type: string }
+    PreviousPaymentProof:
+      allOf:
+        - { $ref: "#/components/schemas/PaymentProof" }
+        - type: object
+          required: [id, shareId, reimbursementId, uploadedByName]
+          properties:
+            id: { type: integer, minimum: 1 }
+            shareId: { type: string, description: An edited expense may no longer have this share. }
+            reimbursementId: { type: [string, "null"] }
+            uploadedByName: { type: [string, "null"] }
+    ExpenseReimbursement:
+      type: object
+      description: One application of a transfer to this expense, active or released.
+      required:
+        [
+          id,
+          source,
+          evidence,
+          debtorId,
+          creditorId,
+          amountMinor,
+          paidAt,
+          paidOn,
+          reversedAt,
+          reversedByUserId,
+          releaseReason,
+          voidedAt,
+          proofAttached,
+        ]
+      properties:
+        id:
+          { type: string, description: Transfer ID. It repeats if the transfer was applied again. }
+        source: { type: string, enum: [exact, mark, bulk, initial] }
+        evidence: { type: string, enum: [recorded, reconstructed, reconstructed_unverified] }
+        debtorId: { type: string }
+        creditorId: { type: string }
+        amountMinor: { type: integer, minimum: 1, description: Amount applied to this expense. }
+        paidAt: { type: string, format: date-time, description: When the payment was recorded. }
+        paidOn:
+          type: [string, "null"]
+          format: date
+          description: Day the money moved, if someone stated it.
+        reversedAt: { type: [string, "null"], format: date-time }
+        reversedByUserId: { type: [string, "null"] }
+        releaseReason:
+          type: [string, "null"]
+          enum: [reopened, released, expense_edited, voided, null]
+        voidedAt: { type: [string, "null"], format: date-time }
+        proofAttached: { type: boolean }
     BulkPaymentPreview:
       type: object
       required:
@@ -293,6 +342,11 @@ components:
         replayed:
           type: boolean
           description: True when an earlier request with this confirmation recorded the payment.
+        unappliedMinor:
+          type: integer
+          minimum: 0
+          description: Part of this payment that no expense uses since shares were reopened or edited.
+        voidedAt: { type: [string, "null"], format: date-time }
     ExpenseSummary:
       type: object
       required:
@@ -321,6 +375,13 @@ components:
             receiptFilename: { type: [string, "null"] }
             receiptContentType: { type: [string, "null"] }
             receiptSizeBytes: { type: [integer, "null"] }
+            reimbursements:
+              type: array
+              items: { $ref: "#/components/schemas/ExpenseReimbursement" }
+            previousPaymentProofs:
+              type: array
+              description: Proofs that no share shows anymore, newest first.
+              items: { $ref: "#/components/schemas/PreviousPaymentProof" }
             createdByUserId: { type: string }
             createdAt: { type: string, format: date-time }
             updatedAt: { type: string, format: date-time }
@@ -1119,6 +1180,20 @@ paths:
         "204": { description: Receipt removed, or expense retained without a receipt }
         "401": { description: Unauthenticated }
         "404": { description: Expense not found }
+  /expenses/{expenseId}/payment-proofs/{proofId}:
+    get:
+      operationId: getExpensePaymentProof
+      summary: Stream any payment proof ever attached to an active expense, including replaced ones
+      security:
+        - sessionCookie: []
+        - expenseOAuth: [expenses:read]
+      parameters:
+        - { in: path, name: expenseId, required: true, schema: { type: string } }
+        - { in: path, name: proofId, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: Private proof image body with safe inline response headers }
+        "401": { description: Unauthenticated }
+        "404": { description: Expense or proof not found }
   /expense-shares/{shareId}/status:
     patch:
       operationId: updateExpenseShareStatus
@@ -1137,16 +1212,26 @@ paths:
               required: [status]
               properties:
                 status: { type: string, enum: [pending, paid] }
+                expectedRemainingMinor:
+                  type: integer
+                  minimum: 0
+                  description: Amount the person reviewed. Paying fails if the share owes another.
       responses:
         "200":
-          description: Updated share
+          description: >-
+            Updated share. Pending releases the payment; its transfer and proof stay in the
+            expense's history.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Share" }
         "400": { description: Invalid transition or body }
         "401": { description: Unauthenticated }
-        "403": { description: Only the share owner or root/admin may mutate it }
-        "404": { description: Share not found }
+        "403": { description: Only the share owner may mutate it }
+        "404":
+          {
+            description: "Share not found (SHARE_NOT_FOUND), or replaced when its expense was edited",
+          }
+        "409": { description: The share owes a different amount (SHARE_CHANGED) }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /reimbursements/pay-all/{paidToParticipantId}:
     get:
@@ -1284,6 +1369,13 @@ paths:
             required: true,
             schema: { type: integer, maximum: 10485760 },
           }
+        - in: header
+          name: x-expected-remaining-minor
+          required: false
+          description: >-
+            What the share owed when reviewed, or zero if it was already paid. Defaults to what it
+            owes when the upload starts.
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -1292,16 +1384,19 @@ paths:
           image/webp: { schema: { type: string, contentEncoding: binary } }
       responses:
         "200":
-          description: Updated paid share with current proof metadata
+          description: Updated paid share with current proof metadata. A replaced proof is kept.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Share" }
         "400": { description: "Invalid type, name, body, size, or settled share" }
         "401": { description: Unauthenticated }
-        "403": { description: Only the person owing the share may upload }
-        "404": { description: Share not found }
+        "403": { description: Only the share owner may upload }
+        "404":
+          {
+            description: "Share not found (SHARE_NOT_FOUND), or replaced when its expense was edited",
+          }
         "409":
-          description: PAYMENT_CHANGED. Review the obligation and existing proof again before confirming.
+          description: PAYMENT_CHANGED for a payment review or SHARE_CHANGED for a changed remaining amount. Confirm the amount, creditor and proof again.
         "413": { description: Proof exceeds 10 MB }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503":

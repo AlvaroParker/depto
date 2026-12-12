@@ -40,4 +40,8 @@ export interface BulkPaymentResponse {
 	proofAttached: boolean;
 	/** True when this confirmation had already been recorded and nothing changed now. */
 	replayed: boolean;
+	/** What no expense uses anymore, after part of this payment was reopened or recalculated. */
+	unappliedMinor: number;
+	/** When the payment was voided because the transfer never happened. */
+	voidedAt: string | null;
 }

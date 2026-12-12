@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import {
+	createExpense,
+	findExpenseById,
+	softDeleteExpense,
+	updateExpense,
+} from "@/lib/db/expenses";
+import { findExpensePaymentProof } from "@/lib/db/reimbursements";
 import {
 	attachSharePaymentProof,
 	findSharePaymentProof,
@@ -64,6 +70,17 @@ describe("share payment proofs", () => {
 
 	afterEach(async () => bindings.dispose());
 
+	/** Follows the expense's proof history the way a reader does: list it, then open each file. */
+	async function previousObjectKeys() {
+		const expense = await findExpenseById(HOUSEHOLD, expenseId, bindings.database);
+		return Promise.all(
+			expense.unwrap()!.previousPaymentProofs!.map(async ({ id }) => {
+				const proof = await findExpensePaymentProof(HOUSEHOLD, expenseId, id, bindings.database);
+				return proof.unwrap()!.objectKey;
+			}),
+		);
+	}
+
 	it("allows the owner to mark paid with proof and replace it without changing payment audit", async () => {
 		const first = await attachSharePaymentProof(
 			HOUSEHOLD,
@@ -80,7 +97,6 @@ describe("share payment proofs", () => {
 		);
 		expect(first.ok && first.val.kind).toBe("updated");
 		if (first.err || first.val.kind !== "updated") return;
-		expect(first.val.previousObjectKey).toBeNull();
 		expect(first.val.share).toMatchObject({
 			markedByUserId: OWNER.id,
 			paidAt: NOW.toISOString(),
@@ -108,10 +124,10 @@ describe("share payment proofs", () => {
 		);
 		expect(replacement.ok && replacement.val.kind).toBe("updated");
 		if (replacement.err || replacement.val.kind !== "updated") return;
-		expect(replacement.val.previousObjectKey).toBe("payment-proofs/first.png");
 		expect(replacement.val.share.paidAt).toBe(NOW.toISOString());
 		expect(replacement.val.share.markedByUserId).toBe(OWNER.id);
 		expect(replacement.val.share.paymentProof?.filename).toBe("segunda.jpg");
+		expect(await previousObjectKeys()).toEqual(["payment-proofs/first.png"]);
 	});
 
 	it("restricts mutation to the share owner, even for admins, and supports optional proofless payment", async () => {
@@ -155,7 +171,7 @@ describe("share payment proofs", () => {
 		expect(paid.val.share.markedByUserId).toBe(OWNER.id);
 	});
 
-	it("removes proof metadata on reversion and returns the displaced object key", async () => {
+	it("stops showing the proof on reversion and keeps it in the expense's history", async () => {
 		const attached = await attachSharePaymentProof(
 			HOUSEHOLD,
 			debtorShareId,
@@ -181,7 +197,6 @@ describe("share payment proofs", () => {
 		);
 		expect(pending.ok && pending.val.kind).toBe("updated");
 		if (pending.err || pending.val.kind !== "updated") return;
-		expect(pending.val.removedProofObjectKey).toBe("payment-proofs/current.webp");
 		expect(pending.val.share).toMatchObject({
 			markedByUserId: null,
 			paidAt: null,
@@ -190,9 +205,58 @@ describe("share payment proofs", () => {
 		});
 		const proof = await findSharePaymentProof(HOUSEHOLD, debtorShareId, bindings.database);
 		expect(proof.ok && proof.val).toBeNull();
+		expect(await previousObjectKeys()).toEqual(["payment-proofs/current.webp"]);
 	});
 
-	it("returns displaced proof keys on recalculation and retains proof on soft delete", async () => {
+	// The share owed 3,000 or nothing when the upload started, and changed before it finished.
+	it.each([
+		["reopened", 0, 9_000],
+		["recalculated", 3_000, 12_000],
+	])("does not pay a share that was %s during the upload", async (_case, reviewed, amountMinor) => {
+		const stale = (
+			await attachSharePaymentProof(
+				HOUSEHOLD,
+				debtorShareId,
+				{
+					contentType: "image/png",
+					filename: "tarde.png",
+					objectKey: "payment-proofs/late.png",
+					sizeBytes: 10,
+				},
+				OWNER,
+				databaseThat(async () => {
+					await bindings.database
+						.prepare("UPDATE expense_shares SET share_amount_minor = ? WHERE id = ?")
+						.bind(amountMinor / 3, debtorShareId)
+						.run();
+				}),
+				NOW,
+				reviewed,
+			)
+		).unwrap();
+		expect(stale).toEqual({ kind: "changed" });
+		const expense = (await findExpenseById(HOUSEHOLD, expenseId, bindings.database)).unwrap()!;
+		expect(expense.shares.find(({ id }) => id === debtorShareId)).toMatchObject({
+			paymentProof: null,
+			status: "pending",
+		});
+		expect(expense.reimbursements).toEqual([]);
+		expect(expense.previousPaymentProofs).toEqual([]);
+	});
+
+	/** Runs `change` after the share was read and just before the attachment commits. */
+	function databaseThat(change: () => Promise<void>): D1Database {
+		const { database } = bindings;
+		return {
+			batch: async (statements: D1PreparedStatement[]) => {
+				await change();
+				return database.batch(statements);
+			},
+			prepare: database.prepare.bind(database),
+		} as unknown as D1Database;
+	}
+
+	it("keeps the proof after recalculation and after soft delete", async () => {
 		const attached = await attachSharePaymentProof(
 			HOUSEHOLD,
 			debtorShareId,
@@ -227,14 +291,10 @@ describe("share payment proofs", () => {
 		);
 		expect(recalculated.ok && recalculated.val.kind).toBe("updated");
 		if (recalculated.err || recalculated.val.kind !== "updated") return;
-		expect(recalculated.val.removedPaymentProofObjectKeys).toEqual([
-			"payment-proofs/recalculation.png",
-		]);
-		expect(
-			await bindings.database
-				.prepare("SELECT COUNT(*) AS total FROM expense_share_payment_proofs")
-				.first<{ total: number }>(),
-		).toEqual({ total: 0 });
+		expect(recalculated.val.expense.shares.every((share) => share.paymentProof === null)).toBe(
+			true,
+		);
+		expect(await previousObjectKeys()).toEqual(["payment-proofs/recalculation.png"]);
 
 		const newCamilaShare = recalculated.val.expense.shares.find(
 			(share) => share.participant.id === "participant_camila",
