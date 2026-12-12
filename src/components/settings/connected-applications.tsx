@@ -29,10 +29,17 @@ export function ConnectedApplications({
 	initialGrants: OAuthGrantSummary[] | null;
 }) {
 	const [disconnected, setDisconnected] = useState<string[]>([]);
-	const grants = initialGrants?.filter((grant) => !disconnected.includes(grant.id));
+	// A list fetched here holds until the page brings a newer one. `null` when it could not be loaded.
+	const [reloaded, setReloaded] = useState<{
+		grants: OAuthGrantSummary[] | null;
+		instead: OAuthGrantSummary[] | null;
+	}>();
+	const latestGrants =
+		reloaded && reloaded.instead === initialGrants ? reloaded.grants : initialGrants;
+	const grants = latestGrants?.filter((grant) => !disconnected.includes(grant.id));
 	const [disconnectingGrant, setDisconnectingGrant] = useState<OAuthGrantSummary | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
+	const [notice, setNotice] = useState<{ done: boolean; text: string } | null>(null);
 	const noticeRef = useRef<HTMLParagraphElement>(null);
 	const [pending, startTransition] = useTransition();
 
@@ -44,8 +51,10 @@ export function ConnectedApplications({
 			const result = await apiRequest<null>(`/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
 				method: "DELETE",
 			});
-			// A previous disconnect may have succeeded before the connection dropped.
-			if (result.err && result.val.code !== "GRANT_NOT_FOUND") {
+			// This connection ended before: by an attempt whose answer was lost, or because the application
+			// was connected again, which replaces it. Only the current list says whether it has access.
+			const alreadyInactive = result.err && result.val.code === "GRANT_NOT_FOUND";
+			if (result.err && !alreadyInactive) {
 				setError(
 					result.val.code === "NETWORK_ERROR"
 						? `No pudimos desconectar ${grant.clientName}. Revisa tu conexión e inténtalo nuevamente.`
@@ -53,9 +62,23 @@ export function ConnectedApplications({
 				);
 				return;
 			}
+			if (alreadyInactive) {
+				const current = await apiRequest<{ grants: OAuthGrantSummary[] }>("/api/oauth/grants");
+				setReloaded({ grants: current.ok ? current.val.grants : null, instead: initialGrants });
+			}
 			setDisconnected((current) => [...current, grant.id]);
 			setDisconnectingGrant(null);
-			setNotice(`${grant.clientName} ya no tiene acceso a ${grant.householdName}.`);
+			setNotice(
+				alreadyInactive
+					? {
+							done: false,
+							text: `La conexión anterior de ${grant.clientName} con ${grant.householdName} ya no estaba activa. Revisa la lista de conexiones actuales.`,
+						}
+					: {
+							done: true,
+							text: `${grant.clientName} ya no tiene acceso a ${grant.householdName}.`,
+						},
+			);
 		});
 	}
 
@@ -75,12 +98,12 @@ export function ConnectedApplications({
 			</p>
 			{notice ? (
 				<p
-					className="text-positive-strong mt-4 text-sm"
+					className={`mt-4 text-sm break-words ${notice.done ? "text-positive-strong" : "text-ink"}`}
 					role="status"
 					ref={noticeRef}
 					tabIndex={-1}
 				>
-					{notice}
+					{notice.text}
 				</p>
 			) : null}
 			{!grants ? (
