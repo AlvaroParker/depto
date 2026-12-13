@@ -75,6 +75,14 @@ async function reviewOldestFirst(page: Page, amount: string): Promise<void> {
 	await acknowledgeRepeatedAmount(page);
 }
 
+// A rapid second tap can land on the same spot as “Revisar transferencia”.
+// Use a separate keyboard action to confirm these short reviews.
+async function confirmAmount(page: Page, amount: string) {
+	const button = page.getByRole("button", { name: `Registrar $${amount}` });
+	await expect(button).toBeEnabled();
+	await button.press("Enter");
+}
+
 const confirmation = (page: Page) =>
 	page.getByRole("checkbox", { name: /Es otra transferencia|Revisé los cambios/ });
 
@@ -150,7 +158,9 @@ test("records a partial transfer once when the answer to the first attempt is lo
 		{ times: 1 },
 	);
 	await record.click();
-	await expect(page.getByRole("alert")).toContainText("No pudimos confirmar el registro");
+	await expect(page.getByRole("main").getByRole("alert")).toContainText(
+		"No pudimos confirmar el registro",
+	);
 	await record.click();
 
 	await expect(page.getByRole("status")).toContainText("ya estaba registrada");
@@ -190,7 +200,7 @@ test("withdraws the review if a debt changes currency before confirmation", asyn
 			status: 422,
 		}),
 	);
-	await page.getByRole("button", { name: "Registrar $2.000" }).click();
+	await confirmAmount(page, "2.000");
 	await expect(page.getByRole("main").getByRole("alert")).toContainText("Pide ayuda");
 	await expect(page.getByRole("main")).not.toContainText("$2.000");
 	await expect(page.getByRole("button", { name: /Registrar \$/ })).toHaveCount(0);
@@ -266,7 +276,7 @@ test("keeps the entries through Back and a duplicate link, and dates debts from 
 	};
 	await openForm(page);
 	await write(amount);
-	await page.getByRole("button", { name: `Registrar $${amount}` }).click();
+	await confirmAmount(page, amount);
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	const recorded = new URL(page.url()).pathname;
 
@@ -339,10 +349,10 @@ test("reuses released money instead of paying twice, and voids with its conseque
 }) => {
 	const { names, urls } = await startDebt(page, [5_000, 8_000]);
 	await reviewOldestFirst(page, "2000");
-	await page.getByRole("button", { name: "Registrar $2.000" }).click();
+	await confirmAmount(page, "2.000");
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	await reviewOldestFirst(page, "6000");
-	await page.getByRole("button", { name: "Registrar $6.000" }).click();
+	await confirmAmount(page, "6.000");
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	const detailUrl = page.url();
 
@@ -373,7 +383,7 @@ test("reuses released money instead of paying twice, and voids with its conseque
 
 	await expect(page.getByRole("heading", { name: "Aplicar $3.000" })).toBeVisible();
 	await page.getByRole("button", { name: "Revisar" }).click();
-	await page.getByRole("button", { name: "Aplicar $3.000" }).click();
+	await page.getByRole("button", { name: "Aplicar $3.000" }).press("Enter");
 	await expect(page.getByRole("status")).toContainText("Aplicamos el dinero");
 	expect(page.url()).toBe(detailUrl);
 
