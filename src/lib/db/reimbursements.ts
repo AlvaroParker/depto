@@ -150,10 +150,11 @@ export async function lookupReimbursement(
 		.prepare(
 			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,paid_on AS paidOn,voided_at AS voidedAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached,
 			 ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
-			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=r.id) AS unappliedMinor,
+			 t.applied_minor AS appliedMinor,t.held_minor AS heldMinor,t.unapplied_minor AS unappliedMinor,
 			 (SELECT json_group_array(json_object('expenseId',a.expense_id,'shareId',a.share_id,'amountMinor',a.amount_minor,'remainingMinor',a.remaining_minor,'releasedAt',a.reversed_at))
 			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=r.id AND applied_at IS NULL ORDER BY id) a) AS allocations
-			 FROM reimbursements r WHERE user_id=?1 AND idempotency_key=?2
+			 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id=r.id
+			 WHERE r.user_id=?1 AND r.idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
 		.bind(userId, key, householdId)

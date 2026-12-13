@@ -48,8 +48,16 @@ export const ReimbursementResultSchema = z.object({
 	paidAt: z.string(),
 	paidOn: z.string().nullable(),
 	amountMinor: z.number(),
-	remainingMinor: z.number(),
+	remainingMinor: z
+		.number()
+		.describe("Saldo que quedó al registrar el pago. No es el saldo actual."),
 	proofAttached: z.boolean(),
+	appliedMinor: z.number().describe("Monto aplicado ahora a gastos vigentes."),
+	heldMinor: z
+		.number()
+		.describe(
+			"Monto reservado para gastos eliminados por si se restauran. No está disponible para otros gastos.",
+		),
 	/** Money from this transfer that no expense uses now. It does not lower any debt by itself. */
 	unappliedMinor: z.number(),
 	voidedAt: z.string().nullable(),

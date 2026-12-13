@@ -211,6 +211,19 @@ export function DraftSummary({
 						<MissingData draftId={draft.id} errors={review.errors} />
 					)}
 				</div>
+				{review.ready && draft.content.initialPaidParticipantIds.length > 0 ? (
+					<p className="text-ink-muted mt-3 text-sm leading-6">
+						Al publicar, cada parte marcada como pagada registrará una transferencia nueva. Si ya
+						anotaste un pago,{" "}
+						<Link
+							className="text-accent-strong font-semibold underline underline-offset-2"
+							href={`${expenseDraftPath(draft.id)}/edit#initialPaidParticipantIds`}
+						>
+							quita la marca
+						</Link>{" "}
+						y aplícalo después desde Transferencias.
+					</p>
+				) : null}
 			</section>
 			<ReceiptLines draft={draft} names={names} />
 			<section aria-labelledby="receipt-title">

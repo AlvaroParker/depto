@@ -35,6 +35,7 @@ type InvalidTarget =
 
 export type BulkPaymentOutcome =
 	| InvalidTarget
+	| { kind: "confirmation_required" }
 	| { kind: "changed"; preview: BulkPaymentPreview }
 	| { kind: "paid"; payment: BulkPaymentResponse };
 
@@ -90,10 +91,15 @@ export async function payAllActorDebt(
 	confirmationToken: string,
 	loadProof: (() => Promise<BulkPaymentProofFile>) | null,
 	actor: MemberActor,
+	confirmedSeparateTransfer = false,
 ): Promise<Result<BulkPaymentOutcome, BulkPaymentServiceError>> {
 	const reviewed = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (reviewed.err) return reviewed;
 	if (reviewed.val.kind !== "current") return Ok(reviewed.val);
+	// Older clients forward an up-to-date token without displaying the unapplied money.
+	// Require their explicit acknowledgment only for a new write, before loading any file.
+	if (reviewed.val.preview.unapplied && !confirmedSeparateTransfer)
+		return Ok({ kind: "confirmation_required" });
 
 	let proof: PaymentProofStorageMetadata | null = null;
 	if (loadProof) {

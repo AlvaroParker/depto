@@ -80,7 +80,7 @@ export function paymentEffect(row: {
 		kind,
 		amountMinor,
 		revision: allocations + releases + proofs,
-		requiresReview: releases > 0 || proofs > 1 || corrected === 1 || (recording && !!unapplied),
+		requiresReview: releases > 0 || proofs > 0 || corrected === 1 || (recording && !!unapplied),
 		...(recording && (amountEdited || amountMinor !== row.share_amount_minor)
 			? { requiresAmount: true }
 			: {}),

@@ -1,7 +1,10 @@
 import { Err, type Result } from "ts-results";
 import { apiRequest } from "@/lib/api/client";
 import { sendReceiptFile } from "@/lib/api/receipts";
-import { BULK_PAYMENT_CONFIRMATION_HEADER } from "@/lib/const/bulk-payments";
+import {
+	BULK_PAYMENT_CONFIRMATION_HEADER,
+	SEPARATE_TRANSFER_HEADER,
+} from "@/lib/const/bulk-payments";
 import type { ApiError } from "@/lib/types/api";
 import type {
 	BulkPaymentError,
@@ -27,9 +30,11 @@ export async function payAllDebt(
 	confirmationToken: string,
 	file?: File | null,
 	onProgress?: (percent: number) => void,
+	confirmedSeparateTransfer = false,
 ): Promise<Result<BulkPaymentResponse, BulkPaymentError>> {
 	const path = bulkPaymentPath(paidToParticipantId);
-	const headers = { [BULK_PAYMENT_CONFIRMATION_HEADER]: confirmationToken };
+	const headers: Record<string, string> = { [BULK_PAYMENT_CONFIRMATION_HEADER]: confirmationToken };
+	if (confirmedSeparateTransfer) headers[SEPARATE_TRANSFER_HEADER] = "true";
 	const result = file
 		? await sendReceiptFile<BulkPaymentResponse>("POST", path, file, onProgress, headers)
 		: await apiRequest<BulkPaymentResponse>(path, { headers, method: "POST" });

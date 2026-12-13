@@ -183,11 +183,15 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 		>
 			<div className="grid gap-5">
 				{byShare.size ? (
-					<section aria-labelledby="void-consequences">
+					<div>
 						<h3 className="mb-2 text-sm font-medium" id="void-consequences">
 							Volverás a deber
 						</h3>
-						<ul className="border-line divide-line max-h-64 divide-y overflow-y-auto rounded-2xl border">
+						<ul
+							aria-labelledby="void-consequences"
+							className="border-line divide-line focus-visible:outline-ink max-h-64 divide-y overflow-y-auto overscroll-contain rounded-2xl border focus-visible:outline-2 focus-visible:-outline-offset-2"
+							tabIndex={0}
+						>
 							{[...byShare].map(([shareId, { expenseName, paidMinor }]) => {
 								const share = transfer.shares[shareId];
 								const kept = (share?.reimbursedMinor ?? paidMinor) - paidMinor;
@@ -213,7 +217,7 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 								);
 							})}
 						</ul>
-					</section>
+					</div>
 				) : null}
 				<p className="text-ink-muted text-sm leading-6">
 					{transfer.unappliedMinor

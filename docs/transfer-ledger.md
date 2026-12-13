@@ -16,6 +16,11 @@ de los saldos, y el registro explica qué transferencias los respaldan.
 `bulk` al pagar una revisión completa e `initial` para una parte que ya estaba pagada al crear el
 gasto. Un pago completo es una sola transferencia aunque cubra muchos gastos.
 
+Al crear un gasto o publicar un borrador, cada parte marcada como pagada registra una transferencia
+nueva. Si ya anotaste el pago, deja esa parte pendiente y aplica la transferencia después. Para
+pagar todas tus partes pendientes con una persona, si hay dinero sin aplicar debes confirmar que
+hiciste otra transferencia. Reintentar un pago ya registrado con la misma confirmación no lo duplica.
+
 `created_at` es el momento en que se registró el pago. `paid_on` es el día en que se movió el dinero
 y solo existe si alguien lo indicó. Depto nunca lo estima.
 
@@ -43,7 +48,9 @@ entre estas dos personas, incluso si es cero. Al guardar se comprueba de nuevo s
 disponible, aunque haya cambiado sin que cambie el saldo de esta parte.
 
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
-si el gasto se restaura.
+si el gasto se restaura. Al repetir un pago exacto, `remainingMinor` conserva el saldo original.
+`appliedMinor`, `heldMinor` y `unappliedMinor` muestran cuánto sigue aplicado, retenido y sin aplicar
+en este momento.
 
 ## Quién puede ver los comprobantes
 

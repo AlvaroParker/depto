@@ -132,6 +132,21 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(result.isError, JSON.stringify(result)).not.toBe(true);
 		return result;
 	}
+	async function reviewedShare(client: Client, expenseId: string) {
+		const detail = await call(client, "get_expense", { expenseId });
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+		return expense.shares.find(({ participant }) => participant.id === "participant_alvaro")!;
+	}
+	async function reopenWithProof(client: Client, expenseId: string) {
+		const share = await reviewedShare(client, expenseId);
+		await call(client, "set_my_payment_status", {
+			expenseId,
+			status: "pending",
+			shareId: share.id,
+			expectedRemainingMinor: share.remainingMinor,
+			paymentReview: share.paymentReview,
+		});
+	}
 	async function previewPayAll(client: Client) {
 		const reviewed = await call(client, "preview_pay_all_my_debt", {
 			paidToParticipantId: "participant_camila",
@@ -739,7 +754,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			expenseId,
 			proofInline: { ...proofInline, filename: "share.png" },
 		});
-		await call(debtor, "set_my_payment_status", { expenseId, status: "pending" });
+		await reopenWithProof(debtor, expenseId);
 		const read = async (client: Client) =>
 			(await call(client, "read_expense_file", args)).structuredContent;
 		expect(await read(debtor)).toMatchObject({ file: { filename: "proof.png" } });
@@ -854,11 +869,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		const created = await call(client, "create_expense", { ...expenseInput(), amountMinor: 6_000 });
 		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
 			.expense.id;
-		const read = async () => {
-			const detail = await call(client, "get_expense", { expenseId });
-			const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
-			return expense.shares.find(({ participant }) => participant.id === "participant_alvaro")!;
-		};
+		const read = () => reviewedShare(client, expenseId);
 		const pay = (amountMinor: number) =>
 			call(client, "record_reimbursement", {
 				amountMinor,
@@ -1357,7 +1368,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			data: PNG_BASE64,
 			mimeType: "image/png",
 		});
-		await call(client, "set_my_payment_status", { expenseId, status: "pending" });
+		await reopenWithProof(client, expenseId);
 		await call(client, "update_expense", {
 			...input,
 			expenseId,
@@ -1421,11 +1432,20 @@ describe("Authenticated MCP SDK workflows", () => {
 			code: "BULK_PAYMENT_CHANGED",
 			message: expect.any(String),
 		});
+		const request = {
+			confirmationToken: refreshed.confirmationToken,
+			paidToParticipantId: "participant_camila",
+			proofInline,
+		};
+		expect(refreshed.unapplied?.amountMinor).toBe(1200);
+		expect(await client.callTool({ name: "pay_all_my_debt", arguments: request })).toMatchObject({
+			isError: true,
+			structuredContent: { code: "CONFIRMATION_REQUIRED" },
+		});
 		for (const replayed of [false, true]) {
 			const confirmed = await call(client, "pay_all_my_debt", {
-				confirmationToken: refreshed.confirmationToken,
-				paidToParticipantId: "participant_camila",
-				proofInline,
+				...request,
+				...(!replayed ? { confirmedSeparateTransfer: true } : {}),
 			});
 			expect(confirmed.structuredContent).toMatchObject({
 				payment: { amountPaidMinor: 1200, proofAttached: true },

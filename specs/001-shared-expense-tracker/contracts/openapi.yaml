@@ -503,6 +503,8 @@ components:
               amountMinor,
               remainingMinor,
               proofAttached,
+              appliedMinor,
+              heldMinor,
               unappliedMinor,
               voidedAt,
               allocations,
@@ -512,8 +514,10 @@ components:
             paidAt: { type: string, format: date-time, description: When it was recorded }
             paidOn: { type: [string, "null"], format: date, description: When the money moved }
             amountMinor: { type: integer }
-            remainingMinor: { type: integer }
+            remainingMinor: { type: integer, description: Debt left when the transfer was recorded }
             proofAttached: { type: boolean, description: Whether it was recorded with a proof }
+            appliedMinor: { type: integer, description: Currently applied to active expenses }
+            heldMinor: { type: integer, description: Reserved for deleted expenses until restored }
             unsupportedCurrency:
               type: boolean
               description: An older transfer includes non-CLP allocations. Never treat the amounts as pesos.
@@ -626,7 +630,9 @@ components:
               type: array
               uniqueItems: true
               default: []
-              description: Selected non-payer share recipients whose shares start paid.
+              description: >-
+                Each non-payer listed here records a new transfer. Leave the share pending
+                to apply an existing transfer after creation.
               items: { type: string }
             idempotencyKey:
               type: string
@@ -1478,6 +1484,14 @@ paths:
             description: confirmationToken of the approved preview. Repeating it never pays twice.,
             schema: { type: string },
           }
+        - in: header
+          name: x-confirm-separate-transfer
+          required: false
+          description: >-
+            Required as true for a new payment when the approved preview includes unapplied
+            money. Confirm with the user that this is a separate transfer. Recorded retries
+            need only the original confirmation token.
+          schema: { type: boolean }
         - { in: header, name: x-receipt-filename, required: false, schema: { type: string } }
         - {
             in: header,

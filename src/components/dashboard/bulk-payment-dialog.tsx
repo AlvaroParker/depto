@@ -137,7 +137,13 @@ export function BulkPaymentDialog({
 		if (validationError) return;
 		attempted.current = true;
 		startTransition(async () => {
-			const result = await payAllDebt(recipientId, confirmationToken, file, setProgress);
+			const result = await payAllDebt(
+				recipientId,
+				confirmationToken,
+				file,
+				setProgress,
+				separateTransfer,
+			);
 			setProgress(null);
 			if (result.ok) {
 				onPaid(result.val);

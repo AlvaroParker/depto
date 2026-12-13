@@ -151,6 +151,7 @@ describe("bulk payment dashboard", () => {
 			"reviewed",
 			null,
 			expect.any(Function),
+			false,
 		);
 		expect(mocks.refresh).toHaveBeenCalledOnce();
 	});
@@ -247,9 +248,11 @@ describe("bulk payment dashboard", () => {
 		await user.click(separate);
 		expect(pay).toBeEnabled();
 		await user.click(pay);
-		expect(mocks.payAllDebt.mock.calls.map(([, confirmation]) => confirmation)).toEqual([
-			"reviewed",
-			"refreshed",
+		expect(
+			mocks.payAllDebt.mock.calls.map(([, token, , , confirmed]) => [token, confirmed]),
+		).toEqual([
+			["reviewed", true],
+			["refreshed", true],
 		]);
 	});
 

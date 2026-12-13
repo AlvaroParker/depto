@@ -20,6 +20,7 @@ vi.mock("@/lib/db/bindings", () => ({
 }));
 
 import { createExpense } from "@/lib/db/expenses";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { findExpenseReceipt } from "@/lib/db/receipts";
 import { findShareByExpenseAndParticipant } from "@/lib/db/expense-shares";
 import * as context from "@/lib/mcp/context";
@@ -159,6 +160,8 @@ describe("MCP private file services", () => {
 
 	it("keeps a newer proof on the same payment if it changes while checking the reviewed share", async () => {
 		await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		const share = await myShare();
+		const review = paymentReview(share);
 		const resolve = reimbursements.resolveReviewedShare;
 		vi.spyOn(reimbursements, "resolveReviewedShare").mockImplementationOnce(async (...args) => {
 			const reviewed = await resolve(...args);
@@ -166,10 +169,20 @@ describe("MCP private file services", () => {
 				expenseId,
 				{ ...proofFile, filename: "final.png" },
 				actor,
+				0,
+				share.id,
+				review,
 			);
 			return reviewed;
 		});
-		const attempt = await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		const attempt = await markMyPaymentPaidWithProofTool(
+			expenseId,
+			proofFile,
+			actor,
+			0,
+			share.id,
+			review,
+		);
 		expect(attempt.structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
 		expect((await myShare()).paymentProof?.filename).toBe("final.png");
 	});
@@ -216,9 +229,18 @@ describe("MCP private file services", () => {
 		"checks for a concurrent %s inside the payment batch",
 		async (change) => {
 			const db = bindings.database;
-			const attach = () => markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
 			const replacing = change === "replacement proof";
-			if (replacing) await attach();
+			if (replacing) await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+			const share = await myShare();
+			const attach = () =>
+				markMyPaymentPaidWithProofTool(
+					expenseId,
+					proofFile,
+					actor,
+					share.remainingMinor,
+					share.id,
+					paymentReview(share),
+				);
 			const currentProof = () =>
 				db
 					.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id IS NOT NULL")

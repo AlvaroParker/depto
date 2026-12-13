@@ -289,6 +289,47 @@ describe("transfer form", () => {
 		expect(amountField()).toHaveValue("");
 	});
 
+	it.each([false, true])(
+		"keeps only a genuinely unanswered transfer after a proof refusal (earlier attempt: %s)",
+		async (earlier) => {
+			const user = userEvent.setup();
+			let view = render(form);
+			await fill(user, earlier ? "10000" : "15000");
+			await user.click(screen.getByRole("button", { name: "Hoy" }));
+			if (earlier) {
+				mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+				await user.click(submit());
+				await confirmWithKeyboard(user, "Registrar $10.000");
+				expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+				view.unmount();
+				view = render(form);
+				await fill(user, "15000");
+			}
+			const file = new File(["damaged"], "pago.png", { type: "image/png" });
+			await user.upload(screen.getByLabelText("Comprobante (opcional)"), file);
+			await user.click(submit());
+			const message = "El archivo no es una imagen válida.";
+			mocks.recordTransfer.mockResolvedValueOnce(
+				Err({ httpStatus: 400, errors: { proof: [message] }, message }),
+			);
+			await confirmWithKeyboard(user);
+			expect(await screen.findByRole("alert")).toHaveTextContent(message);
+			expect(amountField()).toHaveValue("15000");
+			view.unmount();
+
+			render(form);
+			expect(amountField()).toHaveValue("15000");
+			expect(screen.queryByText("pago.png")).not.toBeInTheDocument();
+			if (earlier) {
+				expect(screen.getByText(/No supimos si tu último intento/)).toHaveTextContent("$10.000");
+			} else {
+				expect(
+					screen.queryByRole("button", { name: "Reintentar registro" }),
+				).not.toBeInTheDocument();
+			}
+		},
+	);
+
 	it.each([6_000, 0])(
 		"can retry the exact confirmed request when only %i remains",
 		async (remaining) => {

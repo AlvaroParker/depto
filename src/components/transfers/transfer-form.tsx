@@ -140,7 +140,7 @@ export function TransferForm({
 	const [readingProof, setReadingProof] = useState(false);
 	/** The fields whose problem is on screen. The problem itself is always the current one. */
 	const [checked, setChecked] = useState<(keyof FieldErrors)[]>([]);
-	/** Why the server refused the amount or the selection. */
+	/** Why the server refused the amount, selection or attached file. */
 	const [refusal, setRefusal] = useState<{ field: keyof FieldErrors; message: string } | null>(
 		null,
 	);
@@ -222,7 +222,8 @@ export function TransferForm({
 	const problems = validate();
 	const errors: FieldErrors = {};
 	for (const field of checked) errors[field] = problems[field];
-	if (refusal && !problems.amount && !problems.expenses) errors[refusal.field] = refusal.message;
+	if (refusal && (refusal.field === "proof" || (!problems.amount && !problems.expenses)))
+		errors[refusal.field] = refusal.message;
 
 	useEffect(() => {
 		mounted.current = true;
@@ -266,7 +267,11 @@ export function TransferForm({
 	function edit(change: () => void, field: keyof FieldErrors) {
 		change();
 		setError("");
-		if (field === "amount" || field === "expenses") setRefusal(null);
+		if (
+			refusal?.field === field ||
+			(refusal?.field !== "proof" && (field === "amount" || field === "expenses"))
+		)
+			setRefusal(null);
 		if (field !== "expenses") setChecked((current) => current.filter((shown) => shown !== field));
 	}
 
@@ -341,12 +346,12 @@ export function TransferForm({
 	}
 
 	/** Leaving while the request runs must not lose the key that keeps it from being repeated. */
-	function keepAttempt(attempt: TransferAttempt | null) {
+	function keepAttempt(attempt: TransferAttempt | null, draftFile = file) {
 		unanswered.current = attempt;
 		const saved = {
 			amount,
 			choice,
-			file,
+			file: draftFile,
 			idempotencyKey: idempotencyKey.current,
 			paidOn,
 			unanswered: attempt,
@@ -374,6 +379,7 @@ export function TransferForm({
 
 	function record(attempt: TransferAttempt) {
 		run(async () => {
+			const previous = unanswered.current;
 			const saved = keepAttempt(attempt);
 			const result = await recordTransfer(attempt.input, attempt.file, setProgress);
 			setProgress(null);
@@ -393,6 +399,26 @@ export function TransferForm({
 			}
 			const failure = result.val;
 			gesture.reset();
+			// File validation runs before the server can look up an earlier attempt with this key.
+			// Its refusal settles only this upload. Keep the previous request available for retry.
+			if (
+				failure.errors?.proof?.length &&
+				(failure.httpStatus === 400 || failure.httpStatus === 413)
+			) {
+				const draftFile = file === attempt.file ? null : file;
+				const restored = keepAttempt(previous, draftFile);
+				if (!mounted.current) return;
+				setRecovered(previous ? restored : undefined);
+				setReview(null);
+				setRejected(null);
+				setFile(draftFile);
+				setRefusal({
+					field: "proof",
+					message: `${failure.message} Elige otro comprobante o continúa sin él.`,
+				});
+				moveFocus.current = "problem";
+				return;
+			}
 			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
 			if (
 				failure.review ||

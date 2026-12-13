@@ -202,7 +202,7 @@ function Application({ expenses, recipientName, transferId, unappliedMinor }: Ap
 								sin aplicar, a favor de lo que le debas más adelante a {recipientName}.
 							</>
 						) : (
-							"Con esto todo el dinero de la transferencia queda aplicado."
+							"Con esto se aplica todo el dinero disponible."
 						)}
 					</p>
 				</div>

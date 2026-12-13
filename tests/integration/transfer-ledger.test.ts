@@ -513,6 +513,9 @@ describe("transfer ledger", () => {
 			expect(uploaded.kind).toBe("attached");
 		});
 		expect(await mark(id, "pending", 0, share.id)).toEqual({ kind: "changed" });
+		// A tab without a review cannot detach the first proof either. An already paid retry is safe.
+		expect((await setActorPaymentStatus(id, "paid", ANA)).unwrap().kind).toBe("updated");
+		expect((await setActorPaymentStatus(id, "pending", ANA)).unwrap().kind).toBe("changed");
 		expect((await detail(id)).share).toMatchObject({
 			status: "paid",
 			paymentProof: { filename: "pago.png" },
@@ -520,14 +523,22 @@ describe("transfer ledger", () => {
 		expect(await transferTotals()).toMatchObject([{ applied: 3_000, unapplied: 0 }]);
 	});
 
-	it("holds a deleted expense's payment until the expense is restored", async () => {
+	it("separates held money from applied money on exact payment retries until restoration", async () => {
 		const id = await owe(3_000);
-		await mark(id, "paid");
+		const other = await owe(1_000);
+		const submit = () => pay(4_000, "held", [id, other]);
+		expect(await submit()).toMatchObject({ kind: "recorded", replayed: false });
 		(await softDeleteExpense(TEST_HOUSEHOLD_ID, id, "user_camila")).unwrap();
-		expect(await transferTotals()).toMatchObject([{ applied: 0, held: 3_000, unapplied: 0 }]);
+		expect(await submit()).toMatchObject({
+			replayed: true,
+			payment: { appliedMinor: 1_000, heldMinor: 3_000, unappliedMinor: 0 },
+		});
 
 		(await restoreExpense(TEST_HOUSEHOLD_ID, id, "user_camila", false)).unwrap();
-		expect(await transferTotals()).toMatchObject([{ applied: 3_000, held: 0, unapplied: 0 }]);
+		expect(await submit()).toMatchObject({
+			replayed: true,
+			payment: { appliedMinor: 4_000, heldMinor: 0, unappliedMinor: 0 },
+		});
 		expect((await detail(id)).share.status).toBe("paid");
 	});
 

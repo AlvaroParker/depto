@@ -304,7 +304,12 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			...expenseInputShape,
 			...fileInput,
 			idempotencyKey: z.string().trim().min(1).max(128),
-			initialPaidParticipantIds: z.array(z.string()).optional(),
+			initialPaidParticipantIds: z
+				.array(z.string())
+				.optional()
+				.describe(
+					"Cada persona de la lista registra una transferencia nueva a quien pagó el gasto. Si ya se registró el pago, omite a esa persona y deja la parte pendiente para aplicar la transferencia existente.",
+				),
 			sendEmailNotifications: z.boolean().default(true),
 		},
 		{
@@ -468,6 +473,12 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				.string()
 				.min(1)
 				.describe("confirmationToken de la previsualización que el usuario aprobó."),
+			confirmedSeparateTransfer: z
+				.boolean()
+				.optional()
+				.describe(
+					"Si la revisión incluye dinero sin aplicar (unapplied), muéstralo y pide confirmar que este pago es otra transferencia. Solo entonces envía true.",
+				),
 			...proofInput,
 		},
 		{ payment: PaymentSchema, replayed: z.boolean() },
@@ -626,7 +637,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"publish_expense_draft",
 		DRAFT_PUBLISH_SCOPES,
-		"Registra como gasto exactamente la versión que el usuario revisó, una sola vez. Actualiza saldos y envía avisos por correo salvo que el borrador los desactive. Confirma antes con el usuario las partes y la casa. Reintentar con la misma versión devuelve el mismo gasto. Si devuelve POSSIBLE_DUPLICATE, no se publicó nada: muestra las coincidencias y pregunta si es otra compra.",
+		"Registra como gasto la versión revisada, una sola vez. Actualiza saldos y envía avisos por correo salvo que el borrador los desactive. Confirma la casa, las partes y cada pago con el usuario. Cada marca de pago registra una transferencia nueva. Quita las de pagos ya registrados antes de publicar. Reintentar con la misma versión devuelve el mismo gasto. Si devuelve POSSIBLE_DUPLICATE, no se publicó nada. Muestra las coincidencias y pregunta si es otra compra.",
 		{
 			draftId,
 			version,

@@ -18,17 +18,21 @@ older payments where possible and marks their `evidence` separately from `record
   `get_expense` and send `shareId`, `expectedRemainingMinor` and `paymentReview`. A stale review returns
   `SHARE_CHANGED` without changing the payment. See [reviewed shares](#reviewed-shares).
 - `get_my_debt_breakdown` adds `shareId` to each expense, so it can be sent back when paying it.
-- `record_reimbursement` accepts `paidOn`, the day the money moved. Send it only when the user states
-  it. Omitting it keeps the request hash, so earlier retries still match.
+- `record_reimbursement` accepts `paidOn`, the day the money moved, through today in Santiago. Send
+  it only when the user states it. Omitting it keeps the request hash, so earlier retries still match.
+  `remainingMinor` is the historical balance just after payment. `appliedMinor` and `heldMinor` are
+  the current amounts applied to active expenses and reserved for deleted expenses respectively.
 - Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
   of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it. When
   `unsupportedCurrency` is true, preserve the historical numbers without displaying them as pesos.
 - `preview_pay_all_my_debt` includes `unapplied`. When present, show that money to the payer and
-  confirm this is a separate transfer. A change to the unused amount or the transfers it came
+  confirm this is a separate transfer before sending `confirmedSeparateTransfer: true` with
+  `pay_all_my_debt`. A change to the unused amount or the transfers it came
   from invalidates a pending confirmation. Replays still use the original token.
 - `pay_all_my_debt` adds `evidence`, `recordedMinor`, `appliedMinor`, and `heldMinor`. For a payment
   older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`. A historical
-  payment linked to a non-CLP expense returns `unsupportedCurrency: true`. Its stored numbers
+  payment linked to a non-CLP expense, including a possible earlier allocation missing from the
+  surviving record, returns `unsupportedCurrency: true`. Its stored numbers
   may combine different currencies. Never present them as pesos or add them to CLP totals.
 - `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
   now. It is informational and never subtracted from the debt.
@@ -161,6 +165,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Annotation: not read-only, non-destructive, idempotent
 - Input: every existing creation field; `participantIds` as share recipients; equal/custom/open split inputs; explicit allocations; initially paid participants; optional `sendEmailNotifications` (defaults to `true`); optional `receipt`; required `idempotencyKey`. An active payer may be outside equal/custom recipients; open requires a payer share.
 - Output: created/original expense, `replayed`, notification status, and optional receipt warning.
+- Each person in `initialPaidParticipantIds` records a new transfer to the payer. Leave any already
+  recorded payment off the list so the debtor can apply that transfer to the pending share.
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
 
@@ -204,12 +210,13 @@ of changing status. `paymentEffect.kind` identifies a new payment (`record`), re
 recorded money (`reuse`), or freeing money from the expense (`release`). `amountMinor` is the
 amount this action affects. Attaching a proof to an already paid share changes only its proof.
 
-Older clients can omit the three inputs on an unchanged debt. Require a fresh `shareId` if the
-creditor changed or the caller paid any part of a previous share of this expense. A retry with
+Older clients can omit the three inputs on an unchanged debt. Require a fresh `shareId` after
+the caller's share was replaced, even if it had no payments. After a partial payment or an edit
+to an open amount, send the current review or the explicit remaining amount. A status retry with
 the same share ID and the requested status already in effect leaves that payment untouched.
-After a release or proof replacement (including a reopening or replacement still documented
-in expense history from before migration `0030`),
-`paymentEffect.requiresReview` is true and the current `paymentReview` is required. A matching
+After any proof attachment or release, a correction documented before migration `0030`, or
+when recording a new payment with unapplied money available, `paymentEffect.requiresReview`
+is true and the current `paymentReview` is required. A matching
 share ID and balance alone cannot identify a corrected payment. A changed expense description
 alone does not invalidate a review.
 
@@ -248,6 +255,7 @@ A connection with only `reimbursements:write` cannot recover from this error alo
 - Scope: `reimbursements:write`
 - Annotation: not read-only, non-destructive, idempotent
 - Input: `paidToParticipantId`, `confirmationToken` from the approved preview, and at most one of `proof` or `proofInline`.
+- For a new payment when the preview includes `unapplied`, show the unused money and ask if the user made another transfer. Send `confirmedSeparateTransfer: true` only after confirmation. Otherwise the tool returns `CONFIRMATION_REQUIRED` without saving the payment or proof. Recorded retries still work with just the original recipient and token.
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
 - Before attaching a proof, tell the payer that everyone in the household can read it on each covered expense. It stays visible in the payment history when a share reopens or its proof is replaced. A file attached directly to a transfer is visible only to the payer and recipient.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
@@ -417,7 +425,9 @@ household, and grants no access by itself. After publication it opens the expens
 - For a receipt upload, matching names, types and sizes cannot confirm which file was saved.
   Ask the user to inspect the attachment at `draft.reviewUrl` before replacing it or publishing.
   A stale update leaves the current file alone and does not fetch a remote descriptor again.
-- `initialPaidParticipantIds` says who already paid their part to the payer. When the draft has
+- `initialPaidParticipantIds` says who already paid their part to the payer. Publishing creates
+  a new transfer for each mark. Omit payments already recorded and apply them after publication.
+  When the draft has
   receipt lines before or after the change, and the change moves a marked part or the payer, send the
   list again. Otherwise `PAYMENT_CONFIRMATION_REQUIRED` names each person in `issues` and nothing
   changes. Ask the user, then repeat the call with everyone who has paid, including those whose part

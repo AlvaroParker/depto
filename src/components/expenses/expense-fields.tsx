@@ -1339,15 +1339,19 @@ export function ExpenseFields({
 					payerId &&
 					(eligibleInitialPaidParticipants.length > 0 || fields.reopenedNotices.length > 0) ? (
 						<fieldset
+							aria-describedby="initial-payment-help"
 							className="border-positive/20 bg-positive/5 grid max-w-full min-w-0 scroll-mt-4 gap-3 rounded-2xl border p-4 sm:col-span-2"
 							id="initialPaidParticipantIds"
 						>
 							<legend className="px-1 text-sm font-semibold">¿Quién ya pagó su parte?</legend>
-							<p className="text-ink-muted flex items-start gap-2 text-xs leading-5">
+							<p
+								className="text-ink-muted flex items-start gap-2 text-xs leading-5"
+								id="initial-payment-help"
+							>
 								<BadgeCheck aria-hidden className="text-positive mt-0.5 shrink-0" size={16} />
 								{itemization && sharesUnknown
 									? "Completa los precios, descuentos y participantes y revisa el total antes de marcar pagos. Puedes quitar una marca guardada."
-									: "Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto indicado arriba."}
+									: `Al ${draft ? "publicar" : "guardar"} el gasto, cada marca registra una transferencia nueva. Si ya la anotaste, deja la parte pendiente y aplica el pago desde Transferencias.${splitMode === "open" && !itemization ? " En una cuenta abierta se guarda el monto indicado arriba." : ""}`}
 							</p>
 							<div className="grid min-w-0 gap-2 sm:grid-cols-2">
 								{eligibleInitialPaidParticipants.map((participant) => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import {
 	createExpense,
 	findExpenseById,
@@ -194,6 +195,8 @@ describe("share payment proofs", () => {
 			OWNER,
 			bindings.database,
 			new Date(NOW.getTime() + 1_000),
+			0,
+			paymentReview(attached.val.share),
 		);
 		expect(pending.ok && pending.val.kind).toBe("updated");
 		if (pending.err || pending.val.kind !== "updated") return;
@@ -280,13 +283,17 @@ describe("share payment proofs", () => {
 		expect(await proofs()).toEqual(["partial", "competing"]);
 
 		// Adding a file to a payment reviewed as paid is still possible, and so is a first payment.
-		expect(await upload("replacement", 0)).toMatchObject({ kind: "updated" });
+		const replacement = await upload("replacement", 0);
+		if (replacement.kind !== "updated") throw new Error("Expected a proof.");
 		const reopened = await updateShareStatus(
 			HOUSEHOLD,
 			debtorShareId,
 			"pending",
 			OWNER,
 			bindings.database,
+			undefined,
+			0,
+			paymentReview(replacement.share),
 		);
 		expect(reopened.unwrap()).toMatchObject({ share: { remainingMinor: 3_000 } });
 		expect(await upload("first", 3_000)).toMatchObject({ share: { status: "paid" } });

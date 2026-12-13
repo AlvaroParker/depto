@@ -749,7 +749,7 @@ export async function readExpenseFileTool(
  * Depto cannot account for all of it.
  */
 function alreadyRecordedMessage(
-	payment: { unappliedMinor: number; voidedAt: string | null } & Partial<
+	payment: { heldMinor: number; unappliedMinor: number; voidedAt: string | null } & Partial<
 		Pick<
 			BulkPaymentResponse,
 			"amountPaidMinor" | "evidence" | "recordedMinor" | "unsupportedCurrency"
@@ -762,6 +762,10 @@ function alreadyRecordedMessage(
 		: payment.unappliedMinor > 0
 			? " Hay dinero de ese pago sin aplicar."
 			: "";
+	const held =
+		payment.heldMinor > 0
+			? " Hay dinero reservado para gastos eliminados por si se restauran."
+			: "";
 	const unknown =
 		evidence === "reconstructed_unverified"
 			? unsupportedCurrency
@@ -771,7 +775,7 @@ function alreadyRecordedMessage(
 	const currency = unsupportedCurrency
 		? " Puede incluir gastos en otra moneda. No podemos confirmar el total en pesos."
 		: "";
-	const details = `${currency}${unknown}${since}`;
+	const details = `${currency}${unknown}${since}${held}`;
 	return `Este pago ya estaba registrado.${details}${details ? " No registramos uno nuevo." : ""}`;
 }
 
@@ -889,7 +893,11 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 }
 
 export async function payAllMyDebtTool(
-	input: { confirmationToken: string; paidToParticipantId: string },
+	input: {
+		confirmationToken: string;
+		paidToParticipantId: string;
+		confirmedSeparateTransfer?: boolean;
+	},
 	proof: unknown,
 	actor: OAuthActor,
 ) {
@@ -911,6 +919,7 @@ export async function payAllMyDebtTool(
 				}
 			: null,
 		actor,
+		input.confirmedSeparateTransfer,
 	);
 	if (result.err)
 		return result.val.kind === "invalid_proof"
@@ -919,6 +928,11 @@ export async function payAllMyDebtTool(
 					"No pudimos confirmar si se marcaron los pagos. Revisa el pago en Depto. Si reintentas, usa el mismo confirmationToken para no duplicarlo.",
 					"TEMPORARILY_UNAVAILABLE",
 				);
+	if (result.val.kind === "confirmation_required")
+		return mcpBusinessError(
+			"Revisa el dinero sin aplicar en preview_pay_all_my_debt. Si el usuario confirma que es otra transferencia, repite con confirmedSeparateTransfer en true.",
+			"CONFIRMATION_REQUIRED",
+		);
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "changed") {
 		// Only include participant and balance information with read permission.

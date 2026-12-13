@@ -76,8 +76,6 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		remaining === null ? access.val.target.share.remainingMinor : Number(remaining),
 	);
 	if (!expectedRemaining.success) return validationErrorResponse(expectedRemaining.error);
-	if (expectedRemaining.data !== access.val.target.share.remainingMinor)
-		return shareChangedResponse();
 	if (
 		!matchesPaymentReview(
 			access.val.target.share,
@@ -85,7 +83,10 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 			remaining === null ? undefined : expectedRemaining.data,
 		)
 	)
-		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+		// A payment in another tab changes both the balance and the proof being reviewed.
+		return reviewed === null && expectedRemaining.data !== access.val.target.share.remainingMinor
+			? shareChangedResponse()
+			: NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 
 	let metadata;
 	try {
