@@ -513,7 +513,8 @@ para abrir el gasto y `read_expense_file` para ver el archivo si existe.
 Con `expenseIds` asigna en el orden indicado. Sin selección usa primero los gastos más antiguos.
 Rechaza la operación completa si excede el saldo elegible. Devuelve lo aplicado y lo pendiente por
 parte, además del saldo total con esa persona al registrar el pago. Repite la misma clave en
-reintentos. `get_expense` devuelve las transferencias aplicadas, con el ID para `read_expense_file`
+reintentos. La confirmación conserva el reparto original, incluso si se reabrió una parte o se
+aplicó el dinero a otro gasto. `get_expense` devuelve las transferencias aplicadas, con el ID para `read_expense_file`
 de tipo `reimbursement_proof`. Los saldos y los informes reconocen pagos parciales.
 
 `get_expense_history` muestra eventos del gasto, sus participantes, líneas, comprobantes de

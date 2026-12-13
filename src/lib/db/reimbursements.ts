@@ -68,9 +68,15 @@ export async function lookupReimbursement(
 	if (row.household_id !== householdId || row.request_hash !== hash) {
 		return { kind: "conflict" } as const;
 	}
+	// Replaying confirms where the transfer went when it was recorded. Keep
+	// reversed originals, but never count a subsequent use of the money twice.
 	const lines = await database
 		.prepare(
-			`SELECT expense_id AS expenseId,share_id AS shareId,amount_minor AS amountMinor,remaining_minor AS remainingMinor FROM reimbursement_allocations WHERE reimbursement_id=? ORDER BY rowid`,
+			`SELECT expense_id AS expenseId, share_id AS shareId, amount_minor AS amountMinor,
+			        remaining_minor AS remainingMinor
+			 FROM reimbursement_allocations
+			 WHERE reimbursement_id=? AND applied_at IS NULL
+			 ORDER BY rowid`,
 		)
 		.bind(row.id)
 		.all();

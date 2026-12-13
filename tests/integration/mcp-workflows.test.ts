@@ -720,6 +720,42 @@ describe("Authenticated MCP SDK workflows", () => {
 				]),
 			},
 		});
+
+		// Applying $125 of the released $500 leaves $825 outstanding, distinct from the original $850.
+		// A retry still describes the two original allocations, including the reversed one.
+		const [applied] = await bindings.database.batch([
+			bindings.database
+				.prepare(
+					`INSERT INTO reimbursement_allocations
+					(reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, applied_at)
+				SELECT ?, expense_id, id, 125, remaining_minor - 125, ?
+				FROM expense_shares WHERE expense_id = ? AND participant_id = 'participant_alvaro'`,
+				)
+				.bind(receipt.id, new Date().toISOString(), third.id),
+			bindings.database
+				.prepare(
+					`UPDATE expense_shares SET partial_paid_minor = partial_paid_minor + 125
+					 WHERE expense_id = ? AND participant_id = 'participant_alvaro'`,
+				)
+				.bind(third.id),
+		]);
+		expect(applied.meta.changes).toBeGreaterThan(0);
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: { amountOwedMinor: 825 },
+		});
+		const replay = await call(client, "record_reimbursement", args);
+		expect(replay.structuredContent).toMatchObject({
+			replayed: true,
+			payment: {
+				id: receipt.id,
+				amountMinor: 650,
+				remainingMinor: 850,
+				allocations: [
+					{ expenseId: first.id, amountMinor: 500, remainingMinor: 0 },
+					{ expenseId: second.id, amountMinor: 150, remainingMinor: 350 },
+				],
+			},
+		});
 	});
 
 	it("audits changes with actor, time and old/new values and retains history after deletion", async () => {
