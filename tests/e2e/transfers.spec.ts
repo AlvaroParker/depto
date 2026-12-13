@@ -117,6 +117,28 @@ async function asTrinidad(browser: Browser, run: (page: Page) => Promise<void>):
 	await context.close();
 }
 
+test("drops an open transfer draft when another account signs into the same household", async ({
+	page,
+	context,
+}) => {
+	await startDebt(page, [5_000]);
+	await openForm(page);
+	await page.getByLabel("Monto transferido").fill("3500");
+	await page.getByLabel("Comprobante (opcional)").setInputFiles({
+		buffer: Buffer.from(PNG_BYTES),
+		mimeType: "image/png",
+		name: "privado.png",
+	});
+	await expect(page.getByText("privado.png")).toBeVisible();
+	const other = await context.newPage();
+	await context.clearCookies();
+	await signIn(other, "camila");
+	await expect(page).toHaveURL("/");
+	await expect(page.getByText(/@camila/)).toBeAttached();
+	await expect(page.getByText("privado.png")).toHaveCount(0);
+	await expect(page.getByLabel("Monto transferido")).toHaveCount(0);
+});
+
 test("records a partial transfer once when the answer to the first attempt is lost", async ({
 	browser,
 	page,
