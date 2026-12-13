@@ -7,7 +7,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
-import { PAYMENT_CHANGED, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
+import { PAYMENT_REVIEW_UNAVAILABLE, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
@@ -36,7 +36,7 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 		request.headers.has(PAYMENT_REVIEW_HEADER) ||
 		(typeof body === "object" && body !== null && "expectedRemainingMinor" in body)
 	)
-		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+		return NextResponse.json(PAYMENT_REVIEW_UNAVAILABLE, { status: 409 });
 	const parsed = ShareStatusInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await updateShareStatus(

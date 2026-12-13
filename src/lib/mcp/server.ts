@@ -43,6 +43,7 @@ import {
 } from "./draft-schemas";
 import * as drafts from "./draft-tools";
 import * as handlers from "./tools";
+import { requireScope } from "./context";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
 import { mcpBusinessError, unsupportedPaymentReview } from "./results";
 import {
@@ -61,6 +62,21 @@ import {
 	ShareSchema,
 	expenseInputShape,
 } from "./schemas";
+
+// A client can cache tools/list across a deployment. Permit additional ledger fields only
+// on the affected result objects. The Worker still validates its own complete response.
+const paymentResults = new Set<z.core.$ZodType>([
+	ShareSchema,
+	ExpenseSchema,
+	ExpenseSchema.shape.reimbursements.element,
+	BalanceSchema.shape.debtsByParticipant.element,
+	DebtSchema,
+	DebtSchema.shape.expenses.element,
+	BulkPaymentPreviewSchema,
+	PaymentSchema,
+	ReimbursementResultSchema,
+	ReimbursementResultSchema.shape.allocations.element,
+]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const server = new McpServer({ name: "gastos-compartidos", version: "2.2.0" });
@@ -98,16 +114,17 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		const inputSchema = z.object(input);
 		// Keep newer confirmations out of tools/list. At call time, retain only the additional
 		// fields we need to refuse a downgrade before it can silently discard a payment review.
+		const sharePayment =
+			name === "set_my_payment_status" || name === "mark_my_payment_paid_with_proof";
 		const optional = z.unknown().optional();
-		const callSchema =
-			scope === "reimbursements:write"
-				? inputSchema.extend({
-						shareId: optional,
-						expectedRemainingMinor: optional,
-						paymentReview: optional,
-						paidOn: optional,
-						confirmedUnappliedMinor: optional,
-					})
+		const callSchema = sharePayment
+			? inputSchema.extend({
+					shareId: optional,
+					expectedRemainingMinor: optional,
+					paymentReview: optional,
+				})
+			: name === "record_reimbursement"
+				? inputSchema.extend({ paidOn: optional, confirmedUnappliedMinor: optional })
 				: inputSchema;
 		const outputSchema = z.object(output);
 		const wireOutputSchema = z.union([
@@ -125,10 +142,10 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			async (args: z.output<typeof callSchema>) => {
 				const fields = args as Record<string, unknown>;
 				if (
-					scope === "reimbursements:write" &&
+					sharePayment &&
 					("shareId" in fields || "expectedRemainingMinor" in fields || "paymentReview" in fields)
 				)
-					return unsupportedPaymentReview();
+					return requireScope(actor, "reimbursements:write") ?? unsupportedPaymentReview();
 				for (const field of options.fileParams ?? []) {
 					if (fields[field] !== undefined && fields[`${field}Inline`] !== undefined)
 						return mcpBusinessError(`Envía solo ${field} o ${field}Inline.`, "VALIDATION_ERROR");
@@ -152,7 +169,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			_meta,
 			securitySchemes,
 			inputSchema: z.toJSONSchema(inputSchema, { io: "input" }) as Tool["inputSchema"],
-			outputSchema: { ...z.toJSONSchema(wireOutputSchema), type: "object" } as Tool["outputSchema"],
+			outputSchema: {
+				...z.toJSONSchema(wireOutputSchema, {
+					override({ zodSchema, jsonSchema }) {
+						if (paymentResults.has(zodSchema)) delete jsonSchema.additionalProperties;
+					},
+				}),
+				type: "object",
+			} as Tool["outputSchema"],
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");

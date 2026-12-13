@@ -6,6 +6,11 @@ export const PAYMENT_CHANGED = {
 	message:
 		"El pago o su comprobante cambió. Revisa el monto, a quién le debes y el archivo actual antes de volver a intentarlo.",
 };
+export const PAYMENT_REVIEW_UNAVAILABLE = {
+	code: PAYMENT_CHANGED.code,
+	message:
+		"Esta versión no puede verificar el pago. Este intento no guardó cambios. Espera a que termine la actualización y revisa el pago antes de volver a intentarlo.",
+};
 export const PAYMENT_REVIEW_HEADER = "x-payment-review";
 
 /** Public values from the displayed share. Only the server knows the underlying object key. */

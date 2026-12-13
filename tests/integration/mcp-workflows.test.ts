@@ -1304,6 +1304,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			["attach_expense_receipt", { expenseId: "missing", receiptInline: proofInline }],
 			["remove_expense_receipt", { expenseId: "missing" }],
 			["set_my_payment_status", { expenseId: "missing", status: "paid" }],
+			["set_my_payment_status", { expenseId: "missing", status: "paid", paymentReview: "newer" }],
 			["mark_my_payment_paid_with_proof", { expenseId: "missing", proofInline }],
 			["update_my_open_share_amount", { expenseId: "missing", amountMinor: 10 }],
 			[

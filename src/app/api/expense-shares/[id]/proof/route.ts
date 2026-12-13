@@ -12,6 +12,7 @@ import {
 	PAYMENT_PROOF_NOT_SAVED,
 	PAYMENT_PROOF_UNCONFIRMED,
 	PAYMENT_REVIEW_HEADER,
+	PAYMENT_REVIEW_UNAVAILABLE,
 	paymentReview,
 } from "@/lib/const/payment-proofs";
 import {
@@ -58,7 +59,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 			: error;
 	}
 	if (request.headers.has("x-expected-remaining-minor"))
-		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+		return NextResponse.json(PAYMENT_REVIEW_UNAVAILABLE, { status: 409 });
 	const shareId = (await params).id;
 	const actor = authenticated.actor;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {

@@ -98,7 +98,9 @@ pueden registrar otro pago cuando una pestaña o un asistente intenta reutilizar
 Si vuelves a esta versión, las solicitudes de pago exacto ya guardadas se pueden consultar con
 la misma clave y los mismos datos. Esta versión no muestra la fecha de la transferencia ni sus
 correcciones posteriores. Si recibes `PAYMENT_REVIEW_UNSUPPORTED`, conserva los datos y la clave.
-Revisa el pago en Depto cuando vuelva a estar disponible la versión nueva antes de reintentarlo.
+Si la web no puede verificar el pago, espera también a que termine la actualización. Revisa el
+pago en Depto antes de reintentarlo. Si tu asistente no reconoce la respuesta, vuelve a consultar
+las herramientas con `tools/list` y recupera el pago con la misma clave.
 
 ## Casas y roles
 
