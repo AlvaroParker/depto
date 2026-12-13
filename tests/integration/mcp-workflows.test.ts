@@ -1090,6 +1090,16 @@ describe("Authenticated MCP SDK workflows", () => {
 			data: PNG_BASE64,
 			mimeType: "image/png",
 		});
+		// A client may retain both identifiers across rollback. The current image is
+		// never an acceptable substitute for the requested historical proof.
+		const previous = await client.callTool({
+			name: "read_expense_file",
+			arguments: { expenseId, kind: "payment_proof", shareId, proofId: 7 },
+		});
+		expect(previous).toMatchObject({
+			isError: true,
+			structuredContent: { code: "PROOF_HISTORY_UNAVAILABLE" },
+		});
 		await call(client, "set_my_payment_status", { expenseId, status: "pending" });
 		await call(client, "update_expense", {
 			...input,

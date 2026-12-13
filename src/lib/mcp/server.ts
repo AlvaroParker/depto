@@ -113,20 +113,24 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			...(options.fileParams ? { "openai/fileParams": options.fileParams } : {}),
 		};
 		const inputSchema = z.object(input);
-		// Keep newer confirmations out of tools/list. At call time, retain only the additional
-		// fields we need to refuse a downgrade before it can silently discard a payment review.
+		// Keep newer fields out of tools/list. Preserve them at call time so a rollback
+		// cannot silently discard a payment review or substitute a different proof.
 		const sharePayment =
 			name === "set_my_payment_status" || name === "mark_my_payment_paid_with_proof";
 		const optional = z.unknown().optional();
-		const callSchema = sharePayment
-			? inputSchema.extend({
+		function compatibleInput() {
+			if (sharePayment)
+				return inputSchema.extend({
 					shareId: optional,
 					expectedRemainingMinor: optional,
 					paymentReview: optional,
-				})
-			: name === "record_reimbursement"
-				? inputSchema.extend({ paidOn: optional, confirmedUnappliedMinor: optional })
-				: inputSchema;
+				});
+			if (name === "record_reimbursement")
+				return inputSchema.extend({ paidOn: optional, confirmedUnappliedMinor: optional });
+			if (name === "read_expense_file") return inputSchema.extend({ proofId: optional });
+			return inputSchema;
+		}
+		const callSchema = compatibleInput();
 		const outputSchema = z.object(output);
 		const wireOutputSchema = z.union([
 			outputSchema,

@@ -646,6 +646,11 @@ export async function readExpenseFileTool(
 ) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
+	if (input.kind === "payment_proof" && "proofId" in input)
+		return mcpBusinessError(
+			"Esta versión no puede leer comprobantes anteriores. Espera a que termine la actualización y vuelve a solicitar el mismo proofId.",
+			"PROOF_HISTORY_UNAVAILABLE",
+		);
 	const expense = await getExpenseForActor(input.expenseId, actor);
 	if (expense.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!expense.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");

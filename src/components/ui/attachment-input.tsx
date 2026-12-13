@@ -138,7 +138,7 @@ export function AttachmentInput({
 				<Button
 					aria-busy={reading}
 					aria-label={reading ? "Cancelar pegado" : undefined}
-					aria-describedby={`${inputId}-paste-hint`}
+					aria-describedby={`${inputId}-hint ${inputId}-paste-hint`}
 					className="py-1 max-sm:px-2"
 					disabled={disabled}
 					onClick={reading ? finishRead : readClipboard}
