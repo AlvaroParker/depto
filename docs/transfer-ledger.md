@@ -23,8 +23,9 @@ y solo existe si alguien lo indicó. Depto nunca lo estima.
 
 - **Liberar** deja de aplicar la transferencia a un gasto. Ocurre al volver una parte a pendiente o
   al corregir su monto. La transferencia existió, y su dinero queda **sin aplicar**.
-- **Anular** declara que la transferencia nunca ocurrió. Solo es posible cuando ya no está aplicada
-  a ningún gasto, y no se puede deshacer.
+- **Anular** declara que la transferencia nunca ocurrió. Se liberan todas sus aplicaciones activas
+  y el dinero deja de estar disponible. No se puede deshacer. Si un gasto eliminado retiene una
+  parte del pago, primero hay que restaurarlo.
 
 El dinero sin aplicar no reduce ninguna deuda por sí solo. Si vuelves a marcar como pagada la misma
 parte por el mismo monto, Depto reutiliza las transferencias que se liberaron al volverla a pendiente
@@ -33,6 +34,13 @@ una corrección del gasto o una anulación, Depto registra un pago nuevo. Tambi�
 de una cuenta abierta se editó después de reabrirla, aunque haya vuelto al mismo valor. El dinero
 anterior queda sin aplicar hasta que alguien lo aplique.
 
+Antes de cambiar el estado de una parte, la revisión muestra si se registrará una transferencia
+nueva, se reutilizará dinero disponible o se liberará un monto. Si una marca completó un pago
+parcial, solo se libera lo que cubrió esa marca. La revisión incluye la versión del pago y el
+comprobante. Aplicar o liberar dinero y adjuntar o reemplazar un archivo cambian la versión de
+esa parte. Al guardar se comprueba de nuevo si el dinero sigue disponible, incluso si otra persona
+lo aplicó a un gasto distinto sin cambiar el saldo de esta parte.
+
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
 si el gasto se restaura.
 
@@ -40,7 +48,8 @@ si el gasto se restaura.
 
 Solo quien pagó y quien recibió el dinero pueden abrir el comprobante adjunto a la transferencia
 (`reimbursement_proofs.expense_id` nulo). Quien lo consulta debe seguir en la casa. El rol de
-administrador no da acceso adicional.
+administrador no da acceso adicional. El detalle del gasto muestra enlaces a estos archivos
+privados solo a las dos partes mientras la transferencia esté aplicada.
 
 Los recibos y los comprobantes de cada parte, incluidos los anteriores, siguen disponibles para
 quienes integran la casa. Si una transferencia se aplica a otro gasto, el comprobante de la parte
@@ -84,6 +93,14 @@ qué deudas volverían a contar antes de restaurarlo. También puedes usar la he
 ## Actualizar una instalación
 
 ### Antes de migrar
+
+Antes de aplicar `0030`, verifica que ya esté en servicio el Worker compatible con `0029` y
+que esta consulta devuelva cero. Si hay asignaciones posteriores, detén la migración y revisa
+su origen antes de reconstruir el registro.
+
+```sql
+SELECT COUNT(*) FROM reimbursement_allocations WHERE applied_at IS NOT NULL;
+```
 
 Anota un punto de recuperación de D1, junto con la hora y la versión del Worker publicada:
 
@@ -160,6 +177,11 @@ Al reintentar uno de esos pagos completos, la respuesta separa lo confirmado (`a
 lo que Depto todavía conoce (`recordedMinor`). Si se confirmaron $900 y solo quedan $500, informa
 ambos montos y `reconstructed_unverified`. No explica la diferencia, porque nada indica qué pasó con
 ella. `recordedMinor` se divide en `appliedMinor`, `heldMinor` y `unappliedMinor`.
+
+En la lista y el detalle, `amountMinor` representa el monto documentado. Para un pago incompleto,
+`originalAmountMinor` muestra el monto confirmado si se conoce en pesos. Si es `null`, solo se
+conoce el mínimo documentado. Al revisar posibles duplicados, Depto compara el monto confirmado
+cuando se conoce. La diferencia nunca queda disponible para pagar otro gasto.
 
 Los pagos que se reabrieron o recalcularon antes de `0030` no se reconstruyen. Los montos exactos ya
 tenían su transferencia. Si alguno se revirtió antes, su dinero aparece sin aplicar y sin motivo.

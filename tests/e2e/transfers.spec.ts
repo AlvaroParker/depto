@@ -1,4 +1,6 @@
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
+import { PAYMENT_REVIEW_HEADER, paymentReview } from "../../src/lib/const/payment-proofs";
+import type { ExpenseShare } from "../../src/lib/types/expense";
 import { pressHistoryButton, signIn, uniqueName } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 import { PNG_BYTES } from "../fixtures/files";
@@ -27,13 +29,20 @@ async function startDebt(page: Page, owed: number[]): Promise<Debt> {
 	const id = (name: string) => users.find(({ username }) => username === name)!.participantId;
 	const creditorId = id("trinidad");
 	const { obligations } = await json<{
-		obligations: { shareId: string; remainingMinor: number }[];
+		obligations: { expenseId: string; shareId: string; remainingMinor: number }[];
 	}>(page, "GET", `/api/reimbursements/pay-all/${creditorId}`);
-	for (const { remainingMinor, shareId } of obligations) {
-		await json(page, "PATCH", `/api/expense-shares/${shareId}/status`, {
-			expectedRemainingMinor: remainingMinor,
-			status: "paid",
+	for (const { expenseId, remainingMinor, shareId } of obligations) {
+		const { shares } = await json<{ shares: ExpenseShare[] }>(
+			page,
+			"GET",
+			`/api/expenses/${expenseId}`,
+		);
+		const share = shares.find(({ id }) => id === shareId)!;
+		const result = await page.request.patch(`/api/expense-shares/${shareId}/status`, {
+			headers: { [PAYMENT_REVIEW_HEADER]: paymentReview(share) },
+			data: { expectedRemainingMinor: remainingMinor, status: "paid" },
 		});
+		expect(result.ok()).toBe(true);
 	}
 	const { kinds } = await json<{ kinds: { id: string }[] }>(
 		page,
@@ -112,7 +121,7 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	browser,
 	page,
 }) => {
-	const { names } = await startDebt(page, [5_000, 8_000]);
+	const { names, urls } = await startDebt(page, [5_000, 8_000]);
 	await openForm(page);
 	await page.getByRole("button", { name: "Revisar transferencia" }).click();
 	await expect(page.getByLabel("Monto transferido")).toBeFocused();
@@ -176,6 +185,14 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	const proofUrl = await page
 		.getByRole("link", { name: /Ver comprobante transferencia\.png/ })
 		.getAttribute("href");
+	const privateProof = (viewer: Page) =>
+		viewer.getByRole("link", { name: /Ver comprobante de transferencia transferencia\.png/ });
+	await page.goto(urls[0]);
+	await expect(privateProof(page)).toHaveAttribute("href", proofUrl!);
+	await expect(page.getByText("Sin comprobante de pago")).toHaveCount(0);
+	await page.getByRole("button", { name: "Agregar comprobante: Alvaro" }).click();
+	await expect(page.getByRole("dialog")).toContainText("Todo el hogar podrá ver este archivo");
+	await page.keyboard.press("Escape");
 	await page.goto("/transfers?filter=sent");
 	await expect(page.getByRole("listitem").filter({ hasText: names[0] })).toHaveCount(1);
 
@@ -185,10 +202,16 @@ test("records a partial transfer once when the answer to the first attempt is lo
 		await expect(recipient.getByRole("heading", { name: /Alvaro te transfirió/ })).toBeVisible();
 		await expect(recipient.getByRole("button", { name: /Dejar de aplicar|Anular/ })).toHaveCount(0);
 		expect((await recipient.request.get(proofUrl!)).status()).toBe(200);
+		await recipient.goto(urls[1]);
+		await expect(privateProof(recipient)).toHaveAttribute("href", proofUrl!);
 	});
 	const outsider = await browser.newContext();
 	const outsiderPage = await outsider.newPage();
 	await signIn(outsiderPage, "camila");
+	await outsiderPage.goto(urls[0]);
+	await expect(outsiderPage.getByText("Sin comprobante compartido con el hogar")).toBeVisible();
+	await expect(privateProof(outsiderPage)).toHaveCount(0);
+	expect((await outsiderPage.request.get(proofUrl!)).status()).toBe(404);
 	await outsiderPage.goto(detailUrl);
 	await expect(
 		outsiderPage.getByRole("heading", { name: "No encontramos lo que buscas" }),

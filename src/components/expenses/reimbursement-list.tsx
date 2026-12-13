@@ -57,6 +57,7 @@ interface ReimbursementListProps {
 	payeeName: string;
 	previousProofs: PreviousPaymentProof[];
 	splitMode: ExpenseSplitMode;
+	transferProofs?: { shareId: string; transferId: string; id: number; filename: string }[];
 	/** Money the current user already sent to the payer that pays nothing. */
 	unapplied?: UnappliedMoney | null;
 }
@@ -78,6 +79,7 @@ export function ReimbursementList({
 	payeeName,
 	previousProofs,
 	splitMode,
+	transferProofs = [],
 	unapplied = null,
 }: ReimbursementListProps) {
 	const router = useRouter();
@@ -131,8 +133,7 @@ export function ReimbursementList({
 		(!canPay ||
 			!selected ||
 			paymentReview(selected) !== paymentReview(dialog.share) ||
-			(dialog.action === "amount" && splitMode !== "open") ||
-			(dialog.action === "revert" && !selected.paymentProof))
+			(dialog.action === "amount" && splitMode !== "open"))
 	) {
 		setDialog(null);
 		setFile(null);
@@ -141,7 +142,10 @@ export function ReimbursementList({
 				? ""
 				: proofChanged
 					? "Cambió el comprobante de pago. Revísalo antes de continuar."
-					: selected && selected.paidAt !== dialog.share.paidAt
+					: selected &&
+						  (selected.paidAt !== dialog.share.paidAt ||
+								selected.paymentEffect?.kind !== dialog.share.paymentEffect?.kind ||
+								selected.paymentEffect?.revision !== dialog.share.paymentEffect?.revision)
 						? "Cambió el pago. Revisa su estado antes de continuar."
 						: "Cambió la división. Revisa los montos antes de continuar.",
 		);
@@ -312,7 +316,7 @@ export function ReimbursementList({
 						División y reembolsos
 					</h2>
 					<p className="text-ink-muted mt-1 text-xs">
-						Los comprobantes son privados para el hogar.
+						El hogar puede ver los comprobantes que adjuntes aquí.
 					</p>
 				</div>
 				<span className="text-ink-muted text-xs">
@@ -333,6 +337,7 @@ export function ReimbursementList({
 			) : null}
 			<div className="divide-line divide-y">
 				{shares.map((share) => {
+					const privateProofs = transferProofs.filter((proof) => proof.shareId === share.id);
 					const ownsShare = share.participant.id === currentUser.participantId;
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
 					const amountEditable =
@@ -376,11 +381,36 @@ export function ReimbursementList({
 								</strong>
 							</div>
 
+							{privateProofs.length > 0 ? (
+								<div className="grid min-w-0 justify-items-start">
+									<p className="text-ink-muted text-xs leading-5">
+										Solo visibles para quien transfirió y quien recibió el pago
+									</p>
+									{privateProofs.map(({ transferId, id, filename }) => (
+										<a
+											className="text-accent inline-flex min-h-11 max-w-full items-center gap-2 text-sm font-semibold underline underline-offset-4 focus-visible:outline-2"
+											href={`/api/transfers/${encodeURIComponent(transferId)}/proofs/${id}`}
+											key={id}
+											rel="noreferrer"
+											target="_blank"
+										>
+											<Paperclip aria-hidden className="shrink-0" size={14} />
+											<span className="min-w-0 [overflow-wrap:anywhere]">
+												Ver comprobante de transferencia {filename}
+												<span className="sr-only"> en otra pestaña</span>
+											</span>
+										</a>
+									))}
+								</div>
+							) : null}
 							{share.paymentProof ? (
 								<PaymentProofViewer proof={share.paymentProof} share={share} />
-							) : share.status === "paid" ? (
+							) : share.status === "paid" && privateProofs.length === 0 ? (
 								<p className="text-ink-faint flex items-center gap-2 text-xs">
-									<Paperclip aria-hidden size={14} /> Sin comprobante de pago
+									<Paperclip aria-hidden size={14} />{" "}
+									{ownsShare || share.paidToParticipantId === currentUser.participantId
+										? "Sin comprobante de pago"
+										: "Sin comprobante compartido con el hogar"}
 								</p>
 							) : null}
 
@@ -417,7 +447,6 @@ export function ReimbursementList({
 												aria-label={`Marcar pendiente: ${share.participant.name}`}
 												disabled={pending}
 												onClick={(event) => {
-													if (!share.paymentProof) return markPending(share);
 													gesture.remember(event);
 													setError("");
 													setDialog({ action: "revert", share });
@@ -508,7 +537,16 @@ export function ReimbursementList({
 				title={paymentShare?.status === "paid" ? "Comprobante de pago" : "Registrar pago"}
 			>
 				<div className="grid gap-5">
-					{unapplied && paymentShare?.status === "pending" ? (
+					{paymentShare?.status === "pending" ? (
+						<p className="text-ink-muted text-sm leading-6">
+							{paymentShare.paymentEffect?.kind === "reuse"
+								? `Volveremos a aplicar ${formatMoney(paymentShare.paymentEffect.amountMinor, currency)} del dinero que ya registraste. No se sumará otra transferencia.`
+								: `Registraremos una nueva transferencia por ${formatMoney(remainingMinor(paymentShare), currency)}. Depto no mueve dinero.`}
+						</p>
+					) : null}
+					{unapplied &&
+					paymentShare?.status === "pending" &&
+					paymentShare.paymentEffect?.kind !== "reuse" ? (
 						<UnappliedMoneyNotice money={unapplied} recipientName={payeeName} />
 					) : null}
 					<BankAccountCopyAction details={payeeBankTransferDetails} />
@@ -516,7 +554,7 @@ export function ReimbursementList({
 						accept={PAYMENT_PROOF_CONTENT_TYPES}
 						disabled={pending}
 						file={file}
-						hint="JPG, PNG o WebP · máximo 10 MB"
+						hint="JPG, PNG o WebP · máximo 10 MB. Todo el hogar podrá ver este archivo."
 						id="payment-proof"
 						onReadingChange={setReadingProof}
 						label={
@@ -564,7 +602,11 @@ export function ReimbursementList({
 			</Dialog>
 
 			<Dialog
-				description="Este monto volverá a aparecer como deuda pendiente. El pago y su comprobante se conservan en el historial del gasto."
+				description={
+					revertShare
+						? `Volverás a deber ${formatMoney(revertShare.paymentEffect?.amountMinor ?? revertShare.shareAmountMinor, currency)} a ${payeeName}. Ese monto quedará sin aplicar. El pago y sus comprobantes se conservan en el historial.`
+						: undefined
+				}
 				onClose={() => !pending && setDialog(null)}
 				open={Boolean(revertShare)}
 				title="Marcar como pendiente"

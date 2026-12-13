@@ -12,6 +12,7 @@ import { findExpenseById, findExpenseForReview } from "@/lib/db/expenses";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
 import { getDatabase } from "@/lib/db/bindings";
 import { readParticipantNames } from "@/lib/db/participants";
+import { findAppliedTransferProofs } from "@/lib/db/reimbursements";
 import { findUnappliedMoney } from "@/lib/db/transfer-history";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
@@ -33,13 +34,14 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;
-	const [bankTransferDetails, unapplied, roster] = await Promise.all([
+	const [bankTransferDetails, unapplied, roster, transferProofs] = await Promise.all([
 		findBankTransferDetails(actor.householdId, expense.payer.id),
 		findUnappliedMoney(actor),
 		readParticipantNames(getDatabase(), actor.householdId),
+		findAppliedTransferProofs(actor, expense.id),
 	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
-	if (unapplied.err) throw new Error("Could not load transfers.");
+	if (unapplied.err || transferProofs.err) throw new Error("Could not load transfers.");
 	const breakdown = expense.itemization
 		? buildReceiptBreakdown({
 				roster,
@@ -117,6 +119,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				payeeName={payerName}
 				previousProofs={expense.previousPaymentProofs ?? []}
 				splitMode={expense.splitMode}
+				transferProofs={transferProofs.val}
 				unapplied={unapplied.val[expense.payer.id]}
 			/>
 
