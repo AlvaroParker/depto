@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,6 +148,52 @@ describe("transfer form", () => {
 
 		render(form);
 		expect(amountField()).toHaveValue("");
+	});
+
+	it.each(["recorded", "rejected"])(
+		"protects a newer form when a previous attempt is %s after leaving",
+		async (answer) => {
+			const reply = Promise.withResolvers<unknown>();
+			mocks.recordTransfer.mockReturnValueOnce(reply.promise);
+			const user = userEvent.setup();
+			const first = render(form);
+			await fill(user, "15000");
+			await user.click(screen.getByRole("button", { name: "Hoy" }));
+			await user.click(submit());
+			await user.click(await screen.findByRole("button", { name: "Registrar $15.000" }));
+			first.unmount();
+
+			const second = render(form);
+			await user.click(screen.getByRole("button", { name: "Empezar de nuevo" }));
+			await fill(user, "9000");
+			await act(async () =>
+				reply.resolve(
+					answer === "recorded"
+						? Ok({ payment: { id: "transfer-1" }, replayed: false })
+						: Err({ message: "Cambió la deuda.", code: "INSUFFICIENT_BALANCE" }),
+				),
+			);
+			second.unmount();
+			render(form);
+			expect(amountField()).toHaveValue("9000");
+			expect(mocks.router.replace).not.toHaveBeenCalled();
+		},
+	);
+
+	it("waits for a pasted proof before reviewing a transfer", async () => {
+		const user = userEvent.setup();
+		render(form);
+		await fill(user, "15000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		const image = Promise.withResolvers<Blob>();
+		vi.spyOn(navigator.clipboard, "read").mockResolvedValueOnce([
+			{ types: ["image/png"], getType: () => image.promise } as unknown as ClipboardItem,
+		]);
+		await user.click(screen.getByRole("button", { name: "Pegar imagen" }));
+		expect(submit()).toBeDisabled();
+		await act(async () => image.resolve(new Blob(["image"], { type: "image/png" })));
+		await user.click(submit());
+		expect(await screen.findByText(/\.png/)).toBeVisible();
 	});
 
 	it("does not carry entries to another account or household, or past an explicit restart", async () => {

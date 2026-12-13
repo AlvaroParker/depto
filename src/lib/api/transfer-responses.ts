@@ -47,6 +47,7 @@ export function transferServiceErrorResponse(error: TransferServiceError) {
 			return transferError(400, { errors: { proof: [error.message] }, message: error.message });
 		case "storage_error":
 			return transferError(503, {
+				code: "TRANSFER_PROOF_NOT_SAVED",
 				message: "No pudimos guardar el comprobante y no registramos nada. Inténtalo otra vez.",
 			});
 		case "database_error":

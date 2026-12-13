@@ -36,6 +36,7 @@ export function TransferProofs({
 }) {
 	const [adding, setAdding] = useState(false);
 	const [file, setFile] = useState<File | null>(null);
+	const [reading, setReading] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -48,7 +49,7 @@ export function TransferProofs({
 	}
 
 	function save() {
-		if (!file || busy.current) return;
+		if (!file || reading || busy.current) return;
 		busy.current = true;
 		setError("");
 		startTransition(async () => {
@@ -122,6 +123,7 @@ export function TransferProofs({
 							label="Nuevo comprobante"
 							onChange={choose}
 							onClear={() => choose(null)}
+							onReadingChange={setReading}
 						/>
 						{progress !== null ? (
 							<p className="text-ink-muted text-sm tabular-nums" role="status">
@@ -135,7 +137,7 @@ export function TransferProofs({
 						) : null}
 						<div className="flex flex-wrap gap-2">
 							<Button
-								disabled={pending || !file || Boolean(paymentProofFileError(file))}
+								disabled={pending || reading || !file || Boolean(paymentProofFileError(file))}
 								onClick={save}
 							>
 								{pending ? (

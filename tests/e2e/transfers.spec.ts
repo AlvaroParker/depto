@@ -139,6 +139,18 @@ test("records a partial transfer once when the answer to the first attempt is lo
 		page.getByRole("alert").filter({ hasText: "no se registrará dos veces" }),
 	).toBeVisible();
 	await page.unroute("**/api/transfers");
+	// A replay can also arrive without a readable confirmation. Keep the same attempt.
+	await page.route(
+		"**/api/transfers",
+		async (route) => {
+			const replay = await route.fetch();
+			expect(replay.status()).toBe(200);
+			await route.fulfill({ status: 200, body: '{"payment":', contentType: "application/json" });
+		},
+		{ times: 1 },
+	);
+	await record.click();
+	await expect(page.getByRole("alert")).toContainText("No pudimos confirmar el registro");
 	await record.click();
 
 	await expect(page.getByRole("status")).toContainText("ya estaba registrada");

@@ -100,6 +100,7 @@ export function TransferForm({
 	const [paidOn, setPaidOn] = useState(initial.paidOn);
 	const [choice, setChoice] = useState<ExpenseChoice>(initial.choice);
 	const [file, setFile] = useState<File | null>(initial.file);
+	const [readingProof, setReadingProof] = useState(false);
 	/** The fields whose problem is on screen. The problem itself is always the current one. */
 	const [checked, setChecked] = useState<(keyof FieldErrors)[]>([]);
 	/** Why the server refused the amount or the selection. */
@@ -258,6 +259,7 @@ export function TransferForm({
 
 	function submitFields(event: FormEvent) {
 		event.preventDefault();
+		if (readingProof) return;
 		const invalid = FIELD_IDS.flatMap(([field]) => (problems[field] ? field : []));
 		setRefusal(null);
 		setChecked(invalid);
@@ -283,20 +285,22 @@ export function TransferForm({
 	/** Leaving while the request runs must not lose the key that keeps it from being repeated. */
 	function keepAttempt(noAnswerYet: boolean) {
 		unanswered.current = noAnswerYet;
-		keepTransferDraft(recipient.id, {
+		const attempt = {
 			amount,
 			choice,
 			file,
 			idempotencyKey: idempotencyKey.current,
 			paidOn,
 			unanswered: noAnswerYet,
-		});
+		};
+		keepTransferDraft(recipient.id, attempt);
+		return attempt;
 	}
 
 	function record(reviewed: TransferReview) {
 		run(async () => {
 			idempotencyKey.current ??= crypto.randomUUID();
-			keepAttempt(true);
+			const attempt = keepAttempt(true);
 			const result = await recordTransfer(
 				{
 					amountMinor: reviewed.amountMinor,
@@ -310,6 +314,9 @@ export function TransferForm({
 				setProgress,
 			);
 			setProgress(null);
+			// Back can reopen this recipient with the same payment key. Only the form
+			// that still owns the saved fields may replace or clear them.
+			if (readTransferDraft(recipient.id) !== attempt) return;
 			if (result.ok) {
 				const { payment, replayed } = result.val;
 				forgetTransferDraft(recipient.id);
@@ -324,6 +331,7 @@ export function TransferForm({
 			const failure = result.val;
 			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
 			if (failure.review || isUnpayable(failure)) keepAttempt(false);
+			if (!mounted.current) return;
 			if (failure.review) {
 				setRejected({ lines: reviewed.lines, message: failure.message });
 				setReview(failure.review);
@@ -435,7 +443,12 @@ export function TransferForm({
 							? "Recuperamos lo que escribiste. No supimos si tu último intento quedó registrado: repítelo con los mismos datos y no se registrará dos veces."
 							: "Recuperamos lo que habías escrito. Todavía no está registrado."}
 					</p>
-					<Button className="shrink-0" disabled={pending} onClick={startOver} variant="secondary">
+					<Button
+						className="shrink-0"
+						disabled={pending || readingProof}
+						onClick={startOver}
+						variant="secondary"
+					>
 						Empezar de nuevo
 					</Button>
 				</div>
@@ -520,6 +533,7 @@ export function TransferForm({
 					label="Comprobante (opcional)"
 					onChange={(selected) => edit(() => setFile(selected), "proof")}
 					onClear={() => edit(() => setFile(null), "proof")}
+					onReadingChange={setReadingProof}
 				/>
 				{errors.proof ? (
 					<p className="text-danger mt-2 text-sm" role="alert">
@@ -537,7 +551,7 @@ export function TransferForm({
 					<p className="text-ink-muted text-sm leading-5">
 						Todavía no se registra nada. Primero verás qué paga.
 					</p>
-					<Button className="sm:shrink-0" disabled={pending} type="submit">
+					<Button className="sm:shrink-0" disabled={pending || readingProof} type="submit">
 						{pending ? (
 							<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />
 						) : null}
