@@ -412,8 +412,10 @@ describe("transfer ledger", () => {
 		]);
 		expect((await detail(id)).transfers).toMatchObject([{ releaseReason: "expense_edited" }]);
 		expect((await detail(other)).transfers).toMatchObject([{ reversedAt: null }]);
-		// The debt is still with the same person, so naming only the expense remains enough.
-		expect(await mark(id, "paid")).toMatchObject({ kind: "updated" });
+		// The creditor is unchanged, but an expense-only retry could pay the replacement share.
+		expect((await setActorPaymentStatus(id, "paid", ANA)).unwrap()).toEqual({ kind: "changed" });
+		const corrected = (await detail(id)).share;
+		expect(await mark(id, "paid", 5_000, corrected.id)).toMatchObject({ kind: "updated" });
 	});
 
 	it("shows a payment to the same person as the expense when its payer changes during the read", async () => {

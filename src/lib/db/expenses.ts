@@ -309,7 +309,8 @@ function sharesStatement(
 	expenseIds: string[],
 	reviewFiles = false,
 ) {
-	const placeholders = expenseIds.map(() => "?").join(", ");
+	// The caller selects active or deleted expenses. Bind the page as one value
+	// so a full page of 100 IDs still has room for the household constraint.
 	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
@@ -322,13 +323,13 @@ function sharesStatement(
 			        proof.size_bytes AS proof_size_bytes, proof.uploaded_at AS proof_uploaded_at,
 			        proof.uploaded_by_user_id AS proof_uploaded_by_user_id
 			 FROM expense_shares s
-			 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ? AND e.deleted_at IS NULL
+			 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?
 			 JOIN participants p ON p.id = s.participant_id
 			 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
-			 WHERE s.expense_id IN (${placeholders})
+			 WHERE s.expense_id IN (SELECT value FROM json_each(?))
 			 ORDER BY p.sort_order ASC`,
 		)
-		.bind(householdId, ...expenseIds);
+		.bind(householdId, JSON.stringify(expenseIds));
 }
 
 async function groupShares(rows: ShareRow[]) {

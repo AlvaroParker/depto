@@ -295,10 +295,14 @@ describe("MCP private file services", () => {
 				finish = commit;
 				throw new Error("Lost write response");
 			};
-			// A receipt uses one conditional update. Payments store the proof and the money together.
+			// Let the bulk preview and expense snapshot read normally. Lose the reply to the
+			// write, including the single conditional update used to attach a receipt.
+			let writing = false;
 			const delayed = {
-				batch: (statements: D1PreparedStatement[]) => interrupt(() => db.batch(statements)),
+				batch: (statements: D1PreparedStatement[]) =>
+					writing ? interrupt(() => db.batch(statements)) : db.batch(statements),
 				prepare: (query: string) => {
+					writing ||= /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(query);
 					const statement = db.prepare(query);
 					if (!query.startsWith("UPDATE expenses SET receipt_object_key")) return statement;
 					return {
@@ -308,15 +312,7 @@ describe("MCP private file services", () => {
 					};
 				},
 			} as unknown as D1Database;
-			// The bulk preview also reads in a batch. Delay only the write, after proof acquisition.
-			if (kind === "bulk payment") {
-				const acquire = context.acquireFile;
-				vi.spyOn(context, "acquireFile").mockImplementationOnce(async (...args) => {
-					const proof = await acquire(...args);
-					state.database = delayed;
-					return proof;
-				});
-			} else state.database = delayed;
+			state.database = delayed;
 			const creation = {
 				idempotencyKey: "feria-demorada",
 				amountMinor: 3_000,

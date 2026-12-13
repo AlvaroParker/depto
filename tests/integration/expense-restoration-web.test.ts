@@ -613,5 +613,6 @@ describe("web expense history and restoration", () => {
 		});
 		const mcp = await listExpenses({ state: "deleted" }, { database, householdId: HOME });
 		expect(mcp.unwrap().expenses.map(({ id }) => id)).toEqual([newer.id, older.id]);
+		expect(mcp.unwrap().expenses[1].shares).toEqual(older.shares);
 	});
 });
