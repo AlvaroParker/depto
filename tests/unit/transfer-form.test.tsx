@@ -24,6 +24,7 @@ vi.mock("@/lib/api/transfers", () => ({
 import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { TransferDraftScope } from "@/components/transfers/transfer-draft";
 import { TransferForm, UnansweredTransfers } from "@/components/transfers/transfer-form";
+import { formatExpenseDate } from "@/lib/util/format";
 import { PNG_BYTES } from "../fixtures/files";
 
 const expense = (name: string, remainingMinor: number, expenseDate: string) => ({
@@ -135,6 +136,40 @@ describe("transfer form", () => {
 		await user.click(screen.getByRole("button", { name: "Usar $12.701" }));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(mocks.previewTransfer).not.toHaveBeenCalled();
+	});
+
+	it("keeps repeated purchases identifiable when changing their payment order by keyboard", async () => {
+		const user = userEvent.setup();
+		const first = expense("Almacén", 5000, "2026-07-02");
+		const second = { ...first, expenseId: "second", shareId: "second-share" };
+		const later = {
+			...first,
+			expenseDate: "2026-07-05",
+			expenseId: "later",
+			shareId: "later-share",
+		};
+		render(transferForm([first, second, later]));
+		await fill(user, "7000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
+		await user.click(screen.getByRole("checkbox", { name: /compra 1/ }));
+		await user.click(screen.getByRole("checkbox", { name: /compra 2/ }));
+		await user.click(screen.getByRole("checkbox", { name: /5 jul/ }));
+
+		const order = within(screen.getByRole("list", { name: "Orden en que se pagan" }));
+		const label = `Almacén, ${formatExpenseDate(second.expenseDate)}, compra 2`;
+		const raise = order.getByRole("button", { name: `Subir ${label}` });
+		raise.focus();
+		await user.keyboard("{Enter}");
+		expect(raise).toHaveFocus();
+		expect(order.getAllByRole("listitem")[0]).toHaveTextContent(label);
+		expect(screen.getByText(`${label}, ahora 1 de 3.`)).toBeInTheDocument();
+		await user.click(submit());
+		expect(mocks.previewTransfer).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expenseIds: [second.expenseId, first.expenseId, later.expenseId],
+			}),
+		);
 	});
 
 	it("says that an amount above the whole debt cannot be covered, instead of asking for more expenses", async () => {

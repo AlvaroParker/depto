@@ -38,6 +38,27 @@ const MODES = [
 	},
 ] as const;
 
+/** Number same-day purchases in the original list, independent of the payment order. */
+function purchaseLabels(expenses: PayableExpense[]) {
+	const names = new Map<string, number>();
+	const daily = new Map<string, number>();
+	const purchases = expenses.map(({ name, expenseDate, expenseId }) => {
+		const key = `${expenseDate}:${name}`;
+		const number = (daily.get(key) ?? 0) + 1;
+		daily.set(key, number);
+		names.set(name, (names.get(name) ?? 0) + 1);
+		return { name, expenseDate, expenseId, key, number };
+	});
+	return new Map(
+		purchases.map(({ name, expenseDate, expenseId, key, number }) => {
+			const date = formatExpenseDate(expenseDate);
+			const detail = daily.get(key) === 1 ? date : `${date}, compra ${number}`;
+			const label = names.get(name) === 1 ? name : `${name}, ${detail}`;
+			return [expenseId, { detail, label }];
+		}),
+	);
+}
+
 /** Chooses what a transfer pays: the oldest expenses, or some of them in a given order. */
 export function ExpensePicker({
 	amountMinor,
@@ -51,6 +72,7 @@ export function ExpensePicker({
 	const moved = useRef<Element | null>(null);
 	const { mode } = choice;
 	const byId = new Map(expenses.map((expense) => [expense.expenseId, expense]));
+	const labels = purchaseLabels(mode === "chosen" ? expenses : []);
 	const chosen = choice.order.flatMap((id) => byId.get(id) ?? []);
 	/** Without the ones that are no longer owed, which cannot be seen or removed from the list. */
 	const order = chosen.map(({ expenseId }) => expenseId);
@@ -84,7 +106,8 @@ export function ExpensePicker({
 		// A key press has no click count. After a tap, scrolling would move the list under the finger.
 		if (event.detail === 0) moved.current = event.currentTarget.closest("li");
 		onChange({ mode, order: next });
-		setAnnouncement(`${chosen[index].name}, ahora ${target + 1} de ${chosen.length}.`);
+		const { label } = labels.get(chosen[index].expenseId)!;
+		setAnnouncement(`${label}, ahora ${target + 1} de ${chosen.length}.`);
 	}
 
 	return (
@@ -128,7 +151,7 @@ export function ExpensePicker({
 						className="border-line divide-line max-h-96 divide-y overflow-y-auto overscroll-contain rounded-2xl border"
 						tabIndex={0}
 					>
-						{expenses.map(({ expenseDate, expenseId, name, remainingMinor }) => {
+						{expenses.map(({ expenseId, name, remainingMinor }) => {
 							const position = order.indexOf(expenseId);
 							return (
 								<li key={expenseId}>
@@ -143,11 +166,11 @@ export function ExpensePicker({
 										<span className="min-w-0">
 											<span className="block text-sm leading-5 font-medium [overflow-wrap:anywhere]">
 												{name}
-											</span>
+											</span>{" "}
 											<span className="text-ink-muted block text-xs leading-4">
-												{formatExpenseDate(expenseDate)}
+												{labels.get(expenseId)!.detail}
 											</span>
-										</span>
+										</span>{" "}
 										<span className="text-sm font-semibold tabular-nums">
 											{formatMoney(remainingMinor)}
 										</span>
@@ -177,7 +200,8 @@ export function ExpensePicker({
 						aria-labelledby="transfer-order"
 						className="border-line divide-line divide-y border-y"
 					>
-						{chosen.map(({ expenseId, name }, index) => {
+						{chosen.map(({ expenseId }, index) => {
+							const { label } = labels.get(expenseId)!;
 							const line = paid.get(expenseId);
 							return (
 								<li
@@ -190,7 +214,7 @@ export function ExpensePicker({
 									</span>
 									<span className="min-w-0">
 										<span className="block text-sm leading-5 font-medium [overflow-wrap:anywhere]">
-											{name}
+											{label}
 										</span>
 										<span className="text-ink-muted block text-xs leading-4 tabular-nums">
 											{amountMinor === null
@@ -211,7 +235,7 @@ export function ExpensePicker({
 												return (
 													<button
 														aria-disabled={unavailable}
-														aria-label={`${step < 0 ? "Subir" : "Bajar"} ${name}`}
+														aria-label={`${step < 0 ? "Subir" : "Bajar"} ${label}`}
 														className="text-ink-muted hover:bg-ink/6 hover:text-ink focus-visible:outline-ink grid size-11 place-items-center rounded-full transition focus-visible:outline-2 focus-visible:-outline-offset-2 aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-transparent"
 														key={step}
 														onClick={(event) => move(event, index, step)}
