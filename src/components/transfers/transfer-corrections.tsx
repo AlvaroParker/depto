@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from "react";
 import type { Result } from "ts-results";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { releaseAllocation, voidTransfer } from "@/lib/api/transfers";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { TRANSFER_CHANGED_CODE, TRANSFER_HELD_CODE } from "@/lib/const/transfers";
@@ -77,6 +78,7 @@ function DialogActions({
 	onConfirm: () => void;
 	pending: boolean;
 }) {
+	const gesture = useConfirmationGesture();
 	return (
 		<>
 			{error ? (
@@ -88,7 +90,14 @@ function DialogActions({
 				<Button disabled={pending} onClick={onCancel} variant="ghost">
 					Cancelar
 				</Button>
-				<Button disabled={pending} onClick={onConfirm} variant="danger">
+				<Button
+					disabled={pending}
+					onPointerDown={gesture.onPointerDown}
+					onClick={(event) => {
+						if (gesture.accept(event)) onConfirm();
+					}}
+					variant="danger"
+				>
 					{pending ? (
 						<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />
 					) : null}

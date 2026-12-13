@@ -7,6 +7,7 @@ import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expens
 import { Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { TransferLines } from "@/components/transfers/transfer-lines";
 import { Button } from "@/components/ui/button";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { applyTransfer, previewApplication } from "@/lib/api/transfers";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { TRANSFER_CHANGED_CODE } from "@/lib/const/transfers";
@@ -30,6 +31,7 @@ export function TransferApplicationForm({
 	unappliedMinor: number;
 }) {
 	const router = useRouter();
+	const gesture = useConfirmationGesture();
 	const [choice, setChoice] = useState<ExpenseChoice>({ mode: "oldest", order: [] });
 	const [selectionError, setSelectionError] = useState("");
 	const [error, setError] = useState("");
@@ -174,7 +176,13 @@ export function TransferApplicationForm({
 						<Button disabled={pending} onClick={() => showFields()} variant="ghost">
 							Volver a elegir
 						</Button>
-						<Button disabled={pending} onClick={() => apply(review)}>
+						<Button
+							disabled={pending}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) apply(review);
+							}}
+						>
 							{spinner}
 							Aplicar {formatMoney(review.amountMinor)}
 						</Button>
@@ -213,7 +221,12 @@ export function TransferApplicationForm({
 			<div className="border-line grid gap-3 border-t pt-5">
 				{errorMessage}
 				<div className="flex justify-end">
-					<Button className="max-sm:w-full" disabled={pending} type="submit">
+					<Button
+						className="max-sm:w-full"
+						disabled={pending}
+						onClick={gesture.remember}
+						type="submit"
+					>
 						{spinner}
 						Revisar
 					</Button>

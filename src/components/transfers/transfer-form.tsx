@@ -20,6 +20,7 @@ import {
 import { TransferReviewPanel } from "@/components/transfers/transfer-review-panel";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Field } from "@/components/ui/field";
 import { previewTransfer, recordTransfer } from "@/lib/api/transfers";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
@@ -92,6 +93,7 @@ export function TransferForm({
 	unapplied,
 }: TransferFormProps) {
 	const router = useRouter();
+	const gesture = useConfirmationGesture();
 	const [draft] = useState(() => readTransferDraft(recipient.id));
 	/** What the form opened with, until the person discards it. */
 	const [recovered, setRecovered] = useState(draft);
@@ -329,6 +331,7 @@ export function TransferForm({
 				return;
 			}
 			const failure = result.val;
+			gesture.reset();
 			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
 			if (failure.review || isUnpayable(failure)) keepAttempt(false);
 			if (!mounted.current) return;
@@ -404,7 +407,9 @@ export function TransferForm({
 						// A changed review asks again for every confirmation.
 						key={review.confirmationToken}
 						onBack={editAgain}
-						onConfirm={() => record(review)}
+						onConfirm={(event) => {
+							if (gesture.accept(event)) record(review);
+						}}
 						paidOn={paidOn}
 						pending={pending}
 						progress={progress}
@@ -551,7 +556,12 @@ export function TransferForm({
 					<p className="text-ink-muted text-sm leading-5">
 						Todavía no se registra nada. Primero verás qué paga.
 					</p>
-					<Button className="sm:shrink-0" disabled={pending || readingProof} type="submit">
+					<Button
+						className="sm:shrink-0"
+						disabled={pending || readingProof}
+						onClick={gesture.remember}
+						type="submit"
+					>
 						{pending ? (
 							<LoaderCircle aria-hidden className="motion-safe:animate-spin" size={16} />
 						) : null}

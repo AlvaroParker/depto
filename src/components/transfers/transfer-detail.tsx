@@ -9,6 +9,7 @@ import { ReleaseDialog, VoidDialog } from "@/components/transfers/transfer-corre
 import { TransferProofs } from "@/components/transfers/transfer-proofs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { TransferAllocation, TransferDetail } from "@/lib/types/transfer";
 import { cn } from "@/lib/util/cn";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
@@ -40,8 +41,10 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	// An object, so that doing the same thing twice is announced twice.
 	const [status, setStatus] = useState(initialStatus ? { message: initialStatus } : null);
 	const statusRef = useRef<HTMLParagraphElement>(null);
-	const [releasing, setReleasing] = useState<number | null>(null);
-	const [voiding, setVoiding] = useState(false);
+	const gesture = useConfirmationGesture();
+	const [correction, setCorrection] = useState<{ action: number | "void"; review: string } | null>(
+		null,
+	);
 	const [refreshing, startRefresh] = useTransition();
 	const { allocations, creditor, debtor, heldMinor, shares, unappliedMinor, userNames } = transfer;
 	const voided = transfer.voidedAt !== null;
@@ -49,6 +52,19 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
 	const { unsupportedCurrency } = transfer;
 	const total = unsupportedCurrency ? "Otra moneda" : formatMoney(transfer.amountMinor);
+	// A refresh can change the expenses an open confirmation would make pending.
+	// A new proof or a changed description leaves the reviewed debts alone.
+	const review = JSON.stringify([
+		transfer.id,
+		voided,
+		unsupportedCurrency,
+		unappliedMinor,
+		active.map(({ id, shareId, held }) => [id, held, shares[shareId]?.remainingMinor]),
+	]);
+	if (correction && correction.review !== review) {
+		setCorrection(null);
+		setStatus({ message: "La transferencia cambió. Revisa los saldos antes de confirmar." });
+	}
 
 	// The message is about what just happened, so opening this address again must not repeat it.
 	useEffect(() => {
@@ -65,8 +81,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const refresh = () => startRefresh(() => router.refresh());
 
 	function finish(message: string) {
-		setReleasing(null);
-		setVoiding(false);
+		setCorrection(null);
 		setStatus({ message });
 		refresh();
 	}
@@ -208,7 +223,10 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 												aria-label={`Dejar de aplicar a ${allocation.expenseName}`}
 												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
 												disabled={refreshing}
-												onClick={() => setReleasing(allocation.id)}
+												onClick={(event) => {
+													gesture.remember(event);
+													setCorrection({ action: allocation.id, review });
+												}}
 												variant="ghost"
 											>
 												<span className="decoration-line-strong text-sm underline underline-offset-4">
@@ -282,7 +300,10 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 							<Button
 								className="text-danger-strong mt-3"
 								disabled={refreshing}
-								onClick={() => setVoiding(true)}
+								onClick={(event) => {
+									gesture.remember(event);
+									setCorrection({ action: "void", review });
+								}}
 								variant="secondary"
 							>
 								Anular transferencia
@@ -305,22 +326,28 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 				</span>
 			</p>
 
-			<ReleaseDialog
-				allocation={
-					unsupportedCurrency ? null : (active.find(({ id }) => id === releasing) ?? null)
-				}
-				onChanged={refresh}
-				onClose={() => setReleasing(null)}
-				onDone={finish}
-				transfer={transfer}
-			/>
-			<VoidDialog
-				onChanged={refresh}
-				onClose={() => setVoiding(false)}
-				onDone={finish}
-				open={voiding && !voided && !heldMinor && !unsupportedCurrency}
-				transfer={transfer}
-			/>
+			<ReviewTaps.Provider value={gesture.lastTap}>
+				<ReleaseDialog
+					allocation={
+						unsupportedCurrency
+							? null
+							: (active.find(({ id }) => id === correction?.action) ?? null)
+					}
+					key={correction?.action ?? "closed"}
+					onChanged={refresh}
+					onClose={() => setCorrection(null)}
+					onDone={finish}
+					transfer={transfer}
+				/>
+				<VoidDialog
+					key={correction?.action === "void" ? "voiding" : "idle"}
+					onChanged={refresh}
+					onClose={() => setCorrection(null)}
+					onDone={finish}
+					open={correction?.action === "void" && !voided && !heldMinor && !unsupportedCurrency}
+					transfer={transfer}
+				/>
+			</ReviewTaps.Provider>
 		</div>
 	);
 }

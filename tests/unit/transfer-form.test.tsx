@@ -57,6 +57,11 @@ async function fill(user: ReturnType<typeof userEvent.setup>, amount: string) {
 	await user.type(amountField(), amount);
 }
 
+async function confirmWithKeyboard(user: ReturnType<typeof userEvent.setup>) {
+	(await screen.findByRole("button", { name: "Registrar $15.000" })).focus();
+	await user.keyboard("{Enter}");
+}
+
 describe("transfer form", () => {
 	beforeEach(() => {
 		signedInAs("alvaro", "casa");
@@ -124,7 +129,10 @@ describe("transfer form", () => {
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(submit());
+		// A second click at the same position as the review button must not record money.
 		await user.click(await screen.findByRole("button", { name: "Registrar $15.000" }));
+		expect(mocks.recordTransfer).not.toHaveBeenCalled();
+		await confirmWithKeyboard(user);
 		expect(await screen.findByText("Se cortó la conexión.")).toBeVisible();
 		first.unmount();
 
@@ -137,7 +145,7 @@ describe("transfer form", () => {
 			Ok({ payment: { id: "transfer-1" }, replayed: true }),
 		);
 		await user.click(submit());
-		await user.click(await screen.findByRole("button", { name: "Registrar $15.000" }));
+		await confirmWithKeyboard(user);
 		const [firstKey, secondKey] = mocks.recordTransfer.mock.calls.map(
 			([input]) => input.idempotencyKey,
 		);
@@ -160,7 +168,7 @@ describe("transfer form", () => {
 			await fill(user, "15000");
 			await user.click(screen.getByRole("button", { name: "Hoy" }));
 			await user.click(submit());
-			await user.click(await screen.findByRole("button", { name: "Registrar $15.000" }));
+			await confirmWithKeyboard(user);
 			first.unmount();
 
 			const second = render(form);

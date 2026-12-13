@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type MouseEventHandler, useEffect, useRef, useState } from "react";
 import { Notice, UnappliedMoneyNotice } from "@/components/transfers/notice";
 import { TransferLines } from "@/components/transfers/transfer-lines";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ interface TransferReviewPanelProps {
 	error: string;
 	file: File | null;
 	onBack: () => void;
-	onConfirm: () => void;
+	onConfirm: MouseEventHandler<HTMLButtonElement>;
 	paidOn: string;
 	pending: boolean;
 	progress: number | null;
