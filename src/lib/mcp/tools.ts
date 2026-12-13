@@ -88,7 +88,7 @@ import { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { SHARE_CHANGED_CODE } from "@/lib/const/payment-proofs";
 import { formatMoney } from "@/lib/util/format";
-import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
+import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
 import {
@@ -737,10 +737,13 @@ export async function readExpenseFileTool(
  */
 function alreadyRecordedMessage(
 	payment: { unappliedMinor: number; voidedAt: string | null } & Partial<
-		Pick<BulkPaymentResponse, "amountPaidMinor" | "evidence" | "recordedMinor">
+		Pick<
+			BulkPaymentResponse,
+			"amountPaidMinor" | "evidence" | "recordedMinor" | "unsupportedCurrency"
+		>
 	>,
 ) {
-	const { amountPaidMinor = 0, evidence, recordedMinor = 0 } = payment;
+	const { amountPaidMinor = 0, evidence, recordedMinor = 0, unsupportedCurrency } = payment;
 	const since = payment.voidedAt
 		? " Después se anuló."
 		: payment.unappliedMinor > 0
@@ -748,9 +751,15 @@ function alreadyRecordedMessage(
 			: "";
 	const unknown =
 		evidence === "reconstructed_unverified"
-			? ` Se confirmó por ${formatMoney(amountPaidMinor)}, pero solo conservamos el registro de ${formatMoney(recordedMinor)}. No sabemos qué pasó con el resto.`
+			? unsupportedCurrency
+				? " Solo conservamos el registro de una parte. No sabemos qué pasó con el resto."
+				: ` Se confirmó por ${formatMoney(amountPaidMinor)}, pero solo conservamos el registro de ${formatMoney(recordedMinor)}. No sabemos qué pasó con el resto.`
 			: "";
-	return `Este pago ya estaba registrado.${unknown}${since}${since || unknown ? " No registramos uno nuevo." : ""}`;
+	const currency = unsupportedCurrency
+		? " Incluye gastos en otra moneda, así que sus montos no son pesos."
+		: "";
+	const details = `${currency}${unknown}${since}`;
+	return `Este pago ya estaba registrado.${details}${details ? " No registramos uno nuevo." : ""}`;
 }
 
 export async function recordReimbursementTool(input: unknown, proof: unknown, actor: OAuthActor) {
@@ -837,6 +846,13 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	});
 }
 
+/** Recording this payment would leave that money unused, so it may be the same transfer. */
+function unappliedMoneyWarning({ paidToParticipant, unapplied }: BulkPaymentPreview) {
+	return unapplied
+		? ` Ya hay ${formatMoney(unapplied.amountMinor)} transferidos a ${paidToParticipant.name} que no pagan ningún gasto, y este pago no los usa. Confirma con el usuario que se trata de otra transferencia.`
+		: "";
+}
+
 const invalidPaymentTarget = () =>
 	mcpBusinessError("Selecciona otra persona válida como destinatario.", "INVALID_TARGET");
 
@@ -850,7 +866,7 @@ export async function previewPayAllMyDebtTool(paidToParticipantId: string, actor
 	const { preview } = result.val;
 	return mcpSuccess(
 		preview.confirmationToken
-			? `Antes de confirmar el pago en ${actor.householdName}, revisa el destinatario, el total y los gastos.`
+			? `Antes de confirmar el pago en ${actor.householdName}, revisa el destinatario, el total y los gastos.${unappliedMoneyWarning(preview)}`
 			: `No tienes deuda pendiente con esa persona en ${actor.householdName}.`,
 		{ household: connectedHousehold(actor), preview },
 	);
@@ -892,7 +908,7 @@ export async function payAllMyDebtTool(
 		// Only include participant and balance information with read permission.
 		const preview = actor.scopes.has("expenses:read") ? result.val.preview : undefined;
 		return mcpBusinessError(
-			bulkPaymentChangedMessage(preview),
+			`${bulkPaymentChangedMessage(preview)}${preview?.confirmationToken ? unappliedMoneyWarning(preview) : ""}`,
 			BULK_PAYMENT_CHANGED_CODE,
 			preview ? { household: connectedHousehold(actor), preview } : undefined,
 		);

@@ -442,7 +442,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"preview_pay_all_my_debt",
 		"expenses:read",
-		"Muestra los gastos pendientes del usuario con una persona, el monto y la versión de cada gasto, el total y el confirmationToken para pay_all_my_debt. Presenta la casa, el destinatario, el total y los gastos antes de confirmar. El token es null si no debe nada.",
+		"Muestra los gastos pendientes del usuario con una persona, el monto y la versión de cada gasto, el total y el confirmationToken para pay_all_my_debt. Presenta la casa, el destinatario, el total y los gastos. Si hay dinero sin aplicar (unapplied), muéstralo y confirma que es otro pago. El token es null si no debe nada.",
 		{ paidToParticipantId },
 		{ household, preview: BulkPaymentPreviewSchema },
 		(input) => handlers.previewPayAllMyDebtTool(input.paidToParticipantId, actor),

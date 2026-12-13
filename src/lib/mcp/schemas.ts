@@ -190,6 +190,17 @@ export const BulkPaymentPreviewSchema = z.object({
 	),
 	paidToParticipant: ParticipantSchema,
 	totalAmountMinor: money,
+	unapplied: z
+		.object({
+			amountMinor: money,
+			transferIds: z
+				.array(z.string())
+				.describe("Transferencias con ese dinero, la más antigua primero."),
+		})
+		.nullable()
+		.describe(
+			"Dinero que el usuario ya transfirió a esa persona y que no cubre ningún gasto. Este pago no lo usa. Si no es null, pregunta si se trata de otra transferencia antes de confirmar.",
+		),
 });
 export const PaymentSchema = z.object({
 	amountPaidMinor: money.describe("Total confirmado originalmente. No cambia en un reintento."),
@@ -208,6 +219,12 @@ export const PaymentSchema = z.object({
 		),
 	recordedMinor: money.describe("Monto del pago que Depto tiene registrado."),
 	unappliedMinor: money.describe("Parte de recordedMinor que ya no cubre ningún gasto."),
+	unsupportedCurrency: z
+		.boolean()
+		.optional()
+		.describe(
+			"true si el pago antiguo incluyó gastos en otra moneda. Sus montos mezclan monedas: no los presentes como pesos ni los sumes.",
+		),
 	voidedAt: z.string().nullable().describe("Fecha en que se anuló el pago, o null."),
 });
 

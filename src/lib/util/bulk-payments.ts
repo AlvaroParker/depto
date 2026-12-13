@@ -1,5 +1,6 @@
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { BulkPaymentObligation, BulkPaymentPreview } from "@/lib/types/bulk-payment";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 
 const CONFIRMATION_PATTERN = /^v1\.(\d{1,9})\.(\d{1,16})\.[A-Za-z0-9_-]{43}$/;
 
@@ -8,6 +9,7 @@ export interface BulkPaymentConfirmationInput {
 	debtorId: string;
 	householdId: string;
 	obligations: BulkPaymentObligation[];
+	unapplied: UnappliedMoney | null;
 }
 
 /**
@@ -16,12 +18,15 @@ export interface BulkPaymentConfirmationInput {
  * never become payable again. That lets the confirmation double as the idempotency key. It also
  * carries the count and total, so a retry reports the original payment even if part of it was
  * reopened later.
+ *
+ * Unapplied money is included only when there is some, so other confirmations keep their value.
  */
 export async function createBulkPaymentConfirmation({
 	creditorId,
 	debtorId,
 	householdId,
 	obligations,
+	unapplied,
 }: BulkPaymentConfirmationInput): Promise<string> {
 	const reviewed = obligations
 		.map((obligation) => [
@@ -32,7 +37,13 @@ export async function createBulkPaymentConfirmation({
 		])
 		.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 	const digest = await sha256Base64Url(
-		JSON.stringify([householdId, debtorId, creditorId, reviewed]),
+		JSON.stringify([
+			householdId,
+			debtorId,
+			creditorId,
+			reviewed,
+			...(unapplied ? [[unapplied.amountMinor, unapplied.transferIds]] : []),
+		]),
 	);
 	const total = obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 	if (!Number.isSafeInteger(total)) throw new Error("The bulk payment total is unsafe.");
@@ -46,11 +57,22 @@ export function parseBulkPaymentConfirmation(
 	return match ? { amountMinor: Number(match[2]), expenseCount: Number(match[1]) } : null;
 }
 
+/** Whether both reviews warn about the same transfers and amount. */
+export function sameUnappliedMoney(
+	left: UnappliedMoney | null | undefined,
+	right: UnappliedMoney | null | undefined,
+): boolean {
+	return (
+		left?.amountMinor === right?.amountMinor &&
+		left?.transferIds.join() === right?.transferIds.join()
+	);
+}
+
 export function bulkPaymentChangedMessage(preview?: BulkPaymentPreview): string {
 	if (!preview)
 		return "No registramos el pago. Solicita una nueva revisión con permiso para leer gastos.";
 	const { name } = preview.paidToParticipant;
 	return preview.confirmationToken
-		? `No registramos el pago. Se actualizaron los gastos con ${name} desde tu revisión. Revisa el detalle y confirma otra vez.`
+		? `No registramos el pago. Desde tu revisión cambiaron los gastos con ${name} o el dinero que ya le transferiste. Revisa el detalle y confirma otra vez.`
 		: `No registramos el pago porque ya no tienes gastos pendientes con ${name}.`;
 }

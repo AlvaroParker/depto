@@ -1,7 +1,8 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
-import { HAS_FOREIGN_DEBT } from "./payment-currency";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
+import { unappliedMoneySql } from "./transfer-warnings";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
@@ -15,6 +16,7 @@ import type {
 	BulkPaymentResponse,
 } from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 import {
 	createBulkPaymentConfirmation,
 	parseBulkPaymentConfirmation,
@@ -35,6 +37,7 @@ interface RecordedPaymentRow extends ParticipantRow {
 	paid_at: string;
 	proof_attached: number;
 	unapplied_minor: number;
+	unsupported_currency: number;
 	voided_at: string | null;
 }
 
@@ -76,7 +79,8 @@ export async function previewBulkPayment(
 					`SELECT id, name, slug, sort_order,
 					        CASE WHEN ${HAS_FOREIGN_DEBT} THEN NULL ELSE
 					          (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS})
-					        END AS due_to_me
+					        END AS due_to_me,
+					        ${unappliedMoneySql("?1", "?3", "?2")} AS unapplied
 					 FROM participants WHERE id = ?2 AND household_id = ?1`,
 				)
 				// The opposite direction is informational only. It never reduces the payment.
@@ -91,11 +95,12 @@ export async function previewBulkPayment(
 				.bind(householdId, participantId, paidToParticipantId),
 		]);
 		const target = targets.results[0] as unknown as
-			(ParticipantRow & { due_to_me: number | null }) | undefined;
+			(ParticipantRow & { due_to_me: number | null; unapplied: string | null }) | undefined;
 		if (!target) return null;
 		if (target.due_to_me === null) return { kind: "unsupported_currency" } as const;
 		if (!Number.isSafeInteger(target.due_to_me)) throw new Error("Unsafe reciprocal balance.");
 		const obligations = pending.results as unknown as BulkPaymentObligation[];
+		const unapplied = target.unapplied ? (JSON.parse(target.unapplied) as UnappliedMoney) : null;
 		return {
 			amountDueToMeMinor: target.due_to_me,
 			confirmationToken: obligations.length
@@ -104,12 +109,14 @@ export async function previewBulkPayment(
 						debtorId: participantId,
 						householdId,
 						obligations,
+						unapplied,
 					})
 				: null,
 			expenseCount: obligations.length,
 			obligations,
 			paidToParticipant: await creditor(database, householdId, target),
 			totalAmountMinor: obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0),
+			unapplied,
 		};
 	});
 }
@@ -137,7 +144,8 @@ export async function findRecordedBulkPayment(
 				`SELECT p.id, p.name, p.slug, p.sort_order, r.created_at AS paid_at,
 				        r.idempotency_key = ' bulk:' || ?6 AS proof_attached,
 				        r.amount_minor, r.evidence, r.voided_at,
-				        t.applied_minor, t.held_minor, t.unapplied_minor
+				        t.applied_minor, t.held_minor, t.unapplied_minor,
+				        ${HAS_FOREIGN_ALLOCATION} AS unsupported_currency
 				 FROM reimbursements r
 				 JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 JOIN participants p ON p.id = r.creditor_id
@@ -167,14 +175,16 @@ export async function findRecordedBulkPayment(
 			recordedMinor: row.amount_minor,
 			replayed: true,
 			unappliedMinor: row.unapplied_minor,
+			...(row.unsupported_currency ? { unsupportedCurrency: true } : {}),
 			voidedAt: row.voided_at,
 		};
 	});
 }
 
 /**
- * Pays the reviewed obligations only if they are still exactly what the actor owes. The check and
- * the writes share one D1 transaction. Returns null, with nothing written, when anything changed.
+ * Pays the reviewed obligations only if they are still exactly what the actor owes, and the money
+ * already sent that pays nothing is still what they were warned about. The checks and the writes
+ * share one D1 transaction. Returns null, with nothing written, when anything changed.
  */
 export async function payReviewedObligations(
 	actor: MemberActor,
@@ -207,6 +217,7 @@ export async function payReviewedObligations(
 					   AND NOT ${HAS_FOREIGN_DEBT}
 					   AND (SELECT COUNT(*) FROM live) = (SELECT COUNT(*) FROM reviewed)
 					   AND NOT EXISTS (SELECT * FROM live EXCEPT SELECT * FROM reviewed)
+					   AND ${unappliedMoneySql("?1", "?2", "?3")} IS ?8
 					 RETURNING id`,
 				)
 				.bind(
@@ -217,6 +228,7 @@ export async function payReviewedObligations(
 					paidAt,
 					actor.userId,
 					paymentId,
+					reviewed.unapplied && JSON.stringify(reviewed.unapplied),
 				),
 		];
 		if (proof) {

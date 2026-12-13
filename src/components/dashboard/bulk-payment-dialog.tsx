@@ -20,15 +20,16 @@ import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
 import type { UnappliedMoney } from "@/lib/types/transfer";
+import { sameUnappliedMoney } from "@/lib/util/bulk-payments";
 import { expenseCountLabel, formatMoney } from "@/lib/util/format";
 
 interface BulkPaymentDialogProps {
 	bankTransferDetails: BankTransferDetails | null;
 	debt: PersonalDebtByParticipant;
+	/** The unapplied money the page showed. It holds the place of the warning while loading. */
+	expectedUnapplied?: UnappliedMoney | null;
 	onClose: () => void;
 	onPaid: (payment: BulkPaymentResponse) => void;
-	/** Money already sent to this person that pays nothing. This payment would not use it. */
-	unapplied?: UnappliedMoney | null;
 }
 
 /** A payment rejected because the debt changed, with what the person had reviewed before. */
@@ -51,9 +52,9 @@ function validateFile(candidate: File): string | null {
 export function BulkPaymentDialog({
 	bankTransferDetails,
 	debt,
+	expectedUnapplied,
 	onClose,
 	onPaid,
-	unapplied = null,
 }: BulkPaymentDialogProps) {
 	const gesture = useConfirmationGesture();
 	const router = useRouter();
@@ -91,9 +92,12 @@ export function BulkPaymentDialog({
 	}, [rejected]);
 
 	const nothingPending = preview !== null && preview.confirmationToken === null;
+	const unapplied = preview ? preview.unapplied : loadError ? null : expectedUnapplied;
 	const total = formatMoney(preview?.totalAmountMinor ?? 0);
 	const amountChanged =
 		rejected && rejected.previous.totalAmountMinor !== preview?.totalAmountMinor;
+	const unusedBefore = rejected?.previous.unapplied?.amountMinor ?? 0;
+	const unusedNow = unapplied?.amountMinor ?? 0;
 	const summary = preview
 		? `${expenseCountLabel(preview.expenseCount)} por un total de ${total}. Confirma solo si ya pagaste. Depto no transfiere dinero.`
 		: loadError
@@ -116,7 +120,8 @@ export function BulkPaymentDialog({
 			(preview &&
 				(preview.totalAmountMinor !== debt.amountOwedMinor ||
 					preview.amountDueToMeMinor !== debt.amountDueToMeMinor ||
-					preview.expenseCount !== debt.amountOwedExpenseCount))
+					preview.expenseCount !== debt.amountOwedExpenseCount ||
+					!sameUnappliedMoney(preview.unapplied, expectedUnapplied)))
 		) {
 			router.refresh();
 		}
@@ -142,6 +147,7 @@ export function BulkPaymentDialog({
 				setRejected(null);
 				setFile(null);
 				setChangesReviewed(false);
+				setSeparateTransfer(false);
 				setLoadError(result.val.message);
 				return;
 			}
@@ -151,6 +157,7 @@ export function BulkPaymentDialog({
 			}
 			setRejected({ message: result.val.message, previous: preview });
 			setChangesReviewed(false);
+			setSeparateTransfer(false);
 			setPreview(result.val.preview);
 		});
 	}
@@ -181,6 +188,12 @@ export function BulkPaymentDialog({
 											? `El total pasó de ${formatMoney(rejected.previous.totalAmountMinor)} a ${total}.`
 											: `El total sigue siendo ${total}.`}
 									</p>
+									{unusedBefore !== unusedNow ? (
+										<p className="mt-1 tabular-nums">
+											El dinero ya transferido que no paga ningún gasto pasó de{" "}
+											{formatMoney(unusedBefore)} a {formatMoney(unusedNow)}.
+										</p>
+									) : null}
 									{amountChanged ? (
 										<p className="mt-1">Si ya pagaste otro monto, cancela este registro.</p>
 									) : null}
@@ -269,8 +282,11 @@ export function BulkPaymentDialog({
 						<input
 							checked={separateTransfer}
 							className="accent-accent mt-0.5 size-4"
-							disabled={pending}
-							onChange={(event) => setSeparateTransfer(event.target.checked)}
+							disabled={!preview || pending}
+							onChange={(event) => {
+								gesture.reset();
+								setSeparateTransfer(event.target.checked);
+							}}
 							type="checkbox"
 						/>
 						<span className="leading-5">
@@ -298,7 +314,7 @@ export function BulkPaymentDialog({
 								readingProof ||
 								!preview ||
 								(rejected !== null && !changesReviewed) ||
-								(unapplied !== null && !separateTransfer)
+								(Boolean(unapplied) && !separateTransfer)
 							}
 							onPointerDown={gesture.onPointerDown}
 							onClick={(event) => {

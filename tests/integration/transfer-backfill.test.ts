@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findRecordedBulkPayment } from "@/lib/db/bulk-payments";
+import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payments";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { updateExpense } from "@/lib/db/expenses";
@@ -352,6 +352,16 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const transferId = String(id);
 		const original = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
 		const unsupported = { kind: "unsupported_currency" };
+		// The 250 add up two currencies. A retry still finds the payment, but says so.
+		const retry = async () =>
+			(await findRecordedBulkPayment(ALVARO, "participant_camila", MIXED_BULK, database)).unwrap();
+		const recorded = {
+			amountPaidMinor: 250,
+			paidExpenseCount: 2,
+			replayed: true,
+			unsupportedCurrency: true,
+		};
+		expect(await retry()).toMatchObject({ ...recorded, unappliedMinor: 0 });
 
 		expect(await setStatus("share-foreign-usd", "pending", LATER)).toEqual(unsupported);
 		const relabeled = await updateExpense(
@@ -380,6 +390,14 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const released = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
 		expect(released).toMatchObject({ unappliedMinor: 200, unsupportedCurrency: true });
 		expect((await findUnappliedMoney(ALVARO, database)).unwrap()).toEqual({});
+		expect(await retry()).toMatchObject({ ...recorded, unappliedMinor: 200 });
+		const pending = await previewBulkPayment(
+			TEST_HOUSEHOLD_ID,
+			ALVARO.participantId,
+			"participant_camila",
+			database,
+		);
+		expect(pending.unwrap()).toMatchObject({ totalAmountMinor: 1_100, unapplied: null });
 		const breakdown = await findDebtBreakdown(
 			{
 				callerParticipantId: ALVARO.participantId,
@@ -412,6 +430,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			COMPLETE_BULK,
 			database,
 		);
+		expect(found.unwrap()).not.toHaveProperty("unsupportedCurrency");
 		expect(found.unwrap()).toMatchObject({
 			amountPaidMinor: 700,
 			appliedMinor: 0,

@@ -23,6 +23,7 @@ import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expens
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { attachPaymentProofToShare } from "@/lib/services/files";
 import { recordReimbursement } from "@/lib/db/reimbursements";
+import { findUnappliedMoney } from "@/lib/db/transfer-history";
 import {
 	payAllActorDebt,
 	previewActorBulkPayment,
@@ -358,6 +359,90 @@ describe("bulk payments", () => {
 			},
 		});
 		expect((await review()).confirmationToken).toBeNull();
+	});
+
+	it("asks again when money already sent stops paying anything, even if the debt is the same", async () => {
+		await sharedWithCamila("Internet", 6_000);
+		const other = await sharedWithCamila("Gas", 2_000);
+		await setActorPaymentStatus(other.id, "paid", ALVARO_ACTOR);
+		const before = await review();
+		expect(before.unapplied).toBeNull();
+
+		// Only the write can notice: this happens after the confirmation was checked.
+		const result = await payAllActorDebt(
+			"participant_camila",
+			before.confirmationToken!,
+			async () => {
+				await setActorPaymentStatus(other.id, "pending", ALVARO_ACTOR);
+				await softDeleteExpense(TEST_HOUSEHOLD_ID, other.id, "user_camila");
+				return PROOF;
+			},
+			ALVARO_ACTOR,
+		);
+		const refreshed = await review();
+		expect(result.unwrap()).toEqual({ kind: "changed", preview: refreshed });
+		expect(refreshed.obligations).toEqual(before.obligations);
+		expect(refreshed.unapplied).toEqual({ amountMinor: 1_000, transferIds: [expect.any(String)] });
+		expect(await paidShareCount()).toBe(0);
+		expect(await storedObjectKeys()).toEqual([]);
+
+		// The confirmed payment is recognized later, when that warning no longer applies.
+		const pay = async () =>
+			(
+				await payAllActorDebt(
+					"participant_camila",
+					refreshed.confirmationToken!,
+					null,
+					ALVARO_ACTOR,
+				)
+			).unwrap();
+		expect(await pay()).toMatchObject({ kind: "paid", payment: { replayed: false } });
+		await bindings.database
+			.prepare("UPDATE reimbursements SET voided_at = ?, voided_by_user_id = ? WHERE id = ?")
+			.bind(NOW.toISOString(), ALVARO_ACTOR.userId, refreshed.unapplied!.transferIds[0])
+			.run();
+		expect((await review()).unapplied).toBeNull();
+		expect(await pay()).toMatchObject({
+			kind: "paid",
+			payment: { amountPaidMinor: 3_000, replayed: true },
+		});
+	});
+
+	it("warns about all the unapplied money sent to that person, and nobody else's", async () => {
+		const reopen = async (target: ExpenseDetail, actor: MemberActor) => {
+			await setActorPaymentStatus(target.id, "paid", actor);
+			await setActorPaymentStatus(target.id, "pending", actor);
+		};
+		await reopen(await sharedWithCamila("Internet", 6_000), ALVARO_ACTOR);
+		await reopen(await sharedWithCamila("Agua", 10_000), ALVARO_ACTOR);
+		await reopen(
+			await expense("Gas", 4_000, "participant_trinidad", [
+				"participant_alvaro",
+				"participant_trinidad",
+			]),
+			ALVARO_ACTOR,
+		);
+		await reopen(
+			await expense("Luz", 8_000, "participant_camila", [
+				"participant_trinidad",
+				"participant_camila",
+			]),
+			TRINIDAD_ACTOR,
+		);
+
+		const { confirmationToken, unapplied } = await review();
+		expect(unapplied).toMatchObject({ amountMinor: 8_000 });
+		expect(unapplied!.transferIds).toHaveLength(2);
+		// Guards compare the serialized value, so the key and transfer order matter too.
+		const listed = (await findUnappliedMoney(ALVARO_ACTOR)).unwrap().participant_camila;
+		expect(JSON.stringify(unapplied)).toBe(JSON.stringify(listed));
+		const paid = await payAllActorDebt(
+			"participant_camila",
+			confirmationToken!,
+			null,
+			ALVARO_ACTOR,
+		);
+		expect(paid.unwrap()).toMatchObject({ kind: "paid", payment: { amountPaidMinor: 8_000 } });
 	});
 
 	it("rechecks reciprocal currency during upload without affecting other pairs or retries", async () => {

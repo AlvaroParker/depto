@@ -60,15 +60,25 @@ export function PersonalDebtOverview({
 	const [success, setSuccess] = useState("");
 
 	function showPaid(payment: BulkPaymentResponse) {
-		const summary = `${expenseCountLabel(payment.paidExpenseCount)} por ${formatMoney(payment.amountPaidMinor)} a ${payment.paidToParticipant.name}.`;
+		// Older payments could add up two currencies, so none of their amounts are pesos.
+		const { unsupportedCurrency } = payment;
+		const paidExpenses = expenseCountLabel(payment.paidExpenseCount);
+		const { name } = payment.paidToParticipant;
+		const summary = unsupportedCurrency
+			? `${paidExpenses} a ${name}. Incluye gastos en otra moneda, así que no mostramos un total en pesos.`
+			: `${paidExpenses} por ${formatMoney(payment.amountPaidMinor)} a ${name}.`;
 		const unknown =
-			payment.evidence === "reconstructed_unverified"
-				? ` Solo conservamos el registro de ${formatMoney(payment.recordedMinor)}. No sabemos qué pasó con el resto.`
-				: "";
+			payment.evidence !== "reconstructed_unverified"
+				? ""
+				: unsupportedCurrency
+					? " Solo conservamos el registro de una parte. No sabemos qué pasó con el resto."
+					: ` Solo conservamos el registro de ${formatMoney(payment.recordedMinor)}. No sabemos qué pasó con el resto.`;
 		const since = payment.voidedAt
 			? " Después se anuló."
 			: payment.unappliedMinor
-				? ` Después se reabrieron gastos, y ${formatMoney(payment.unappliedMinor)} de ese pago ya no cubren ninguno.`
+				? unsupportedCurrency
+					? " Después se reabrieron gastos, y una parte de ese pago ya no cubre ninguno."
+					: ` Después se reabrieron gastos, y ${formatMoney(payment.unappliedMinor)} de ese pago ya no cubren ninguno.`
 				: "";
 		setSuccess(
 			payment.replayed
@@ -179,7 +189,7 @@ export function PersonalDebtOverview({
 						debt={selectedDebt}
 						onClose={() => setSelectedDebt(null)}
 						onPaid={showPaid}
-						unapplied={unappliedByParticipantId[selectedDebt.participant.id]}
+						expectedUnapplied={unappliedByParticipantId[selectedDebt.participant.id]}
 					/>
 				</ReviewTaps>
 			) : null}

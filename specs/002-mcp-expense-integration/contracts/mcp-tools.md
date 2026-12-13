@@ -23,8 +23,13 @@ older payments where possible and marks their `evidence` separately from `record
   it. Omitting it keeps the request hash, so earlier retries still match.
 - Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
   of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it.
+- `preview_pay_all_my_debt` includes `unapplied`. When present, show that money to the payer and
+  confirm this is a separate transfer. A change to the unused amount or the transfers it came
+  from invalidates a pending confirmation. Replays still use the original token.
 - `pay_all_my_debt` adds `evidence`, `recordedMinor`, `appliedMinor`, and `heldMinor`. For a payment
-  older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`.
+  older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`. A historical
+  payment linked to a non-CLP expense returns `unsupportedCurrency: true`. Its stored numbers
+  may combine different currencies. Never present them as pesos or add them to CLP totals.
 - `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
   now. It is informational and never subtracted from the debt.
 - `get_my_balance` and `get_my_debt_breakdown` count only CLP. When two people also have a pending

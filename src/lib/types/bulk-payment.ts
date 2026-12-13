@@ -1,6 +1,7 @@
 import type { ApiError } from "@/lib/types/api";
 import type { Participant } from "@/lib/types/participant";
 import type { ReimbursementEvidence } from "@/lib/types/reimbursement";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 
 /** One pending share the payer reviews, at the expense version they reviewed it. */
 export interface BulkPaymentObligation {
@@ -16,8 +17,8 @@ export interface BulkPaymentPreview {
 	/** Reciprocal debt at review time. Not part of the amount being confirmed. */
 	amountDueToMeMinor: number;
 	/**
-	 * Identifies exactly these people, obligations, amounts, and versions. A payment is recorded
-	 * only while they still match. It is null when nothing is pending.
+	 * Identifies exactly these people, obligations, amounts, versions, and `unapplied` money. A
+	 * payment is recorded only while they still match. It is null when nothing is pending.
 	 */
 	confirmationToken: string | null;
 	expenseCount: number;
@@ -25,6 +26,8 @@ export interface BulkPaymentPreview {
 	obligations: BulkPaymentObligation[];
 	paidToParticipant: Participant;
 	totalAmountMinor: number;
+	/** Money already sent to this person that pays nothing. This payment would not use it. */
+	unapplied: UnappliedMoney | null;
 }
 
 /** When the debt changed after the review, `preview` holds what must be confirmed instead. */
@@ -55,6 +58,11 @@ export interface BulkPaymentResponse {
 	replayed: boolean;
 	/** The part of `recordedMinor` that no expense uses, after it was reopened or recalculated. */
 	unappliedMinor: number;
+	/**
+	 * True when an older payment also covered expenses in another currency. Its amounts add up
+	 * different currencies, so none of them can be shown as pesos.
+	 */
+	unsupportedCurrency?: boolean;
 	/** When the payment was voided because the transfer never happened. */
 	voidedAt: string | null;
 }
