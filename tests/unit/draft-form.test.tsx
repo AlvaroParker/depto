@@ -752,29 +752,39 @@ describe("editing a stored draft", () => {
 			expect(saves[0]?.content.itemization?.items[0]).toMatchObject(corrected);
 		});
 
-		it.each([null, 0])("resumes a missing price with the discount left at %s", async (discount) => {
-			const line = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
-			const saved = { ...line, originalAmountMinor: null, lineDiscountMinor: discount };
-			const resumed = draftWith(2, receipt([saved]));
-			const saves = serve(resumed);
-			const user = edit(draftWith(1, receipt([line])));
-			const field = screen.getByLabelText("Descuento del producto 1");
-			await user.clear(field);
-			if (discount === 0) await user.type(field, "0");
-			await user.click(save());
-			await screen.findByText("Borrador guardado.");
-			expect(saves[0].content.itemization?.items[0]).toMatchObject(saved);
-			cleanup();
-			edit(resumed);
-			await user.type(screen.getByLabelText("Precio del producto 1"), "6000");
-			if (discount === null) {
-				expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
-				expect(mark()).toBeDisabled();
-			} else {
-				expect(mark()).toBeEnabled();
-				expect(mark()).toHaveAccessibleName(/Camila.*\$6\.000/);
-			}
-		});
+		it.each([null, 0])(
+			"resumes an abandoned price with the discount left at %s",
+			async (discount) => {
+				const line = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
+				const saved = { ...line, originalAmountMinor: null, lineDiscountMinor: discount };
+				const resumed = draftWith(2, receipt([saved]));
+				const saves = serve(resumed);
+				const user = edit(draftWith(1, receipt([line])));
+				const price = screen.getByLabelText("Precio del producto 1");
+				await user.type(price, "4");
+				expect(screen.getByText(/El descuento supera.*Neto informado de \$4\.000/i)).toBeVisible();
+				// A usable price can also be a prefix of the amount still being typed.
+				await user.keyboard("900");
+				await user.clear(price);
+				expect(screen.getByText(/Falta el precio.*Neto informado de \$4\.000/i)).toBeVisible();
+				const field = screen.getByLabelText("Descuento del producto 1");
+				await user.clear(field);
+				if (discount === 0) await user.type(field, "0");
+				await user.click(save());
+				await screen.findByText("Borrador guardado.");
+				expect(saves[0].content.itemization?.items[0]).toMatchObject(saved);
+				cleanup();
+				edit(resumed);
+				await user.type(screen.getByLabelText("Precio del producto 1"), "6000");
+				if (discount === null) {
+					expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
+					expect(mark()).toBeDisabled();
+				} else {
+					expect(mark()).toBeEnabled();
+					expect(mark()).toHaveAccessibleName(/Camila.*\$6\.000/);
+				}
+			},
+		);
 
 		it("does not answer a missing discount when retyping the printed price", async () => {
 			const item = { ...bread, netAmountMinor: 4_000, originalAmountMinor: 4_900 };
@@ -792,7 +802,12 @@ describe("editing a stored draft", () => {
 			await user.click(save());
 			await screen.findByText("Borrador guardado.");
 			expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
-			await user.type(screen.getByLabelText("Descuento del producto 1"), "0");
+			const discount = screen.getByLabelText("Descuento del producto 1");
+			await user.type(discount, "500");
+			await user.clear(discount);
+			expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
+			expect(mark()).toBeDisabled();
+			await user.type(discount, "0");
 			expect(mark()).toBeEnabled();
 			await user.click(save());
 			expect(saves[1].content.itemization?.items[0].netAmountMinor).toBe(6_000);

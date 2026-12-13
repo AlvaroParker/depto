@@ -129,7 +129,7 @@ function ReceiptLines({
 									.map((id) => names.get(id) ?? "Persona no disponible")
 									.join(", ") || "Nadie asignado"}
 							</span>
-							{item.originalAmountMinor != null || item.lineDiscountMinor != null ? (
+							{item.originalAmountMinor !== undefined || item.lineDiscountMinor != null ? (
 								<span className="text-ink-muted block text-xs leading-5">
 									Precio{" "}
 									{item.originalAmountMinor == null

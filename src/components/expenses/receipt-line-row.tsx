@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, X } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import type { DraftItem } from "@/lib/types/expense-draft";
 import { cn } from "@/lib/util/cn";
@@ -12,6 +12,7 @@ import {
 	isBlankLine,
 	lineProblems,
 	linePrice,
+	unfinishedDiscount,
 	withLineAmounts,
 } from "@/lib/util/receipt-lines";
 
@@ -93,6 +94,29 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	const describedBy = flagged ? problemId : undefined;
 	const price = linePrice(item);
 	const discount = item.lineDiscountMinor ?? null;
+	// Each keystroke previews the net. If the person erases the field again,
+	// keep the independently reported amounts they saw on entering it.
+	const reported = useRef<Pick<
+		DraftItem,
+		"originalAmountMinor" | "lineDiscountMinor" | "netAmountMinor"
+	> | null>(null);
+	function beginAmount() {
+		const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = item;
+		reported.current =
+			unfinishedDiscount(item) && netAmountMinor !== null
+				? { originalAmountMinor, lineDiscountMinor, netAmountMinor }
+				: null;
+	}
+	function changeAmount(field: "price" | "discount", next: number | null, text?: string) {
+		const start = reported.current;
+		onUnreadable(amountFieldId(id, field), text);
+		onEdit(id, (line) => {
+			const source = start ? { ...line, ...start } : line;
+			return field === "price"
+				? withLineAmounts(source, next, source.lineDiscountMinor ?? null)
+				: withLineAmounts(source, linePrice(source), next);
+		});
+	}
 	const length = Math.max(written(price, unreadablePrice), written(discount, unreadableDiscount));
 	const long = length > COMPACT_LENGTH;
 	const wide = length > SINGLE_ROW_LENGTH;
@@ -172,10 +196,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						enterKeyHint="next"
 						id={priceId}
 						onBlur={() => onAmountLeft(id)}
-						onValueChange={(next, text) => {
-							onUnreadable(priceId, text);
-							onEdit(id, (line) => withLineAmounts(line, next, line.lineDiscountMinor ?? null));
-						}}
+						onFocus={beginAmount}
+						onValueChange={(next, text) => changeAmount("price", next, text)}
 						placeholder="Precio"
 						unreadable={unreadablePrice}
 						value={price}
@@ -204,10 +226,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						enterKeyHint="next"
 						id={discountId}
 						onBlur={() => onAmountLeft(id)}
-						onValueChange={(next, text) => {
-							onUnreadable(discountId, text);
-							onEdit(id, (line) => withLineAmounts(line, linePrice(line), next));
-						}}
+						onFocus={beginAmount}
+						onValueChange={(next, text) => changeAmount("discount", next, text)}
 						placeholder="Dcto."
 						unreadable={unreadableDiscount}
 						value={discount}

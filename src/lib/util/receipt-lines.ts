@@ -143,14 +143,13 @@ export function withLineAmounts(
 	price: number | null,
 	discount: number | null,
 ): DraftItem {
-	// Editing the price on an unfinished line does not answer the missing discount.
-	// Only an explicit value, including zero, authorizes recalculating the net.
-	if (item.originalAmountMinor !== undefined && item.lineDiscountMinor == null && discount == null)
-		return { ...item, originalAmountMinor: price };
-	// Keep a reported net separate from the missing printed price. Clearing the
-	// discount leaves it unanswered even if the draft is saved and reopened.
-	if (price === null && linePrice(item) === null && item.netAmountMinor !== null)
-		return { ...item, originalAmountMinor: null, lineDiscountMinor: discount };
+	// The printed price and discount can arrive separately from the reported net.
+	// Keep that net until both inputs give a usable replacement, including a zero discount.
+	const missingDiscount =
+		item.originalAmountMinor !== undefined && item.lineDiscountMinor == null && discount === null;
+	const reportedNet = item.netAmountMinor !== null && unfinishedDiscount(item);
+	if (missingDiscount || (reportedNet && (price === null || discount === null || price < discount)))
+		return { ...item, originalAmountMinor: price, lineDiscountMinor: discount };
 	if (!discount)
 		return {
 			...item,

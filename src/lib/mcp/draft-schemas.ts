@@ -23,7 +23,7 @@ export const DraftContentInputSchema = ExpenseDraftPatchSchema.extend({
 		"Todas las personas que ya pagaron su parte a quien pagó la compra. Reemplaza la lista. Si el gasto tiene líneas, o pasa a tenerlas o dejarlas, y cambia quien pagó o la parte de alguien de la lista, debes enviarla de nuevo después de preguntar al usuario.",
 	),
 	itemization: shape.itemization.describe(
-		"Líneas del recibo. Reemplaza la lista completa: conserva el id de las líneas existentes. netAmountMinor va después del descuento propio; originalAmountMinor y lineDiscountMinor solo en líneas con descuento. type=charge marca despacho, propina u otro cargo. participantIds por línea sustituye a los del gasto. discountMinor es el descuento global. Con líneas se ignoran splitMode y shareAllocations. Usa null para quitar las líneas.",
+		"Líneas del recibo. Reemplaza la lista completa y conserva el id de las líneas existentes. netAmountMinor es el precio final. Sin oferta, omite originalAmountMinor y lineDiscountMinor. Si hay descuento, indica el precio impreso y el descuento en esos campos. Con un neto informado, originalAmountMinor=null deja el precio pendiente. type=charge marca despacho, propina u otro cargo. participantIds por línea sustituye a los del gasto. discountMinor es el descuento global. Con líneas se ignoran splitMode y shareAllocations. Usa null para quitar las líneas.",
 	),
 	kindId: shape.kindId.describe("ID de categoría de get_expense_reference_data."),
 	paidByParticipantId: shape.paidByParticipantId.describe("ID de quien pagó."),
