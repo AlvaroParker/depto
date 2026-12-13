@@ -408,6 +408,11 @@ export async function markMyPaymentPaidWithProofTool(
 	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId);
 	if (reviewed.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
 	if (reviewed.val.kind !== "current") return reimbursementError(reviewed.val.kind);
+	if (
+		expectedRemainingMinor !== undefined &&
+		expectedRemainingMinor !== reviewed.val.share.remainingMinor
+	)
+		return reimbursementError("changed");
 	const shareId = reviewed.val.share.id;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {
 		id: actor.userId,

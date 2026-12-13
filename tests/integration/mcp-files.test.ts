@@ -174,6 +174,17 @@ describe("MCP private file services", () => {
 		expect((await myShare()).paymentProof?.filename).toBe("final.png");
 	});
 
+	it("rejects a stale proof amount before reading a file for an already paid share", async () => {
+		const share = await myShare();
+		const attach = () =>
+			markMyPaymentPaidWithProofTool(expenseId, proofFile, actor, share.remainingMinor, share.id);
+		expect((await attach()).isError).not.toBe(true);
+		const read = vi.spyOn(context, "acquireFile");
+		expect((await attach()).structuredContent).toMatchObject({ code: "SHARE_CHANGED" });
+		expect(read).not.toHaveBeenCalled();
+		expect((await bindings.receipts.list()).objects).toHaveLength(1);
+	});
+
 	it("refuses a proof when a correction replaces the debt during file acquisition", async () => {
 		const previous = await myShare();
 		const acquire = context.acquireFile;
