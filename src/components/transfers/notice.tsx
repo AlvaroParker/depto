@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode, Ref } from "react";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
-import type { UnappliedMoney } from "@/lib/types/transfer";
+import type { TransferAllocation, UnappliedMoney } from "@/lib/types/transfer";
 import { cn } from "@/lib/util/cn";
 import { formatMoney } from "@/lib/util/format";
 
@@ -37,6 +37,13 @@ export function Notice({
 
 export function UnsupportedCurrencyNotice() {
 	return <Notice role="alert">{UNSUPPORTED_PAYMENT_CURRENCY.message}</Notice>;
+}
+
+/** Before the ledger, a second payment record could stand for the same bank transfer. */
+export function priorReleaseWarning(allocations: TransferAllocation[]) {
+	return allocations.some(({ releasedAt, releaseReason }) => releasedAt && !releaseReason)
+		? "Este dinero se liberó antes de que Depto guardara el motivo. Comprueba si ya volviste a registrar el mismo pago antes de aplicarlo."
+		: null;
 }
 
 /** Restoring the expense also restores the original application of this transfer. */
@@ -93,8 +100,8 @@ export function UnappliedMoneyNotice({
 			<p>
 				{recipientName ? "Ya hay" : "Ya le transferiste"}{" "}
 				<strong className="tabular-nums">{formatMoney(money.amountMinor)}</strong>{" "}
-				{recipientName ? `transferidos a ${recipientName} ` : ""}que no pagan ningún gasto.
-				Aplícalos antes de registrar otra transferencia.
+				{recipientName ? `transferidos a ${recipientName} ` : ""}que no pagan ningún gasto. Antes de
+				usar ese dinero, revisa si ya registraste el mismo pago otra vez.
 			</p>
 			<Link
 				className="text-warning-strong mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4"

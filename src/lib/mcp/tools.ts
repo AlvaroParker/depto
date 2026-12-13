@@ -865,7 +865,7 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 /** Recording this payment would leave that money unused, so it may be the same transfer. */
 function unappliedMoneyWarning({ paidToParticipant, unapplied }: BulkPaymentPreview) {
 	return unapplied
-		? ` Ya hay ${formatMoney(unapplied.amountMinor)} transferidos a ${paidToParticipant.name} que no pagan ningún gasto, y este pago no los usa. Confirma con el usuario que se trata de otra transferencia.`
+		? ` Ya hay ${formatMoney(unapplied.amountMinor)} transferidos a ${paidToParticipant.name} que no pagan ningún gasto, y este pago no los usa. Antes de aplicarlos, revisa si el mismo pago se registró otra vez. Confirma con el usuario que se trata de otra transferencia.`
 		: "";
 }
 

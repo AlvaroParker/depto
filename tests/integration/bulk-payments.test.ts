@@ -19,6 +19,7 @@ vi.mock("@/lib/db/bindings", () => ({
 	},
 }));
 
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { attachPaymentProofToShare } from "@/lib/services/files";
@@ -29,7 +30,7 @@ import {
 	previewActorBulkPayment,
 	type BulkPaymentProofFile,
 } from "@/lib/services/bulk-payments";
-import { setActorPaymentStatus } from "@/lib/services/reimbursements";
+import { resolveActorShare, setActorPaymentStatus } from "@/lib/services/reimbursements";
 import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
@@ -410,8 +411,19 @@ describe("bulk payments", () => {
 
 	it("warns about all the unapplied money sent to that person, and nobody else's", async () => {
 		const reopen = async (target: ExpenseDetail, actor: MemberActor) => {
-			await setActorPaymentStatus(target.id, "paid", actor);
-			await setActorPaymentStatus(target.id, "pending", actor);
+			// The second payment needs confirmation of the money released by the first.
+			for (const status of ["paid", "pending"] as const) {
+				const share = (await resolveActorShare(target.id, actor)).unwrap()!;
+				const result = await setActorPaymentStatus(
+					target.id,
+					status,
+					actor,
+					share.remainingMinor,
+					share.id,
+					paymentReview(share),
+				);
+				expect(result.unwrap().kind).toBe("updated");
+			}
 		};
 		await reopen(await sharedWithCamila("Internet", 6_000), ALVARO_ACTOR);
 		await reopen(await sharedWithCamila("Agua", 10_000), ALVARO_ACTOR);

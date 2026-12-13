@@ -124,7 +124,8 @@ gasto. reaplicada vale 1 cuando se usó dinero liberado. por_marca vale 1 si ese
 monto se aplicó al marcar la cuota completa como pagada.
 Ese dato no cambia aunque después se corrija otro pago de la misma cuota.
 Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
-vacío en pagos antiguos. Los campos que identifican a las personas remiten a participantes.csv.
+vacío en pagos antiguos. En ese caso, comprueba si ya volviste a registrar el mismo
+pago antes de aplicarlo a otro gasto. Busca los nombres de las personas en participantes.csv.
 
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el

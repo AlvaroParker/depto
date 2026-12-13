@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { santiagoDate } from "@/lib/util/calendar";
 import { ExpenseDateSchema } from "./expense";
 
 /** What recorded the transfer: an exact amount, one share, a reviewed set, or a new expense. */
@@ -14,9 +15,9 @@ export const ReimbursementEvidenceSchema = z.enum([
 ]);
 export type ReimbursementEvidence = z.infer<typeof ReimbursementEvidenceSchema>;
 
-/** The day money moved outside Depto. It may be today anywhere in the world, but not later. */
+/** Use the same calendar for web submissions, assistant calls and duplicate checks. */
 export const TransferDateSchema = ExpenseDateSchema.refine(
-	(date) => date <= new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10),
+	(date) => date <= santiagoDate(),
 	"La fecha de la transferencia no puede ser futura.",
 );
 
@@ -31,7 +32,7 @@ export const RecordReimbursementSchema = z.object({
 		.optional()
 		.describe("Aplica el pago en este orden. Omitir para pagar primero los gastos más antiguos."),
 	paidOn: TransferDateSchema.optional().describe(
-		"Día exacto en que se hizo la transferencia, YYYY-MM-DD. Envíalo solo si el usuario lo indicó; nunca lo estimes.",
+		"Día de la transferencia en Chile, YYYY-MM-DD, hasta hoy en Santiago. Envíalo solo si el usuario lo indicó. Nunca lo estimes.",
 	),
 	idempotencyKey: z.string().trim().min(1).max(128),
 });

@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
+import {
+	Notice,
+	priorReleaseWarning,
+	UnsupportedCurrencyNotice,
+} from "@/components/transfers/notice";
 import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
@@ -25,6 +29,7 @@ export default async function ApplyTransferPage({ params }: { params: Promise<{ 
 	if (debt.err) throw new Error("Could not load debt.");
 	const expenses = debt.val.kind === "preview" ? debt.val.preview.obligations.toReversed() : [];
 	const { name } = transfer.creditor;
+	const warning = priorReleaseWarning(transfer.allocations);
 	return (
 		<main className="mx-auto max-w-3xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
 			<Link
@@ -38,9 +43,9 @@ export default async function ApplyTransferPage({ params }: { params: Promise<{ 
 					Aplicar {formatMoney(transfer.unappliedMinor)}
 				</h1>
 				<p className="text-ink-muted mt-3 max-w-xl text-sm leading-6 [overflow-wrap:anywhere]">
-					Ya transferiste este dinero a {name}. Elige qué gastos paga. No tienes que transferir de
-					nuevo.
+					Esta transferencia a {name} ya está registrada. Aquí puedes elegir qué gastos paga.
 				</p>
+				{warning ? <Notice className="mt-4">{warning}</Notice> : null}
 			</header>
 			{debt.val.kind === "unsupported_currency" ? (
 				<UnsupportedCurrencyNotice />

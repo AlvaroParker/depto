@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { santiagoDate } from "@/lib/util/calendar";
 import type { ApiError } from "@/lib/types/api";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProof } from "@/lib/types/payment-proof";
@@ -15,10 +14,7 @@ type ExpenseReimbursement = z.infer<typeof ExpenseReimbursementSchema>;
 /** On the web, whoever records the transfer states the day it was made in Chile. */
 export const RecordTransferSchema = RecordReimbursementSchema.extend({
 	confirmationToken: z.string().min(1).max(128),
-	paidOn: TransferDateSchema.refine(
-		(date) => date <= santiagoDate(),
-		"La fecha de la transferencia no puede ser futura.",
-	),
+	paidOn: TransferDateSchema,
 });
 
 /** A web review checks duplicates for the same day the confirmation will record. */

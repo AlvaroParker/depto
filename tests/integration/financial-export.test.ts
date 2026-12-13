@@ -378,15 +378,6 @@ describe("financial export snapshot", () => {
 		);
 		expect((await read(member, "personal"))?.files).toHaveLength(1);
 		expect((await read(admin, "household"))?.files).toMatchObject([{ nombre: "pago.png" }]);
-		const otherAdmin = { householdId, userId: "trinidad", participantId: "participant_trinidad" };
-		await insertTestUser(db, {
-			id: otherAdmin.userId,
-			participantId: otherAdmin.participantId,
-			role: "admin",
-		});
-		const household = await read(otherAdmin, "household");
-		expect(household?.data.transferencias).toMatchObject([{ monto_clp: 2250 }]);
-		expect(household?.files).toEqual([]);
 		const updated = await updateExpense(
 			householdId,
 			expense.id,

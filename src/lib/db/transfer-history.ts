@@ -160,7 +160,7 @@ export async function findTransferDetail(
 
 /** Any file ever attached to the transfer, for the two people it concerns. */
 export async function findTransferProof(
-	{ householdId, participantId }: Pick<MemberActor, "householdId" | "participantId">,
+	{ householdId, participantId, userId }: MemberActor,
 	transferId: string,
 	proofId: number,
 	database: D1Database = getDatabase(),
@@ -172,9 +172,10 @@ export async function findTransferProof(
 				        p.size_bytes AS sizeBytes
 				 FROM reimbursement_proofs p JOIN reimbursements r ON r.id = p.reimbursement_id
 				 WHERE p.id = ?1 AND r.id = ?2 AND r.household_id = ?3
-				   AND ?4 IN (r.debtor_id, r.creditor_id)`,
+				   AND ?4 IN (r.debtor_id, r.creditor_id)
+				   AND ?4 = (${activeParticipantIdSql("?3", "?5")})`,
 			)
-			.bind(proofId, transferId, householdId, participantId)
+			.bind(proofId, transferId, householdId, participantId, userId)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }

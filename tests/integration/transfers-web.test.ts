@@ -27,7 +27,7 @@ import { POST as record } from "@/app/api/transfers/route";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
-import { findTransferDetail, listTransfers } from "@/lib/db/transfer-history";
+import { findTransferDetail, findTransferProof, listTransfers } from "@/lib/db/transfer-history";
 import { reviewActorTransfer } from "@/lib/services/transfers";
 import type { TransferReview } from "@/lib/types/transfer";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
@@ -756,6 +756,9 @@ describe("transfers on the web", () => {
 		expect(await read("user_camila")).toBe(200);
 		await database.prepare("UPDATE participants SET active = 0 WHERE id = ?").bind(CAMILA).run();
 		expect(await read("user_camila")).toBe(403);
+		// Membership could also have ended between route authorization and the file lookup.
+		const former = { householdId: TEST_HOUSEHOLD_ID, participantId: CAMILA, userId: "user_camila" };
+		expect((await findTransferProof(former, id, Number(proofId), database)).unwrap()).toBeNull();
 		expect((await listTransfers(alvaro, { filter: "open", page: 1 })).unwrap()).toMatchObject({
 			total: 1,
 			transfers: [

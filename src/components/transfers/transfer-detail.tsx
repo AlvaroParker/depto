@@ -4,7 +4,12 @@ import { CheckCircle2, ChevronDown, Info } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { HeldMoneyNotice, Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
+import {
+	HeldMoneyNotice,
+	Notice,
+	priorReleaseWarning,
+	UnsupportedCurrencyNotice,
+} from "@/components/transfers/notice";
 import { ReleaseDialog, VoidDialog } from "@/components/transfers/transfer-corrections";
 import { TransferProofs } from "@/components/transfers/transfer-proofs";
 import { Badge } from "@/components/ui/badge";
@@ -174,7 +179,8 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 							transferencia no {unappliedMinor === 1 ? "paga" : "pagan"} ningún gasto, así que no
 							rebajan la deuda.{" "}
 							{sent
-								? "Aplícalos en vez de transferir de nuevo."
+								? (priorReleaseWarning(released) ??
+									"Puedes aplicarlos a otros gastos con esta persona.")
 								: `Solo ${debtor.name} puede aplicarlos.`}
 						</p>
 						{sent ? (

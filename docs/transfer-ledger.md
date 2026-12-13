@@ -38,8 +38,9 @@ Antes de cambiar el estado de una parte, la revisión muestra si se registrará 
 nueva, se reutilizará dinero disponible o se liberará un monto. Si una marca completó un pago
 parcial, solo se libera lo que cubrió esa marca. La revisión incluye la versión del pago y el
 comprobante. Aplicar o liberar dinero y adjuntar o reemplazar un archivo cambian la versión de
-esa parte. Al guardar se comprueba de nuevo si el dinero sigue disponible, incluso si otra persona
-lo aplicó a un gasto distinto sin cambiar el saldo de esta parte.
+esa parte. Al registrar un pago nuevo, la revisión también incluye cuánto dinero queda sin aplicar
+entre estas dos personas, incluso si es cero. Al guardar se comprueba de nuevo si el dinero sigue
+disponible, aunque haya cambiado sin que cambie el saldo de esta parte.
 
 Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
 si el gasto se restaura.
@@ -55,6 +56,10 @@ Los recibos y los comprobantes de cada parte, incluidos los anteriores, siguen d
 quienes integran la casa. Si una transferencia se aplica a otro gasto, el comprobante de la parte
 se queda en el gasto original. Por eso `proofAttached`, en el detalle de un gasto, solo es verdadero
 si hay un comprobante de la transferencia o uno adjunto a ese mismo gasto.
+
+Aunque se elimine un gasto, las dos partes pueden consultar los comprobantes que quedaron
+asociados a su transferencia en **Transferencias**. La vista del gasto y MCP requieren un gasto
+vigente. Las copias personales y de la casa omiten los archivos vinculados solo a gastos eliminados.
 
 En MCP, `read_expense_file` requiere el permiso `expenses:read` para la casa autorizada. Con
 `reimbursement_proof` verifica la membresía al buscar el archivo. Si no hay un comprobante de
@@ -94,12 +99,17 @@ qué deudas volverían a contar antes de restaurarlo. También puedes usar la he
 
 ### Antes de migrar
 
-Antes de aplicar `0030`, verifica que ya esté en servicio el Worker compatible con `0029` y
-que esta consulta devuelva cero. Si hay asignaciones posteriores, detén la migración y revisa
-su origen antes de reconstruir el registro.
+Antes de aplicar `0030`, verifica que esté en servicio el Worker de `f8824b12` o uno posterior
+compatible con `0029`. La primera consulta debe devolver cero. Si hay aplicaciones posteriores,
+detén la migración y revisa su origen antes de reconstruir el registro.
+
+La segunda cuenta las aplicaciones revertidas antes de esta migración. Si hay alguna, recuerda a
+quienes la registraron que comprueben si después volvieron a anotar el mismo pago. Depto conserva
+ambos registros y no puede saber cuántas transferencias se hicieron en el banco.
 
 ```sql
 SELECT COUNT(*) FROM reimbursement_allocations WHERE applied_at IS NOT NULL;
+SELECT COUNT(*) FROM reimbursement_allocations WHERE reversed_at IS NOT NULL;
 ```
 
 Anota un punto de recuperación de D1, junto con la hora y la versión del Worker publicada:
@@ -135,10 +145,10 @@ revisar y volver a registrar a mano lo que se perdió.
 
 ### Migrar y publicar
 
-En una instalación con pagos, verifica que ya esté publicada la versión compatible con
-`0029_reimbursement_application_date.sql`. Su lector reconoce el reparto original por
-`applied_at IS NULL`. Si necesitas volver atrás, usa esa versión. Las anteriores pueden mostrar
-dos veces el mismo monto al reintentar un pago que se liberó y se volvió a aplicar.
+La versión `f8824b12` es la más antigua a la que puedes volver. Reconoce el reparto original por
+`applied_at IS NULL` y limita los comprobantes de transferencia a las dos partes. Versiones
+anteriores pueden incluir archivos privados en las descargas de otros administradores, permitir
+que otros integrantes los lean por MCP o contar dos veces un monto reasignado al reintentar.
 
 Aplica la migración antes de publicar el Worker nuevo:
 
@@ -158,9 +168,9 @@ se reabriera a mitad de camino se quedaría sin transferencia.
 
 La versión anterior del Worker sigue leyendo y escribiendo después de migrar, también sobre los pagos
 antiguos. Los disparadores de la base registran sus pagos, liberan el dinero al reabrir o corregir
-una parte y conservan los comprobantes reemplazados. La restricción de lectura en MCP entra en vigor
-al publicar el Worker nuevo. Si la publicación falla o vuelves a la versión anterior, esa versión
-sigue permitiendo que otros integrantes de la casa lean los comprobantes de transferencia.
+una parte y conservan los comprobantes reemplazados. Si vuelves a `f8824b12`, los comprobantes
+adicionales que se guardaron solo en el registro nuevo siguen en R2. Podrás consultarlos de nuevo
+cuando vuelvas a publicar el Worker de `0030`.
 
 ### Qué se reconstruye
 
@@ -183,8 +193,15 @@ En la lista y el detalle, `amountMinor` representa el monto documentado. Para un
 conoce el mínimo documentado. Al revisar posibles duplicados, Depto compara el monto confirmado
 cuando se conoce. La diferencia nunca queda disponible para pagar otro gasto.
 
+Algunas confirmaciones antiguas sumaban gastos de distintas monedas. Aunque solo sobrevivan
+asignaciones en pesos, el historial puede mostrar que la misma persona pagó en otra moneda a la
+misma contraparte en ese instante. En ese caso Depto omite el total original en pesos, conserva
+el monto documentado y señala `unsupportedCurrency` al reintentar la confirmación.
+
 Los pagos que se reabrieron o recalcularon antes de `0030` no se reconstruyen. Los montos exactos ya
 tenían su transferencia. Si alguno se revirtió antes, su dinero aparece sin aplicar y sin motivo.
+Si después marcaste el gasto como pagado, ambos registros pueden corresponder a la misma
+transferencia. Revisa el comprobante y el historial antes de aplicar ese dinero a otra deuda.
 Si el historial indica que se reabrió una parte o se reemplazó un comprobante, Depto pide revisar
 el pago actual antes de aceptar cambios, incluso si la parte sigue teniendo el mismo identificador.
 
@@ -256,10 +273,10 @@ y no acepta tokens. El contrato está en
   montos, los saldos en ambas direcciones, las posibles coincidencias y el dinero sin aplicar.
 - Registra con `recordActorTransfer` y la misma entrada. Si responde `changed`, muestra
   `current.review` y pide otra confirmación. No vuelvas a confirmar por tu cuenta.
-- Antes de registrar, muestra `similar` y `unapplied`. Si hay dinero sin aplicar, ofrece aplicarlo en
-  vez de registrar otra transferencia.
+- Antes de registrar, muestra `similar` y `unapplied`. Si hay dinero sin aplicar, comprueba con la
+  persona si ya anotó ese pago otra vez y si ahora está registrando otra transferencia.
 - `paidOn` es opcional en el servicio, pero obligatorio en la web. Envíalo solo si la persona dijo
-  la fecha.
+  la fecha. El último día admitido por la web y MCP es hoy en `America/Santiago`.
 - `record_reimbursement` identifica el comprobante por su `file_id`, y el servicio, por su contenido.
   Si la herramienta pasa a usar el servicio, conserva la huella anterior: de lo contrario, un
   reintento pendiente con comprobante se rechazaría como conflicto.
