@@ -17,6 +17,7 @@ import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/ex
 import {
 	createExpense,
 	findExpenseById,
+	listExpenses,
 	softDeleteExpense,
 	updateExpense,
 } from "@/lib/db/expenses";
@@ -418,30 +419,39 @@ describe("transfer ledger", () => {
 		expect(await mark(id, "paid", 5_000, corrected.id)).toMatchObject({ kind: "updated" });
 	});
 
-	it("shows a payment to the same person as the expense when its payer changes during the read", async () => {
-		const id = await owe(3_000);
-		afterFirstRead(async () => {
-			const changed = (
-				await updateExpense(
-					TEST_HOUSEHOLD_ID,
-					id,
-					{
-						...fields(6_000),
-						paidByParticipantId: "participant_trinidad",
-						participantIds: [ANA.participantId, "participant_trinidad"],
-						resetPaidReimbursements: false,
-					},
-					{ householdRole: "member", source: "session", userId: "user_camila" },
-				)
-			).unwrap();
-			expect(changed.kind).toBe("updated");
-		});
-		const { expense, share } = await detail(id);
-		expect(share.paidToParticipantId).toBe(expense.payer.id);
-		expect((await detail(id)).expense.payer.id).toBe("participant_trinidad");
-		expect(await mark(id, "paid", 3_000, share.id)).toEqual({ kind: "changed" });
-		expect(await transferTotals()).toEqual([]);
-	});
+	it.each(["detail", "list"])(
+		"keeps the creditor consistent in %s when the payer changes during the read",
+		async (view) => {
+			const id = await owe(3_000);
+			afterFirstRead(async () => {
+				const changed = (
+					await updateExpense(
+						TEST_HOUSEHOLD_ID,
+						id,
+						{
+							...fields(6_000),
+							paidByParticipantId: "participant_trinidad",
+							participantIds: [ANA.participantId, "participant_trinidad"],
+							resetPaidReimbursements: false,
+						},
+						{ householdRole: "member", source: "session", userId: "user_camila" },
+					)
+				).unwrap();
+				expect(changed.kind).toBe("updated");
+			});
+			const expense =
+				view === "detail"
+					? (await detail(id)).expense
+					: (await listExpenses({ payer: CREDITOR }, { householdId: TEST_HOUSEHOLD_ID })).unwrap()
+							.expenses[0];
+			expect(expense?.payer.id).toBe(CREDITOR);
+			const share = expense.shares.find(({ participant }) => participant.id === ANA.participantId)!;
+			expect(share.paidToParticipantId).toBe(expense.payer.id);
+			expect((await detail(id)).expense.payer.id).toBe("participant_trinidad");
+			expect(await mark(id, "paid", 3_000, share.id)).toEqual({ kind: "changed" });
+			expect(await transferTotals()).toEqual([]);
+		},
+	);
 
 	it("does not pay a new creditor with a confirmation given for the previous one", async () => {
 		const id = await owe(1_000);

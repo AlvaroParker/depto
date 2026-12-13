@@ -306,11 +306,10 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 function sharesStatement(
 	database: D1Database,
 	householdId: string,
-	expenseIds: string[],
+	expense: string | { sql: string; bindings: unknown[] },
 	reviewFiles = false,
 ) {
-	// The caller selects active or deleted expenses. Bind the page as one value
-	// so a full page of 100 IDs still has room for the household constraint.
+	const selection = typeof expense === "string" ? { sql: "?", bindings: [expense] } : expense;
 	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
@@ -326,10 +325,10 @@ function sharesStatement(
 			 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?
 			 JOIN participants p ON p.id = s.participant_id
 			 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
-			 WHERE s.expense_id IN (SELECT value FROM json_each(?))
+			 WHERE s.expense_id IN (${selection.sql})
 			 ORDER BY p.sort_order ASC`,
 		)
-		.bind(householdId, JSON.stringify(expenseIds));
+		.bind(householdId, ...selection.bindings);
 }
 
 async function groupShares(rows: ShareRow[]) {
@@ -358,7 +357,7 @@ async function findExpense(
 				`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
 			)
 			.bind(householdId, id),
-		sharesStatement(database, householdId, [id], reviewFiles),
+		sharesStatement(database, householdId, id, reviewFiles),
 		expenseReimbursementsStatement(database, householdId, id),
 		previousPaymentProofsStatement(database, householdId, id),
 	]);
@@ -776,27 +775,28 @@ export async function listExpenses(
 			);
 		}
 		const whereSql = where.join(" AND ");
-		const countRow = await database
-			.prepare(`SELECT COUNT(*) AS total FROM expenses e WHERE ${whereSql}`)
-			.bind(...bindings)
-			.first<{ total: number }>();
-		const result = await database
-			.prepare(
-				`${expenseSelect()}
-				 WHERE ${whereSql}
-				 ORDER BY ${context.latestDeletionFirst ? "e.deleted_at DESC, " : ""}e.expense_date DESC, e.created_at DESC, e.id DESC
-				 LIMIT ? OFFSET ?`,
-			)
-			.bind(...bindings, pageSize, (page - 1) * pageSize)
-			.all<ExpenseRow>();
-		const ids = result.results.map((expense) => expense.id);
-		const shares = await groupShares(
-			ids.length
-				? (await sharesStatement(database, context.householdId, ids).all<ShareRow>()).results
-				: [],
-		);
+		// Resolve the same ordered page inside one snapshot. A payer correction can
+		// change both which expenses match the filter and every share on the page.
+		const pageSql = `WHERE ${whereSql}
+			ORDER BY ${context.latestDeletionFirst ? "e.deleted_at DESC, " : ""}e.expense_date DESC, e.created_at DESC, e.id DESC
+			LIMIT ? OFFSET ?`;
+		const pageBindings = [...bindings, pageSize, (page - 1) * pageSize];
+		const [count, headers, parts] = await database.batch<unknown>([
+			database
+				.prepare(`SELECT COUNT(*) AS total FROM expenses e WHERE ${whereSql}`)
+				.bind(...bindings),
+			database.prepare(`${expenseSelect()} ${pageSql}`).bind(...pageBindings),
+			sharesStatement(database, context.householdId, {
+				sql: `SELECT e.id FROM expenses e ${pageSql}`,
+				bindings: pageBindings,
+			}),
+		]);
+		const shares = await groupShares(parts.results as ShareRow[]);
+		const countRow = count.results[0] as { total: number } | undefined;
 		return {
-			expenses: result.results.map((expense) => mapSummary(expense, shares.get(expense.id) ?? [])),
+			expenses: (headers.results as ExpenseRow[]).map((expense) =>
+				mapSummary(expense, shares.get(expense.id) ?? []),
+			),
 			page,
 			pageSize,
 			total: countRow?.total ?? 0,
