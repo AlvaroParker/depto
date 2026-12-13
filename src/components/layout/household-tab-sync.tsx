@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { Activity, type ReactNode, useEffect, useState, useTransition } from "react";
 
 const CHANNEL_NAME = "depto-household";
 
@@ -31,7 +31,11 @@ export function HouseholdTabSync({
 	children: ReactNode;
 }) {
 	const router = useRouter();
-	const [destination, setDestination] = useState<"/" | "/login" | null>(null);
+	const [originalAccount] = useState(accountId);
+	const [checking, startCheck] = useTransition();
+	const [redirect, setDestination] = useState<"/" | "/login" | null>(null);
+	// A refresh can identify the new person before the other tab announces its account.
+	const destination = redirect ?? (originalAccount !== accountId ? "/" : null);
 
 	useEffect(() => {
 		if (destination) {
@@ -57,7 +61,9 @@ export function HouseholdTabSync({
 			if (typeof data !== "object" || !data) return;
 			if ("session" in data) {
 				if (data.session === "signed-out") setDestination("/login");
-				if (data.session === "signed-in") setDestination("/");
+				// Hide the previous session while the server identifies the account. A
+				// renewal in the same household keeps unsaved work, including selected files.
+				if (data.session === "signed-in") startCheck(() => router.refresh());
 			} else if (
 				"accountId" in data &&
 				typeof data.accountId === "string" &&
@@ -85,6 +91,13 @@ export function HouseholdTabSync({
 			</p>
 		</main>
 	) : (
-		children
+		<>
+			{checking ? (
+				<p role="status" className="p-6">
+					Comprobando la sesión…
+				</p>
+			) : null}
+			<Activity mode={checking ? "hidden" : "visible"}>{children}</Activity>
+		</>
 	);
 }

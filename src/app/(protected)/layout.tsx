@@ -12,12 +12,9 @@ export default async function ProtectedLayout({ children }: { children: React.Re
 	if (context.kind === "anonymous") redirect("/login");
 	const membership = context.kind === "household" ? context.membership : null;
 	return (
-		<HouseholdTabSync
-			accountId={context.account.id}
-			householdId={membership?.householdId ?? null}
-			key={context.account.id}
-		>
+		<HouseholdTabSync accountId={context.account.id} householdId={membership?.householdId ?? null}>
 			<AppShell
+				key={context.account.id}
 				membership={membership}
 				membershipCount={context.kind === "no_household" ? 0 : context.memberships.length}
 				user={context.account}

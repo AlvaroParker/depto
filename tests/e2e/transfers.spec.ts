@@ -117,7 +117,7 @@ async function asTrinidad(browser: Browser, run: (page: Page) => Promise<void>):
 	await context.close();
 }
 
-test("drops an open transfer draft when another account signs into the same household", async ({
+test("keeps an open transfer draft only when the same account signs in again", async ({
 	page,
 	context,
 }) => {
@@ -131,6 +131,13 @@ test("drops an open transfer draft when another account signs into the same hous
 	});
 	await expect(page.getByText("privado.png")).toBeVisible();
 	const other = await context.newPage();
+	// An expired session can be renewed in another tab without changing the person or house.
+	await context.clearCookies();
+	await signIn(other, "alvaro");
+	await expect(other.getByText(/@alvaro/)).toBeAttached();
+	await expect(page.getByText("privado.png")).toBeVisible();
+	await expect(page.getByLabel("Monto transferido")).toHaveValue("3500");
+
 	await context.clearCookies();
 	await signIn(other, "camila");
 	await expect(page).toHaveURL("/");
