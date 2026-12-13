@@ -112,7 +112,7 @@ qué deudas volverían a contar antes de restaurarlo. También puedes usar la he
 
 ### Antes de migrar
 
-Antes de aplicar `0030`, verifica que esté en servicio el Worker de `f8824b12` o uno posterior
+Antes de aplicar `0030`, verifica que esté en servicio el Worker de `ca43a360` o uno posterior
 compatible con `0029`. La primera consulta debe devolver cero. Si hay aplicaciones posteriores,
 detén la migración y revisa su origen antes de reconstruir el registro.
 
@@ -158,10 +158,13 @@ revisar y volver a registrar a mano lo que se perdió.
 
 ### Migrar y publicar
 
-La versión `f8824b12` es la más antigua a la que puedes volver. Reconoce el reparto original por
-`applied_at IS NULL` y limita los comprobantes de transferencia a las dos partes. Versiones
-anteriores pueden incluir archivos privados en las descargas de otros administradores, permitir
-que otros integrantes los lean por MCP o contar dos veces un monto reasignado al reintentar.
+La versión `ca43a360` es la más antigua a la que puedes volver. Reconoce el reparto original por
+`applied_at IS NULL`, limita los comprobantes de transferencia a las dos partes y rechaza las
+confirmaciones que no puede verificar. Con versiones anteriores, una pestaña abierta o un
+asistente puede registrar otro pago al intentar reutilizar dinero que ya se aplicó a otro gasto.
+Algunas versiones también permiten que otras personas vean archivos privados por MCP o en las
+descargas de la casa. Después de volver a la versión anterior, pide que recarguen las pestañas
+abiertas y esperen a la versión nueva para decidir cómo aplicar dinero ya registrado.
 
 El Worker anterior reconoce los reintentos de pagos exactos por MCP aunque se hayan registrado
 con fecha. Puede recuperar la respuesta original, pero no verifica la fecha. Si el pago es nuevo,
@@ -200,9 +203,11 @@ se reabriera a mitad de camino se quedaría sin transferencia.
 
 La versión anterior del Worker sigue leyendo y escribiendo después de migrar, también sobre los pagos
 antiguos. Los disparadores de la base registran sus pagos, liberan el dinero al reabrir o corregir
-una parte y conservan los comprobantes reemplazados. Si vuelves a `f8824b12`, los comprobantes
+una parte y conservan los comprobantes reemplazados. Si vuelves a `ca43a360`, los comprobantes
 adicionales que se guardaron solo en el registro nuevo siguen en R2. Podrás consultarlos de nuevo
-cuando vuelvas a publicar el Worker de `0030`.
+cuando vuelvas a publicar el Worker de `0030`. Mientras tanto, una consulta por `proofId`
+devuelve `PROOF_HISTORY_UNAVAILABLE`. Conserva el identificador para volver a consultar el mismo
+archivo. Si solo envías `shareId`, recibirás el comprobante actual, que puede ser otro.
 
 ### Qué se reconstruye
 

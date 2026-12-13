@@ -93,9 +93,14 @@ aplicarles parte del descuento global y cambiar cuánto debe cada persona.
 
 La migración `0029` permite distinguir el reparto original de una transferencia de sus aplicaciones
 posteriores. Los registros existentes conservan sus importes y quedan con `applied_at` en `NULL`.
-Antes de aplicar `0030`, despliega y verifica el Worker de `f8824b12` o uno posterior compatible
-con `0029`. Es la versión más antigua a la que puedes volver sin duplicar el dinero reasignado
-en un reintento ni dar acceso a comprobantes privados en MCP o en las copias de la casa.
+Antes de aplicar `0030`, despliega y verifica el Worker de `ca43a360` o uno posterior compatible
+con `0029`. Es la versión más antigua a la que puedes volver. Protege los comprobantes privados
+en MCP y en las copias de la casa, y rechaza las confirmaciones que no puede verificar.
+Las versiones anteriores pueden registrar otro pago al intentar reutilizar dinero ya enviado.
+Si vuelves a esta versión, recarga las pestañas abiertas y actualiza las herramientas de tu
+asistente con `tools/list`. Para recuperar un pago, conserva la misma clave y los mismos datos.
+Espera a que se publique de nuevo la versión actual para consultar fechas, anulaciones y
+comprobantes anteriores. Consulta la [guía de recuperación](docs/transfer-ledger.md#migrar-y-publicar).
 
 Desde `0030`, Depto conserva los comprobantes de pago reemplazados.
 Consulta [cómo actualizar y comprobar el registro de
