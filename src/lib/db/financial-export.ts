@@ -4,6 +4,7 @@ import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
+import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 
 export type ExportScope = "personal" | "household";
 export type ExportRow = Record<string, number | string | null>;
@@ -156,7 +157,8 @@ const tables = {
 		r.amount_minor AS monto_clp, r.created_at AS fecha, r.paid_on AS fecha_pago,
 		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
 		t.applied_minor AS aplicado_clp, t.held_minor AS retenido_clp, t.unapplied_minor AS sin_aplicar_clp,
-		r.voided_at AS anulada, voider.id AS anulada_por
+		r.voided_at AS anulada, voider.id AS anulada_por,
+		CASE WHEN r.evidence = 'reconstructed_unverified' THEN r.idempotency_key END AS confirmationKey
 		FROM selected_transfers r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 		LEFT JOIN participants recorder ON recorder.household_id = r.household_id AND recorder.user_id = r.user_id
 		LEFT JOIN participants voider ON voider.household_id = r.household_id AND voider.user_id = r.voided_by_user_id
@@ -278,6 +280,15 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		if (data.gastos.some((expense) => expense.moneda !== "CLP")) {
 			throw new UnsupportedExportCurrency("Only CLP amounts can be included in this export.");
 		}
+		// The currency check covers every selected allocation, even released ones. Decode the
+		// historical total here so neither the snapshot nor its serializers see the retry key.
+		data.transferencias = data.transferencias.map(({ confirmationKey, ...row }) => ({
+			...row,
+			monto_original_clp:
+				typeof confirmationKey === "string"
+					? confirmedBulkTransferAmount(confirmationKey, Number(row.monto_clp))
+					: row.monto_clp,
+		}));
 		data.comprobantes = history.results;
 		if (!household) {
 			filterPersonalPayments(data, actor.participantId);

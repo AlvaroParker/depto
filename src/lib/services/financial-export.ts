@@ -107,14 +107,21 @@ En transferencias.csv, fecha indica cuándo se registró el pago. fecha_pago es 
 en que se movió el dinero y queda en blanco si se desconoce. El origen puede ser un
 monto exacto (exact), una cuota marcada como pagada (mark), un pago grupal (bulk) o
 una cuota ya pagada al crear el gasto (initial). La evidencia distingue los registros
-originales (recorded) de los reconstruidos (reconstructed). Si aparece
-reconstructed_unverified, el pago original pudo ser mayor.
+originales (recorded) de los reconstruidos (reconstructed).
+
+monto_clp es la parte documentada del pago. monto_original_clp indica el total
+original y queda en blanco (null en datos.json) si se desconoce. Cuando la evidencia
+es reconstructed_unverified, el pago pudo ser mayor que la parte documentada.
+Si se confirmaron $900 y solo se conservan registros por $500, usa los $500 para
+cuadrar las cuentas. Se desconoce qué pasó con la diferencia.
 
 En cada transferencia vigente, monto_clp se divide en aplicado_clp, retenido_clp
 (gastos eliminados) y sin_aplicar_clp. Solo el primero reduce deudas. Las anuladas
-conservan el monto original para consulta. En aplicaciones.csv cada aplicación tiene
-su propio id, incluso si vuelve al mismo gasto. reaplicada vale 1 cuando se usó dinero
-liberado. por_marca vale 1 si ese monto se aplicó al marcar la cuota completa como pagada.
+se conservan para consulta y no afectan los saldos.
+
+En aplicaciones.csv cada aplicación tiene su propio id, incluso si vuelve al mismo
+gasto. reaplicada vale 1 cuando se usó dinero liberado. por_marca vale 1 si ese
+monto se aplicó al marcar la cuota completa como pagada.
 Ese dato no cambia aunque después se corrija otro pago de la misma cuota.
 Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
 vacío en pagos antiguos. Los campos que identifican a las personas remiten a participantes.csv.

@@ -4,6 +4,7 @@ import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { findExpenseById, updateExpense } from "@/lib/db/expenses";
+import { readFinancialExport, UnsupportedExportCurrency } from "@/lib/db/financial-export";
 import { findReimbursementProof } from "@/lib/db/reimbursements";
 import {
 	findSimilarTransfers,
@@ -499,6 +500,46 @@ describe("backfill of payments made before the transfer ledger", () => {
 			amountMinor: 500,
 			originalAmountMinor: 900,
 			unappliedMinor: 500,
+		});
+	});
+
+	it("exports the confirmed total without adding undocumented money to the ledger", async () => {
+		const mixed = await readFinancialExport(ALVARO, "personal", database);
+		expect(mixed.err && mixed.val.cause).toBeInstanceOf(UnsupportedExportCurrency);
+
+		// Use a peso-only copy of the fixture for the two export scopes.
+		await database.batch([
+			database.prepare("UPDATE expenses SET currency = 'CLP' WHERE currency = 'USD'"),
+			database
+				.prepare("UPDATE participants SET role = 'admin' WHERE id = ?")
+				.bind(ALVARO.participantId),
+		]);
+		const exported = async (scope: "personal" | "household") => {
+			const snapshot = (await readFinancialExport(ALVARO, scope, database)).unwrap()!;
+			expect(JSON.stringify(snapshot)).not.toContain(PARTIAL_BULK);
+			return snapshot.data.transferencias;
+		};
+		const personal = await exported("personal");
+		const partial = personal.find((row) => row.monto_clp === 500)!;
+		expect(partial).toMatchObject({
+			monto_original_clp: 900,
+			aplicado_clp: 500,
+			retenido_clp: 0,
+			sin_aplicar_clp: 0,
+		});
+		expect(personal.find((row) => row.monto_clp === 150)).toMatchObject({
+			monto_original_clp: null,
+		});
+		expect(personal.find((row) => row.id === "exact")).toMatchObject({ monto_original_clp: 100 });
+
+		await setStatus("share-bulk-left", "pending", LATER);
+		const household = await exported("household");
+		expect(household.find((row) => row.id === partial.id)).toMatchObject({
+			monto_clp: 500,
+			monto_original_clp: 900,
+			aplicado_clp: 0,
+			retenido_clp: 0,
+			sin_aplicar_clp: 500,
 		});
 	});
 
