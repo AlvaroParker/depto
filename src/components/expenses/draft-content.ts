@@ -1,11 +1,20 @@
+import { decisionIds, type PaymentDecision } from "@/components/expenses/draft-payments";
 import type {
 	ExpenseFieldValues,
 	FormExtras,
 	UnusedReceipt,
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
+import type { Participant } from "@/lib/types/participant";
 import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
-import { mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
+import {
+	changedObligations,
+	DEBT_FIELDS,
+	manualAmounts,
+	unsettledMarks,
+} from "@/lib/util/expense-shares";
+import { createId } from "@/lib/util/ids";
+import { isBlankLine, mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -13,6 +22,7 @@ export type DraftField = keyof ExpenseDraftContent;
 export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
+	lineName?: { id: string; name: string };
 	/** Parts of the receipt decided here. Its other lines are decided apart. */
 	receipt?: { lineIds: string[]; order: ReadonlyMap<string, number> } | "discount";
 }
@@ -29,21 +39,13 @@ export interface DraftComparison {
 const manualSplit = ({ itemization, splitMode }: ExpenseDraftContent) =>
 	!itemization && splitMode !== "equal";
 
-/** A stored draft the way the form shows it, so opening one never looks like a change. */
+/** Keep the stored manual amounts intact, including partial or conflicting older entries. */
 export function storedContent({ content }: ExpenseDraft): ExpenseDraftContent {
-	const amounts = new Map(
-		content.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-	);
 	return {
 		...content,
 		amountMinor: content.amountMinor || null,
-		shareAllocations:
-			content.splitMode === "equal"
-				? []
-				: content.participantIds.map((participantId) => ({
-						participantId,
-						shareAmountMinor: amounts.get(participantId) ?? 0,
-					})),
+		// An unfinished allocation needs an explicit amount, even when it will be zero.
+		shareAllocations: content.splitMode === "equal" ? [] : content.shareAllocations,
 	};
 }
 
@@ -60,9 +62,7 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",
 		sendEmailNotifications: content.sendEmailNotifications,
-		shareAmounts: Object.fromEntries(
-			content.shareAllocations.map((share) => [share.participantId, share.shareAmountMinor]),
-		),
+		shareAmounts: manualAmounts(content),
 		splitMode: content.splitMode,
 	};
 }
@@ -89,7 +89,7 @@ function sameLines(
 ): boolean {
 	if (!left || !right) return left === right;
 	return (
-		left.discountMinor === right.discountMinor &&
+		(left.discountMinor ?? 0) === (right.discountMinor ?? 0) &&
 		left.items.length === right.items.length &&
 		left.items.every((line, index) => {
 			const other = right.items[index];
@@ -117,34 +117,96 @@ export function changedFields(
 	);
 }
 
+/**
+ * What a save sends. The server does not move payment marks to other amounts by itself, so a change
+ * to the division also says who is marked in the form, even when they are the same people.
+ */
+export function draftPatch(
+	content: ExpenseDraftContent,
+	stored: ExpenseDraftContent,
+): Partial<ExpenseDraftContent> {
+	const patch = changedFields(content, stored);
+	// The server may have confirmed a later manual split while this receipt
+	// was already being edited. Receipt saves never change the hidden split.
+	if (content.itemization) {
+		delete patch.splitMode;
+		delete patch.shareAllocations;
+	} else if (stored.splitMode === "equal" && content.splitMode !== "equal") {
+		// An equal split hides any manual amounts left in storage. Switching back
+		// must replace those too, even when every input was deliberately cleared.
+		patch.shareAllocations = content.shareAllocations;
+	}
+	const { initialPaidParticipantIds } = content;
+	return initialPaidParticipantIds.length > 0 && DEBT_FIELDS.some((field) => field in patch)
+		? { ...patch, initialPaidParticipantIds }
+		: patch;
+}
+
 export function sameReceipt(left: ExpenseDraft, right: ExpenseDraft): boolean {
 	return (
+		left.receipt?.uploadId === right.receipt?.uploadId &&
 		left.receipt?.filename === right.receipt?.filename &&
+		left.receipt?.contentType === right.receipt?.contentType &&
 		left.receipt?.sizeBytes === right.receipt?.sizeBytes
 	);
 }
 
-/** Only one PATCH can win on a version. Retrying from that version keeps the same edit ID. */
+/** Only one PATCH can win on a version. Keep its choices distinct from later decisions. */
 export interface DraftEdit {
 	id: string;
 	from: ExpenseDraft;
+	reviewedPayments: PaymentDecision[];
+	earlier?: ReadonlyMap<string, PaymentDecision[]>;
+	/** A name restored after submission is no longer an independent rename. */
+	renamedLines: ReadonlySet<string>;
 	/** A field restored to its original value can be an intentional reversal of an uncertain write. */
 	fields: DraftField[];
 }
 
-export function holdsEdit(draft: ExpenseDraft, edit?: DraftEdit): boolean {
-	return Boolean(edit && draft.version === edit.from.version + 1 && draft.lastEditId === edit.id);
+export function submittedEdit(
+	from: ExpenseDraft,
+	sent: ExpenseDraftContent,
+	decisions: PaymentDecision[],
+	previous?: DraftEdit,
+): DraftEdit {
+	const stored = storedContent(from);
+	const changed = Object.keys(changedFields(sent, stored)) as DraftField[];
+	const renamedLines = new Set(previous?.renamedLines);
+	if (changed.includes("itemization")) {
+		const labels = new Map<string, string>();
+		for (const item of sent.itemization?.items ?? []) {
+			if (item.id) labels.set(item.id, item.label);
+		}
+		for (const line of stored.itemization?.items ?? []) {
+			if (line.id && labels.has(line.id) && labels.get(line.id) !== line.label)
+				renamedLines.add(line.id);
+		}
+		// A submitted name alone is not evidence that we tried to change any price or share.
+		if (sameField("itemization", withNames(stored, labels), sent))
+			changed.splice(changed.indexOf("itemization"), 1);
+	}
+	// A retry can have different decisions even when the patch is identical.
+	// Only attempts on this version can still win.
+	const retry = previous?.from.version === from.version ? previous : undefined;
+	const reuse = retry && retry.reviewedPayments === decisions;
+	return {
+		id: reuse ? retry.id : createId(),
+		earlier:
+			retry && !reuse
+				? new Map(retry.earlier).set(retry.id, retry.reviewedPayments)
+				: retry?.earlier,
+		from,
+		renamedLines,
+		reviewedPayments: decisions,
+		fields: [...new Set([...(previous?.fields ?? []), ...changed])],
+	};
 }
 
-/** What decides how much each person owes, and to whom. */
-const DEBT = [
-	"amountMinor",
-	"paidByParticipantId",
-	"participantIds",
-	"itemization",
-	"splitMode",
-	"shareAllocations",
-] as const satisfies DraftField[];
+/** An empty list confirms an edit with no payment choices. Undefined means no matching write. */
+export function confirmedPayments(draft: ExpenseDraft, edit?: DraftEdit) {
+	if (!edit || draft.version !== edit.from.version + 1 || !draft.lastEditId) return;
+	return draft.lastEditId === edit.id ? edit.reviewedPayments : edit.earlier?.get(draft.lastEditId);
+}
 
 const SPLIT = ["itemization", "splitMode", "shareAllocations"] as const satisfies DraftField[];
 const PEOPLE_LABEL = "Entre quiénes se divide";
@@ -183,6 +245,7 @@ function fieldGroups(
 	base: ExpenseDraftContent,
 	mine: ExpenseDraftContent,
 	theirs: ExpenseDraftContent,
+	paymentDisputed: boolean,
 ): DraftFieldGroup[] {
 	const manual = [mine, theirs].filter(manualSplit);
 	const open = manual.some((content) => content.splitMode === "open");
@@ -192,10 +255,11 @@ function fieldGroups(
 	const split: DraftField[] = [...SPLIT];
 	const paid: DraftField[] = ["initialPaidParticipantIds"];
 	const paidApart =
-		[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0) ||
-		DEBT.every((field) => sameField(field, mine, theirs));
+		(!paymentDisputed &&
+			[mine, theirs].every((content) => content.initialPaidParticipantIds.length === 0)) ||
+		DEBT_FIELDS.every((field) => sameField(field, mine, theirs));
 	const money: DraftFieldGroup[] = !paidApart
-		? [{ fields: [...DEBT, ...paid], label: "Monto, división y quién ya pagó" }]
+		? [{ fields: [...DEBT_FIELDS, ...paid], label: "Monto, división y quién ya pagó" }]
 		: [
 				...(manual.length === 0
 					? [
@@ -231,25 +295,202 @@ function fieldGroups(
 	];
 }
 
+function householdOrder(...groups: Participant[][]) {
+	return [
+		...new Set(
+			groups
+				.flat()
+				.sort((a, b) => a.sortOrder - b.sortOrder)
+				.map(({ id }) => id),
+		),
+	];
+}
+
+/** Identical checkboxes can refer to different payments. Compare the amount,
+ * creditor and paid status for each decision, ignoring unrelated edits. */
+function paymentChanges(
+	left: ExpenseDraftContent,
+	right: ExpenseDraftContent,
+	ids: string[],
+	order: string[],
+) {
+	const changed = new Set(
+		changedObligations(left, right, ids, order).map(({ participantId }) => participantId),
+	);
+	for (const id of ids) {
+		if (
+			left.initialPaidParticipantIds.includes(id) !== right.initialPaidParticipantIds.includes(id)
+		)
+			changed.add(id);
+	}
+	return changed;
+}
+
+/** A rename can travel with a different price or payment in either direction.
+ * Never infer an identity from a position, or change whether a row is blank. */
+function independentNames(
+	base: ExpenseDraftContent,
+	local: ExpenseDraftContent,
+	stored: ExpenseDraftContent,
+	edit?: DraftEdit,
+	unseen = false,
+) {
+	const labels = new Map<string, string>();
+	const mine: DraftFieldGroup[] = [];
+	const theirs: DraftFieldGroup[] = [];
+	const receipts = [base, local, stored].map((c) => c.itemization?.items ?? []);
+	const [before, own, latest] = receipts.map(
+		(items) => new Map(items.map((item) => [item.id, item])),
+	);
+	// A single competing revision rules out our submitted name winning it.
+	// Protect reversals and unseen revisions even if a product has since been
+	// removed or reordered and can no longer be merged by name.
+	const disputed = new Set<string>();
+	for (const id of edit?.renamedLines ?? []) {
+		const left = own.get(id)?.label;
+		if (left !== latest.get(id)?.label && (left === before.get(id)?.label || unseen))
+			disputed.add(id);
+	}
+	const names = { labels, mine, theirs, disputed: disputed.size > 0 };
+	if (
+		[before, own, latest].some(
+			(lines, i) => lines.has(undefined) || lines.size !== receipts[i].length,
+		)
+	)
+		return names;
+	// Order decides discount pesos. Show the original alternatives for a reorder.
+	const numbers = lineNumbers(base, stored, local);
+	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
+		return names;
+	for (const [id, originalLine] of before) {
+		const localLine = own.get(id);
+		const savedLine = latest.get(id);
+		if (
+			!id ||
+			!localLine ||
+			!savedLine ||
+			[originalLine, localLine, savedLine].some((item) => isBlankLine(item))
+		)
+			continue;
+		const { label: original } = originalLine;
+		const { label: left } = localLine;
+		const { label: right } = savedLine;
+		if (left === right) {
+			if (left !== original) labels.set(id, left);
+			continue;
+		}
+		if (disputed.has(id)) continue;
+		if (left !== original && right !== original) continue;
+		const changed = left !== original ? mine : theirs;
+		const name = left !== original ? left : right;
+		if (!name && [localLine, savedLine].some((line) => isBlankLine({ ...line, label: name })))
+			continue;
+		labels.set(id, name);
+		changed.push({ fields: [], label: "Nombre de la línea", lineName: { id, name } });
+	}
+	return names;
+}
+
+function withNames(content: ExpenseDraftContent, labels: Map<string, string>) {
+	const receipt = content.itemization;
+	if (!receipt || !labels.size) return content;
+	const items = receipt.items.map((item) => {
+		const label = item.id ? labels.get(item.id) : undefined;
+		return label !== undefined && label !== item.label ? { ...item, label } : item;
+	});
+	return { ...content, itemization: { ...receipt, items } };
+}
+
 /** The open form, conflict choices and Back must agree about which edits need a decision. */
 export function compareRevisions(
 	opened: ExpenseDraft,
-	mine: ExpenseDraftContent,
+	local: ExpenseDraftContent,
 	latest: ExpenseDraft,
 	edit?: DraftEdit,
-): DraftComparison {
+	reviewedPayments: string[] = [],
+	people: Participant[] = [],
+) {
 	const original = storedContent(opened);
-	const base = edit ? storedContent(edit.from) : original;
-	const theirs = storedContent(latest);
+	const prior = edit && edit.from.version !== opened.version ? storedContent(edit.from) : original;
+	const saved = storedContent(latest);
+	const unseen = Boolean(edit && latest.version > edit.from.version + 1);
+	const names = independentNames(prior, local, saved, edit, unseen);
+	const mine = withNames(local, names.labels);
+	const base = withNames(prior, names.labels);
+	const theirs = withNames(saved, names.labels);
 	// If there are unseen revisions we cannot tell whether a collaborator undid our
 	// edit. With one new revision, only a change since opening or confirming it matters.
-	const disputed = edit?.fields.filter(
-		(field) =>
-			latest.version > edit.from.version + 1 ||
-			!sameField(field, original, base) ||
-			!sameField(field, base, theirs),
+	const disputed =
+		edit?.fields.filter(
+			(field) => unseen || !sameField(field, original, prior) || !sameField(field, base, theirs),
+		) ?? [];
+	if (names.disputed) disputed.push("itemization");
+	const order = householdOrder(
+		people,
+		opened.participants,
+		edit?.from.participants ?? [],
+		latest.participants,
 	);
-	return compareDrafts(base, mine, theirs, disputed);
+	const payments = paymentChanges(
+		mine,
+		theirs,
+		[
+			...new Set([
+				...mine.initialPaidParticipantIds,
+				...theirs.initialPaidParticipantIds,
+				...reviewedPayments,
+			]),
+		],
+		order,
+	);
+	if (payments.size) {
+		// Ask again only if the stored obligation actually moved since the last
+		// choice. The amount could instead have changed solely in this editor.
+		const moved = paymentChanges(base, theirs, [...payments], order);
+		const converged =
+			DEBT_FIELDS.every((field) => sameField(field, mine, theirs)) &&
+			DEBT_FIELDS.some((field) => !sameField(field, base, theirs));
+		// Two people who independently finished the same division still need
+		// to agree on a prior mark that could not settle the new amount.
+		if (
+			reviewedPayments.some(
+				(id) =>
+					moved.has(id) ||
+					(converged && base.initialPaidParticipantIds.includes(id) && payments.has(id)),
+			) ||
+			(converged &&
+				unsettledMarks(base, mine, order).some(({ participantId }) => payments.has(participantId)))
+		)
+			disputed.push("initialPaidParticipantIds");
+	}
+	let comparison = compareDrafts(base, mine, theirs, disputed);
+	// Even if the other editor didn't change this person's share, their discount
+	// or participant changes may affect the lines we assigned here. Check the
+	// actual combined result before offering to save it or restoring it on Back.
+	if (reviewedPayments.length && !disputed.includes("initialPaidParticipantIds")) {
+		const combined = mergeDrafts(mine, theirs, comparison.mine);
+		const changed = paymentChanges(mine, combined, reviewedPayments, order);
+		// With competing line choices there isn't a single proposed combination.
+		// Keep those alternatives intact so picking a line can't change a reviewed share.
+		const splitChoice = comparison.overlapping.some(
+			(group) => group.receipt || DEBT_FIELDS.some((field) => group.fields.includes(field)),
+		);
+		if (changed.size || splitChoice) {
+			for (const id of splitChoice ? reviewedPayments : changed) payments.add(id);
+			comparison = compareDrafts(base, mine, theirs, [...disputed, "initialPaidParticipantIds"]);
+		}
+	}
+	comparison.mine.push(...names.mine);
+	comparison.theirs.push(...names.theirs);
+	const chosePayments = comparison.overlapping.some((group) =>
+		group.fields.includes("initialPaidParticipantIds"),
+	);
+	return {
+		...comparison,
+		local: mine,
+		remote: theirs,
+		paymentChoices: chosePayments ? [...payments] : [],
+	};
 }
 
 /** One number per line in all these versions, so a line has the same name wherever it appears. */
@@ -289,8 +530,7 @@ function compareReceipt(
 		!base.itemization ||
 		!mine.itemization ||
 		!theirs.itemization ||
-		mine.initialPaidParticipantIds.length ||
-		theirs.initialPaidParticipantIds.length ||
+		group.fields.includes("initialPaidParticipantIds") ||
 		!sameField("splitMode", mine, theirs) ||
 		!sameField("shareAllocations", mine, theirs)
 	)
@@ -338,11 +578,14 @@ function compareReceipt(
 			changedIn(latest, id),
 		);
 	}
-	if (mine.itemization.discountMinor !== theirs.itemization.discountMinor) {
+	const [originalDiscount, localDiscount, savedDiscount] = receipts.map(
+		(receipt) => receipt.discountMinor ?? 0,
+	);
+	if (localDiscount !== savedDiscount) {
 		record(
 			{ fields: [], label: "Descuento global", receipt: "discount" },
-			base.itemization.discountMinor !== mine.itemization.discountMinor,
-			base.itemization.discountMinor !== theirs.itemization.discountMinor,
+			originalDiscount !== localDiscount,
+			originalDiscount !== savedDiscount,
 		);
 	}
 	return true;
@@ -365,7 +608,12 @@ export function compareDrafts(
 		else if (!mineChanged) comparison.theirs.push(group);
 		else comparison.overlapping.push(group);
 	}
-	for (const group of fieldGroups(base, mine, theirs)) {
+	for (const group of fieldGroups(
+		base,
+		mine,
+		theirs,
+		disputed.includes("initialPaidParticipantIds"),
+	)) {
 		const differs = (left: ExpenseDraftContent, right: ExpenseDraftContent) =>
 			group.fields.some((field) => !sameField(field, left, right));
 		if (!differs(mine, theirs)) continue;
@@ -385,17 +633,26 @@ export function carryExtras(
 	extras: FormExtras | undefined,
 	mine: ExpenseDraftContent,
 	next: ExpenseDraftContent,
+	people: Participant[],
 ): FormExtras | undefined {
-	const sameDivision = ([...DEBT, "initialPaidParticipantIds"] as const).every((field) =>
+	if (!extras) return;
+	const sameDivision = ([...DEBT_FIELDS, "initialPaidParticipantIds"] as const).every((field) =>
 		sameField(field, mine, next),
 	);
-	return (
-		extras && {
-			...extras,
-			reopenedMarks: sameDivision ? extras.reopenedMarks : [],
-			unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
-		}
+	const changed = paymentChanges(
+		mine,
+		next,
+		decisionIds(extras.reviewedPayments),
+		householdOrder(people),
 	);
+	return {
+		...extras,
+		reopenedMarks: sameDivision ? extras.reopenedMarks : [],
+		reviewedPayments: extras.reviewedPayments.filter(
+			({ participantId }) => !changed.has(participantId),
+		),
+		unusedReceipt: next.itemization ? undefined : extras.unusedReceipt,
+	};
 }
 
 /**
@@ -462,7 +719,10 @@ export function mergeDrafts(
 				: theirs.itemization.items,
 		};
 	}
-	return merged;
+	const labels = new Map(
+		keepMine.flatMap(({ lineName }) => (lineName ? [[lineName.id, lineName.name] as const] : [])),
+	);
+	return withNames(merged, labels);
 }
 
 /** Puts what was written after `sent` on top of a newer stored version. The latest edit wins. */

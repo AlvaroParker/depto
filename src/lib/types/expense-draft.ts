@@ -76,7 +76,14 @@ export const ExpenseDraftPatchSchema = z
 		participantIds,
 		receiptType: optionalText(50),
 		sendEmailNotifications: z.boolean(),
-		shareAllocations: z.array(ExpenseShareAllocationSchema).max(MAX_DRAFT_PARTICIPANTS),
+		shareAllocations: z
+			.array(ExpenseShareAllocationSchema)
+			.max(MAX_DRAFT_PARTICIPANTS)
+			.refine(
+				(shares) =>
+					new Set(shares.map(({ participantId }) => participantId)).size === shares.length,
+				"Indica un solo monto por persona.",
+			),
 		splitMode: ExpenseSplitModeSchema,
 	})
 	.partial();
@@ -158,7 +165,13 @@ export interface ExpenseDraft extends ExpenseDraftSummary {
 	lastEditId?: string;
 	participants: DraftParticipant[];
 	publishedExpenseId: string | null;
-	receipt: { contentType: string; filename: string; sizeBytes: number } | null;
+	receipt: {
+		contentType: string;
+		filename: string;
+		sizeBytes: number;
+		/** Distinguishes replacement uploads, including ones with identical metadata. */
+		uploadId?: string;
+	} | null;
 	status: ExpenseDraftStatus;
 	version: number;
 }

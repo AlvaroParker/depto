@@ -17,7 +17,7 @@ import type { SessionUser } from "@/lib/types/user";
 
 export type ActorAuthenticationResult =
 	| { actor: AuthenticatedActor; kind: "authenticated" }
-	| { kind: "forbidden"; requiredScope: OAuthScope }
+	| { kind: "forbidden"; requestedScopes: OAuthScope[] }
 	| { households: HouseholdSummary[]; kind: "household_required" }
 	| { kind: "no_household" }
 	| { kind: "storage_error" }
@@ -69,11 +69,20 @@ export async function authenticateRequestActor(
 		if (principal.err) return { kind: "storage_error" };
 		if (!principal.val) return { kind: "unauthenticated" };
 		if (options.requiredScope && !principal.val.scopes.includes(options.requiredScope)) {
-			return { kind: "forbidden", requiredScope: options.requiredScope };
+			// A new consent replaces this grant, even if the current token has fewer scopes.
+			return {
+				kind: "forbidden",
+				requestedScopes: [
+					...principal.val.consentedScopes,
+					...principal.val.scopes,
+					options.requiredScope,
+				],
+			};
 		}
 		return {
 			actor: {
 				clientId: principal.val.clientId,
+				consentedScopes: new Set(principal.val.consentedScopes),
 				displayName: principal.val.displayName,
 				grantId: principal.val.grantId,
 				householdId: principal.val.householdId,

@@ -45,6 +45,9 @@ preferencias de la casa.
   enteros positivos. En montos fijos, cada valor entero está en CLP y las personas con valor
   nulo se dividen el saldo por igual. En partes iguales todos los valores son nulos.
   Los pesos sobrantes se asignan por mayor resto fraccional y, en empate, por orden de la casa.
+- La herramienta MCP `list_split_presets` usa esas tres funciones con el permiso `expenses:read`.
+  Para usar una división, copia juntos `participantIds`, `splitMode` y `shareAllocations` de su
+  `allocation` en un borrador o gasto con el mismo total. No crea ni cambia divisiones.
 - Para reutilizar la vista previa, pasa el catálogo y los datos
   actuales a `SplitPresetPicker`. Si falla la primera lectura, el usuario puede volver a
   intentarlo sin salir del gasto. Las personas con el mismo nombre conservan su número al

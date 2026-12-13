@@ -251,6 +251,7 @@ describe("OAuth reliability", () => {
 		for (const [scope, accountId, status] of [
 			["expenses:write", "user", 400],
 			["expenses:read offline_access", "user", 400],
+			["drafts:read", "user", 400],
 			["expenses:read", "another-user", 403],
 		] as const) {
 			const result = await decide(
@@ -279,6 +280,98 @@ describe("OAuth reliability", () => {
 			.bind(client.client_id)
 			.first<{ count: number }>();
 		expect(grants?.count).toBe(0);
+	});
+	it("adds draft access to an earlier connection only through a new consent", async () => {
+		const incomplete = await register(
+			new Request(`${origin}/oauth/register`, {
+				method: "POST",
+				body: JSON.stringify({
+					client_name: "Borradores",
+					redirect_uris: ["https://client.example/callback"],
+					scope: "drafts:write expenses:write",
+				}),
+			}),
+		);
+		expect(await incomplete.json()).toMatchObject({
+			error: "invalid_scope",
+			error_description: expect.stringContaining("drafts:read"),
+		});
+		const data = await fixture();
+		// Migration 0015 gave every registration of the time exactly these scopes.
+		await bindings.database
+			.prepare("UPDATE oauth_clients SET scopes = ? WHERE id = ?")
+			.bind("expenses:read expenses:write offline_access reimbursements:write", data.client.id)
+			.run();
+		const issued = (await (await exchange(data.request())).json()) as {
+			access_token: string;
+			refresh_token: string;
+			scope: string;
+		};
+		expect(issued.scope).toBe("expenses:read offline_access");
+		const widened = await exchange(
+			new Request(`${origin}/oauth/token`, {
+				method: "POST",
+				body: new URLSearchParams({
+					client_id: data.client.id,
+					grant_type: "refresh_token",
+					refresh_token: issued.refresh_token,
+					resource: origin,
+					scope: "expenses:read drafts:read offline_access",
+				}),
+			}),
+		);
+		expect(await widened.json()).toMatchObject({ error: "invalid_scope" });
+
+		const requestConsent = async (scope: string) =>
+			decide(
+				new Request(`${origin}/oauth/authorize/decision`, {
+					method: "POST",
+					headers: { origin },
+					body: new URLSearchParams({
+						account_id: "user",
+						client_id: data.client.id,
+						code_challenge: await sha256Base64Url(verifier),
+						code_challenge_method: "S256",
+						decision: "approve",
+						household_id: TEST_HOUSEHOLD_ID,
+						redirect_uri: "https://client.example/callback",
+						resource: origin,
+						response_type: "code",
+						scope,
+						state: "upgrade",
+					}),
+				}),
+			);
+		const missingRead = await requestConsent("drafts:write expenses:write");
+		expect(missingRead.status).toBe(400);
+		expect(await missingRead.json()).toMatchObject({
+			error: "invalid_scope",
+			error_description: expect.stringContaining("drafts:read"),
+		});
+		expect((await listOAuthGrantsForUser("user", bindings.database)).unwrap()[0].scopes).toEqual([
+			"expenses:read",
+			"offline_access",
+		]);
+		const consent = await requestConsent("drafts:read drafts:write expenses:read offline_access");
+		expect(consent.status).toBe(303);
+		const upgraded = (await listOAuthGrantsForUser("user", bindings.database)).unwrap();
+		expect(upgraded).toHaveLength(1);
+		expect(upgraded[0].scopes).toEqual([
+			"drafts:read",
+			"drafts:write",
+			"expenses:read",
+			"offline_access",
+		]);
+		// The earlier token never gained anything. The consent that replaced its grant ended it.
+		expect(
+			(
+				await findAccessTokenPrincipal(
+					await sha256Base64Url(issued.access_token),
+					origin,
+					bindings.database,
+				)
+			).val,
+		).toBeNull();
 	});
 	it("rejects scope escalation without consuming a refresh token, and supports scope reduction", async () => {
 		const data = await fixture();

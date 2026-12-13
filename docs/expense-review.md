@@ -20,7 +20,7 @@ Two receipts with different folios, or two expenses that name different merchant
 Totals are compared in CLP. The same number in another currency is not the same total, but an exact
 fiscal match is reported in any currency. Each match says its `currency`.
 
-- **Where it runs.** Publishing a draft always checks. `POST /api/expenses` checks when the request
+- **Where it runs.** Publishing a draft always checks, in the app and through MCP. `POST /api/expenses` checks when the request
   carries `idempotencyKey` or `acknowledgedDuplicates`, as the browser form does. Clients that send
   neither keep the earlier behavior. `create_expense` in MCP does not change.
 - **Deliberate repeats.** The answer is `409 POSSIBLE_DUPLICATE` with the matches. The client repeats
@@ -117,6 +117,10 @@ here, because a payment recorded during the upload would stop it for no reason.
   `503 RECEIPT_UNCONFIRMED`. That can leave an unused object behind. `RECEIPT_NOT_SAVED` refers
   only to the current attempt. An earlier upload may still have succeeded. Declining an attachment
   clears the selected file so another save cannot upload it.
+- **Delayed writes.** An expense receipt or payment proof can still become referenced after a
+  database timeout. Keep the upload through an uncertain outcome, even if the first read finds
+  no reference. A definite refusal, including a membership rejection, allows cleanup. An
+  unanswered write that never commits can leave an unused private object.
 - **Other clients.** Without the header, the upload replaces any file, as before. MCP and the files
   attached while creating an expense do not change.
 

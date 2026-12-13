@@ -9,8 +9,8 @@
 
 ## OAuth smoke flow
 
-1. `POST /oauth/register` with a client name, exact callback URI, `grant_types=["authorization_code", "refresh_token"]`, and `scope="expenses:read expenses:write reimbursements:write offline_access"`.
-2. Open `/oauth/authorize` with the returned client ID, `response_type=code`, `state`, `scope=expenses:read expenses:write reimbursements:write offline_access`, the application-origin `resource`, and an S256 challenge.
+1. `POST /oauth/register` with a client name, exact callback URI, `grant_types=["authorization_code", "refresh_token"]`, and `scope="expenses:read expenses:write reimbursements:write offline_access drafts:read drafts:write"`.
+2. Open `/oauth/authorize` with the returned client ID, `response_type=code`, `state`, the same `scope`, the application-origin `resource`, and an S256 challenge.
 3. Sign in as any account with an active household membership, choose the household the connection may use, and approve the Spanish consent screen.
 4. Exchange the returned code at `/oauth/token` using the verifier, exact callback, and exact resource.
 5. Call `/api/dashboard` with `Authorization: Bearer ...`.
@@ -21,7 +21,7 @@
 
 1. Configure MCP Inspector with the public `/mcp` URL.
 2. Complete OAuth discovery and consent.
-3. Initialize and confirm exactly 29 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas.
+3. Initialize and confirm exactly 36 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas.
 4. Call `get_expense_reference_data` and verify the consented household ID and name, caller's
    participant and role, and scope-based capabilities. Switch households in the browser and verify
    the same connection still reports the consented household. Call balance, expense list, and
@@ -32,6 +32,14 @@
 8. Compare debt details and date-range reports with the web UI. Call `preview_pay_all_my_debt`, edit one of the listed expenses, and confirm `pay_all_my_debt` rejects the old token and returns a new preview. Pay with the new token, repeat the call, and confirm it returns the same payment. Only the caller's reviewed shares toward the selected person change.
 9. Confirm GET and DELETE `/mcp` return 405 and unauthenticated POST includes `resource_metadata` in `WWW-Authenticate`.
 10. Call `get_expense_comparison` for two explicit periods and verify peso/percentage changes. Call `get_expense_trends` across an empty month and verify the zero bucket. Call `get_my_spending_report` as two different users and confirm each receives their own shares and payments. Use read-only credentials for all three.
+11. Call `create_expense_draft` with receipt lines, a discount and a charge. Check the shares in
+    `review`, open `reviewUrl` while another household is selected in the browser, and confirm it
+    opens the draft in its own household. Edit it there, confirm the old version is refused, and
+    publish the current one twice. Both calls return the same `expenseId`.
+12. Publish a second draft with the same data and confirm `POSSIBLE_DUPLICATE`. Repeat with the
+    reviewed `expenseId`, `reason` and `version` of each match in `acknowledgedDuplicates`.
+13. Connect with only the first four scopes. Confirm the draft tools return `INSUFFICIENT_SCOPE`, then
+    connect again with the draft scopes and confirm they work.
 
 ## Quality gates
 

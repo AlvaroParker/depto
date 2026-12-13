@@ -8,6 +8,7 @@ import {
 	type PayableBulkPaymentPreview,
 } from "@/lib/db/bulk-payments";
 import { getBindings } from "@/lib/db/bindings";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import type { MemberActor } from "@/lib/types/actor";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
@@ -123,8 +124,9 @@ export async function payAllActorDebt(
 	if (paid.ok && paid.val) return Ok({ kind: "paid", payment: paid.val });
 
 	// Either the debt changed first, an identical confirmation won, or the database answer was lost.
-	// Read the committed state before reporting, and keep the upload only if a payment uses it.
-	if (proof) await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	// A lost answer can precede the commit. Only a confirmed refusal rules out a later reference.
+	if (proof && (paid.ok || isExpenseActorForbidden(paid.val.cause)))
+		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	const settled = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (settled.err) return settled;
 	if (settled.val.kind === "paid") return Ok(settled.val);

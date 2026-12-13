@@ -10,6 +10,9 @@ interface ConsentFormProps {
 }
 
 const scopeLabels: Record<string, string> = {
+	"drafts:read": "Ver tus borradores, incluso los privados, y los compartidos en la casa",
+	"drafts:write":
+		"Crear, editar, compartir y descartar borradores. Para publicarlos también necesita permiso para crear gastos",
 	"expenses:read": "Ver gastos, saldos, comprobantes y participantes",
 	"expenses:write": "Crear y modificar gastos y comprobantes",
 	"reimbursements:write": "Cambiar pagos, montos abiertos y comprobantes",
@@ -42,6 +45,16 @@ export function ConsentForm({
 				<p className="text-ink-muted mt-3">
 					Esta aplicación solicita permiso para actuar en tu nombre. Puedes desconectarla en
 					cualquier momento desde Ajustes.
+				</p>
+				<p className="text-ink-muted mt-4 text-sm">
+					Registro de la aplicación:{" "}
+					<code className="text-ink font-mono break-all" translate="no">
+						{fields.client_id}
+					</code>
+				</p>
+				<p className="text-ink-muted mt-1 text-xs">
+					Otra aplicación puede usar el mismo nombre. Este código público las distingue y también
+					aparece en Ajustes.
 				</p>
 				<h2 className="mt-6 text-sm font-bold">Permisos solicitados</h2>
 				<ul className="mt-3 space-y-2 text-sm">

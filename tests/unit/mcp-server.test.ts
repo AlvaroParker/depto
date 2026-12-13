@@ -12,6 +12,7 @@ import type { OAuthActor } from "@/lib/types/actor";
 
 const actor: OAuthActor = {
 	clientId: "client",
+	consentedScopes: new Set(["expenses:read", "expenses:write", "reimbursements:write"]),
 	displayName: "Alvaro",
 	grantId: "grant",
 	householdId: "household",
@@ -68,7 +69,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.1.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.2.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -109,6 +110,13 @@ describe("MCP server definition", () => {
 			"get_expense_comparison",
 			"get_expense_trends",
 			"get_my_spending_report",
+			"list_split_presets",
+			"list_expense_drafts",
+			"get_expense_draft",
+			"create_expense_draft",
+			"update_expense_draft",
+			"discard_expense_draft",
+			"publish_expense_draft",
 		]);
 		expect(body.result.tools.every(({ outputSchema }) => outputSchema)).toBe(true);
 		expect(body.result.tools[0]?.annotations).toMatchObject({
@@ -116,8 +124,16 @@ describe("MCP server definition", () => {
 			idempotentHint: true,
 			readOnlyHint: true,
 		});
-		for (const tool of body.result.tools.slice(-3)) {
-			expect(tool.annotations).toMatchObject({
+		const reports = new Set([
+			"get_expense_comparison",
+			"get_expense_trends",
+			"get_my_spending_report",
+			"get_expense_draft",
+			"list_expense_drafts",
+			"list_split_presets",
+		]);
+		for (const tool of body.result.tools.filter(({ name }) => reports.has(name))) {
+			expect(tool.annotations, tool.name).toMatchObject({
 				destructiveHint: false,
 				idempotentHint: true,
 				readOnlyHint: true,
@@ -139,8 +155,21 @@ describe("MCP server definition", () => {
 		};
 		for (const tool of body.result.tools) {
 			expect(tool.securitySchemes, tool.name).toEqual(tool._meta.securitySchemes);
+			const draftScopes: Record<string, string[]> = {
+				create_expense_draft: ["drafts:read", "drafts:write"],
+				discard_expense_draft: ["drafts:read", "drafts:write"],
+				get_expense_draft: ["drafts:read"],
+				list_expense_drafts: ["drafts:read"],
+				publish_expense_draft: ["drafts:read", "drafts:write", "expenses:write"],
+				update_expense_draft: ["drafts:read", "drafts:write"],
+			};
 			expect(tool.securitySchemes, tool.name).toEqual([
-				{ type: "oauth2", scopes: [expect.any(String)] },
+				{
+					type: "oauth2",
+					scopes: draftScopes[tool.name] ?? [
+						expect.stringMatching(/^(expenses|reimbursements):(read|write)$/),
+					],
+				},
 			]);
 			for (const field of (tool._meta["openai/fileParams"] ?? []) as string[]) {
 				expect(tool.inputSchema.properties[field], `${tool.name}.${field}`).toMatchObject({

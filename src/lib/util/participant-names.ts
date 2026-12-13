@@ -19,20 +19,37 @@ export function participantNames(
 ): Map<string, string> {
 	const unique = new Map(people.map((person) => [person.id, person]));
 	const ordered = [...unique.values()].sort((a, b) => a.sortOrder - b.sortOrder);
-	const groups = new Map<string, string[]>();
+	const counts = new Map<string, number>();
+	const reserved = new Set(ordered.map(({ name }) => comparableName(name)));
+	const lastNumber = new Map<string, number>();
 	const group = (name: string, active?: boolean) =>
 		`${active === false ? "former" : "current"}:${comparableName(name)}`;
-	for (const { id, name, active } of ordered) {
+	for (const { name, active } of ordered) {
 		const key = group(name, active);
-		const matches = groups.get(key);
-		if (matches) matches.push(id);
-		else groups.set(key, [id]);
+		counts.set(key, (counts.get(key) ?? 0) + 1);
 	}
 	return new Map(
 		ordered.map(({ id, name, active }) => {
-			const matches = groups.get(group(name, active))!;
-			const label = matches.length > 1 ? `${name} (${matches.indexOf(id) + 1})` : name;
-			return [id, active === false ? label + departureNote : label];
+			const key = group(name, active);
+			const suffix = active === false ? departureNote : "";
+			const label = name + suffix;
+			if (counts.get(key) === 1 && (!suffix || !reserved.has(comparableName(label))))
+				return [id, label];
+			// A member can actually be called "Camila (1)". Don't assign that label to someone else.
+			let number = lastNumber.get(key) ?? 0;
+			let numbered: string;
+			do {
+				numbered = `${name} (${++number})${suffix}`;
+			} while (reserved.has(comparableName(numbered)));
+			lastNumber.set(key, number);
+			return [id, numbered];
 		}),
 	);
+}
+
+export function participantLabels(people: readonly (Participant & { active: boolean })[]) {
+	return {
+		participants: participantNames(people),
+		inactiveIds: new Set(people.filter(({ active }) => !active).map(({ id }) => id)),
+	};
 }

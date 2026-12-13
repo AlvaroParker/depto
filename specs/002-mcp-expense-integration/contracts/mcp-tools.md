@@ -1,5 +1,40 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.2.0
+
+Version 2.2.0 adds seven tools for [expense drafts and saved splits](#expense-drafts) and the scopes
+`drafts:read` and `drafts:write`. It adds no migration of its own. The drafts and split presets
+migrations must already be applied. `initialize` reports `serverInfo.version` as `2.2.0`, and
+`tools/list` returns 36 tools. The 29 earlier tools keep their inputs and scopes.
+
+- **Refresh the connector** after deployment. `get_expense_reference_data.capabilities` gains
+  `canReadDrafts`, `canWriteDrafts` and `canPublishDrafts`, which a client validating against a cached
+  2.1.0 schema may reject.
+- **Existing connections cannot see drafts.** They keep the scopes their owner accepted. To use
+  drafts, the person connects again and accepts the new permissions. `list_split_presets` works
+  at once with `expenses:read`.
+- **Registration.** A client registered for all four earlier scopes can request the draft scopes
+  without registering again. A client registered for fewer must register again. See
+  [draft permissions](oauth.md#draft-permissions).
+- **Rollback.** Prefer rolling forward. Earlier versions do not recognize the draft scopes, so on
+  the previous Worker:
+  - Connections and registrations without draft scopes keep working.
+  - An access token with a draft scope gets `503`, and refreshing it returns `invalid_scope`. A
+    refresh that names only earlier scopes works, but its replacement refresh token keeps that
+    narrower set even after rolling forward. Obtain fresh consent to restore draft permissions.
+  - A client registered on 2.2.0 with a draft scope cannot open the consent screen, whatever it asks
+    for. Omitting `scope` at registration includes them. It must register again to start a new
+    connection. Tokens it already holds without draft scopes still work.
+  - Drafts are kept. Rolling forward restores the registrations, and any connection that was not
+    replaced meanwhile.
+  - The previous Worker can accept a reported net as the final price when both the printed
+    price and discount were cleared. If such drafts exist, roll forward before resuming
+    draft publication so the missing amounts still require review.
+- **Receipts with charges.** Once a draft or expense includes a `charge`, the oldest safe Worker
+  is `a41b2700`. Older Workers drop the line type and can redistribute the receipt discount
+  across charges when publishing a draft or changing only an expense description. Deploying a
+  newer version afterwards cannot recover the original split automatically.
+
 ## Upgrade to 2.1.0
 
 Refresh the connector's tool definitions after deployment. Clients validating against cached
@@ -34,7 +69,7 @@ deployment, refresh the connector.
 
 Every success returns concise Spanish `content` and typed `structuredContent`. Expected validation, authorization, conflict, and financial-rule failures are tool results with `isError: true`, not uncaught protocol errors. Private object keys, credentials, authorization headers, and temporary URLs are absent.
 
-Each tool publishes `securitySchemes` and its `_meta` mirror with the required OAuth scope. Missing scopes return `_meta["mcp/www_authenticate"]` with `insufficient_scope`, a description, resource metadata URL and required scope. Output schemas accept either the concrete success object or `{code, message, issues?: [{path, message}]}`; clients can validate business failures as well as success.
+Each tool publishes `securitySchemes` and its `_meta` mirror with the required OAuth scope. Missing scopes return `_meta["mcp/www_authenticate"]` with `insufficient_scope`, a description, the resource metadata URL and `scope`. From 2.2.0 that list holds every scope the person already accepted for this connection, including `offline_access`, plus the missing ones. A new consent replaces the previous one, so request the whole list. Earlier versions named only the missing scope. Output schemas accept either the concrete success object or `{code, message, issues?: [{path, message}]}`; clients can validate business failures as well as success.
 
 ## Tools
 
@@ -48,6 +83,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
   `splitModes`, `fileLimits`, and `capabilities`.
 - `capabilities.canReadExpenses`, `canWriteExpenses`, and `canWriteReimbursements` reflect the
   access token's `expenses:read`, `expenses:write`, and `reimbursements:write` scopes, respectively.
+  `canReadDrafts`, `canWriteDrafts` and `canPublishDrafts` reflect the
+  [draft scope combinations](#expense-drafts).
   The flags describe connection permissions. Each tool still checks its expense, share, and payment
   rules. `canRecalculateOpenSplits` is `false` for MCP because financially recalculating an existing
   open split requires an administrator signed in to the web app. A connected participant with
@@ -89,6 +126,21 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Output: created/original expense, `replayed`, notification status, and optional receipt warning.
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
+
+An unanswered expense or payment write returns `TEMPORARILY_UNAVAILABLE` and may still commit.
+Retry `create_expense` with the same key and the same data. For changes to an existing record,
+check the current expense, payment and receipt before deciding whether to retry.
+
+If an upload times out, the file may still be saved. For `create_expense`, the expense is
+already recorded and the response includes a warning. For `attach_expense_receipt` and
+`mark_my_payment_paid_with_proof`, an unanswered write returns `TEMPORARILY_UNAVAILABLE`.
+Check the expense, payment and file in Depto before replacing anything. To retry
+`record_reimbursement`, send the original data and idempotency key.
+
+An individual proof is tied to the share, creditor, amount, balance, payment status and previous
+file seen before the upload. If any of these change, `PAYMENT_CHANGED` requires a new review.
+The web proof endpoint also checks the optional `x-payment-review` sent by the editor and
+returns `PAYMENT_PROOF_UNCONFIRMED` if storage cannot confirm the result.
 
 ### Payment currency
 
@@ -231,6 +283,178 @@ Example: «¿Cuánto me correspondió pagar en septiembre y cuánto sigo debiend
 ```json
 { "dateFrom": "2026-09-01", "dateTo": "2026-09-30" }
 ```
+
+## Expense drafts
+
+A [draft](../../../docs/expense-drafts.md) is an unfinished expense. It never changes balances or
+reports. These tools call the same services as the web app, so access, versions, allocation,
+duplicate checks and publication behave the same. The household always comes from the connection, and
+no tool accepts one.
+
+| Tool                    | Scopes                                          | Input                                                                                        |
+| ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `list_split_presets`    | `expenses:read`                                 | Optional `amountMinor`, `kindId`, `merchantName`, `expenseDate`, `name`, payer and `ruleKey` |
+| `list_expense_drafts`   | `drafts:read`                                   | `page?`, `pageSize?`                                                                         |
+| `get_expense_draft`     | `drafts:read`                                   | `draftId`                                                                                    |
+| `create_expense_draft`  | `drafts:read`, `drafts:write`                   | `content`, `idempotencyKey`, optional `receipt` or `receiptInline`                           |
+| `update_expense_draft`  | `drafts:read`, `drafts:write`                   | `draftId`, `version` and one kind of change                                                  |
+| `discard_expense_draft` | `drafts:read`, `drafts:write`                   | `draftId`, `version`                                                                         |
+| `publish_expense_draft` | `drafts:read`, `drafts:write`, `expenses:write` | `draftId`, `version`, `acknowledgedDuplicates?`                                              |
+
+A tool requires every scope listed. Writing needs `drafts:read` because each write returns the draft.
+When one is missing, request the whole list in the [challenge](#common-result).
+
+### Content and result
+
+`content` holds the [draft fields](../../../docs/expense-drafts.md#content). It may be incomplete, and
+only the fields sent are replaced. `itemization` replaces the whole list of lines, so keep the `id` of
+each existing line. A line can carry its own discount (`originalAmountMinor`, `lineDiscountMinor`), be
+a charge (`type: "charge"`), or name its own `participantIds`.
+
+Creating, reading and updating return:
+
+- `household` and `draft`, with its `version`, `content`, people, receipt metadata and `reviewUrl`.
+- `draft.canDiscard` is true only for an open draft that both the connected person and the current
+  token can discard. A read-only connection always receives false.
+- `review`: the exact shares that publishing would record, or the `issues` that prevent it. It is
+  `null` for a closed draft.
+- `possibleDuplicates`: similar expenses, when the draft is ready and the connection has
+  `expenses:read`. Reading them here does not acknowledge them.
+
+`reviewUrl` opens the draft in Depto. The link asks the person to sign in, selects the draft's
+household, and grants no access by itself. After publication it opens the expense.
+
+### Creating and changing
+
+- A new draft is always private. Repeat an uncertain creation with the same `idempotencyKey` and
+  `content` to get the same draft with `replayed: true`. The same key with other content returns
+  `IDEMPOTENCY_CONFLICT` with the existing draft.
+- Creating with a receipt stores the draft first. The answer always carries the current draft, even
+  when the same request was sent twice at once. An open draft carries a `warning` if the receipt
+  is missing, different, or could not be verified. A retry can compare inline bytes with the saved
+  object. It never downloads a remote descriptor again after the draft changes. Show the warning
+  and inspect the saved receipt before publishing. Repeating the same call attaches the file only
+  while nobody has changed the draft. After that, use `update_expense_draft`.
+- `update_expense_draft` accepts one kind of change per call: `content` and/or `visibility`, a new
+  receipt, or `removeReceipt: true`.
+- Only the creator can change `visibility`. `household` lets every member see, edit and publish the
+  draft. Share it only when the user asks.
+- For a manual split, supply at most one amount per person in `shareAllocations`. Omit a person
+  whose amount is unknown. An explicit zero means they pay nothing.
+- Only the creator can discard a draft, or also an admin once it is shared. This erases its content
+  and its receipt.
+- Every change names the `version` the user was looking at. If it is no longer current, nothing
+  changes and `DRAFT_VERSION_CONFLICT` returns the current `draft`.
+- After a lost answer or `TEMPORARILY_UNAVAILABLE`, repeat the same call with the same `version`. If
+  the first attempt was stored, the repetition returns `DRAFT_VERSION_CONFLICT`. Compare the fields
+  of the returned draft with what was sent. If it already holds the change, continue from its
+  `version` without sending it again. Otherwise review it with the user.
+- For a receipt upload, matching names, types and sizes cannot confirm which file was saved.
+  Ask the user to inspect the attachment at `draft.reviewUrl` before replacing it or publishing.
+  A stale update leaves the current file alone and does not fetch a remote descriptor again.
+- `initialPaidParticipantIds` says who already paid their part to the payer. When the draft has
+  receipt lines before or after the change, and the change moves a marked part or the payer, send the
+  list again. Otherwise `PAYMENT_CONFIRMATION_REQUIRED` names each person in `issues` and nothing
+  changes. Ask the user, then repeat the call with everyone who has paid, including those whose part
+  stays the same, or `[]`.
+
+### Publishing
+
+Publication records exactly the reviewed version, once. Concurrent calls and retries with the same
+version return the same `expenseId`, with `replayed: true` for all but the first. `expense` is included
+only with `expenses:read`. Emails follow the draft's `sendEmailNotifications`, which defaults to true.
+Delivery is best effort. If the write succeeds but its response is lost, a replay can recover the
+purchase without sending email. Replays never trigger a second notification.
+
+A draft that looks like an expense already recorded returns `POSSIBLE_DUPLICATE` and stays open. With
+`expenses:read` the answer lists the `duplicates`. Show them to the user. If it is another purchase,
+publish again with `acknowledgedDuplicates` containing the `expenseId`, `reason` and `version` from
+each confirmed match. New matches, changes to the expense or a different matching reason stop
+publication again. Without `expenses:read` the answer gives no details of the other expenses,
+only `reviewUrl` and a challenge for that scope.
+
+### Errors
+
+| Code                            | Extra field                | Meaning                                                                  |
+| ------------------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `DRAFT_NOT_FOUND`               |                            | Missing, private to someone else, or from another household              |
+| `DRAFT_VERSION_CONFLICT`        | `draft`                    | Someone changed it. Review the attached draft first                      |
+| `DRAFT_ALREADY_PUBLISHED`       | `expenseId`                | Already recorded from another version                                    |
+| `DRAFT_DISCARDED`               |                            | Discarded                                                                |
+| `IDEMPOTENCY_CONFLICT`          | `draft`                    | The key already created a draft with other content                       |
+| `PAYMENT_CONFIRMATION_REQUIRED` | `draft`, `issues`          | The change moves a part marked as paid. Confirm or clear it              |
+| `POSSIBLE_DUPLICATE`            | `duplicates?`, `reviewUrl` | Similar expenses nobody has reviewed                                     |
+| `FORBIDDEN`                     |                            | Only the creator, or an admin for a shared draft, can do it              |
+| `VALIDATION_ERROR`              | `issues`                   | Invalid content, or not ready to publish                                 |
+| `INVALID_FILE`                  |                            | The receipt is not a readable JPG, PNG, WebP or PDF                      |
+| `TEMPORARILY_UNAVAILABLE`       |                            | Storage failed and the change may have been stored. Repeat the same call |
+
+### `list_split_presets`
+
+Returns the household's [saved splits](../../../docs/split-presets.md). With `amountMinor`, each one
+includes an `allocation` with exact peso shares, or an `allocationError`. `available: false` marks a
+split that names someone who left. `suggestion` gives the split that fits the purchase and the reason,
+or `null`. Nothing is applied until the shares are sent.
+
+The member names are display labels. They distinguish people with the same name and identify
+former members. Match people by `participantId` when copying a split or confirming who paid.
+
+To use a split, ask for the same `amountMinor` as the expense and copy the three fields of its
+`allocation` together, into a draft's `content` or the input of `create_expense`:
+
+- `participantIds`: who shares it.
+- `splitMode`: always `custom`.
+- `shareAllocations`: the list of `{ participantId, shareAmountMinor }`. It is this list, not the
+  whole `allocation` object.
+
+Receipt lines decide the split themselves, so a draft that has them also needs `itemization: null`.
+If the total changes later, ask for the allocation again.
+
+### Example
+
+«Guarda esta boleta como borrador y divídela entre todos»
+
+```json
+{
+	"idempotencyKey": "boleta-18442",
+	"content": {
+		"name": "Compra semanal",
+		"amountMinor": 11500,
+		"expenseDate": "2026-09-12",
+		"kindId": "kind-supermarket",
+		"paidByParticipantId": "participant-ana",
+		"participantIds": ["participant-ana", "participant-bruno"],
+		"itemization": {
+			"discountMinor": 500,
+			"items": [
+				{
+					"label": "Café en oferta",
+					"originalAmountMinor": 6000,
+					"lineDiscountMinor": 1000,
+					"netAmountMinor": 5000
+				},
+				{
+					"label": "Té",
+					"netAmountMinor": 4000,
+					"participantIds": ["participant-bruno"]
+				},
+				{ "label": "Despacho", "netAmountMinor": 3000, "type": "charge" }
+			]
+		}
+	}
+}
+```
+
+Category and people IDs come from `get_expense_reference_data`. Show `review.shares`,
+`possibleDuplicates` and `reviewUrl`. Once the user approves, call
+`publish_expense_draft` with the `version` they saw.
+
+### Limits
+
+- The tools return receipt metadata, not the file. Open a draft's receipt through `reviewUrl`. After
+  publication, `read_expense_file` returns it.
+- `POSSIBLE_DUPLICATE` tells a connection without `expenses:read` that a similar expense exists, but
+  nothing else about it.
 
 ## Files
 

@@ -1007,6 +1007,7 @@ describe("expense reviews", () => {
 		const oauth: OAuthActor = {
 			...actor("camila"),
 			clientId: "client",
+			consentedScopes: new Set(["expenses:write"]),
 			grantId: "grant",
 			householdName: "Casa",
 			scopes: new Set(["expenses:write"]),

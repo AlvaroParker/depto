@@ -4,11 +4,8 @@ import { ArrowRight, CheckCircle2, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
-import {
-	ReviewActions,
-	ReviewTaps,
-	useReviewTrigger,
-} from "@/components/expenses/review/review-parts";
+import { ReviewActions } from "@/components/expenses/review/review-parts";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/api/client";
@@ -64,7 +61,7 @@ export function RestoreExpense({
 	review,
 }: RestoreExpenseProps) {
 	const router = useRouter();
-	const trigger = useReviewTrigger();
+	const trigger = useConfirmationGesture();
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<ApiError | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);

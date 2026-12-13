@@ -8,6 +8,7 @@ import {
 	possibleDuplicateResponse,
 } from "@/lib/api/server";
 import type { DraftRefusal } from "@/lib/db/expense-drafts";
+import type { DraftPaymentDoubt } from "@/lib/services/expense-drafts";
 import {
 	type DraftErrors,
 	DraftVersionSchema,
@@ -46,6 +47,7 @@ export function draftFailureResponse(
 	failure:
 		| DraftRefusal
 		| { errors: DraftErrors; kind: "invalid" }
+		| DraftPaymentDoubt
 		| { expenseId: string; kind: "already_published" }
 		| { duplicates: PossibleDuplicate[]; kind: "possible_duplicate" }
 		| { kind: "storage_error" },
@@ -73,6 +75,13 @@ export function draftFailureResponse(
 				code: "DRAFT_VERSION_CONFLICT",
 				draft: failure.draft,
 				message: "El borrador cambió desde que lo abriste.",
+			});
+		case "payment_confirmation_required":
+			return draftErrorResponse(409, {
+				code: "PAYMENT_CONFIRMATION_REQUIRED",
+				draft: failure.draft,
+				errors: failure.errors,
+				message: "Confirma quiénes ya pagaron su parte. El borrador no cambió.",
 			});
 		case "invalid":
 			return draftErrorResponse(400, {

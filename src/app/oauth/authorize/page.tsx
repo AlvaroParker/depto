@@ -5,7 +5,7 @@ import { ConsentForm } from "@/components/oauth/consent-form";
 import { getPageContext } from "@/lib/auth/page";
 import { findOAuthClient } from "@/lib/db/oauth";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
-import { parseOAuthScopes } from "@/lib/oauth/validation";
+import { canRequestScopes, draftScopeError, parseOAuthScopes } from "@/lib/oauth/validation";
 
 interface AuthorizePageProps {
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -72,13 +72,22 @@ export default async function AuthorizePage({ searchParams }: AuthorizePageProps
 		fields.code_challenge_method === "S256" &&
 		/^[A-Za-z0-9_-]{43}$/.test(fields.code_challenge) &&
 		scopes &&
-		scopes.every((scope) => client.val!.scopes.includes(scope)) &&
 		(!scopes.includes("offline_access") || client.val.grantTypes.includes("refresh_token"));
 	if (!valid || !scopes || !client.val) {
 		return (
 			<p className="text-ink-muted mx-auto max-w-xl p-8 text-sm leading-6">
 				Esta solicitud de conexión no es válida o ya venció. Vuelve a la aplicación e inicia la
 				conexión nuevamente.
+			</p>
+		);
+	}
+	if (!canRequestScopes(client.val, scopes)) {
+		return (
+			<p className="text-ink-muted mx-auto max-w-xl p-8 text-sm leading-6">
+				No se otorgaron permisos.{" "}
+				{draftScopeError(scopes)
+					? "Para editar borradores, la aplicación también debe pedir permiso para leerlos, incluidos los privados. Vuelve a la aplicación para corregir la solicitud."
+					: "La aplicación solicitó permisos que no figuran en su registro. Para pedirlos, debe registrarse de nuevo."}
 			</p>
 		);
 	}

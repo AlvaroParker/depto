@@ -1,4 +1,37 @@
+import type { ExpenseShare } from "@/lib/types/expense";
+
 export const MAX_PAYMENT_PROOF_SIZE_BYTES = 10 * 1024 * 1024;
+export const PAYMENT_CHANGED = {
+	code: "PAYMENT_CHANGED",
+	message:
+		"El pago o su comprobante cambió. Revisa el monto, a quién le debes y el archivo actual antes de volver a intentarlo.",
+};
+export const PAYMENT_REVIEW_HEADER = "x-payment-review";
+
+/** Public values from the displayed share. Only the server knows the underlying object key. */
+export function paymentReview(share: ExpenseShare) {
+	return encodeURIComponent(
+		JSON.stringify([
+			share.id,
+			share.shareAmountMinor,
+			share.remainingMinor,
+			share.paidToParticipantId,
+			share.status,
+			share.paidAt,
+			share.paymentProof?.uploadedAt,
+		]),
+	);
+}
+/** This request stopped before storing a payment or changing its proof. */
+export const PAYMENT_PROOF_NOT_SAVED = {
+	code: "PAYMENT_PROOF_NOT_SAVED",
+	message: "Este intento no guardó el comprobante. Puedes volver a intentarlo.",
+};
+export const PAYMENT_PROOF_UNCONFIRMED = {
+	code: "PAYMENT_PROOF_UNCONFIRMED",
+	message:
+		"No pudimos confirmar si se guardaron el pago y su comprobante. Actualiza la página y revisa ambos antes de volver a intentarlo.",
+};
 
 export const PAYMENT_PROOF_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 

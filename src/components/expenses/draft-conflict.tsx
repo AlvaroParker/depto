@@ -15,6 +15,7 @@ import {
 } from "@/components/expenses/draft-content";
 import { SavingLabel } from "@/components/expenses/draft-saving-label";
 import { Button } from "@/components/ui/button";
+import { ExpenseDateSchema } from "@/lib/types/expense";
 import type { DraftItem, ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
@@ -22,7 +23,13 @@ import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { comparableName, participantNames } from "@/lib/util/participant-names";
-import { isCharge, itemizationProblem, linePrice, withLineIds } from "@/lib/util/receipt-lines";
+import {
+	isCharge,
+	itemizationProblem,
+	linePrice,
+	lineProblems,
+	withLineIds,
+} from "@/lib/util/receipt-lines";
 
 interface Change {
 	label: string;
@@ -47,27 +54,15 @@ function describer(
 	expenseKinds: ExpenseKind[],
 	participants: Participant[],
 	numbers: Map<string, number>,
+	paymentChoices: string[],
 ): Describe {
 	const names = participantNames(participants);
 	const people = (ids: string[]) =>
 		ids.map((id) => names.get(id) ?? "Otra persona").join(", ") || "Nadie";
 
-	// An unassigned line can still absorb part of the global discount. Wait for
-	// the complete split before quoting an amount, even for a single paid mark.
-	function reviewedShares(content: ExpenseDraftContent) {
-		const receipt = content.itemization;
-		if (
-			receipt &&
-			(itemizationProblem(receipt) ||
-				receipt.items.some((item) => (item.participantIds ?? content.participantIds).length === 0))
-		)
-			return {};
-		return draftShares(content, [...names.keys()]);
-	}
-
 	/** The amount is what the mark settles, and it can differ while the people are the same. */
 	function paid(content: ExpenseDraftContent): string {
-		const shares = reviewedShares(content);
+		const shares = draftShares(content, [...names.keys()]);
 		return (
 			content.initialPaidParticipantIds
 				.map((id) => `${people([id])}${shares[id] ? ` ${formatMoney(shares[id])}` : ""}`)
@@ -78,8 +73,10 @@ function describer(
 	function split({ itemization, shareAllocations, splitMode }: ExpenseDraftContent): string {
 		if (itemization) {
 			const { discountMinor, items } = itemization;
-			const total = items.reduce((sum, item) => sum + (item.netAmountMinor ?? 0), 0);
-			return `Boleta con ${items.length} ${items.length === 1 ? "línea" : "líneas"} por ${formatMoney(total - (discountMinor ?? 0))}`;
+			if (itemizationProblem(itemization))
+				return `Boleta sin terminar con ${items.length} ${items.length === 1 ? "línea" : "líneas"}`;
+			const total = items.reduce((sum, item) => sum + BigInt(item.netAmountMinor ?? 0), 0n);
+			return `Boleta con ${items.length} ${items.length === 1 ? "línea" : "líneas"} por ${formatMoney(total - BigInt(discountMinor ?? 0))}`;
 		}
 		if (splitMode === "equal") return "Partes iguales";
 		const amounts = shareAllocations
@@ -90,7 +87,17 @@ function describer(
 
 	const priceOf = (item: DraftItem) => {
 		const price = linePrice(item);
-		return price == null ? "Sin precio" : formatMoney(price);
+		const amounts = [price == null ? "Sin precio" : formatMoney(price)];
+		if (item.originalAmountMinor !== undefined || item.lineDiscountMinor != null) {
+			amounts.push(
+				item.lineDiscountMinor == null
+					? "Falta el descuento"
+					: `Descuento de ${formatMoney(item.lineDiscountMinor)}`,
+				item.netAmountMinor == null ? "Falta el neto" : `Neto ${formatMoney(item.netAmountMinor)}`,
+			);
+		}
+		if (lineProblems(item).length) amounts.push("Sin terminar");
+		return amounts.join(" · ");
 	};
 
 	function line(item: DraftItem, { participantIds }: ExpenseDraftContent): string {
@@ -98,7 +105,6 @@ function describer(
 			item.label || "Sin nombre",
 			isCharge(item) ? "Cargo" : "Producto",
 			priceOf(item),
-			item.lineDiscountMinor ? `Descuento de ${formatMoney(item.lineDiscountMinor)}` : null,
 			item.participantIds ? people(item.participantIds) : `Todos (${people(participantIds)})`,
 		];
 		return detail.filter(Boolean).join(" · ");
@@ -161,7 +167,7 @@ function describer(
 					value: item ? line(item, content) : "Sin línea",
 				});
 			}
-			const shares = reviewedShares(content);
+			const shares = draftShares(content, [...names.keys()]);
 			changes.push({
 				label: "Por persona",
 				value:
@@ -183,7 +189,10 @@ function describer(
 			case "amountMinor":
 				return content.amountMinor ? formatMoney(content.amountMinor) : "Sin monto";
 			case "expenseDate":
-				return content.expenseDate ? formatExpenseDate(content.expenseDate) : "Sin fecha";
+				if (!content.expenseDate) return "Sin fecha";
+				return ExpenseDateSchema.safeParse(content.expenseDate).success
+					? formatExpenseDate(content.expenseDate)
+					: `${content.expenseDate} (fecha no válida)`;
 			case "initialPaidParticipantIds":
 				return paid(content);
 			case "participantIds":
@@ -220,6 +229,14 @@ function describer(
 		splitMode: SPLIT_LABEL,
 	};
 	return (group, content, other) => {
+		if (group.lineName) {
+			return [
+				{
+					label: `${group.label} ${numbers.get(group.lineName.id)}`,
+					value: group.lineName.name || "Sin nombre",
+				},
+			];
+		}
 		if (group.receipt === "discount") {
 			return [{ label: group.label, value: formatMoney(content.itemization?.discountMinor ?? 0) }];
 		}
@@ -242,6 +259,21 @@ function describer(
 			for (const { label, value: text } of changes) {
 				const named = combined || label !== labels[field];
 				rows.set((named && label) || group.label, text);
+			}
+			if (settled && paymentChoices.length) {
+				// Both versions can say “Nadie” but leave a different amount to pay.
+				const shares = draftShares(content, [...names.keys()]);
+				const pending = paymentChoices.filter(
+					(id) =>
+						id !== content.paidByParticipantId &&
+						!content.initialPaidParticipantIds.includes(id) &&
+						shares[id] > 0,
+				);
+				if (pending.length)
+					rows.set(
+						"Pendiente",
+						pending.map((id) => `${people([id])} ${formatMoney(shares[id])}`).join(", "),
+					);
 			}
 		}
 		return [
@@ -290,11 +322,38 @@ interface DraftConflictProps {
 	mine: ExpenseDraftContent;
 	note?: string;
 	onDiscard: () => void;
-	onSave: (merged: ExpenseDraftContent) => void;
+	onSave: (merged: ExpenseDraftContent, payments: string[]) => void;
 	/** The roster whose labels the person has already reviewed in the form. */
 	participants: Participant[];
 	pending: boolean;
+	reviewedPayments: string[];
 	saving: boolean;
+}
+
+/** The saved version is fixed while the comparison is open. The editable side can change.
+ * Tie an answer only to the fields it decides, excluding names already kept on both sides. */
+function questionKeys(
+	groups: DraftFieldGroup[],
+	mine: ExpenseDraftContent,
+	theirs: ExpenseDraftContent,
+	payments: string[],
+) {
+	const names = new Map(theirs.itemization?.items.map((item) => [item.id, item.label]));
+	const items = mine.itemization?.items.map((item) =>
+		item.id && names.get(item.id) === item.label ? { ...item, label: undefined } : item,
+	);
+	const lines = new Map(items?.map((item) => [item.id, item]));
+	const discount = mine.itemization?.discountMinor ?? 0;
+	return groups.map(({ fields, receipt }) =>
+		JSON.stringify([
+			fields.map((field) => [
+				field,
+				field === "itemization" && items ? [discount, items] : mine[field],
+			]),
+			receipt === "discount" ? discount : receipt?.lineIds.map((id) => [id, lines.get(id)]),
+			fields.includes("initialPaidParticipantIds") ? payments : undefined,
+		]),
+	);
 }
 
 /**
@@ -307,24 +366,32 @@ export function DraftConflict({
 	expenseKinds,
 	focusOnMount,
 	latest,
-	mine,
+	mine: written,
 	note,
 	onDiscard,
 	onSave,
 	participants,
 	pending,
+	reviewedPayments,
 	saving,
 }: DraftConflictProps) {
 	const id = useId();
 	const panel = useRef<HTMLElement>(null);
 	const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
 	const [unanswered, setUnanswered] = useState(false);
-	const theirs = storedContent(latest);
 	const {
+		local: mine,
 		mine: onlyMine,
 		overlapping,
+		paymentChoices,
+		remote: theirs,
 		theirs: onlyTheirs,
-	} = compareRevisions(base, mine, latest, edit);
+	} = compareRevisions(base, written, latest, edit, reviewedPayments, participants);
+	const questions = questionKeys(overlapping, mine, theirs, paymentChoices);
+	// A question that goes away and later returns needs a new answer.
+	const current = new Set(questions);
+	const answers = Object.entries(choices).filter(([key]) => current.has(key));
+	if (answers.length !== Object.keys(choices).length) setChoices(Object.fromEntries(answers));
 	// A namesake added in the competing version must not take a number already
 	// shown in the form. Keep household order for remainder pesos in both splits.
 	const known = new Set(participants.map(({ id }) => id));
@@ -336,12 +403,10 @@ export function DraftConflict({
 				? { ...person, name: `${person.name} (solo en la versión guardada)` }
 				: person,
 		);
-	const describe = describer(
-		expenseKinds,
-		[...participants, ...others],
-		lineNumbers(storedContent(edit?.from ?? base), theirs, mine),
-	);
-	const edited = onlyMine.length > 0 || overlapping.length > 0;
+	const numbers = lineNumbers(storedContent(edit?.from ?? base), theirs, mine);
+	const describe = describer(expenseKinds, [...participants, ...others], numbers, paymentChoices);
+	const checkingPayment = reviewedPayments.length > 0 && !onlyMine.length && !overlapping.length;
+	const edited = onlyMine.length > 0 || overlapping.length > 0 || checkingPayment;
 	const other = latest.updatedByName;
 
 	useEffect(() => {
@@ -349,14 +414,16 @@ export function DraftConflict({
 	}, [focusOnMount]);
 
 	function save() {
-		const missing = overlapping.findIndex((group) => !choices[group.label]);
+		const missing = questions.findIndex((key) => !choices[key]);
 		if (missing >= 0) {
 			setUnanswered(true);
 			document.getElementById(`${id}-${missing}-theirs`)?.focus();
 			return;
 		}
-		const kept = overlapping.filter((group) => choices[group.label] === "mine");
-		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]));
+		const kept = overlapping.filter((_, index) => choices[questions[index]] === "mine");
+		// Choosing the saved payment is a decision too. It won't appear in the
+		// patch, but a newer version can still contradict it before that save.
+		onSave(mergeDrafts(mine, theirs, [...onlyMine, ...kept]), paymentChoices);
 	}
 
 	const theirChanges = [
@@ -388,15 +455,18 @@ export function DraftConflict({
 				<p className="text-ink-muted">
 					{overlapping.length > 0
 						? "Las dos versiones cambian lo mismo. Elige cuál guardar en cada caso."
-						: edited
-							? "Las dos versiones cambian cosas distintas, así que se pueden guardar juntas."
-							: "Carga la versión guardada para seguir."}
+						: checkingPayment
+							? "Tu decisión sobre quién ya pagó sigue sin confirmar. Guárdala con esta versión o descártala."
+							: edited
+								? "Las dos versiones cambian cosas distintas, así que se pueden guardar juntas."
+								: "Carga la versión guardada para seguir."}
 				</p>
 				{note ? <p className="mt-1">{note}</p> : null}
 			</div>
 
 			{overlapping.map((group, index) => {
-				const missing = unanswered && !choices[group.label];
+				const question = questions[index];
+				const missing = unanswered && !choices[question];
 				return (
 					<fieldset
 						aria-describedby={missing ? `${id}-${index}-error` : undefined}
@@ -406,7 +476,7 @@ export function DraftConflict({
 						<legend className="font-semibold">{group.label}</legend>
 						<div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
 							{(["theirs", "mine"] as const).map((side) => {
-								const selected = choices[group.label] === side;
+								const selected = choices[question] === side;
 								const rows =
 									side === "mine" ? describe(group, mine, theirs) : describe(group, theirs, mine);
 								return (
@@ -420,9 +490,7 @@ export function DraftConflict({
 											disabled={pending}
 											id={`${id}-${index}-${side}`}
 											name={`${id}-${index}`}
-											onChange={() =>
-												setChoices((current) => ({ ...current, [group.label]: side }))
-											}
+											onChange={() => setChoices((current) => ({ ...current, [question]: side }))}
 											type="radio"
 										/>
 										<span className="min-w-0">

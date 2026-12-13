@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { BulkPaymentDialog } from "@/components/dashboard/bulk-payment-dialog";
 import { Button } from "@/components/ui/button";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
@@ -46,6 +47,7 @@ export function PersonalDebtOverview({
 }: PersonalDebtOverviewProps) {
 	const router = useRouter();
 	const [selectedDebt, setSelectedDebt] = useState<PersonalDebtByParticipant | null>(null);
+	const trigger = useConfirmationGesture();
 	const [success, setSuccess] = useState("");
 
 	function showPaid(payment: BulkPaymentResponse) {
@@ -88,7 +90,9 @@ export function PersonalDebtOverview({
 									>
 										{debt.participant.name.slice(0, 1)}
 									</span>
-									<p className="truncate font-semibold">{debt.participant.name}</p>
+									<p className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+										{debt.participant.name}
+									</p>
 								</div>
 								<DebtAmounts debt={debt} />
 							</div>
@@ -96,7 +100,10 @@ export function PersonalDebtOverview({
 								<div className="flex justify-end">
 									<Button
 										aria-label={`Registrar pago total a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
-										onClick={() => setSelectedDebt(debt)}
+										onClick={(event) => {
+											trigger.remember(event);
+											setSelectedDebt(debt);
+										}}
 										variant="secondary"
 									>
 										Registrar pago total
@@ -116,14 +123,16 @@ export function PersonalDebtOverview({
 			)}
 
 			{selectedDebt ? (
-				<BulkPaymentDialog
-					bankTransferDetails={
-						bankTransferDetailsByParticipantId[selectedDebt.participant.id] ?? null
-					}
-					debt={selectedDebt}
-					onClose={() => setSelectedDebt(null)}
-					onPaid={showPaid}
-				/>
+				<ReviewTaps value={trigger.lastTap}>
+					<BulkPaymentDialog
+						bankTransferDetails={
+							bankTransferDetailsByParticipantId[selectedDebt.participant.id] ?? null
+						}
+						debt={selectedDebt}
+						onClose={() => setSelectedDebt(null)}
+						onPaid={showPaid}
+					/>
+				</ReviewTaps>
 			) : null}
 		</section>
 	);

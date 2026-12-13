@@ -33,11 +33,7 @@ export async function PUT(request: Request, { params }: ReceiptRouteContext) {
 	const replaces = request.headers.get(REPLACES_RECEIPT_HEADER);
 	const outcome: ReviewedReceiptOutcome = replaces
 		? await attachReviewedReceipt(authenticated.actor, expenseId, upload.file, replaces)
-		: {
-				kind: (await attachMcpReceipt(authenticated.actor, expenseId, upload.file))
-					? "attached"
-					: "failed",
-			};
+		: { kind: await attachMcpReceipt(authenticated.actor, expenseId, upload.file) };
 	switch (outcome.kind) {
 		case "changed":
 			return NextResponse.json(

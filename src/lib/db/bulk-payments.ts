@@ -6,6 +6,7 @@ import { HAS_FOREIGN_DEBT } from "./payment-currency";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { readParticipantNames } from "@/lib/db/participants";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
 import type {
@@ -29,6 +30,16 @@ interface ParticipantRow {
 interface RecordedPaymentRow extends ParticipantRow {
 	paid_at: string;
 	proof_attached: number;
+}
+
+async function creditor(database: D1Database, householdId: string, row: ParticipantRow) {
+	const { participants } = await readParticipantNames(database, householdId);
+	return {
+		id: row.id,
+		name: participants.get(row.id) ?? row.name,
+		slug: row.slug,
+		sortOrder: row.sort_order,
+	};
 }
 
 // Individual proofs can be replaced later. Remember whether the original confirmation included one.
@@ -91,12 +102,7 @@ export async function previewBulkPayment(
 				: null,
 			expenseCount: obligations.length,
 			obligations,
-			paidToParticipant: {
-				id: target.id,
-				name: target.name,
-				slug: target.slug,
-				sortOrder: target.sort_order,
-			},
+			paidToParticipant: await creditor(database, householdId, target),
 			totalAmountMinor: obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0),
 		};
 	});
@@ -142,12 +148,7 @@ export async function findRecordedBulkPayment(
 			amountPaidMinor: confirmed.amountMinor,
 			paidAt: row.paid_at,
 			paidExpenseCount: confirmed.expenseCount,
-			paidToParticipant: {
-				id: row.id,
-				name: row.name,
-				slug: row.slug,
-				sortOrder: row.sort_order,
-			},
+			paidToParticipant: await creditor(database, actor.householdId, row),
 			proofAttached: Boolean(row.proof_attached),
 			replayed: true,
 		};

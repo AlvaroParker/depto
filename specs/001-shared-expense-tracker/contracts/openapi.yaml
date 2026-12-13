@@ -32,6 +32,8 @@ components:
             expenses:write: Create or mutate expenses and receipts.
             reimbursements:write: Mutate reimbursement status, proof, and open-share amounts.
             offline_access: Receive a rotating refresh token.
+            drafts:read: Read the person's drafts and those shared in the household. MCP only.
+            drafts:write: Create, edit, share, and discard those drafts. MCP only.
   responses:
     UnsupportedPaymentCurrency:
       description: >-
@@ -1267,6 +1269,14 @@ paths:
         - expenseOAuth: [reimbursements:write]
       parameters:
         - { in: path, name: shareId, required: true, schema: { type: string } }
+        - in: header
+          name: x-payment-review
+          description: >
+            Optional review from the displayed share. Apply encodeURIComponent to the JSON.stringify
+            array of id, shareAmountMinor, remainingMinor, paidToParticipantId, status, paidAt and
+            paymentProof.uploadedAt in that order, using null for missing values. Even without this
+            header the server rechecks the obligation and the existing proof after reading the upload.
+          schema: { type: string }
         - { in: header, name: x-receipt-filename, required: true, schema: { type: string } }
         - {
             in: header,
@@ -1288,10 +1298,17 @@ paths:
               schema: { $ref: "#/components/schemas/Share" }
         "400": { description: "Invalid type, name, body, size, or settled share" }
         "401": { description: Unauthenticated }
-        "403": { description: Only the share owner or root/admin may upload }
+        "403": { description: Only the person owing the share may upload }
         "404": { description: Share not found }
+        "409":
+          description: PAYMENT_CHANGED. Review the obligation and existing proof again before confirming.
         "413": { description: Proof exceeds 10 MB }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+        "503":
+          description: >
+            PAYMENT_PROOF_NOT_SAVED means this attempt made no change. Otherwise, including
+            PAYMENT_PROOF_UNCONFIRMED, reload the payment and check its proof before trying
+            again. The earlier attempt may have committed.
     get:
       operationId: getExpenseSharePaymentProof
       summary: Stream current proof for an active expense share to an authenticated household user

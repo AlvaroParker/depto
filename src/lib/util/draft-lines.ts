@@ -14,7 +14,7 @@ export function sameLineContent(
 	return (
 		left.label === right.label &&
 		left.netAmountMinor === right.netAmountMinor &&
-		(left.originalAmountMinor ?? null) === (right.originalAmountMinor ?? null) &&
+		left.originalAmountMinor === right.originalAmountMinor &&
 		(left.lineDiscountMinor ?? null) === (right.lineDiscountMinor ?? null) &&
 		(left.type === "charge") === (right.type === "charge") &&
 		people(left) === people(right)

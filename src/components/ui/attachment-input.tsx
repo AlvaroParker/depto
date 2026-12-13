@@ -1,7 +1,7 @@
 "use client";
 
 import { ClipboardPaste, FileUp, LoaderCircle, X } from "lucide-react";
-import { type ClipboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type ClipboardEvent, useCallback, useLayoutEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 interface AttachmentInputProps {
@@ -14,6 +14,8 @@ interface AttachmentInputProps {
 	label: string;
 	onChange: (file: File) => void;
 	onClear?: () => void;
+	/** Keep submission from overtaking a requested clipboard image. */
+	onReadingChange?: (reading: boolean) => void;
 }
 
 const imageExtensions: Record<string, string> = {
@@ -32,6 +34,7 @@ export function AttachmentInput({
 	label,
 	onChange,
 	onClear,
+	onReadingChange,
 }: AttachmentInputProps) {
 	const generatedId = useId();
 	const inputId = id ?? generatedId;
@@ -40,7 +43,16 @@ export function AttachmentInput({
 	const [reading, setReading] = useState(false);
 	const [error, setError] = useState("");
 
-	useEffect(() => () => request.current?.abort(), [disabled]);
+	const finishRead = useCallback(() => {
+		if (!request.current) return;
+		request.current.abort();
+		request.current = null;
+		setReading(false);
+		onReadingChange?.(false);
+	}, [onReadingChange]);
+
+	// Another picker, a confirmation dialog or closing the form supersedes the old paste.
+	useLayoutEffect(() => finishRead, [disabled, file, finishRead]);
 
 	function select(candidate: File) {
 		setError("");
@@ -67,8 +79,10 @@ export function AttachmentInput({
 		const controller = new AbortController();
 		request.current = controller;
 		setReading(true);
+		onReadingChange?.(true);
 		try {
 			const items = await navigator.clipboard.read();
+			if (controller.signal.aborted) return;
 			for (const item of items) {
 				const type =
 					item.types.find((type) => type.startsWith("image/") && accept.includes(type)) ??
@@ -87,8 +101,7 @@ export function AttachmentInput({
 				);
 			}
 		} finally {
-			request.current = null;
-			setReading(false);
+			if (request.current === controller) finishRead();
 		}
 	}
 
@@ -124,10 +137,11 @@ export function AttachmentInput({
 				</Button>
 				<Button
 					aria-busy={reading}
+					aria-label={reading ? "Cancelar pegado" : undefined}
 					aria-describedby={`${inputId}-paste-hint`}
 					className="py-1 max-sm:px-2"
-					disabled={disabled || reading}
-					onClick={readClipboard}
+					disabled={disabled}
+					onClick={reading ? finishRead : readClipboard}
 					variant="secondary"
 				>
 					{reading ? (
@@ -135,7 +149,12 @@ export function AttachmentInput({
 					) : (
 						<ClipboardPaste aria-hidden size={17} />
 					)}
-					Pegar imagen
+					<span className="grid">
+						<span className={reading ? "invisible col-start-1 row-start-1" : undefined}>
+							Pegar imagen
+						</span>
+						{reading ? <span className="col-start-1 row-start-1">Cancelar</span> : null}
+					</span>
 				</Button>
 			</div>
 			{file ? (

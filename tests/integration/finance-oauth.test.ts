@@ -132,6 +132,9 @@ describe("finance API OAuth scope integration", () => {
 		const insufficient = await dashboard(bearerRequest("/api/dashboard", writeToken));
 		expect(insufficient.status).toBe(403);
 		expect(insufficient.headers.get("www-authenticate")).toContain("insufficient_scope");
+		expect(insufficient.headers.get("www-authenticate")).toContain(
+			'scope="expenses:read expenses:write reimbursements:write"',
+		);
 
 		state.auth.mockResolvedValue(FINANCE_SESSION);
 		const malformed = await dashboard(
@@ -147,6 +150,18 @@ describe("finance API OAuth scope integration", () => {
 			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_alvaro'")
 			.run();
 		expect((await dashboard(bearerRequest("/api/dashboard", readToken))).status).toBe(401);
+	});
+
+	it("distinguishes a failed session lookup from an unanswered proof write", async () => {
+		state.auth.mockResolvedValue({ storageUnavailable: true });
+		const response = await attachProof(
+			new Request("https://expenses.example/api/expense-shares/part/proof", { method: "PUT" }),
+			{ params: Promise.resolve({ id: "part" }) },
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("x-request-id")).toBeTruthy();
+		expect(response.headers.get("retry-after")).toBe("5");
+		expect(await response.json()).toMatchObject({ code: "PAYMENT_PROOF_NOT_SAVED" });
 	});
 
 	it("preserves session access and limits expense creation to write scope", async () => {

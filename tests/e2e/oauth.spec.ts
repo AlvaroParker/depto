@@ -24,12 +24,12 @@ function authorizationUrl(clientId: string, state: string, origin: string) {
 		redirect_uri: `${origin}/oauth/callback`,
 		resource: origin,
 		response_type: "code",
-		scope: "expenses:read offline_access",
+		scope: "drafts:read drafts:write expenses:read offline_access",
 		state,
 	}).toString()}`;
 }
 
-test("approves, denies, lists, and disconnects OAuth applications", async ({ page }) => {
+test("approves, denies, lists, and disconnects OAuth applications", async ({ context, page }) => {
 	await signIn(page, "alvaro");
 	const origin = new URL(page.url()).origin;
 	await page.setViewportSize({ height: 700, width: 200 });
@@ -45,7 +45,9 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	const approvedName = uniqueName("Cliente aprobado");
 	const approved = await register(page, approvedName, origin);
 	await page.goto(authorizationUrl(approved.client_id, "approve-state", origin));
+	await expect(page.getByText(approved.client_id, { exact: true })).toBeVisible();
 	await expect(page.getByText("Permisos solicitados", { exact: true })).toBeVisible();
+	await expect(page.getByText("Ver tus borradores, incluso los privados")).toBeVisible();
 	await page.getByRole("button", { name: "Permitir conexión" }).click();
 	await expect(page).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=approve-state/);
 
@@ -54,14 +56,40 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ pag
 	await expectNoHorizontalOverflow(page, "connected applications at 200x700");
 	const application = page.getByRole("listitem").filter({ hasText: approvedName });
 	await expect(application).toContainText("Lectura de gastos");
+	await expect(application).toContainText("Lectura de borradores");
 	await expect(application).toContainText("Esperando que la aplicación complete la conexión");
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
 	const disconnectDialog = page.getByRole("dialog", { name: "Desconectar aplicación" });
 	await expect(disconnectDialog).toContainText(approvedName);
+	await expect(disconnectDialog).toContainText("Casa E2E");
 	await expectNoHorizontalOverflowWithin(disconnectDialog, "disconnect dialog at 200x700");
-	await disconnectDialog.getByRole("button", { name: "Desconectar aplicación" }).click();
+	await expect(disconnectDialog).toContainText(approved.client_id);
+	const disconnect = disconnectDialog.getByRole("button", { name: "Desconectar aplicación" });
+	// The application is connected again in another tab before the successful answer arrives here.
+	await page.route(
+		"**/api/oauth/grants/*",
+		async (route) => {
+			const result = await route.fetch();
+			expect(result.status()).toBe(204);
+			const otherTab = await context.newPage();
+			await otherTab.goto(authorizationUrl(approved.client_id, "again-state", origin));
+			await otherTab.getByRole("button", { name: "Permitir conexión" }).click();
+			await expect(otherTab).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=again-state/);
+			await otherTab.close();
+			await route.fulfill({ response: result });
+		},
+		{ times: 1 },
+	);
+	await disconnect.press("Enter");
 	const notice = page.getByRole("region", { name: "Aplicaciones conectadas" }).getByRole("status");
-	await expect(notice).toHaveText(`La aplicación ${approvedName} fue desconectada.`);
+	await expect(notice).toContainText("La aplicación tiene otra conexión, que sigue en la lista.");
+	await expect(notice).toBeFocused();
+	await expectNoHorizontalOverflow(page, "replaced connection notice at 200x700");
+	// The new connection is listed without reloading, and only ends when the person confirms it.
+	await expect(application).toHaveCount(1);
+	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
+	await disconnect.press("Enter");
+	await expect(notice).toHaveText(`Se cerró esta conexión de ${approvedName} con Casa E2E.`);
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();
 	await expect(page.getByText(deniedName)).not.toBeVisible();

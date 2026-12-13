@@ -63,6 +63,7 @@ export function useReceiptUpload() {
 		}
 		const uncertain =
 			file === unconfirmedFile ||
+			code === "RECEIPT_UNCONFIRMED" ||
 			code === "NETWORK_ERROR" ||
 			(httpStatus >= 500 && code !== "RECEIPT_NOT_SAVED");
 		const explained = uncertain

@@ -3,6 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { listExpenses } from "@/lib/db/expenses";
+import { readParticipantNames } from "@/lib/db/participants";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { PersonalDebtByParticipant, PersonalDashboardSummary } from "@/lib/types/dashboard";
 import type { Participant } from "@/lib/types/participant";
@@ -36,16 +37,12 @@ export interface DashboardContext {
 	householdId: string;
 }
 
-function mapParticipant(row: ParticipantRow): Participant {
-	return { id: row.id, name: row.name, slug: row.slug, sortOrder: row.sort_order };
-}
-
 async function getPersonalSummary(
 	householdId: string,
 	participantId: string,
 	database: D1Database,
 ): Promise<PersonalDashboardSummary> {
-	const [aggregate, debtResult, recentResult] = await Promise.all([
+	const [aggregate, debtResult, recentResult, names] = await Promise.all([
 		database
 			.prepare(
 				`SELECT
@@ -130,8 +127,13 @@ async function getPersonalSummary(
 			{ page: 1, pageSize: 5 },
 			{ database, householdId, participantScopeId: participantId },
 		),
+		readParticipantNames(database, householdId),
 	]);
 	if (recentResult.err) throw recentResult.val.cause;
+	const labelled = (person: Participant): Participant => ({
+		...person,
+		name: names.participants.get(person.id) ?? person.name,
+	});
 	const values: PersonalAggregateRow = aggregate ?? {
 		amount_due_to_me_minor: 0,
 		amount_owed_minor: 0,
@@ -150,13 +152,21 @@ async function getPersonalSummary(
 			amountDueToMeExpenseCount: row.amount_due_to_me_expense_count,
 			amountOwedMinor: row.amount_owed_minor,
 			amountOwedExpenseCount: row.amount_owed_expense_count,
-			participant: mapParticipant(row),
+			participant: labelled({
+				id: row.id,
+				name: row.name,
+				slug: row.slug,
+				sortOrder: row.sort_order,
+			}),
 		})),
 		dueToMeExpenseCount: values.due_to_me_expense_count,
 		expectedSpendMinor: values.expected_spend_minor,
 		owedExpenseCount: values.owed_expense_count,
 		participantId,
-		recentExpenses: recentResult.val.expenses,
+		recentExpenses: recentResult.val.expenses.map((expense) => ({
+			...expense,
+			payer: labelled(expense.payer),
+		})),
 		spentSoFarMinor:
 			values.paid_by_me_minor - values.completed_received_minor + values.completed_sent_minor,
 		view: "personal",

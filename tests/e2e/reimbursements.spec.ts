@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
+import { PNG_BYTES } from "../fixtures/files";
 
 test("marks a reimbursement paid and updates the dashboard", async ({ page }) => {
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -48,12 +49,36 @@ test("pays every pending expense owed to one person from the dashboard", async (
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
 		"Camila\n9.068.826-K\nCuenta Vista\n009068826\nBanco Estado\ncamila@example.com",
 	);
-	await dialog.getByRole("button", { name: /^Registrar pago de \$/ }).click();
-	await expect(page.getByRole("status")).toContainText("Pago registrado");
+	await dialog.getByLabel("Comprobante de pago (opcional)").setInputFiles({
+		buffer: Buffer.from(PNG_BYTES),
+		mimeType: "image/png",
+		name: "pago.png",
+	});
+	// The upload commits, but the response ends before the browser can read the result.
+	await page.route(
+		"**/api/reimbursements/pay-all/*",
+		async (route) => {
+			const response = await route.fetch();
+			expect(response.ok()).toBe(true);
+			await route.fulfill({ response, body: "{" });
+		},
+		{ times: 1 },
+	);
+	const pay = dialog.getByRole("button", { name: /^Registrar \$.* con comprobante$/ });
+	await pay.click();
+	await expect(dialog.getByRole("alert")).toContainText("No pudimos confirmar");
+	await pay.press("Enter");
+	await expect(dialog).not.toBeVisible();
+	await expect(page.getByRole("status")).toContainText(
+		"Este pago ya estaba registrado con comprobante",
+	);
 
 	for (const url of expenseUrls) {
 		await page.goto(url);
 		await expect(page.getByText("Reembolsado")).toBeVisible();
+		await expect(
+			page.getByRole("link", { name: "Ver comprobante de pago de Alvaro" }),
+		).toBeVisible();
 	}
 });
 

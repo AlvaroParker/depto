@@ -13,6 +13,9 @@ export async function DELETE(request: Request, { params }: GrantRouteContext) {
 	const revoked = await revokeOAuthGrantForUser((await params).id, authenticated.account.id);
 	if (revoked.err) return databaseErrorResponse();
 	if (!revoked.val)
-		return Response.json({ message: "No encontramos esa conexión." }, { status: 404 });
+		return Response.json(
+			{ code: "GRANT_NOT_FOUND", message: "No encontramos esa conexión." },
+			{ status: 404 },
+		);
 	return new Response(null, { status: 204 });
 }

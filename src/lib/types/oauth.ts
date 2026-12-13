@@ -5,6 +5,8 @@ export const OAuthScopeSchema = z.enum([
 	"expenses:read",
 	"expenses:write",
 	"reimbursements:write",
+	"drafts:read",
+	"drafts:write",
 	"offline_access",
 ]);
 
@@ -29,6 +31,8 @@ export interface OAuthGrantSummary {
 	refreshExpiresAt: string | null;
 	status: "active" | "refreshable" | "awaiting_exchange" | "expired";
 	refreshReuseDetected: boolean;
+	/** Public registration identifier. Names are chosen by the application and can repeat. */
+	clientId: string;
 	clientName: string;
 	createdAt: string;
 	householdName: string;
@@ -40,6 +44,8 @@ export interface OAuthGrantSummary {
 /** A token's account acting through its active membership in the grant's household. */
 export interface OAuthAccessTokenPrincipal {
 	clientId: string;
+	/** Scopes of the consent. `scopes` are this token's, which a refresh may have reduced. */
+	consentedScopes: OAuthScope[];
 	grantId: string;
 	householdId: string;
 	householdName: string;

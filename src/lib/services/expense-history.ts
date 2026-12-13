@@ -5,13 +5,12 @@ import type { z } from "zod";
 import { getDatabase } from "@/lib/db/bindings";
 import {
 	type AuditedExpense,
-	type ParticipantRoster,
 	readAuditedExpense,
 	readDeletionActors,
 	readHistoryNames,
 	readOutstandingDebts,
-	readParticipantNames,
 } from "@/lib/db/expense-audit";
+import { type ParticipantRoster, readParticipantNames } from "@/lib/db/participants";
 import { getExpenseHistory, isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { listExpenses } from "@/lib/db/expenses";
 import { readRestorationParticipants, restoreExpense } from "@/lib/db/restore-expense";

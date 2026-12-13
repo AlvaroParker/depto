@@ -282,7 +282,24 @@ test("confirms replacing or removing the file, and saves it apart from the form"
 	await remove.getByRole("button", { exact: true, name: "Quitar" }).click();
 	await expect(page.getByText("Quitamos «foto.png».")).toBeVisible();
 	await expect(page.getByRole("link", { name: "Ver foto.png" })).toHaveCount(0);
+	// The file reached storage, but its updated draft did not reach the editor intact.
+	await page.route(
+		"**/api/expense-drafts/*/receipt?*",
+		async (route) => {
+			const response = await route.fetch();
+			expect(response.ok()).toBe(true);
+			await route.fulfill({ response, body: '{"draft":' });
+		},
+		{ times: 1 },
+	);
+	await page.locator('input[type="file"]').setInputFiles(receipt);
+	await expect(
+		page.getByText(/No pudimos confirmar el cambio\. Revisa el comprobante/),
+	).toBeVisible();
+	await expect(page.getByRole("button", { name: "Elegir archivo" })).toBeEnabled();
 	await expect(page.getByLabel("Descripción (opcional)")).toHaveValue("Sin guardar");
+	await page.reload();
+	await expect(page.getByRole("link", { name: "Ver boleta.pdf" })).toBeVisible();
 });
 
 test("takes an unfinished draft from saving to a single published expense", async ({ page }) => {
@@ -392,9 +409,13 @@ test("shares a draft, resolves an edit made meanwhile, and discards it", async (
 	await context.close();
 
 	await page.goto(draftUrl);
-	await page.getByRole("button", { name: "Descartar borrador" }).click();
+	const tap = { detail: 1, clientX: 463, clientY: 285 };
+	await page.getByRole("button", { name: "Descartar borrador" }).dispatchEvent("click", tap);
+	const discard = page.getByRole("button", { exact: true, name: "Descartar" });
+	await discard.dispatchEvent("click", tap);
 	await checkPage(page, "discard confirmation");
-	await page.getByRole("button", { exact: true, name: "Descartar" }).click();
+	await expect(discard).toBeEnabled();
+	await discard.press("Enter");
 	await page.waitForURL("/expenses/drafts");
 	await expect(page.getByText(name)).toHaveCount(0);
 	await page.goto(draftUrl);

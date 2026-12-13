@@ -31,7 +31,10 @@ export function useDuplicateReview() {
 		content: "",
 		key: "",
 	});
-	const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
+	const [review, setReview] = useState<{ content: string; duplicates: PossibleDuplicate[] } | null>(
+		null,
+	);
+	const duplicates = review?.duplicates ?? [];
 	const [error, setError] = useState("");
 	/** The person already accepted some matches, and these showed up or changed afterwards. */
 	const [late, setLate] = useState<"changed" | "new" | null>(null);
@@ -53,9 +56,10 @@ export function useDuplicateReview() {
 			return { acknowledgedDuplicates, idempotencyKey: key };
 		},
 		close() {
-			setDuplicates([]);
+			setReview(null);
 			setError("");
 		},
+		reviewedContent: review?.content,
 		dialog: { duplicates, error, late },
 		/**
 		 * Opens the dialog for similar expenses, and says whether the failure was one. Any other
@@ -67,6 +71,7 @@ export function useDuplicateReview() {
 				return false;
 			}
 			const matches = failure.duplicates;
+			const { content } = attempt.current;
 			const accepted = new Set(
 				attempt.current.acknowledgedDuplicates.map(({ expenseId }) => expenseId),
 			);
@@ -79,7 +84,7 @@ export function useDuplicateReview() {
 							? "changed"
 							: "new",
 				);
-				setDuplicates(matches);
+				setReview({ content, duplicates: matches });
 			});
 			return true;
 		},

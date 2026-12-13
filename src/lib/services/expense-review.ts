@@ -133,16 +133,21 @@ export async function reviewNewExpenseParticipants(
 ) {
 	const items = content.itemization?.items ?? [];
 	const payerId = content.paidByParticipantId;
-	const people = await findDraftParticipants(database, householdId, [
+	const ids = [
 		...new Set([
 			...content.participantIds,
 			...items.flatMap((item) => item.participantIds ?? []),
 			...(payerId ? [payerId] : []),
 		]),
-	]);
+	];
+	const people = await findDraftParticipants(database, householdId, ids, {
+		includeActive: Boolean(content.initialPaidParticipantIds?.length),
+	});
+	const names = participantNames(people);
 	const unavailable = unavailableSelection(content, people);
 	return {
-		errors: selectionErrors(content, unavailable, participantNames(people)),
+		errors: selectionErrors(content, unavailable, names),
+		names,
 		people,
 		unavailable,
 	};

@@ -57,6 +57,7 @@ describe("MCP Streamable HTTP route", () => {
 		mocks.authenticateRequestActor.mockResolvedValue({
 			actor: {
 				clientId: "client",
+				consentedScopes: new Set(["expenses:read"]),
 				displayName: "Alvaro",
 				grantId: "grant",
 				householdId: "household_test",

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { ExpenseForm } from "@/components/expenses/expense-form";
-import { putReceiptFile, uploadReceipt } from "@/lib/api/receipts";
+import { sendReceiptFile, uploadReceipt } from "@/lib/api/receipts";
 import { allocateSplitPreset, type PresetCatalog, type SplitPreset } from "@/lib/split-presets";
 import type { ExpenseDetail } from "@/lib/types/expense";
 import { EMPTY_DRAFT_CONTENT, type ExpenseDraft } from "@/lib/types/expense-draft";
@@ -20,7 +20,7 @@ vi.mock("next/navigation", () => ({
 	useRouter: () => ({ back: vi.fn(), push: navigate, refresh: vi.fn() }),
 }));
 // jsdom cannot send a file. What matters here is whether the form decides to.
-vi.mock("@/lib/api/receipts", () => ({ putReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
+vi.mock("@/lib/api/receipts", () => ({ sendReceiptFile: vi.fn(), uploadReceipt: vi.fn() }));
 
 const CAMILA = "participant_camila";
 const participants: Participant[] = [
@@ -202,6 +202,7 @@ describe("saving a new draft", () => {
 		return {
 			content: { ...EMPTY_DRAFT_CONTENT, name: "Feria" },
 			id: "draft-1",
+			participants: [],
 			publishedExpenseId: null,
 			receipt: null,
 			status: "open",
@@ -210,6 +211,12 @@ describe("saving a new draft", () => {
 			...changes,
 		} as ExpenseDraft;
 	}
+
+	const uploadedDraft = () =>
+		storedDraft({
+			receipt: { filename: file.name, contentType: file.type, sizeBytes: file.size },
+			version: 2,
+		});
 
 	async function writeDraft() {
 		const user = userEvent.setup();
@@ -222,9 +229,9 @@ describe("saving a new draft", () => {
 	const save = () => screen.getByRole("button", { name: "Guardar borrador" });
 
 	beforeEach(() => {
-		vi.mocked(putReceiptFile)
+		vi.mocked(sendReceiptFile)
 			.mockReset()
-			.mockResolvedValue(Ok({ draft: storedDraft() }));
+			.mockResolvedValue(Ok({ draft: uploadedDraft() }));
 		navigate.mockReset();
 	});
 	afterEach(() => {
@@ -236,22 +243,42 @@ describe("saving a new draft", () => {
 		let answerCreation: (response: Response) => void = () => {};
 		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answerCreation = resolve)));
 		let finishUpload = () => {};
-		vi.mocked(putReceiptFile).mockReturnValue(
-			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: storedDraft() })))),
+		vi.mocked(sendReceiptFile).mockReturnValue(
+			new Promise((resolve) => (finishUpload = () => resolve(Ok({ draft: uploadedDraft() })))),
 		);
 		const user = await writeDraft();
 		const name = screen.getByLabelText("Nombre del gasto");
 		await user.click(save());
 		expect(name).toBeDisabled();
 		answerCreation(Response.json({ draft: storedDraft() }, { status: 201 }));
-		await waitFor(() => expect(putReceiptFile).toHaveBeenCalled());
+		await waitFor(() => expect(sendReceiptFile).toHaveBeenCalled());
 		expect(name).toBeDisabled();
 		finishUpload();
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
 		expect(name).toBeDisabled();
 	});
 
-	it.each(["offline", "gateway"])(
+	it("reports a refused file separately from the saved draft", async () => {
+		vi.stubGlobal("fetch", () => answer(201, { draft: storedDraft() }));
+		vi.mocked(sendReceiptFile).mockResolvedValueOnce(
+			Err({
+				httpStatus: 400,
+				message: "Archivo inválido.",
+				errors: { receipt: ["El archivo no es un PDF."] },
+			}),
+		);
+		const user = await writeDraft();
+		await user.click(save());
+		expect(
+			await screen.findByText("El borrador se guardó. El archivo no es un PDF."),
+		).toBeVisible();
+		expect(screen.getByRole("link", { name: /Ir al borrador/ })).toHaveAttribute(
+			"href",
+			"/expenses/drafts/draft-1/edit#receipt",
+		);
+	});
+
+	it.each(["offline", "gateway", "unreadable"])(
 		"attaches the file only to the untouched draft after a failed save (%s)",
 		async (failure) => {
 			const fetcher = vi
@@ -259,7 +286,9 @@ describe("saving a new draft", () => {
 				.mockImplementationOnce(() =>
 					failure === "offline"
 						? Promise.reject(new TypeError("offline"))
-						: answer(502, { message: "Error de conexión." }),
+						: failure === "unreadable"
+							? Promise.resolve(new Response("OK"))
+							: answer(502, { message: "Error de conexión." }),
 				)
 				.mockReturnValueOnce(answer(200, { draft: storedDraft() }));
 			vi.stubGlobal("fetch", fetcher);
@@ -272,7 +301,8 @@ describe("saving a new draft", () => {
 			await waitFor(() => expect(screen.getByLabelText("Nombre del gasto")).toBeEnabled());
 			await user.click(save());
 			await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-1"));
-			expect(putReceiptFile).toHaveBeenCalledExactlyOnceWith(
+			expect(sendReceiptFile).toHaveBeenCalledExactlyOnceWith(
+				"PUT",
 				expect.stringContaining("version=1"),
 				file,
 				expect.any(Function),
@@ -311,7 +341,7 @@ describe("saving a new draft", () => {
 		}
 		// One request: nothing was written over the draft and no file was sent.
 		expect(fetcher).toHaveBeenCalledOnce();
-		expect(putReceiptFile).not.toHaveBeenCalled();
+		expect(sendReceiptFile).not.toHaveBeenCalled();
 		expect(navigate).not.toHaveBeenCalled();
 
 		const button = await screen.findByRole("button", {
@@ -322,6 +352,9 @@ describe("saving a new draft", () => {
 			return;
 		}
 		fetcher.mockReturnValue(answer(201, { draft: storedDraft({ id: "draft-2" }) }));
+		vi.mocked(sendReceiptFile).mockResolvedValueOnce(
+			Ok({ draft: { ...uploadedDraft(), id: "draft-2" } }),
+		);
 		await user.click(button);
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("/expenses/drafts/draft-2"));
 		const [first, second] = fetcher.mock.calls.map(
@@ -948,9 +981,9 @@ describe("expense form with receipt lines", () => {
 	])("keeps an unreadable amount in «%s» as written and never saves it", (field, text) => {
 		renderForm(expense);
 		const input = screen.getByLabelText(field);
-		fireEvent.focus(input);
+		act(() => input.focus());
 		fireEvent.change(input, { target: { value: text } });
-		fireEvent.blur(input);
+		act(() => input.blur());
 		expect(input).toHaveValue(text);
 		expect(screen.queryByText("Cuadra con el total")).not.toBeInTheDocument();
 		expect(save()).toBeUndefined();
@@ -959,7 +992,7 @@ describe("expense form with receipt lines", () => {
 
 		// Grouped digits are whole pesos, with or without the sign.
 		fireEvent.change(input, { target: { value: "$1.390" } });
-		fireEvent.blur(input);
+		act(() => input.blur());
 		expect(input).toHaveValue("1.390");
 	});
 
@@ -1183,7 +1216,7 @@ describe("expense form with receipt lines", () => {
 				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
 			const user = await renameWithFile(request);
 			await screen.findByText(/No pudimos conectarnos/);
-			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			(await screen.findByRole("button", { name: "Guardar cambios" })).focus();
 			await user.keyboard("{Enter}");
 			expect(uploadReceipt).not.toHaveBeenCalled();
 			const dialog = await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" });
@@ -1206,7 +1239,7 @@ describe("expense form with receipt lines", () => {
 				.mockResolvedValueOnce(Response.json({ attachment: null, unchanged: true, version: 5 }));
 			const user = await renameWithFile(request);
 			await screen.findByText(/No pudimos confirmar si los cambios/);
-			screen.getByRole("button", { name: "Guardar cambios" }).focus();
+			(await screen.findByRole("button", { name: "Guardar cambios" })).focus();
 			await user.keyboard("{Enter}");
 			const dialog = within(
 				await screen.findByRole("dialog", { name: "¿Adjuntar el comprobante?" }),
@@ -1218,7 +1251,7 @@ describe("expense form with receipt lines", () => {
 				);
 			await user.click(dialog.getByRole("button", { name: "Adjuntar comprobante" }));
 			await dialog.findByText(/No pudimos confirmar si el comprobante/);
-			dialog.getByRole("button", { name: "Adjuntar comprobante" }).focus();
+			(await dialog.findByRole("button", { name: "Adjuntar comprobante" })).focus();
 			await user.keyboard("{Enter}");
 			expect(uploadReceipt).toHaveBeenCalledTimes(2);
 			await user.keyboard("{Escape}");

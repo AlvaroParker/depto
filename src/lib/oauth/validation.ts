@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { OAUTH_SCOPES } from "./constants";
-import { OAuthScopeSchema, type OAuthScope } from "@/lib/types/oauth";
+import { DRAFT_WRITE_SCOPES, OAUTH_SCOPES, ORIGINAL_OAUTH_SCOPES } from "./constants";
+import { OAuthScopeSchema, type OAuthClient, type OAuthScope } from "@/lib/types/oauth";
 
 const loopbackHosts = new Set(["127.0.0.1", "[::1]", "::1", "localhost"]);
 
@@ -43,6 +43,26 @@ export function serializeOAuthScopes(scopes: Iterable<OAuthScope>): string {
 
 export function hasOAuthScope(granted: Iterable<OAuthScope>, required: OAuthScope): boolean {
 	return new Set(granted).has(required);
+}
+
+/** Draft changes return the private draft. Never add read access implicitly. */
+export function draftScopeError(scopes: readonly OAuthScope[]) {
+	return scopes.includes("drafts:write") && !scopes.includes("drafts:read")
+		? "Request drafts:read together with drafts:write. Register again if the client cannot request both."
+		: null;
+}
+
+/**
+ * Whether a client may ask for these scopes on the consent screen. A client registered for every
+ * scope that existed before drafts may also ask for draft access, so connected applications can
+ * upgrade without registering again. Asking grants nothing: existing grants and tokens keep their
+ * scopes until the person approves a new consent.
+ */
+export function canRequestScopes(client: Pick<OAuthClient, "scopes">, scopes: OAuthScope[]) {
+	if (draftScopeError(scopes)) return false;
+	const registeredForAll = ORIGINAL_OAUTH_SCOPES.every((scope) => client.scopes.includes(scope));
+	const allowed = new Set([...client.scopes, ...(registeredForAll ? DRAFT_WRITE_SCOPES : [])]);
+	return scopes.every((scope) => allowed.has(scope));
 }
 
 const redirectUrisSchema = z

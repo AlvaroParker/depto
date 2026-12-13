@@ -8,6 +8,13 @@ import {
 } from "@/lib/api/server";
 import { getBindings } from "@/lib/db/bindings";
 import {
+	PAYMENT_CHANGED,
+	PAYMENT_PROOF_NOT_SAVED,
+	PAYMENT_PROOF_UNCONFIRMED,
+	PAYMENT_REVIEW_HEADER,
+	paymentReview,
+} from "@/lib/const/payment-proofs";
+import {
 	authorizeSharePaymentProofUpload,
 	findSharePaymentProof,
 	type ShareMutationAccess,
@@ -42,16 +49,27 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	const authenticated = await authenticateRequestActor(request, {
 		requiredScope: "reimbursements:write",
 	});
-	if (authenticated.kind !== "authenticated")
-		return actorAuthenticationErrorResponse(authenticated, request);
+	if (authenticated.kind !== "authenticated") {
+		const error = actorAuthenticationErrorResponse(authenticated, request);
+		// This request stopped before reading the file. Keep the request ID
+		// and retry guidance while telling the editor it can keep the selection.
+		return authenticated.kind === "storage_error"
+			? NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: error.status, headers: error.headers })
+			: error;
+	}
 	const shareId = (await params).id;
 	const actor = authenticated.actor;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {
 		id: actor.userId,
 		participantId: actor.participantId,
 	});
-	if (access.err) return databaseErrorResponse();
+	if (access.err) return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
+	const reviewed = request.headers.get(PAYMENT_REVIEW_HEADER);
+	if (reviewed !== null && access.val.kind === "not_found")
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
+	if (reviewed !== null && reviewed !== paymentReview(access.val.target.share))
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 
 	let metadata;
 	try {
@@ -79,17 +97,17 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		);
 	}
 	const attached = await attachPaymentProofToShare(
-		shareId,
+		access.val.target,
 		{ bytes, contentType: metadata.contentType, filename: metadata.filename },
 		actor,
 	);
-	if (!attached) {
-		return NextResponse.json(
-			{ message: "No pudimos guardar el comprobante. Inténtalo nuevamente." },
-			{ status: 503 },
-		);
+	if (!attached) return NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: 503 });
+	if ("kind" in attached) {
+		if (attached.kind === "changed") return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+		if (attached.kind === "unconfirmed")
+			return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
+		return accessErrorResponse(attached);
 	}
-	if ("kind" in attached) return accessErrorResponse(attached);
 	return NextResponse.json(attached);
 }
 

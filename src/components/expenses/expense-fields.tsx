@@ -12,6 +12,11 @@ import {
 	UsersRound,
 } from "lucide-react";
 import { type ReactNode, type Ref, useCallback, useMemo, useState } from "react";
+import {
+	decidePayments,
+	type PaymentDecision,
+	pendingDecisions,
+} from "@/components/expenses/draft-payments";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import {
 	type PendingPaste,
@@ -26,11 +31,20 @@ import { Field, TextareaField } from "@/components/ui/field";
 import { FORM_COLUMN } from "@/lib/const/layout";
 import type { PresetAllocation, PresetCatalog, SplitPreset } from "@/lib/split-presets";
 import type { ExpenseShareAllocation, ExpenseSplitMode } from "@/lib/types/expense";
-import type { DraftItemization, ExpenseDraftPatch } from "@/lib/types/expense-draft";
+import type {
+	DraftItemization,
+	ExpenseDraftContent,
+	ExpenseDraftPatch,
+} from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
-import { equalShares, paidWithoutAmountError, type Shares } from "@/lib/util/expense-shares";
+import {
+	equalShares,
+	manualAmounts,
+	paidWithoutAmountError,
+	type Shares,
+} from "@/lib/util/expense-shares";
 import { formatMoney } from "@/lib/util/format";
 import { participantNames } from "@/lib/util/participant-names";
 import { cn } from "@/lib/util/cn";
@@ -39,6 +53,7 @@ import {
 	divisionKey,
 	isBlankLine,
 	RECEIPT_DISCOUNT_ID,
+	receiptReadyForPayment,
 	sumReceipt,
 	type UnreadableAmounts,
 	unreadableFields,
@@ -98,7 +113,7 @@ export interface InvalidAmounts {
 
 /** Someone already paid this amount to whoever paid the expense. */
 export interface PaidMark {
-	amountMinor: number;
+	amountMinor: number | null;
 	participantId: string;
 	payerId: string;
 }
@@ -120,6 +135,8 @@ export interface FormExtras {
 	pastedText: string;
 	/** Payment marks taken back because what they settled changed. */
 	reopenedMarks: PaidMark[];
+	/** People whose payment decision was revisited during this edit. Never sent to the server. */
+	reviewedPayments: PaymentDecision[];
 	/** Waits in «Por productos» while another split is chosen. */
 	unusedReceipt?: UnusedReceipt;
 }
@@ -221,12 +238,7 @@ export function useExpenseFields(
 	const [splitMode, setSplitMode] = useState(initial.splitMode);
 	// A stored manual amount can coincide with an equal split. Only rebalance amounts
 	// this form generated itself, never a payment someone may already have recorded.
-	const [sharesEdited, setSharesEdited] = useState(
-		() =>
-			initial.splitMode !== "equal" &&
-			(Object.values(initial.shareAmounts).some((amount) => amount > 0) ||
-				Object.keys(initial.invalidAmounts?.shares ?? {}).length > 0),
-	);
+	const [enteredSplit, setEnteredSplit] = useState(initial.splitMode);
 	// Generated amounts are numbers. Keep manual entries verbatim, even when incomplete.
 	const [shareValues, setShareAmounts] = useState<Record<string, number | string>>(() => ({
 		...initial.shareAmounts,
@@ -259,22 +271,37 @@ export function useExpenseFields(
 		() => (itemization ? sumReceipt(itemization, participantIds) : null),
 		[itemization, participantIds],
 	);
-	// The lines of a receipt can give someone another amount, so there each mark keeps the one it was
-	// made for. Other divisions keep the marks and show the new amount next to them.
-	const [paidMarks, setPaidMarks] = useState<PaidMark[]>(() =>
-		initial.initialPaidParticipantIds.map((participantId) => ({
-			amountMinor: lineTotals?.shares[participantId] ?? 0,
-			participantId,
-			payerId: initial.payerId,
-		})),
-	);
 	// Only says where the amounts came from. The amounts themselves are the ones in the fields.
 	const [appliedCopy, setAppliedCopy] = useState<Omit<AppliedPreset, "state"> | null>(null);
 	/** Marks taken back because what they settled changed. The person decides again. */
 	const [reopenedMarks, setReopenedMarks] = useState(initial.extras?.reopenedMarks ?? []);
-	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
+	const [reviewedPayments, setReviewedPayments] = useState(initial.extras?.reviewedPayments ?? []);
+	function rememberPayments(ids: string[]) {
+		setReviewedPayments((current) => decidePayments(current, ids));
+	}
+	function draftSubmitted(content: ExpenseDraftContent) {
+		if (content.itemization) return;
+		// Further edits start from the split just submitted, even if the reply
+		// is late or lost. This includes the payer's remainder and removed answers.
+		setEnteredSplit(content.splitMode);
+		if (content.splitMode === "equal") return;
+		const next: Record<string, number | string> = {};
+		for (const [id, amount] of Object.entries(manualAmounts(content))) {
+			const text = shareValues[id];
+			next[id] =
+				typeof text === "string" && text.trim() && parseClpAmount(text) === amount ? text : amount;
+		}
+		setShareAmounts(next);
+	}
+
+	function draftSaved(sent = reviewedPayments) {
+		// The answer can arrive with a later receipt request. Only settle choices
+		// from the submitted edit, never what the person typed in the meantime.
+		setReviewedPayments((current) => pendingDecisions(current, sent));
+	}
 	function reopenMarks(stale: PaidMark[]) {
 		const ids = new Set(stale.map((mark) => mark.participantId));
+		rememberPayments([...ids]);
 		setPaidMarks((current) => current.filter((mark) => !ids.has(mark.participantId)));
 		setReopenedMarks((current) => [
 			...current.filter((mark) => !ids.has(mark.participantId)),
@@ -359,24 +386,37 @@ export function useExpenseFields(
 		return shareAmounts;
 	})();
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
-	// Whatever moved the amount, the payer or the person out of the receipt, the mark never follows it.
+	const sharesUnknown =
+		hasAmountErrors ||
+		Boolean(receiptTotals && !receiptReadyForPayment(receiptTotals, amountMinor));
+	const paymentAmount = (id: string) => (sharesUnknown ? null : (resolvedShareAmounts[id] ?? 0));
+	// A draft can arrive with marks before every product has an amount and recipients.
+	// Never turn a provisional estimate into the amount someone confirmed.
+	const [paidMarks, setPaidMarks] = useState<PaidMark[]>(() =>
+		initial.initialPaidParticipantIds.map((participantId) => ({
+			amountMinor: paymentAmount(participantId),
+			participantId,
+			payerId: initial.payerId,
+		})),
+	);
+	const initialPaidParticipantIds = paidMarks.map((mark) => mark.participantId);
+	// A saved mark can precede the person's first line. Keep it visible until the
+	// amount or payer changes, including when a previously assigned share disappears.
 	const staleMarks = itemization
 		? paidMarks.filter(
 				({ amountMinor: paid, participantId: id, payerId: to }) =>
-					to !== payerId ||
-					paid !== (resolvedShareAmounts[id] ?? 0) ||
-					!(participantIds.includes(id) || linePeople.includes(id)),
+					to !== payerId || paid !== paymentAmount(id),
 			)
 		: [];
 	if (staleMarks.length > 0) reopenMarks(staleMarks);
 	const paidWithoutAmount =
-		hasAmountErrors || amountMinor <= 0
+		sharesUnknown || amountMinor <= 0
 			? []
 			: participants.filter(
 					({ id }) =>
 						id !== payerId &&
 						initialPaidParticipantIds.includes(id) &&
-						resolvedShareAmounts[id] === 0,
+						(resolvedShareAmounts[id] ?? 0) === 0,
 				);
 	const allocatedTotal = selectedParticipants.reduce(
 		(sum, participant) => sum + (resolvedShareAmounts[participant.id] ?? 0),
@@ -412,23 +452,32 @@ export function useExpenseFields(
 		const { amountMinor: paid, participantId: id, payerId: to } = mark;
 		const name = nameOf(id);
 		if (!name || id === payerId || initialPaidParticipantIds.includes(id)) return [];
-		if (paid === 0)
-			return resolvedShareAmounts[id]
-				? [
-						{
-							id,
-							message: `Marcaste a ${name} cuando su parte aún no tenía monto. Confirma si ya la pagó.`,
-						},
-					]
-				: [];
+		const current = participantIds.includes(id) || linePeople.includes(id) ? paymentAmount(id) : 0;
+		if (paid === 0 || paid === null) {
+			if (current === 0) return [];
+			const message =
+				current === null
+					? `Quitamos la marca de pago de ${name}. Completa la división y confirma si ya pagó su parte.`
+					: `Marcaste a ${name} cuando su parte aún no tenía monto. Confirma si ya la pagó.`;
+			return [{ id, message }];
+		}
 		const before = `${name} había pagado ${formatMoney(paid)}`;
-		const change =
+		if (current === null)
+			return [
+				{ id, message: `${before}. Completa la división para saber cuánto le corresponde ahora.` },
+			];
+		if (current === 0)
+			return [
+				{
+					id,
+					message: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`,
+				},
+			];
+		const message =
 			to !== payerId && nameOf(to) && nameOf(payerId)
 				? `${before} a ${nameOf(to)}, pero ahora el gasto lo pagó ${nameOf(payerId)}. Confirma de nuevo si ya le pagó.`
-				: resolvedShareAmounts[id]
-					? `${before}. Confirma de nuevo si ya pagó su parte.`
-					: `${before} y ya no tiene una parte. Si vuelve a tener una, confirma si la pagó.`;
-		return [{ id, message: change }];
+				: `${before}. Confirma de nuevo si ya pagó su parte.`;
+		return [{ id, message }];
 	});
 
 	const changeItemization = useCallback(
@@ -447,7 +496,7 @@ export function useExpenseFields(
 
 	/** Nobody wrote these parts: they are still the equal ones for the last readable total. */
 	function splitIsAutomatic() {
-		if (sharesEdited || invalidShares.size > 0) return false;
+		if (enteredSplit !== "equal" || invalidShares.size > 0) return false;
 		const equal = equalShares(readableTotal, selectedParticipantIds);
 		return selectedParticipantIds.every(
 			(id) => (splitMode === "open" && id === payerId) || shareAmounts[id] === equal[id],
@@ -460,7 +509,7 @@ export function useExpenseFields(
 		if (nextAmount === null) return;
 		setReadableTotal(nextAmount);
 		if (splitMode !== "equal" && splitIsAutomatic())
-			setShareAmounts(equalShares(nextAmount, selectedParticipantIds));
+			setShareAmounts(nextAmount > 0 ? equalShares(nextAmount, selectedParticipantIds) : {});
 	}
 
 	function changeSplitMode(nextMode: ExpenseSplitMode) {
@@ -470,15 +519,24 @@ export function useExpenseFields(
 				? [...participantIds, payerId]
 				: participantIds;
 		if (nextParticipantIds !== participantIds) setParticipantIds(nextParticipantIds);
-		if (splitMode === "equal" && nextMode !== "equal") {
-			setShareAmounts(
-				equalShares(
-					readableTotal,
-					participants.map(({ id }) => id).filter((id) => nextParticipantIds.includes(id)),
-				),
-			);
-			setSharesEdited(false);
-		} else if (splitMode === "open" && nextMode === "custom" && payerId) {
+		// Trying another mode does not replace the last manual answers. A
+		// computed remainder only applies to a visible, answered open split.
+		if (splitMode === "equal" && nextMode !== "equal" && enteredSplit === "equal") {
+			const people = participants
+				.map(({ id }) => id)
+				.filter((id) => nextParticipantIds.includes(id));
+			// No total means no generated answers. A stored zero is an explicit exemption.
+			setShareAmounts(readableTotal > 0 ? equalShares(readableTotal, people) : {});
+		} else if (
+			!itemization &&
+			splitMode === "open" &&
+			nextMode === "custom" &&
+			enteredSplit !== "custom" &&
+			payerId &&
+			shareValues[payerId] !== undefined &&
+			shareValues[payerId] !== "" &&
+			amountMinor > 0
+		) {
 			setShareAmounts((current) => ({ ...current, [payerId]: openPayerAmount(readableTotal) }));
 		}
 		if (nextMode !== "custom") setAppliedCopy(null);
@@ -486,17 +544,15 @@ export function useExpenseFields(
 	}
 
 	function changePayer(nextPayerId: string) {
-		if (!itemization && splitMode === "open") {
-			if (nextPayerId && !participantIds.includes(nextPayerId)) {
-				setParticipantIds((current) => [...current, nextPayerId]);
-			}
-			if (payerId) {
-				setShareAmounts((current) => ({
-					...current,
-					[payerId]: openPayerAmount(readableTotal),
-					...(nextPayerId ? { [nextPayerId]: current[nextPayerId] ?? 0 } : {}),
-				}));
-			}
+		// The open remainder belongs to the role. When the payer changes, leave
+		// each person's own answer (including a missing amount) in the manual fields.
+		if (
+			!itemization &&
+			splitMode === "open" &&
+			nextPayerId &&
+			!participantIds.includes(nextPayerId)
+		) {
+			setParticipantIds((current) => [...current, nextPayerId]);
 		}
 		setPayerId(nextPayerId);
 		// With receipt lines, every mark made for another payer is taken back and explained. That
@@ -510,13 +566,12 @@ export function useExpenseFields(
 			? [...participantIds, participantId]
 			: participantIds.filter((id) => id !== participantId);
 		setParticipantIds(next);
-		if (selected) setShareAmounts((current) => ({ ...current, [participantId]: 0 }));
-		if (!itemization)
-			setPaidMarks((current) => current.filter((mark) => next.includes(mark.participantId)));
+		if (!itemization && !selected)
+			setPaidMarks((current) => current.filter((mark) => mark.participantId !== participantId));
 	}
 
 	function changeShareAmount(participantId: string, value: string) {
-		setSharesEdited(true);
+		setEnteredSplit(splitMode);
 		setShareAmounts((current) => ({ ...current, [participantId]: value }));
 		if (parseClpAmount(value) === 0) togglePaid(participantId, false);
 	}
@@ -532,14 +587,17 @@ export function useExpenseFields(
 		setAppliedCopy({ amountMinor, id, name, shares, version });
 		setParticipantIds(snapshot.participantIds);
 		setShareAmounts(shares);
-		setSharesEdited(true);
+		setEnteredSplit(snapshot.splitMode);
 		setPaidMarks([]);
 	}
 
 	function togglePaid(participantId: string, paid: boolean) {
 		const others = (marks: PaidMark[]) =>
 			marks.filter((mark) => mark.participantId !== participantId);
-		const amount = resolvedShareAmounts[participantId] ?? 0;
+		const amount = paymentAmount(participantId);
+		if (paid && !amount) return;
+		if (paid || initialPaidParticipantIds.includes(participantId))
+			rememberPayments([participantId]);
 		setPaidMarks((current) => [
 			...others(current),
 			...(paid ? [{ amountMinor: amount, participantId, payerId }] : []),
@@ -570,7 +628,7 @@ export function useExpenseFields(
 			reopenMarks(
 				paidMarks.map((mark) => ({
 					...mark,
-					amountMinor: resolvedShareAmounts[mark.participantId] ?? 0,
+					amountMinor: paymentAmount(mark.participantId),
 					payerId,
 				})),
 			);
@@ -669,7 +727,7 @@ export function useExpenseFields(
 		dropUnusedReceipt,
 		eligibleInitialPaidParticipants,
 		expenseDate,
-		extras: { pastedText, reopenedMarks, unusedReceipt } satisfies FormExtras,
+		extras: { pastedText, reopenedMarks, reviewedPayments, unusedReceipt } satisfies FormExtras,
 		financialFieldsLocked,
 		focusAmountError,
 		focusPaidError,
@@ -684,6 +742,8 @@ export function useExpenseFields(
 		name,
 		names,
 		paidWithoutAmount,
+		draftSaved,
+		draftSubmitted,
 		participantIds,
 		participants,
 		payerId,
@@ -702,6 +762,7 @@ export function useExpenseFields(
 		setSendEmailNotifications,
 		shareAllocations,
 		shareValues,
+		sharesUnknown,
 		splitMode,
 		togglePaid,
 		toggleParticipant,
@@ -711,6 +772,12 @@ export function useExpenseFields(
 }
 
 export type ExpenseFieldState = ReturnType<typeof useExpenseFields>;
+
+function hasDraftAmount(fields: ExpenseFieldState, id: string) {
+	if (fields.splitMode === "open" && id === fields.payerId) return fields.amountMinor > 0;
+	const value = fields.shareValues[id];
+	return typeof value === "number" || Boolean(value?.trim());
+}
 
 /** The fields as a draft stores them, finished or not. */
 export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftPatch {
@@ -729,7 +796,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 		...(fields.itemization
 			? {
 					itemization: {
-						discountMinor: fields.itemization.discountMinor || null,
+						discountMinor: fields.itemization.discountMinor,
 						items: fields.itemization.items
 							.filter((item) => !isBlankLine(item, fields.unreadableAmounts))
 							.map((item) => ({ ...item, label: item.label.trim() })),
@@ -737,7 +804,9 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 				}
 			: {
 					itemization: null,
-					shareAllocations: fields.shareAllocations ?? [],
+					shareAllocations: (fields.shareAllocations ?? []).filter(({ participantId }) =>
+						hasDraftAmount(fields, participantId),
+					),
 					splitMode: fields.splitMode,
 				}),
 	};
@@ -747,12 +816,14 @@ const card =
 	"border-line bg-paper shadow-card rounded-[1.75rem] border p-5 max-[330px]:px-1.5 max-[330px]:[overflow-wrap:anywhere] sm:p-8";
 
 interface ExpenseFieldsProps {
+	allocationNotice?: ReactNode;
 	autoFocusName?: boolean;
 	/** Messages and buttons that close the form. */
 	children?: ReactNode;
 	disabled?: boolean;
 	/** Unfinished work can be saved, so nothing is marked as mandatory until it is published. */
 	draft?: boolean;
+	documentFields?: ReactNode;
 	errors: Record<string, string[] | undefined>;
 	expenseKinds: ExpenseKind[];
 	fields: ExpenseFieldState;
@@ -760,7 +831,7 @@ interface ExpenseFieldsProps {
 	isNew: boolean;
 	/** The expense is already stored by lines, and those can be changed but not dropped. */
 	linesRequired?: boolean;
-	onAttachReceipt: (file: File) => void;
+	onAttachReceipt?: (file: File) => void;
 	onPresetApplied: (people: Participant[], verifiedIds: string[]) => void;
 	payers: Participant[];
 	presets?: PresetCatalog | null;
@@ -774,10 +845,12 @@ interface ExpenseFieldsProps {
 
 /** The whole form in one card, or in two with the lines of the receipt between them. */
 export function ExpenseFields({
+	allocationNotice,
 	autoFocusName = false,
 	children,
 	disabled = false,
 	draft = false,
+	documentFields,
 	errors,
 	expenseKinds,
 	fields,
@@ -815,10 +888,15 @@ export function ExpenseFields({
 	const allocationDifference = amountMinor - allocatedTotal;
 	const shareError =
 		errors.shareAllocations?.[0] ?? (manualAllocationInvalid && errors.manualTotal?.[0]);
-	const sharesUnknown =
-		fields.hasAmountErrors ||
-		Boolean(receiptTotals?.discountExceedsProducts || receiptTotals?.exceedsLimit);
+	const { sharesUnknown } = fields;
 	const canUsePresets = !financialFieldsLocked && !itemization && !linesRequired;
+	const awaitingAmount = (id: string) =>
+		draft &&
+		!itemization &&
+		splitMode !== "equal" &&
+		participantIds.includes(id) &&
+		!hasDraftAmount(fields, id);
+	const missingShare = selectedParticipants.some(({ id }) => awaitingAmount(id));
 	const openPayerUnavailable = Boolean(
 		payerId && !participants.some((participant) => participant.id === payerId),
 	);
@@ -957,6 +1035,7 @@ export function ExpenseFields({
 							value={fields.merchantName}
 						/>
 					</div>
+					{documentFields}
 					{canUsePresets && (presets === null || presets?.presets.length) ? (
 						<SplitPresetPicker
 							applied={fields.appliedPreset}
@@ -997,7 +1076,7 @@ export function ExpenseFields({
 								const selected = participantIds.includes(participant.id);
 								const requiredOpenPayer =
 									!itemization && splitMode === "open" && participant.id === payerId;
-								const selectionLocked = financialFieldsLocked || requiredOpenPayer;
+								const selectionLocked = financialFieldsLocked || (requiredOpenPayer && selected);
 								return (
 									<label
 										className={`focus-within:outline-accent relative flex min-h-12 min-w-0 items-center gap-3 rounded-xl border px-4 py-3 transition-colors focus-within:outline-2 focus-within:outline-offset-2 ${
@@ -1142,6 +1221,7 @@ export function ExpenseFields({
 							<legend className="px-1 text-sm font-semibold">
 								{splitMode === "custom" ? "Montos por persona" : "Montos iniciales"}
 							</legend>
+							{allocationNotice}
 							{fields.appliedPreset ? (
 								<p
 									className="text-ink-muted -mt-1 text-xs leading-5 text-pretty [overflow-wrap:anywhere]"
@@ -1196,7 +1276,7 @@ export function ExpenseFields({
 														? fields.hasAmountErrors || !amountMinor
 															? ""
 															: resolvedShareAmounts[participant.id]
-														: (fields.shareValues[participant.id] ?? 0)
+														: (fields.shareValues[participant.id] ?? (draft ? "" : 0))
 												}
 											/>
 											{invalid ? (
@@ -1217,6 +1297,14 @@ export function ExpenseFields({
 								>
 									{fields.hasAmountErrors || !Number.isSafeInteger(allocatedTotal) ? (
 										<span className="text-danger">Revisa los montos antes de continuar.</span>
+									) : missingShare ? (
+										<span className="text-pending-strong">
+											Completa los montos en blanco. Si alguien no paga, escribe 0.
+										</span>
+									) : allocationNotice ? (
+										<span className="text-pending-strong">
+											Revisa y confirma los montos propuestos.
+										</span>
 									) : !amountMinor ? (
 										<span className="text-ink-muted">
 											Indica el monto del gasto para revisar la división.
@@ -1257,8 +1345,9 @@ export function ExpenseFields({
 							<legend className="px-1 text-sm font-semibold">¿Quién ya pagó su parte?</legend>
 							<p className="text-ink-muted flex items-start gap-2 text-xs leading-5">
 								<BadgeCheck aria-hidden className="text-positive mt-0.5 shrink-0" size={16} />
-								Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto
-								indicado arriba.
+								{itemization && sharesUnknown
+									? "Completa los precios, descuentos y participantes y revisa el total antes de marcar pagos. Puedes quitar una marca guardada."
+									: "Marca reembolsos ya recibidos. En una cuenta abierta se guarda exactamente el monto indicado arriba."}
 							</p>
 							<div className="grid min-w-0 gap-2 sm:grid-cols-2">
 								{eligibleInitialPaidParticipants.map((participant) => {
@@ -1285,7 +1374,7 @@ export function ExpenseFields({
 												checked={paid}
 												// Leaves room for the messages below when focus scrolls here.
 												className="accent-positive size-4 scroll-mb-28"
-												disabled={sharesUnknown || (shareAmount === 0 && !paid)}
+												disabled={!paid && (sharesUnknown || shareAmount === 0)}
 												id={paidInputId(participant.id)}
 												onChange={(event) =>
 													fields.togglePaid(participant.id, event.target.checked)
@@ -1295,7 +1384,9 @@ export function ExpenseFields({
 											<span className="min-w-0">
 												<strong className="block text-sm">{participant.name}</strong>
 												<span className="text-ink-muted text-xs tabular-nums">
-													{sharesUnknown ? "Por revisar" : formatMoney(shareAmount)}
+													{sharesUnknown || awaitingAmount(participant.id)
+														? "Por revisar"
+														: formatMoney(shareAmount)}
 												</span>
 											</span>
 										</label>
@@ -1326,7 +1417,9 @@ export function ExpenseFields({
 									id={paidErrorId(id)}
 									key={id}
 								>
-									{paidWithoutAmountError(name)}
+									{awaitingAmount(id)
+										? `Falta el monto de ${name}. Escríbelo o quita la marca de que ya pagó.`
+										: paidWithoutAmountError(name)}
 								</p>
 							))}
 							{errors.initialPaidParticipantIds?.[0] && paidWithoutAmount.length === 0 ? (

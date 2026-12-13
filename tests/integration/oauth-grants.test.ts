@@ -26,6 +26,7 @@ import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 describe("session-only connected application management", () => {
 	let bindings: TestBindings;
+	let clientId: string;
 	let grantId: string;
 	const rawToken = "g".repeat(43);
 
@@ -57,6 +58,7 @@ describe("session-only connected application management", () => {
 			bindings.database,
 		);
 		if (client.err) throw client.val;
+		clientId = client.val.id;
 		const grant = await createGrantAndAuthorizationCode(
 			{
 				clientId: client.val.id,
@@ -97,6 +99,7 @@ describe("session-only connected application management", () => {
 		const body = (await response.json()) as { grants: Record<string, unknown>[] };
 		expect(body.grants).toEqual([
 			expect.objectContaining({
+				clientId,
 				clientName: "Connected Assistant",
 				householdName: "Casa de prueba",
 				scopes: ["expenses:read"],

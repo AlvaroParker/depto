@@ -370,7 +370,7 @@ describe("expense drafts", () => {
 		const elsewhere = await getDraft(call("GET", undefined, { household: CABIN }), at(draft.id));
 		expect(elsewhere.status).toBe(404);
 
-		// Connected applications have no access to drafts, whatever their token grants.
+		// Connected applications reach drafts only through MCP, never through the web routes.
 		const bearer = call("GET");
 		bearer.headers.set("authorization", `Bearer ${"a".repeat(43)}`);
 		expect((await getDraft(bearer, at(draft.id))).status).toBe(401);
@@ -555,13 +555,74 @@ describe("expense drafts", () => {
 		expect((await send([sameCoffee, sameCoffee], 4)).status).toBe(400);
 	});
 
+	it("asks the web API's callers to confirm a payment whose receipt part changes", async () => {
+		const lines = (netAmountMinor: number) => ({
+			items: [
+				{ id: "pan", label: "Pan", netAmountMinor, participantIds: [CAMILA] },
+				{ id: "té", label: "Té", netAmountMinor: 10_000 - netAmountMinor },
+			],
+		});
+		const marked = { initialPaidParticipantIds: [CAMILA] };
+		const draft = await create({
+			...COMPLETE,
+			...marked,
+			itemization: lines(4_000),
+			participantIds: [ALVARO],
+		});
+		const send = (content: Record<string, unknown>) =>
+			saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+		const refused = await send({ itemization: lines(8_000) });
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({
+			code: "PAYMENT_CONFIRMATION_REQUIRED",
+			draft: { version: 1 },
+			errors: { initialPaidParticipantIds: [expect.stringContaining("Camila")] },
+		});
+		expect((await send({ ...marked, itemization: lines(8_000) })).status).toBe(200);
+	});
+
+	it("never picks a previously paid amount by the order of contradictory manual entries", async () => {
+		const draft = await create({
+			...COMPLETE,
+			participantIds: [ALVARO, CAMILA],
+			splitMode: "custom",
+			initialPaidParticipantIds: [CAMILA],
+		});
+		// Older clients could supply several amounts for the same participant.
+		for (const amounts of [[0, 5_000], [5_000, 0], [], [5_000]]) {
+			const shareAllocations = [
+				{ participantId: ALVARO, shareAmountMinor: 5_000 },
+				...amounts.map((shareAmountMinor) => ({ participantId: CAMILA, shareAmountMinor })),
+			];
+			await bindings.database
+				.prepare("UPDATE expense_drafts SET content = ? WHERE id = ?")
+				.bind(JSON.stringify({ ...draft.content, shareAllocations }), draft.id)
+				.run();
+			const content = { itemization: { items: [{ label: "Pan", netAmountMinor: 10_000 }] } };
+			const result = await saveDraft(call("PATCH", { content, version: 1 }), at(draft.id));
+			if (amounts.length === 1) expect(result.status).toBe(200);
+			else
+				expect(await result.json()).toMatchObject({
+					code: "PAYMENT_CONFIRMATION_REQUIRED",
+					draft: { version: 1 },
+					errors: { initialPaidParticipantIds: [expect.stringContaining("Camila")] },
+				});
+		}
+	});
+
 	it("names who would start as paid with nothing to pay, instead of failing", async () => {
+		await bindings.database
+			.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+			.bind(TRINIDAD)
+			.run();
 		const draft = await create({
 			...COMPLETE,
 			amountMinor: 2,
 			initialPaidParticipantIds: [CAMILA, TRINIDAD],
 		});
-		const errors = { initialPaidParticipantIds: [expect.stringMatching(/^Trinidad tiene \$0/)] };
+		const errors = {
+			initialPaidParticipantIds: [expect.stringMatching(/^Camila \(2\) tiene \$0/)],
+		};
 		expect((await detail(draft.id)).review).toEqual({ errors, ready: false });
 		const refused = await publishDraft(call("POST", { version: 1 }), at(draft.id));
 		expect(refused.status).toBe(400);
@@ -606,11 +667,54 @@ describe("expense drafts", () => {
 		}
 	});
 
+	it("rejects a second amount for the same person without replacing the stored division", async () => {
+		const draft = await create(COMPLETE);
+		const share = { participantId: CAMILA, shareAmountMinor: 0 };
+		const response = await saveDraft(
+			call("PATCH", {
+				content: {
+					splitMode: "custom",
+					shareAllocations: [share, { ...share, shareAmountMinor: 3_000 }],
+				},
+				version: draft.version,
+			}),
+			at(draft.id),
+		);
+		expect(response.status).toBe(400);
+		expect(await (await getDraft(call("GET"), at(draft.id))).json()).toMatchObject({
+			draft: { version: draft.version, content: { splitMode: "equal", shareAllocations: [] } },
+		});
+	});
+
+	it("keeps a draft upload readable if the database commits after a timeout", async () => {
+		const draft = await create(COMPLETE);
+		let pending: D1PreparedStatement[] = [];
+		state.database = new Proxy(bindings.database, {
+			get(target, property) {
+				if (property === "batch")
+					return async (statements: D1PreparedStatement[]) => {
+						pending = statements;
+						throw new Error("Timed out before the write completed");
+					};
+				const value = Reflect.get(target, property) as unknown;
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		expect((await attach(draft)).status).toBe(503);
+		state.database = bindings.database;
+		expect(pending.length).toBeGreaterThan(0);
+		await bindings.database.batch(pending);
+		const file = await getReceipt(call("GET"), at(draft.id));
+		expect(file.status).toBe(200);
+		expect(new Uint8Array(await file.arrayBuffer())).toEqual(PNG_BYTES);
+	});
+
 	it("deletes only the file a draft stops using", async () => {
 		await bindings.receipts.put("receipts/unrelated.png", PNG_BYTES);
 		const draft = await create(COMPLETE);
 		await attach(draft);
 		const firstKey = await receiptKey("expense_drafts", draft.id);
+		const first = (await detail(draft.id)).draft.receipt;
 		// A stale upload leaves neither a change nor its own file behind.
 		expect((await attach(draft, 1)).status).toBe(409);
 		expect(await objectKeys()).toEqual([firstKey, "receipts/unrelated.png"].sort());
@@ -618,6 +722,10 @@ describe("expense drafts", () => {
 		expect((await attach(draft, 2)).status).toBe(200);
 		const secondKey = await receiptKey("expense_drafts", draft.id);
 		expect(secondKey).not.toBe(firstKey);
+		const second = (await detail(draft.id)).draft.receipt;
+		expect(second).toMatchObject({ filename: first?.filename, sizeBytes: first?.sizeBytes });
+		expect(second).toHaveProperty("uploadId", expect.any(String));
+		expect(second).not.toEqual(first);
 		expect(await objectKeys()).toEqual([secondKey, "receipts/unrelated.png"].sort());
 
 		const discard = () =>

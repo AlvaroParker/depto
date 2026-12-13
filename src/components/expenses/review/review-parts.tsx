@@ -1,16 +1,8 @@
 import { ArrowRight, ExternalLink, LoaderCircle, TriangleAlert, Undo2 } from "lucide-react";
-import {
-	createContext,
-	type MouseEvent,
-	type ReactNode,
-	type Ref,
-	type RefObject,
-	useContext,
-	useEffect,
-	useRef,
-} from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
 import type { FactChange } from "@/lib/util/expense-review";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
@@ -280,16 +272,7 @@ export function ReviewActions({
 }) {
 	const blocked = pending || disabled;
 	const alert = useRef<HTMLParagraphElement>(null);
-	const own = useRef<Tap | null>(null);
-	const lastTap = useContext(ReviewTaps) ?? own;
-	function repeatedTap({ timeStamp, clientX, clientY }: MouseEvent) {
-		const previous = lastTap.current;
-		return (
-			previous &&
-			timeStamp - previous.timeStamp < 500 &&
-			Math.hypot(clientX - previous.clientX, clientY - previous.clientY) < 22
-		);
-	}
+	const gesture = useConfirmationGesture();
 	// Removing the confirm button would otherwise leave keyboard focus outside the dialog.
 	useEffect(() => {
 		if (error && document.activeElement === document.body) alert.current?.focus();
@@ -315,17 +298,9 @@ export function ReviewActions({
 						aria-disabled={blocked}
 						disabled={disabled}
 						className="aria-disabled:bg-paper-strong aria-disabled:text-ink-muted transition-transform aria-disabled:cursor-not-allowed aria-disabled:shadow-none"
-						onPointerDown={(event) => {
-							if (repeatedTap(event)) event.preventDefault();
-						}}
+						onPointerDown={gesture.onPointerDown}
 						onClick={(event) => {
-							// Keyboard and assistive activation have no pointer click count.
-							if (event.detail > 0) {
-								const repeat = event.detail > 1 || repeatedTap(event);
-								lastTap.current = tap(event);
-								if (repeat) return;
-							}
-							if (!blocked) onConfirm();
+							if (gesture.accept(event) && !blocked) onConfirm();
 						}}
 						variant={variant}
 					>
@@ -336,18 +311,4 @@ export function ReviewActions({
 			</div>
 		</div>
 	);
-}
-
-// An answer can replace the whole dialog under the same finger, even when the browser reports
-// two single clicks. Share only the last tap within this workflow, never between editors.
-type Tap = Pick<MouseEvent, "clientX" | "clientY" | "timeStamp">;
-const tap = ({ clientX, clientY, timeStamp }: MouseEvent): Tap => ({ clientX, clientY, timeStamp });
-export const ReviewTaps = createContext<RefObject<Tap | null> | null>(null);
-
-export function useReviewTrigger() {
-	const lastTap = useRef<Tap | null>(null);
-	function remember(event: MouseEvent) {
-		if (event.detail > 0) lastTap.current = tap(event);
-	}
-	return { lastTap, remember };
 }

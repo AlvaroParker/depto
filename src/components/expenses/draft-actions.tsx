@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { useUnsavedDraft } from "@/components/expenses/draft-unsaved";
 import { DuplicateDialog, useDuplicateReview } from "@/components/expenses/review/duplicate-review";
-import { ReviewTaps, useReviewTrigger } from "@/components/expenses/review/review-parts";
+import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { discardDraft, publishDraft, setDraftVisibility } from "@/lib/api/expense-drafts";
@@ -32,15 +32,28 @@ interface DraftActionsProps {
  */
 export function DraftActions({ draft, householdName, ready, sendEmail }: DraftActionsProps) {
 	const router = useRouter();
-	const [confirming, setConfirming] = useState(false);
+	const revision = `${draft.id}:${draft.version}`;
+	const [discarding, setDiscarding] = useState<string | null>(null);
 	const [action, setAction] = useState<"discard" | "publish" | "share" | null>(null);
 	const [error, setError] = useState<ExpenseDraftApiError | null>(null);
 	const [announcement, setAnnouncement] = useState("");
 	const [pending, startTransition] = useTransition();
 	const duplicates = useDuplicateReview();
-	const trigger = useReviewTrigger();
+	const trigger = useConfirmationGesture();
 	const shared = draft.visibility === "household";
 	const unsaved = useUnsavedDraft(draft.id);
+
+	// A page refresh can replace the draft underneath an open dialog, or while
+	// an earlier publication request is still looking for similar purchases.
+	const publishing = duplicates.reviewedContent;
+	if (
+		(discarding && (discarding !== revision || !draft.canDiscard || unsaved)) ||
+		(publishing && (publishing !== revision || !ready || unsaved))
+	) {
+		setDiscarding(null);
+		duplicates.close();
+		setError({ message: "El borrador cambió. Revísalo otra vez antes de continuar." });
+	}
 
 	function fail(failure: ExpenseDraftApiError) {
 		setError(
@@ -64,7 +77,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 
 	function publish() {
 		run("publish", async () => {
-			const { acknowledgedDuplicates } = duplicates.begin(`${draft.id}:${draft.version}`);
+			const { acknowledgedDuplicates } = duplicates.begin(revision);
 			const result = await publishDraft(draft.id, draft.version, acknowledgedDuplicates);
 			if (result.err) {
 				if (duplicates.handle(result.val)) return;
@@ -98,7 +111,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 		run("discard", async () => {
 			const result = await discardDraft(draft.id, draft.version);
 			if (result.err) {
-				setConfirming(false);
+				setDiscarding(null);
 				return fail(result.val);
 			}
 			router.replace("/expenses/drafts");
@@ -211,7 +224,10 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						<Button
 							className="text-danger hover:text-danger-strong w-full"
 							disabled={pending}
-							onClick={() => setConfirming(true)}
+							onClick={(event) => {
+								trigger.remember(event);
+								setDiscarding(revision);
+							}}
 							variant="ghost"
 						>
 							<Trash2 aria-hidden size={16} /> Descartar borrador
@@ -239,16 +255,23 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						: "Se borrarán sus datos y su comprobante. No se puede deshacer."
 				}
 				onClose={() => {
-					if (!pending) setConfirming(false);
+					if (!pending) setDiscarding(null);
 				}}
-				open={confirming}
+				open={discarding === revision}
 				title="¿Descartar este borrador?"
 			>
 				<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-					<Button disabled={pending} onClick={() => setConfirming(false)} variant="secondary">
+					<Button disabled={pending} onClick={() => setDiscarding(null)} variant="secondary">
 						Conservar borrador
 					</Button>
-					<Button disabled={pending} onClick={discard} variant="danger">
+					<Button
+						disabled={pending}
+						onPointerDown={trigger.onPointerDown}
+						onClick={(event) => {
+							if (trigger.accept(event)) discard();
+						}}
+						variant="danger"
+					>
 						{pending && action === "discard" ? "Descartando…" : "Descartar"}
 					</Button>
 				</div>

@@ -645,8 +645,8 @@ export async function findAccessTokenPrincipal(
 			.prepare(
 				`SELECT t.id, t.client_id, t.grant_id, t.user_id, t.resource, t.scopes,
 				 t.last_used_at, u.username, u.display_name, u.disabled_at,
-				 g.revoked_at AS grant_revoked_at, c.revoked_at AS client_revoked_at,
-				 h.id AS household_id, h.name AS household_name,
+				 g.revoked_at AS grant_revoked_at, g.scopes AS grant_scopes,
+				 c.revoked_at AS client_revoked_at, h.id AS household_id, h.name AS household_name,
 				 p.id AS participant_id, p.role AS household_role
 				 FROM oauth_access_tokens t
 				 JOIN oauth_grants g ON g.id = t.grant_id
@@ -665,6 +665,7 @@ export async function findAccessTokenPrincipal(
 				display_name: string;
 				grant_id: string;
 				grant_revoked_at: string | null;
+				grant_scopes: string;
 				household_id: string;
 				household_name: string;
 				household_role: string | null;
@@ -704,6 +705,8 @@ export async function findAccessTokenPrincipal(
 		}
 		return {
 			clientId: row.client_id,
+			// Only used to ask for more, so a scope this version does not know must not end access.
+			consentedScopes: parseOAuthScopes(row.grant_scopes) ?? scopes,
 			displayName: row.display_name,
 			grantId: row.grant_id,
 			householdId: row.household_id,
@@ -756,7 +759,7 @@ export async function listOAuthGrantsForUser(
 	return safeDbCall(async () => {
 		const rows = await database
 			.prepare(
-				`SELECT g.id, c.name AS client_name, g.scopes, g.created_at, g.last_used_at,
+				`SELECT g.id, g.client_id, c.name AS client_name, g.scopes, g.created_at, g.last_used_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_access_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL) AS access_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_refresh_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.rotated_at IS NULL) AS refresh_expires_at,
 				 (SELECT MAX(t.expires_at) FROM oauth_authorization_codes t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.consumed_at IS NULL) AS code_expires_at,
@@ -774,6 +777,7 @@ export async function listOAuthGrantsForUser(
 				refresh_expires_at: string | null;
 				code_expires_at: string | null;
 				refresh_reuse_detected: number;
+				client_id: string;
 				client_name: string;
 				created_at: string;
 				id: string;
@@ -792,6 +796,7 @@ export async function listOAuthGrantsForUser(
 						: row.code_expires_at && row.code_expires_at > now.toISOString()
 							? "awaiting_exchange"
 							: "expired",
+			clientId: row.client_id,
 			clientName: row.client_name,
 			createdAt: row.created_at,
 			householdName: row.household_name,

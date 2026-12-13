@@ -59,6 +59,9 @@ export function MoneyInput({
 				className={cn("pl-6 text-right tabular-nums", className)}
 				inputMode="numeric"
 				onBlur={(event) => {
+					// Switching tabs blurs the window while this input stays active.
+					// Keep the text, selection and unfinished edit until focus moves.
+					if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) return;
 					setTyped(null);
 					onBlur?.(event);
 				}}
@@ -71,6 +74,7 @@ export function MoneyInput({
 					onValueChange(pesos, pesos === null ? text : undefined);
 				}}
 				onFocus={(event) => {
+					if (editing) return;
 					setTyped(unreadable ?? (value === null ? "" : String(value)));
 					onFocus?.(event);
 				}}

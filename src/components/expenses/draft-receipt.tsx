@@ -5,7 +5,8 @@ import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "reac
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { draftReceiptUrl } from "@/lib/api/expense-drafts";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
+import { DRAFT_RECEIPT_UNCONFIRMED, draftReceiptUrl } from "@/lib/api/expense-drafts";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import type { ExpenseDraft } from "@/lib/types/expense-draft";
 import { receiptFileError } from "@/lib/util/receipt-file";
@@ -19,6 +20,7 @@ export function firstControl(container: Element): HTMLElement | null {
 
 interface DraftReceiptProps {
 	attachRef: Ref<(file: File) => void>;
+	onReadingChange: (reading: boolean) => void;
 	/** Something else is being saved, or the draft must be reconciled first. */
 	disabled: boolean;
 	draftId: string;
@@ -35,6 +37,7 @@ interface DraftReceiptProps {
 /** The file is saved on its own, right away, so it reports its own progress and result. */
 export function DraftReceipt({
 	attachRef,
+	onReadingChange,
 	disabled,
 	draftId,
 	onChange,
@@ -45,6 +48,7 @@ export function DraftReceipt({
 	const section = useRef<HTMLDivElement>(null);
 	const hadFocus = useRef(false);
 	const [confirming, setConfirming] = useState<{ file: File | null } | null>(null);
+	const gesture = useConfirmationGesture();
 	const [saving, setSaving] = useState<{ file: File | null; percent: number } | null>(null);
 	const [error, setError] = useState("");
 	const [done, setDone] = useState("");
@@ -62,10 +66,15 @@ export function DraftReceipt({
 		hadFocus.current = true;
 		setConfirming(null);
 		setSaving({ file, percent: 0 });
-		const failure = await onChange(file, (percent) => setSaving({ file, percent }));
-		setSaving(null);
-		if (failure) setError(failure);
-		else setDone(file ? `Guardamos «${file.name}».` : `Quitamos «${previous}».`);
+		try {
+			const failure = await onChange(file, (percent) => setSaving({ file, percent }));
+			if (failure) setError(failure);
+			else setDone(file ? `Guardamos «${file.name}».` : `Quitamos «${previous}».`);
+		} catch {
+			setError(DRAFT_RECEIPT_UNCONFIRMED);
+		} finally {
+			setSaving(null);
+		}
 	}
 
 	function start(file: File | null) {
@@ -88,7 +97,8 @@ export function DraftReceipt({
 			<AttachmentInput
 				accept={RECEIPT_CONTENT_TYPES}
 				chooseLabel={receipt ? "Reemplazar archivo" : "Elegir archivo"}
-				disabled={disabled || saving !== null}
+				disabled={disabled || saving !== null || confirming !== null}
+				onReadingChange={onReadingChange}
 				hint={`JPG, PNG, WebP o PDF · máximo 10 MB. Se guarda de inmediato${shared ? " para toda la casa" : ""}, sin esperar al resto del borrador.`}
 				label="Comprobante (opcional)"
 				onChange={start}
@@ -108,7 +118,10 @@ export function DraftReceipt({
 					<Button
 						className="-mr-3 px-3"
 						disabled={disabled || saving !== null}
-						onClick={() => start(null)}
+						onClick={(event) => {
+							gesture.remember(event);
+							start(null);
+						}}
 						variant="ghost"
 					>
 						<Trash2 aria-hidden size={16} /> Quitar comprobante
@@ -165,7 +178,10 @@ export function DraftReceipt({
 						{replacement ? "Conservar el actual" : "Conservar comprobante"}
 					</Button>
 					<Button
-						onClick={() => confirming && void commit(confirming.file)}
+						onPointerDown={gesture.onPointerDown}
+						onClick={(event) => {
+							if (confirming && gesture.accept(event)) void commit(confirming.file);
+						}}
 						variant={replacement ? "primary" : "danger"}
 					>
 						{replacement ? "Reemplazar" : "Quitar"}

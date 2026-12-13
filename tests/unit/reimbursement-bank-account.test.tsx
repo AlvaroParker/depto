@@ -62,6 +62,19 @@ describe("reimbursement actions", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Cambió la división");
 	});
 
+	it("keeps the proof dialog only while it still refers to the same payment", async () => {
+		const user = userEvent.setup();
+		const payment = (paidAt: string) =>
+			reimbursement({ status: "paid", remainingMinor: 0, paidAt });
+		const { rerender } = render(payment("2026-12-01T10:00:00Z"));
+		await user.click(screen.getByRole("button", { name: "Agregar comprobante: Camila" }));
+		rerender(payment("2026-12-01T10:00:00Z"));
+		expect(screen.getByRole("dialog")).toBeVisible();
+		rerender(payment("2026-12-01T10:03:00Z"));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Cambió el pago");
+	});
+
 	it("does not let a removal confirmation carry over to a replacement proof with the same name", async () => {
 		const user = userEvent.setup();
 		const payment = (uploadedAt: string) =>
@@ -80,7 +93,10 @@ describe("reimbursement actions", () => {
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
 		const dialog = screen.getByRole("dialog", { name: "Quitar comprobante" });
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
-		await user.click(within(dialog).getByRole("button", { name: /Quitar comprobante y marcar/ }));
+		within(dialog)
+			.getByRole("button", { name: /Quitar comprobante y marcar/ })
+			.focus();
+		await user.keyboard("{Enter}");
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

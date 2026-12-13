@@ -65,7 +65,7 @@ describe("streamed receipt storage reconciliation", () => {
 		expect(remove).not.toHaveBeenCalled();
 	});
 
-	it("deletes the object when reconciliation cannot find its key", async () => {
+	it("keeps the upload when the D1 write may commit after the reconciliation read", async () => {
 		receiptMocks.findExpenseReceipt.mockResolvedValue(Ok(null));
 		receiptMocks.attachExpenseReceiptIfMissing.mockResolvedValue(
 			Err({ cause: new Error("write failed"), kind: "database" }),
@@ -79,12 +79,11 @@ describe("streamed receipt storage reconciliation", () => {
 				receiptStream(),
 				{ database, receipts },
 			),
-		).resolves.toEqual({ kind: "failed" });
+		).resolves.toEqual({ kind: "unconfirmed" });
 
-		const objectKey = put.mock.calls[0]?.[0] as string;
 		expect(receiptMocks.findExpenseReceipt).toHaveBeenCalledTimes(2);
-		expect(remove).toHaveBeenCalledOnce();
-		expect(remove).toHaveBeenCalledWith(objectKey);
+		expect(put).toHaveBeenCalledOnce();
+		expect(remove).not.toHaveBeenCalled();
 	});
 
 	it("retains the object when the reconciliation read also fails", async () => {
@@ -103,7 +102,7 @@ describe("streamed receipt storage reconciliation", () => {
 				receiptStream(),
 				{ database, receipts },
 			),
-		).resolves.toEqual({ kind: "failed" });
+		).resolves.toEqual({ kind: "unconfirmed" });
 
 		expect(receiptMocks.findExpenseReceipt).toHaveBeenCalledTimes(2);
 		expect(put).toHaveBeenCalledOnce();

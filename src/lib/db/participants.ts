@@ -4,6 +4,36 @@ import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { Participant } from "@/lib/types/participant";
+import { participantLabels } from "@/lib/util/participant-names";
+
+/** Labels and departures from one read of the roster, so they always describe the same people. */
+export interface ParticipantRoster {
+	actors: ReadonlyMap<string, string>;
+	inactiveIds: ReadonlySet<string>;
+	participants: ReadonlyMap<string, string>;
+}
+
+/** Everyone who ever took part in the household, so old values keep their names. */
+export async function readParticipantNames(
+	database: D1Database,
+	householdId: string,
+): Promise<ParticipantRoster> {
+	const rows = await database
+		.prepare(
+			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
+			 FROM participants WHERE household_id = ?`,
+		)
+		.bind(householdId)
+		.all<Participant & { userId: string | null; active: number }>();
+	const { participants, inactiveIds } = participantLabels(
+		rows.results.map((person) => ({ ...person, active: person.active === 1 })),
+	);
+	const actors = new Map<string, string>();
+	for (const { id, userId } of rows.results) {
+		if (userId) actors.set(userId, participants.get(id)!);
+	}
+	return { actors, inactiveIds, participants };
+}
 
 interface ParticipantRow {
 	id: string;

@@ -7,6 +7,7 @@ import { ItemizedReceipt } from "@/components/expenses/itemized-receipt";
 import type { ExpenseShare } from "@/lib/types/expense";
 import { allocateReceipt, type ItemizationInput } from "@/lib/types/itemization";
 import { buildReceiptBreakdown } from "@/lib/util/receipt-breakdown";
+import { participantLabels } from "@/lib/util/participant-names";
 
 const names: Record<string, string> = { p_ana: "Ana", p_beto: "Beto" };
 
@@ -36,7 +37,9 @@ function receipt(
 		}),
 	);
 	const breakdown = buildReceiptBreakdown({
-		activeParticipants: [shares[0].participant],
+		roster: participantLabels(
+			shares.map(({ participant }, index) => ({ ...participant, active: index === 0 })),
+		),
 		expense: {
 			amountMinor,
 			payer: shares[0].participant,
@@ -120,9 +123,9 @@ describe("ItemizedReceipt", () => {
 		await user.click(within(bread).getByText("Pan"));
 		await user.click(within(tea).getByText("Té"));
 		expect(within(bread).getByText("Ana (tú)")).toBeVisible();
-		expect(bread).toHaveTextContent("Ana (tú)$1.001Beto$1.000");
+		expect(bread).toHaveTextContent("Ana (tú)$1.001Beto (ya no está en la casa)$1.000");
 		expect(bread).toHaveTextContent("$2.001 no se divide exacto: una persona lleva $1 más.");
-		expect(tea).toHaveTextContent("Ana (tú)$1.500Beto$1.500");
+		expect(tea).toHaveTextContent("Ana (tú)$1.500Beto (ya no está en la casa)$1.500");
 		expect(tea).not.toHaveTextContent("no se divide exacto");
 		expect(coffee).toHaveTextContent("CaféSolo tú$8.000");
 		expect(coffee.querySelector("summary")).toBeNull();

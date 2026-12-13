@@ -102,6 +102,26 @@ describe("bulk payment dashboard", () => {
 		expect(screen.getByText(/Este pago no compensa esa deuda/)).toBeVisible();
 	});
 
+	it("waits for the requested payment proof before enabling confirmation", async () => {
+		const user = userEvent.setup();
+		const image = Promise.withResolvers<Blob>();
+		vi.spyOn(navigator.clipboard, "read").mockResolvedValueOnce([
+			{
+				types: ["image/png"],
+				getType: () => image.promise,
+			} as unknown as ClipboardItem,
+		]);
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		await user.click(await screen.findByRole("button", { name: "Pegar imagen" }));
+		const confirm = screen.getByRole("button", { name: "Registrar pago de $100.000" });
+		expect(confirm).toBeDisabled();
+		image.resolve(new Blob(["image"], { type: "image/png" }));
+		expect(await screen.findByText(/Archivo seleccionado: imagen-pegada.png/)).toBeVisible();
+		expect(confirm).toBeEnabled();
+		expect(mocks.payAllDebt).not.toHaveBeenCalled();
+	});
+
 	it("announces the server aggregate and refreshes after success", async () => {
 		mocks.payAllDebt.mockResolvedValue(
 			Ok({
@@ -118,7 +138,8 @@ describe("bulk payment dashboard", () => {
 
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		expect(await screen.findByText("Arriendo")).toBeVisible();
-		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
+		screen.getByRole("button", { name: "Registrar pago de $100.000" }).focus();
+		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
 			"Pago registrado: 6 gastos por $100.000 a Camila.",
@@ -141,7 +162,8 @@ describe("bulk payment dashboard", () => {
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		const input = await screen.findByLabelText("Comprobante de pago (opcional)");
 		await user.upload(input, new File(["proof"], "original.png", { type: "image/png" }));
-		await user.click(screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }));
+		screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }).focus();
+		await user.keyboard("{Enter}");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Hay gastos en otra moneda.");
 		expect(screen.getByRole("alert")).toHaveFocus();
 		expect(screen.queryByText("Arriendo")).not.toBeInTheDocument();
@@ -171,7 +193,8 @@ describe("bulk payment dashboard", () => {
 		await screen.findByText("Arriendo");
 		const input = screen.getByLabelText("Comprobante de pago (opcional)");
 		await user.upload(input, new File(["proof"], "primero.png", { type: "image/png" }));
-		await user.click(screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }));
+		screen.getByRole("button", { name: "Registrar $100.000 con comprobante" }).focus();
+		await user.keyboard("{Enter}");
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"El total pasó de $100.000 a $105.000",
 		);
@@ -194,7 +217,8 @@ describe("bulk payment dashboard", () => {
 			}),
 		);
 		await user.click(confirm);
-		await user.click(pay);
+		pay.focus();
+		await user.keyboard("{Enter}");
 		expect(await screen.findByRole("status")).toHaveTextContent(
 			"El reintento no modificó los comprobantes.",
 		);
@@ -223,7 +247,8 @@ describe("bulk payment dashboard", () => {
 		render(<PersonalDebtOverview debts={[debt]} />);
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		await screen.findByText("Arriendo");
-		await user.click(screen.getByRole("button", { name: "Registrar pago de $100.000" }));
+		screen.getByRole("button", { name: "Registrar pago de $100.000" }).focus();
+		await user.keyboard("{Enter}");
 
 		const notice = await screen.findByRole("alert");
 		expect(notice).toHaveFocus();

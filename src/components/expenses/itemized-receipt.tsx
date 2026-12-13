@@ -344,12 +344,11 @@ function WholePurchase({ breakdown, currency }: { breakdown: ReceiptBreakdown; c
 							<AmountRow
 								key={person.id}
 								label={personLabel(person)}
-								note={[
+								note={
 									person.itemCount
 										? countItems(person.itemCount, person.chargeCount)
-										: "Sin productos",
-									...(person.leftHousehold ? ["ya no está en la casa"] : []),
-								].join(" · ")}
+										: "Sin productos"
+								}
 							>
 								{formatMoney(person.totalMinor, currency)}
 							</AmountRow>

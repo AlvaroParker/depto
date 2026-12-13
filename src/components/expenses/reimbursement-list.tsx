@@ -18,10 +18,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
+	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
+	PAYMENT_PROOF_UNCONFIRMED,
+	paymentReview,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
@@ -55,6 +59,7 @@ export function ReimbursementList({
 	splitMode,
 }: ReimbursementListProps) {
 	const router = useRouter();
+	const gesture = useConfirmationGesture();
 	// Keep a successful local change until the next server snapshot arrives.
 	// A receipt upload refreshes this page too. Leave the active dialog and its file mounted.
 	const [local, setLocal] = useState<{ source: ExpenseShare[]; shares: ExpenseShare[] } | null>(
@@ -72,6 +77,7 @@ export function ReimbursementList({
 	const [amountValue, setAmountValue] = useState("");
 	const openShareAmount = parseClpAmount(amountValue);
 	const [file, setFile] = useState<File | null>(null);
+	const [readingProof, setReadingProof] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [error, setError] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -87,11 +93,7 @@ export function ReimbursementList({
 		dialog &&
 		(!canPay ||
 			!selected ||
-			proofChanged ||
-			selected.status !== dialog.share.status ||
-			selected.paidToParticipantId !== dialog.share.paidToParticipantId ||
-			selected.remainingMinor !== dialog.share.remainingMinor ||
-			selected.shareAmountMinor !== dialog.share.shareAmountMinor ||
+			paymentReview(selected) !== paymentReview(dialog.share) ||
 			(dialog.action === "amount" && splitMode !== "open") ||
 			(dialog.action === "revert" && !selected.paymentProof))
 	) {
@@ -102,7 +104,9 @@ export function ReimbursementList({
 				? ""
 				: proofChanged
 					? "Cambió el comprobante de pago. Revísalo antes de continuar."
-					: "Cambió la división. Revisa los montos antes de continuar.",
+					: selected && selected.paidAt !== dialog.share.paidAt
+						? "Cambió el pago. Revisa su estado antes de continuar."
+						: "Cambió la división. Revisa los montos antes de continuar.",
 		);
 	}
 
@@ -171,7 +175,7 @@ export function ReimbursementList({
 	}
 
 	function submitPayment() {
-		if (!paymentShare) return;
+		if (!paymentShare || readingProof) return;
 		setError("");
 		if (file) {
 			const validationError = validateFile(file);
@@ -182,7 +186,7 @@ export function ReimbursementList({
 		}
 		startTransition(async () => {
 			const result = file
-				? await uploadPaymentProof(paymentShare.id, file, setProgress)
+				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
 						body: JSON.stringify({ status: "paid" }),
 						method: "PATCH",
@@ -190,6 +194,14 @@ export function ReimbursementList({
 			setProgress(null);
 			if (result.err) {
 				setError(result.val.message);
+				if (
+					result.val.code === PAYMENT_CHANGED.code ||
+					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
+				) {
+					setDialog(null);
+					setFile(null);
+					router.refresh();
+				}
 				return;
 			}
 			finishUpdate(result.val);
@@ -312,7 +324,10 @@ export function ReimbursementList({
 										<Button
 											aria-label={`Cambiar monto: ${share.participant.name}`}
 											disabled={pending}
-											onClick={() => openAmountDialog(share)}
+											onClick={(event) => {
+												gesture.remember(event);
+												openAmountDialog(share);
+											}}
 											variant="secondary"
 										>
 											<PencilLine aria-hidden size={16} /> Cambiar monto
@@ -323,7 +338,10 @@ export function ReimbursementList({
 											<Button
 												aria-label={`${share.paymentProof ? "Reemplazar" : "Agregar"} comprobante: ${share.participant.name}`}
 												disabled={pending}
-												onClick={() => openPaymentDialog(share)}
+												onClick={(event) => {
+													gesture.remember(event);
+													openPaymentDialog(share);
+												}}
 												variant="secondary"
 											>
 												<ImagePlus aria-hidden size={16} />
@@ -332,8 +350,9 @@ export function ReimbursementList({
 											<Button
 												aria-label={`Marcar pendiente: ${share.participant.name}`}
 												disabled={pending}
-												onClick={() => {
+												onClick={(event) => {
 													if (!share.paymentProof) return markPending(share);
+													gesture.remember(event);
 													setError("");
 													setDialog({ action: "revert", share });
 												}}
@@ -346,7 +365,10 @@ export function ReimbursementList({
 										<Button
 											aria-label={`Marcar pagado: ${share.participant.name}`}
 											disabled={pending}
-											onClick={() => openPaymentDialog(share)}
+											onClick={(event) => {
+												gesture.remember(event);
+												openPaymentDialog(share);
+											}}
 										>
 											Marcar pagado
 										</Button>
@@ -377,6 +399,7 @@ export function ReimbursementList({
 						inputMode="numeric"
 						label="Monto que pagará"
 						onChange={(event) => {
+							gesture.reset();
 							setError("");
 							setAmountValue(event.target.value);
 						}}
@@ -391,7 +414,13 @@ export function ReimbursementList({
 						<Button disabled={pending} onClick={() => setDialog(null)} variant="ghost">
 							Cancelar
 						</Button>
-						<Button disabled={pending || !amountValue.trim()} onClick={submitAmount}>
+						<Button
+							disabled={pending || !amountValue.trim()}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) submitAmount();
+							}}
+						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
 							Guardar monto
 						</Button>
@@ -402,7 +431,9 @@ export function ReimbursementList({
 			<Dialog
 				description={
 					paymentShare
-						? `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
+						? paymentShare.status === "paid"
+							? `La parte de ${paymentShare.participant.name} (${formatMoney(paymentShare.shareAmountMinor, currency)}) figura pagada a ${payeeName}.`
+							: `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
 						: undefined
 				}
 				onClose={() => !pending && setDialog(null)}
@@ -417,12 +448,19 @@ export function ReimbursementList({
 						file={file}
 						hint="JPG, PNG o WebP · máximo 10 MB"
 						id="payment-proof"
-						label="Comprobante de pago (opcional)"
+						onReadingChange={setReadingProof}
+						label={
+							paymentShare?.status === "paid"
+								? "Comprobante de pago"
+								: "Comprobante de pago (opcional)"
+						}
 						onChange={(file) => {
+							gesture.reset();
 							setError("");
 							setFile(file);
 						}}
 						onClear={() => {
+							gesture.reset();
 							setError("");
 							setFile(null);
 						}}
@@ -442,8 +480,11 @@ export function ReimbursementList({
 							Cancelar
 						</Button>
 						<Button
-							disabled={pending || (paymentShare?.status === "paid" && !file)}
-							onClick={submitPayment}
+							disabled={pending || readingProof || (paymentShare?.status === "paid" && !file)}
+							onPointerDown={gesture.onPointerDown}
+							onClick={(event) => {
+								if (gesture.accept(event)) submitPayment();
+							}}
 						>
 							{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
 							{paymentButtonLabel}
@@ -469,7 +510,10 @@ export function ReimbursementList({
 					</Button>
 					<Button
 						disabled={pending}
-						onClick={() => revertShare && markPending(revertShare)}
+						onPointerDown={gesture.onPointerDown}
+						onClick={(event) => {
+							if (revertShare && gesture.accept(event)) markPending(revertShare);
+						}}
 						variant="danger"
 					>
 						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}

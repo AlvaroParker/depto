@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, X } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import type { DraftItem } from "@/lib/types/expense-draft";
 import { cn } from "@/lib/util/cn";
@@ -93,6 +93,25 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	const describedBy = flagged ? problemId : undefined;
 	const price = linePrice(item);
 	const discount = item.lineDiscountMinor ?? null;
+	// Calculate each preview from the amounts before typing. Erasing the preview
+	// must keep missing answers missing, even when no net was supplied.
+	const beforeEdit = useRef<{ field: "price" | "discount"; item: DraftItem } | null>(null);
+	function leaveAmount() {
+		beforeEdit.current = null;
+		onAmountLeft(id);
+	}
+	function changeAmount(field: "price" | "discount", next: number | null, text?: string) {
+		// Focus can move in a background tab without a second blur on the old field.
+		if (beforeEdit.current?.field !== field) beforeEdit.current = { field, item };
+		const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = beforeEdit.current.item;
+		onUnreadable(amountFieldId(id, field), text);
+		onEdit(id, (line) => {
+			const source = { ...line, originalAmountMinor, lineDiscountMinor, netAmountMinor };
+			return field === "price"
+				? withLineAmounts(source, next, source.lineDiscountMinor ?? null)
+				: withLineAmounts(source, linePrice(source), next);
+		});
+	}
 	const length = Math.max(written(price, unreadablePrice), written(discount, unreadableDiscount));
 	const long = length > COMPACT_LENGTH;
 	const wide = length > SINGLE_ROW_LENGTH;
@@ -171,11 +190,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						data-cell="price"
 						enterKeyHint="next"
 						id={priceId}
-						onBlur={() => onAmountLeft(id)}
-						onValueChange={(next, text) => {
-							onUnreadable(priceId, text);
-							onEdit(id, (line) => withLineAmounts(line, next, line.lineDiscountMinor ?? null));
-						}}
+						onBlur={leaveAmount}
+						onValueChange={(next, text) => changeAmount("price", next, text)}
 						placeholder="Precio"
 						unreadable={unreadablePrice}
 						value={price}
@@ -203,11 +219,8 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 						discount
 						enterKeyHint="next"
 						id={discountId}
-						onBlur={() => onAmountLeft(id)}
-						onValueChange={(next, text) => {
-							onUnreadable(discountId, text);
-							onEdit(id, (line) => withLineAmounts(line, linePrice(line), next));
-						}}
+						onBlur={leaveAmount}
+						onValueChange={(next, text) => changeAmount("discount", next, text)}
 						placeholder="Dcto."
 						unreadable={unreadableDiscount}
 						value={discount}

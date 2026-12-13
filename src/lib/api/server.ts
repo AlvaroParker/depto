@@ -3,6 +3,7 @@ import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { getOAuthOrigin } from "@/lib/oauth/metadata";
+import { serializeOAuthScopes } from "@/lib/oauth/validation";
 import type { PossibleDuplicate, PossibleDuplicateApiError } from "@/lib/types/expense-review";
 
 export function unauthorizedResponse() {
@@ -74,7 +75,7 @@ export function actorAuthenticationErrorResponse(
 		const response = forbiddenResponse();
 		response.headers.set(
 			"WWW-Authenticate",
-			`Bearer error="insufficient_scope", scope="${result.requiredScope}"`,
+			`Bearer error="insufficient_scope", scope="${serializeOAuthScopes(result.requestedScopes)}"`,
 		);
 		return diagnostic(response);
 	}
