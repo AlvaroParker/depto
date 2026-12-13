@@ -90,9 +90,15 @@ aplicarles parte del descuento global y cambiar cuánto debe cada persona.
 
 La migración `0029` permite distinguir el reparto original de una transferencia de sus aplicaciones
 posteriores. Los registros existentes conservan sus importes y quedan con `applied_at` en `NULL`.
-El Worker anterior sigue funcionando con `0029`. Antes de aplicar `0030`, despliega y verifica el
-Worker que reconoce esta columna. A partir de `0030`, esa es la versión más antigua a la que puedes
-volver sin que un reintento cuente dos veces el dinero reasignado.
+El Worker anterior sigue funcionando con `0029`. Antes de aplicar `0030`, despliega esta versión
+y comprueba que protege los comprobantes de las transferencias y rechaza las confirmaciones
+de pago que no puede verificar. Consérvala como opción de recuperación. Las versiones anteriores
+pueden registrar otro pago cuando una pestaña o un asistente intenta reutilizar dinero ya enviado.
+
+Si vuelves a esta versión, las solicitudes de pago exacto ya guardadas se pueden consultar con
+la misma clave y los mismos datos. Esta versión no muestra la fecha de la transferencia ni sus
+correcciones posteriores. Si recibes `PAYMENT_REVIEW_UNSUPPORTED`, conserva los datos y la clave.
+Revisa el pago en Depto cuando vuelva a estar disponible la versión nueva antes de reintentarlo.
 
 ## Casas y roles
 

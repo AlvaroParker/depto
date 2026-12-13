@@ -57,6 +57,8 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 			? NextResponse.json(PAYMENT_PROOF_NOT_SAVED, { status: error.status, headers: error.headers })
 			: error;
 	}
+	if (request.headers.has("x-expected-remaining-minor"))
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	const shareId = (await params).id;
 	const actor = authenticated.actor;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {

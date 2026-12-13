@@ -44,7 +44,7 @@ import {
 import * as drafts from "./draft-tools";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
-import { mcpBusinessError } from "./results";
+import { mcpBusinessError, unsupportedPaymentReview } from "./results";
 import {
 	BalanceSchema,
 	BulkPaymentPreviewSchema,
@@ -96,6 +96,19 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			...(options.fileParams ? { "openai/fileParams": options.fileParams } : {}),
 		};
 		const inputSchema = z.object(input);
+		// Keep newer confirmations out of tools/list. At call time, retain only the additional
+		// fields we need to refuse a downgrade before it can silently discard a payment review.
+		const optional = z.unknown().optional();
+		const callSchema =
+			scope === "reimbursements:write"
+				? inputSchema.extend({
+						shareId: optional,
+						expectedRemainingMinor: optional,
+						paymentReview: optional,
+						paidOn: optional,
+						confirmedUnappliedMinor: optional,
+					})
+				: inputSchema;
 		const outputSchema = z.object(output);
 		const wireOutputSchema = z.union([
 			outputSchema,
@@ -106,11 +119,16 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				...options.errorDetails,
 			}),
 		]);
-		server.registerTool<typeof outputSchema, typeof inputSchema>(
+		server.registerTool<typeof outputSchema, typeof callSchema>(
 			name,
-			{ description, inputSchema, outputSchema, annotations, _meta },
-			async (args) => {
+			{ description, inputSchema: callSchema, outputSchema, annotations, _meta },
+			async (args: z.output<typeof callSchema>) => {
 				const fields = args as Record<string, unknown>;
+				if (
+					scope === "reimbursements:write" &&
+					("shareId" in fields || "expectedRemainingMinor" in fields || "paymentReview" in fields)
+				)
+					return unsupportedPaymentReview();
 				for (const field of options.fileParams ?? []) {
 					if (fields[field] !== undefined && fields[`${field}Inline`] !== undefined)
 						return mcpBusinessError(`Envía solo ${field} o ${field}Inline.`, "VALIDATION_ERROR");

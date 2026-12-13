@@ -629,6 +629,45 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("refuses a newer payment review without losing an exact payment retry", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", expenseInput());
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(created.structuredContent);
+		const share = expense.shares.find((s) => s.participant.id === "participant_alvaro")!;
+		const review = {
+			expenseId: expense.id,
+			shareId: share.id,
+			expectedRemainingMinor: share.remainingMinor,
+			paymentReview: "reviewed-reuse",
+		};
+		const exact = {
+			paidToParticipantId: "participant_camila",
+			amountMinor: 500,
+			idempotencyKey: "payment-across-versions",
+			proofInline,
+		};
+		const dated = { ...exact, paidOn: "2026-09-30" };
+		for (const [name, args] of [
+			["set_my_payment_status", { ...review, status: "paid" }],
+			["mark_my_payment_paid_with_proof", { ...review, proofInline }],
+			["record_reimbursement", dated],
+			["record_reimbursement", { ...exact, confirmedUnappliedMinor: 0 }],
+		] as const) {
+			expect(await client.callTool({ name, arguments: args })).toMatchObject({
+				isError: true,
+				structuredContent: { code: "PAYMENT_REVIEW_UNSUPPORTED" },
+			});
+		}
+		expect((await bindings.receipts.list()).objects).toEqual([]);
+		expect((await previewPayAll(client)).totalAmountMinor).toBe(1500);
+		const saved = await call(client, "record_reimbursement", exact);
+		const retry = await call(client, "record_reimbursement", dated);
+		const { payment } = z
+			.object({ payment: z.record(z.string(), z.unknown()) })
+			.parse(saved.structuredContent);
+		expect(retry.structuredContent).toEqual({ payment, replayed: true });
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {
