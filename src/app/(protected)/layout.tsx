@@ -17,8 +17,7 @@ export default async function ProtectedLayout({ children }: { children: React.Re
 			user={context.account}
 		>
 			<meta content={context.account.id} name={ACCOUNT_META_NAME} />
-			<TransferDraftScope />
-			{children}
+			<TransferDraftScope>{children}</TransferDraftScope>
 		</AppShell>
 	);
 }

@@ -13,12 +13,9 @@ import {
 } from "@/components/transfers/notice";
 import { usePurchaseLabels } from "@/components/transfers/purchase-labels";
 import {
-	forgetTransferDraft,
-	keepTransferDraft,
-	readTransferDraft,
 	type TransferAttempt,
 	type TransferDraft,
-	unansweredTransfers,
+	useTransferDrafts,
 } from "@/components/transfers/transfer-draft";
 import { TransferReviewPanel } from "@/components/transfers/transfer-review-panel";
 import { AttachmentInput } from "@/components/ui/attachment-input";
@@ -96,7 +93,8 @@ const total = (expenses: PayableExpense[]) =>
 
 /** Keep a way back to a pending registration even after it settled the last expense. */
 export function UnansweredTransfers() {
-	const [attempts] = useState(unansweredTransfers);
+	const drafts = useTransferDrafts();
+	const [attempts] = useState(drafts.unanswered);
 	if (!attempts.length) return null;
 	return (
 		<Notice className="mb-5">
@@ -129,7 +127,8 @@ export function TransferForm({
 }: TransferFormProps) {
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
-	const [draft] = useState(() => readTransferDraft(recipient.id));
+	const drafts = useTransferDrafts();
+	const [draft] = useState(() => drafts.read(recipient.id));
 	/** A draft or unanswered attempt the person can still recover. */
 	const [recovered, setRecovered] = useState(draft);
 	const initial = draft ?? EMPTY_DRAFT;
@@ -166,7 +165,7 @@ export function TransferForm({
 		}
 	}
 	/** The transfer this form had already recorded with other data. */
-	const [conflict, setConflict] = useState<{ message: string; transferId?: string } | null>(null);
+	const [conflict, setConflict] = useState(initial.conflict ?? null);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [requesting, startTransition] = useTransition();
 	const [refreshing, startRefresh] = useTransition();
@@ -235,7 +234,8 @@ export function TransferForm({
 	}, [draft, router]);
 
 	useEffect(() => {
-		keepTransferDraft(recipient.id, {
+		if (conflict) return;
+		drafts.keep(recipient.id, {
 			amount,
 			choice,
 			file,
@@ -243,7 +243,7 @@ export function TransferForm({
 			paidOn,
 			unanswered: unanswered.current,
 		});
-	}, [amount, choice, file, paidOn, recipient.id]);
+	}, [amount, choice, conflict, drafts, file, paidOn, recipient.id]);
 
 	// After every render: a disabled field cannot take the focus until the request is over.
 	useEffect(() => {
@@ -356,7 +356,7 @@ export function TransferForm({
 			paidOn,
 			unanswered: attempt,
 		};
-		keepTransferDraft(recipient.id, saved);
+		drafts.keep(recipient.id, saved);
 		return saved;
 	}
 
@@ -385,10 +385,10 @@ export function TransferForm({
 			setProgress(null);
 			// Back can reopen this recipient with the same payment key. Only the form
 			// that still owns the saved fields may replace or clear them.
-			if (readTransferDraft(recipient.id) !== saved) return;
+			if (drafts.read(recipient.id) !== saved) return;
 			if (result.ok) {
 				const { payment, replayed } = result.val;
-				forgetTransferDraft(recipient.id);
+				drafts.forget(recipient.id);
 				// Whoever went back while it was being saved is already somewhere else.
 				if (!mounted.current) return;
 				router.replace(
@@ -399,6 +399,15 @@ export function TransferForm({
 			}
 			const failure = result.val;
 			gesture.reset();
+			if (failure.code === TRANSFER_CONFLICT_CODE) {
+				// The first registration is known. Keep its link across navigation, without
+				// retaining the rejected amount or proof as an unanswered payment.
+				const registered = { message: failure.message, transferId: failure.transferId };
+				unanswered.current = null;
+				drafts.keep(recipient.id, { ...EMPTY_DRAFT, conflict: registered });
+				if (mounted.current) setConflict(registered);
+				return;
+			}
 			// File validation runs before the server can look up an earlier attempt with this key.
 			// Its refusal settles only this upload. Keep the previous request available for retry.
 			if (
@@ -443,8 +452,7 @@ export function TransferForm({
 				setUnsupported(null);
 				// The other currency is gone, and the fields to go back to need the current expenses.
 				if (unsupportedCurrency) startRefresh(() => router.refresh());
-			} else if (failure.code === TRANSFER_CONFLICT_CODE) setConflict(failure);
-			else showFailure(failure, "record");
+			} else showFailure(failure, "record");
 		});
 	}
 
@@ -459,7 +467,7 @@ export function TransferForm({
 	function startOver() {
 		idempotencyKey.current = null;
 		unanswered.current = null;
-		forgetTransferDraft(recipient.id);
+		drafts.forget(recipient.id);
 		setRecovered(undefined);
 		setAmount("");
 		setPaidOn("");

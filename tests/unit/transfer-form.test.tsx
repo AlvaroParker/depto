@@ -2,6 +2,7 @@
 
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Fragment, type ReactNode } from "react";
 import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,9 +89,30 @@ const review = (amountMinor: number, lines: TransferLine[] = []) => ({
 	unapplied: null,
 });
 
-/** What identifies the session, as the signed-in layout writes it. */
-function signedInAs(account: string, household: string) {
-	document.head.innerHTML = `<meta name="depto-account" content="${account}"><meta name="depto-household" content="${household}">`;
+/** Navigation keeps the signed-in layout. Switching either identity replaces it in one render. */
+function signedInPage(page: ReactNode, account = "alvaro", household = "casa") {
+	return (
+		<Fragment key={account}>
+			<meta name="depto-account" content={account} />
+			<Fragment key={household}>
+				<meta name="depto-household" content={household} />
+				<TransferDraftScope>{page}</TransferDraftScope>
+			</Fragment>
+		</Fragment>
+	);
+}
+
+function renderPage(page: ReactNode) {
+	const view = render(signedInPage(page));
+	return {
+		refresh(next: ReactNode) {
+			view.rerender(signedInPage(next));
+		},
+		navigate(next: ReactNode) {
+			view.rerender(signedInPage(null));
+			view.rerender(signedInPage(next));
+		},
+	};
 }
 
 const amountField = () => screen.getByLabelText("Monto transferido");
@@ -135,7 +157,6 @@ async function reviewApplication(user: ReturnType<typeof userEvent.setup>, owed 
 
 describe("transfer form", () => {
 	beforeEach(() => {
-		signedInAs("alvaro", "casa");
 		Element.prototype.scrollIntoView = vi.fn();
 		mocks.previewTransfer
 			.mockReset()
@@ -146,15 +167,11 @@ describe("transfer form", () => {
 		mocks.router.refresh.mockReset();
 		mocks.router.replace.mockReset();
 	});
-	afterEach(() => {
-		cleanup();
-		// What leaving the signed-in layout does.
-		render(<TransferDraftScope />).unmount();
-	});
+	afterEach(cleanup);
 
 	it("keeps the message about the chosen expenses in step with the amount and the selection", async () => {
 		const user = userEvent.setup();
-		render(form);
+		renderPage(form);
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
@@ -176,7 +193,7 @@ describe("transfer form", () => {
 		mocks.previewTransfer.mockResolvedValueOnce(
 			Ok(review(7_000, allocate([second, first, later], 7_000))),
 		);
-		render(transferForm(repeated));
+		renderPage(transferForm(repeated));
 		await fill(user, "7000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
@@ -216,16 +233,14 @@ describe("transfer form", () => {
 			.mockResolvedValueOnce(
 				Err({ message: "Cambió la deuda.", review: review(7_000, allocate(left, 7_000)) }),
 			);
-		const first = render(transferForm(repeated));
+		const page = renderPage(transferForm(repeated));
 		await fill(user, "7000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(submit());
 		await confirmWithKeyboard(user, "Registrar $7.000");
 		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-		first.unmount();
-
 		// The page already lists only what is still owed.
-		render(transferForm(left));
+		page.navigate(transferForm(left));
 		await user.click(screen.getByRole("button", { name: "Reintentar registro" }));
 		const paid = within(await screen.findByRole("region", { name: /Paga estos gastos/ }));
 		expect(paid.getAllByRole("listitem")[0]).toHaveTextContent(/compra 2 .*Antes \$2\.000/);
@@ -239,7 +254,7 @@ describe("transfer form", () => {
 
 	it("says that an amount above the whole debt cannot be covered, instead of asking for more expenses", async () => {
 		const user = userEvent.setup();
-		render(form);
+		renderPage(form);
 		await fill(user, "34000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
@@ -256,7 +271,7 @@ describe("transfer form", () => {
 	it("retries with the same key after leaving without an answer, and forgets it once recorded", async () => {
 		mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Se cortó la conexión." }));
 		const user = userEvent.setup();
-		const first = render(form);
+		const page = renderPage(form);
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(submit());
@@ -265,9 +280,7 @@ describe("transfer form", () => {
 		expect(mocks.recordTransfer).not.toHaveBeenCalled();
 		await confirmWithKeyboard(user);
 		expect(await screen.findByText("Se cortó la conexión.")).toBeVisible();
-		first.unmount();
-
-		const second = render(form);
+		page.navigate(form);
 		expect(amountField()).toHaveValue("15000");
 		expect(screen.getByText(/No supimos si tu último intento quedó registrado/)).toBeVisible();
 		// The review is not restored: the debt may be different now.
@@ -283,9 +296,7 @@ describe("transfer form", () => {
 		expect(firstKey).toEqual(expect.any(String));
 		expect(secondKey).toBe(firstKey);
 		expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/transfer-1?aviso=ya-registrada");
-		second.unmount();
-
-		render(form);
+		page.navigate(form);
 		expect(amountField()).toHaveValue("");
 	});
 
@@ -293,7 +304,7 @@ describe("transfer form", () => {
 		"keeps only a genuinely unanswered transfer after a proof refusal (earlier attempt: %s)",
 		async (earlier) => {
 			const user = userEvent.setup();
-			let view = render(form);
+			const view = renderPage(form);
 			await fill(user, earlier ? "10000" : "15000");
 			await user.click(screen.getByRole("button", { name: "Hoy" }));
 			if (earlier) {
@@ -301,8 +312,7 @@ describe("transfer form", () => {
 				await user.click(submit());
 				await confirmWithKeyboard(user, "Registrar $10.000");
 				expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-				view.unmount();
-				view = render(form);
+				view.navigate(form);
 				await fill(user, "15000");
 			}
 			const file = new File(["damaged"], "pago.png", { type: "image/png" });
@@ -315,9 +325,7 @@ describe("transfer form", () => {
 			await confirmWithKeyboard(user);
 			expect(await screen.findByRole("alert")).toHaveTextContent(message);
 			expect(amountField()).toHaveValue("15000");
-			view.unmount();
-
-			render(form);
+			view.navigate(form);
 			expect(amountField()).toHaveValue("15000");
 			expect(screen.queryByText("pago.png")).not.toBeInTheDocument();
 			if (earlier) {
@@ -337,7 +345,7 @@ describe("transfer form", () => {
 			const proof = new File([PNG_BYTES], "pago.png", { type: "image/png" });
 			const gas = expense("Gas", 5_000, "2026-06-25");
 			const water = expense("Agua", remaining + 2_000, "2026-07-05");
-			const first = render(transferForm([water, gas]));
+			const page = renderPage(transferForm([water, gas]));
 			await fill(user, "7.000");
 			await user.type(screen.getByLabelText("Fecha de la transferencia"), "2026-07-10");
 			await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
@@ -347,17 +355,12 @@ describe("transfer form", () => {
 			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
 			await confirmWithKeyboard(user, "Registrar $7.000");
 			expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-			first.unmount();
-
-			const picker = render(<UnansweredTransfers />);
+			page.navigate(<UnansweredTransfers />);
 			expect(screen.getByRole("link", { name: /Revisar \$7.000 a Camila/ })).toHaveAttribute(
 				"href",
 				"/transfers/new?to=camila",
 			);
-			picker.unmount();
-			const second = render(
-				transferForm(remaining ? [{ ...water, remainingMinor: remaining }] : []),
-			);
+			page.navigate(transferForm(remaining ? [{ ...water, remainingMinor: remaining }] : []));
 			if (remaining) {
 				await fill(user, "5000");
 				await user.click(screen.getByRole("button", { name: "Quitar archivo seleccionado" }));
@@ -378,8 +381,7 @@ describe("transfer form", () => {
 			expect(file).toBe(proof);
 			expect(mocks.previewTransfer).toHaveBeenCalledTimes(1);
 			expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=ya-registrada");
-			second.unmount();
-			render(transferForm([]));
+			page.navigate(transferForm([]));
 			expect(screen.getByText("No le debes nada a Camila")).toBeVisible();
 		},
 	);
@@ -388,16 +390,14 @@ describe("transfer form", () => {
 		"finds out that an attempt was %s after a debt in another currency appeared",
 		async (outcome) => {
 			const user = userEvent.setup();
-			const first = render(form);
+			const page = renderPage(form);
 			await fill(user, "15000");
 			await user.click(screen.getByRole("button", { name: "Hoy" }));
 			await user.click(submit());
 			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
 			await confirmWithKeyboard(user);
 			expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-			first.unmount();
-
-			const second = render(blockedForm);
+			page.navigate(blockedForm);
 			expect(screen.getByRole("alert")).toHaveTextContent("Hay gastos en otra moneda");
 			expect(screen.getByRole("status")).toHaveTextContent("Transferiste $15.000 a Camila");
 			// Nothing here can change the request or start another one.
@@ -426,9 +426,8 @@ describe("transfer form", () => {
 				"No registramos esta transferencia.",
 			);
 			expect(retry).not.toBeInTheDocument();
-			second.unmount();
 			// Once the other currency is gone, what the person wrote is there to review again.
-			render(form);
+			page.navigate(form);
 			expect(amountField()).toHaveValue("15000");
 			expect(screen.getByText(/Todavía no está registrado/)).toBeVisible();
 		},
@@ -436,12 +435,12 @@ describe("transfer form", () => {
 
 	it("withdraws an open review when the page finds a debt in another currency", async () => {
 		const user = userEvent.setup();
-		const page = render(form);
+		const page = renderPage(form);
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(submit());
 		expect(await screen.findByRole("button", { name: "Registrar $15.000" })).toBeVisible();
-		page.rerender(blockedForm);
+		page.refresh(blockedForm);
 		expect(screen.getByRole("alert")).toHaveTextContent("Hay gastos en otra moneda");
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
@@ -460,7 +459,7 @@ describe("transfer form", () => {
 				},
 			}),
 		);
-		render(form);
+		renderPage(form);
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(submit());
@@ -485,14 +484,12 @@ describe("transfer form", () => {
 			const reply = Promise.withResolvers<unknown>();
 			mocks.recordTransfer.mockReturnValueOnce(reply.promise);
 			const user = userEvent.setup();
-			const first = render(form);
+			const page = renderPage(form);
 			await fill(user, "15000");
 			await user.click(screen.getByRole("button", { name: "Hoy" }));
 			await user.click(submit());
 			await confirmWithKeyboard(user);
-			first.unmount();
-
-			const second = render(form);
+			page.navigate(form);
 			await user.click(screen.getByRole("button", { name: "Empezar de nuevo" }));
 			await fill(user, "9000");
 			await act(async () =>
@@ -502,8 +499,7 @@ describe("transfer form", () => {
 						: Err({ message: "Cambió la deuda.", code: "INSUFFICIENT_BALANCE" }),
 				),
 			);
-			second.unmount();
-			render(form);
+			page.navigate(form);
 			expect(amountField()).toHaveValue("9000");
 			expect(mocks.router.replace).not.toHaveBeenCalled();
 		},
@@ -511,7 +507,7 @@ describe("transfer form", () => {
 
 	it("waits for a pasted proof before reviewing a transfer", async () => {
 		const user = userEvent.setup();
-		render(form);
+		renderPage(form);
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		const image = Promise.withResolvers<Blob>();
@@ -537,7 +533,7 @@ describe("transfer form", () => {
 		await confirmWithKeyboard(user, "Aplicar $3.000");
 		expect(mocks.previewApplication).toHaveBeenCalledTimes(stage === "application" ? 1 : 2);
 		page.unmount();
-		render(form);
+		renderPage(form);
 		await fill(user, "4000");
 		await act(async () =>
 			reply.resolve(
@@ -588,41 +584,58 @@ describe("transfer form", () => {
 		expect(mocks.router.replace.mock.calls).toEqual([["/transfers/paid?aviso=ya-aplicada"]]);
 	});
 
-	it("does not carry entries to another account or household, or past an explicit restart", async () => {
+	it("keeps a confirmed conflict resolved across navigation until a distinct transfer is started", async () => {
 		const user = userEvent.setup();
-		const written = render(form);
+		const page = renderPage(form);
+		await fill(user, "10000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+		await user.click(submit());
+		await confirmWithKeyboard(user, "Registrar $10.000");
+		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+		page.navigate(form);
+		await fill(user, "15000");
+		mocks.recordTransfer.mockResolvedValueOnce(
+			Err({ code: "TRANSFER_CONFLICT", message: "Ya estaba registrada.", transferId: "original" }),
+		);
+		await user.click(submit());
+		await confirmWithKeyboard(user);
+		const link = { name: "Ver la transferencia registrada" };
+		expect(await screen.findByRole("link", link)).toHaveAttribute("href", "/transfers/original");
+		page.navigate(<UnansweredTransfers />);
+		expect(screen.queryByText(/registros sin confirmar/)).not.toBeInTheDocument();
+		page.navigate(form);
+		expect(screen.getByRole("link", link)).toHaveAttribute("href", "/transfers/original");
+		expect(screen.queryByRole("button", { name: "Reintentar registro" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Registrar otra distinta" }));
+		expect(amountField()).toHaveValue("");
+		expect(mocks.recordTransfer).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["alvaro", "playa"],
+		["sofia", "casa"],
+	])("does not expose another session’s draft to %s in %s", async (account, household) => {
+		const user = userEvent.setup();
+		const page = render(signedInPage(form));
 		await fill(user, "15000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		const proof = new File([PNG_BYTES], "privado.png", { type: "image/png" });
+		await user.upload(screen.getByLabelText("Comprobante (opcional)"), proof);
 		await user.click(submit());
 		mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
 		await confirmWithKeyboard(user);
 		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-		written.unmount();
 
-		for (const [account, household] of [
-			["alvaro", "playa"],
-			["camila", "casa"],
-		]) {
-			signedInAs(account, household);
-			const picker = render(<UnansweredTransfers />);
-			expect(screen.queryByRole("link", { name: /Camila/ })).not.toBeInTheDocument();
-			picker.unmount();
-			const other = render(form);
-			expect(amountField()).toHaveValue("");
-			other.unmount();
-		}
-		signedInAs("alvaro", "casa");
-		const back = render(form);
-		expect(amountField()).toHaveValue("15000");
-		expect(screen.getByRole("button", { name: "Reintentar registro" })).toBeVisible();
-		await user.click(screen.getByRole("button", { name: "Empezar de nuevo" }));
+		page.rerender(
+			signedInPage(household === "playa" ? <UnansweredTransfers /> : form, account, household),
+		);
+		expect(screen.queryByRole("link", { name: /Camila/ })).not.toBeInTheDocument();
+		page.rerender(signedInPage(form, account, household));
 		expect(amountField()).toHaveValue("");
-		await fill(user, "9000");
-		back.unmount();
-
-		// Switching household or signing out replaces the layout.
-		render(<TransferDraftScope />).unmount();
-		render(form);
+		expect(screen.getByLabelText("Fecha de la transferencia")).toHaveValue("");
+		expect(screen.queryByText(/privado.png/)).not.toBeInTheDocument();
+		page.rerender(signedInPage(form));
 		expect(amountField()).toHaveValue("");
 	});
 });
