@@ -114,7 +114,7 @@ export function previousPaymentProofsStatement(
 
 /** Finds any proof ever attached to the expense, whether or not a share still shows it. */
 export function findExpensePaymentProof(
-	householdId: string,
+	actor: MemberActor,
 	expenseId: string,
 	proofId: number,
 	database = getDatabase(),
@@ -125,9 +125,10 @@ export function findExpensePaymentProof(
 				`SELECT p.object_key AS objectKey, p.filename, p.content_type AS contentType,
 				        p.size_bytes AS sizeBytes
 				 FROM reimbursement_proofs p JOIN expenses e ON e.id = p.expense_id
-				 WHERE p.id = ? AND e.id = ? AND e.household_id = ? AND e.deleted_at IS NULL`,
+				 WHERE p.id = ?1 AND e.id = ?2 AND e.household_id = ?3 AND e.deleted_at IS NULL
+				   AND ?4 = (${activeParticipantIdSql("?3", "?5")})`,
 			)
-			.bind(proofId, expenseId, householdId)
+			.bind(proofId, expenseId, actor.householdId, actor.participantId, actor.userId)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }

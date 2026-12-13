@@ -1,12 +1,14 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
+import { activeParticipantIdSql } from "./membership-sql";
 import { paymentEffect, paymentStateSql } from "./payment-review";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { matchesPaymentReview } from "@/lib/const/payment-proofs";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
 
@@ -246,14 +248,22 @@ export async function authorizeSharePaymentProofUpload(
 }
 
 export async function findSharePaymentProof(
-	householdId: string,
+	actor: MemberActor,
 	id: string,
 	database: D1Database = getDatabase(),
-): Promise<Result<StoredPaymentProof | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await readShare(database, householdId, id);
-		return row ? mapStoredProof(row) : null;
-	});
+): Promise<Result<PaymentProofStorageMetadata | null, DbError>> {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT p.object_key AS objectKey, p.filename, p.content_type AS contentType, p.size_bytes AS sizeBytes
+				 FROM expense_share_payment_proofs p JOIN expense_shares s ON s.id = p.share_id
+				 JOIN expenses e ON e.id = s.expense_id
+				 WHERE s.id = ?1 AND e.household_id = ?2 AND e.deleted_at IS NULL
+				   AND ?3 = (${activeParticipantIdSql("?2", "?4")})`,
+			)
+			.bind(id, actor.householdId, actor.participantId, actor.userId)
+			.first<PaymentProofStorageMetadata>(),
+	);
 }
 
 export async function countPaymentProofObjectReferences(

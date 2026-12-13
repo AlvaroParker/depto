@@ -25,6 +25,11 @@ const OTHER_USER: ShareMutationActor = {
 	participantId: "participant_trinidad",
 };
 const ADMIN: ShareMutationActor = { id: "user_admin", participantId: "participant_admin" };
+const reader = {
+	householdId: HOUSEHOLD,
+	userId: OTHER_USER.id,
+	participantId: OTHER_USER.participantId,
+};
 
 describe("share payment proofs", () => {
 	let bindings: TestBindings;
@@ -76,8 +81,8 @@ describe("share payment proofs", () => {
 		const expense = await findExpenseById(HOUSEHOLD, expenseId, bindings.database);
 		return Promise.all(
 			expense.unwrap()!.previousPaymentProofs!.map(async ({ id }) => {
-				const proof = await findExpensePaymentProof(HOUSEHOLD, expenseId, id, bindings.database);
-				return proof.unwrap()!.objectKey;
+				const proof = await findExpensePaymentProof(reader, expenseId, id, bindings.database);
+				return proof.unwrap()?.objectKey;
 			}),
 		);
 	}
@@ -129,6 +134,15 @@ describe("share payment proofs", () => {
 		expect(replacement.val.share.markedByUserId).toBe(OWNER.id);
 		expect(replacement.val.share.paymentProof?.filename).toBe("segunda.jpg");
 		expect(await previousObjectKeys()).toEqual(["payment-proofs/first.png"]);
+		const current = async () =>
+			(await findSharePaymentProof(reader, debtorShareId, bindings.database)).unwrap();
+		expect((await current())?.objectKey).toBe("payment-proofs/second.jpg");
+		await bindings.database
+			.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+			.bind(reader.participantId)
+			.run();
+		expect(await current()).toBeNull();
+		expect(await previousObjectKeys()).toEqual([undefined]);
 	});
 
 	it("restricts mutation to the share owner, even for admins, and supports optional proofless payment", async () => {
@@ -206,7 +220,7 @@ describe("share payment proofs", () => {
 			paymentProof: null,
 			status: "pending",
 		});
-		const proof = await findSharePaymentProof(HOUSEHOLD, debtorShareId, bindings.database);
+		const proof = await findSharePaymentProof(reader, debtorShareId, bindings.database);
 		expect(proof.ok && proof.val).toBeNull();
 		expect(await previousObjectKeys()).toEqual(["payment-proofs/current.webp"]);
 	});
@@ -373,7 +387,7 @@ describe("share payment proofs", () => {
 			(await softDeleteExpense(HOUSEHOLD, expenseId, OWNER.id, bindings.database, NOW)).val,
 		).toEqual({ kind: "deleted" });
 		expect(
-			(await findSharePaymentProof(HOUSEHOLD, newCamilaShare.id, bindings.database)).val,
+			(await findSharePaymentProof(reader, newCamilaShare.id, bindings.database)).val,
 		).toBeNull();
 		expect(
 			await bindings.database

@@ -302,9 +302,7 @@ export async function attachActorTransferProof(
 	if (!(await storeProof(proof, file.bytes))) return Err({ kind: "storage_error" });
 	const attached = await attachTransferProof(actor, transferId, proof);
 	if (attached.err) return Err(databaseError(attached.val));
-	// Neither a voided transfer nor one linked to a foreign expense can ever
-	// accept a later upload. Keep any earlier reference to these same bytes.
-	if (attached.val === "unsupported_currency" || attached.val === "voided")
-		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	// A refusal is definitive. Keep any earlier reference to these same bytes.
+	if (attached.val !== "attached") await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	return Ok({ kind: attached.val });
 }

@@ -190,7 +190,7 @@ export async function attachTransferProof(
 	proof: PaymentProofStorageMetadata,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<"attached" | "unsupported_currency" | "voided", DbError>> {
+): Promise<Result<"attached" | "not_found" | "unsupported_currency" | "voided", DbError>> {
 	return safeDbCall(async () => {
 		const [, attached] = await database.batch([
 			database
@@ -225,8 +225,9 @@ export async function attachTransferProof(
 				.bind(actor.householdId, actor.userId, transferId, proof.objectKey),
 		]);
 		const row = attached.results[0] as { saved: number; unsupported: number } | undefined;
-		if (row?.saved) return "attached";
-		return row?.unsupported ? "unsupported_currency" : "voided";
+		if (!row) return "not_found";
+		if (row.saved) return "attached";
+		return row.unsupported ? "unsupported_currency" : "voided";
 	});
 }
 

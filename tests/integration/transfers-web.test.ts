@@ -602,6 +602,9 @@ describe("transfers on the web", () => {
 				status: 400,
 			});
 			expect(await send(transfer, png(Uint8Array.from([1, 2, 3])))).toMatchObject({ status: 400 });
+			const oversized = submission(transfer, png(new Uint8Array(11 * 1024 * 1024)));
+			oversized.headers.delete("content-length");
+			expect((await record(oversized)).status).toBe(413);
 			const form = await submission(transfer).formData();
 			form.set("proof", "transferencia.png");
 			expect(
@@ -771,6 +774,24 @@ describe("transfers on the web", () => {
 				},
 			],
 		});
+	});
+
+	it("does not report a void or attach a file when membership ends during upload", async () => {
+		await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 1_000 });
+		const { body } = await send({ amountMinor: 1_000, confirmationToken });
+		const { id } = body.payment as { id: string };
+		duringUpload(() =>
+			database.prepare("UPDATE participants SET active = 0 WHERE id = ?").bind(ALVARO).run(),
+		);
+		const form = new FormData();
+		form.set("proof", png());
+		const response = await addProof(
+			new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
+			params({ id }),
+		);
+		expect(response.status).toBe(404);
+		expect(await storedFiles()).toBe(0);
 	});
 
 	it.each([false, true])(

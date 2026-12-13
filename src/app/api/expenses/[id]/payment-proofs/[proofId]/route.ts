@@ -17,7 +17,7 @@ export async function GET(
 		return actorAuthenticationErrorResponse(authenticated, request);
 	const { id, proofId } = await params;
 	if (!/^[1-9]\d{0,14}$/.test(proofId)) return paymentProofFileResponse(null);
-	const proof = await findExpensePaymentProof(authenticated.actor.householdId, id, Number(proofId));
+	const proof = await findExpensePaymentProof(authenticated.actor, id, Number(proofId));
 	if (proof.err) return databaseErrorResponse();
 	return paymentProofFileResponse(proof.val);
 }

@@ -703,8 +703,8 @@ export async function readExpenseFileTool(
 			: input.kind === "receipt"
 				? await findExpenseReceipt(actor.householdId, input.expenseId)
 				: input.proofId !== undefined
-					? await findExpensePaymentProof(actor.householdId, input.expenseId, input.proofId)
-					: await findSharePaymentProof(actor.householdId, input.shareId!);
+					? await findExpensePaymentProof(actor, input.expenseId, input.proofId)
+					: await findSharePaymentProof(actor, input.shareId!);
 	if (file.err) return mcpBusinessError("No pudimos cargar el archivo.");
 	if (!file.val)
 		return mcpBusinessError(

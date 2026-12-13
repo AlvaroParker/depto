@@ -145,26 +145,39 @@ export function transferChangeResponse(result: Result<TransferChange, DbError>) 
 /** Room for the other fields of the form that carries a file. */
 const MAX_FORM_BYTES = MAX_PAYMENT_PROOF_SIZE_BYTES + 64 * 1024;
 
+function oversizedForm() {
+	const message = "El comprobante no puede superar 10 MB.";
+	return {
+		ok: false,
+		response: transferError(413, { errors: { proof: [message] }, message }),
+	} as const;
+}
+
 /**
- * Reads a form with an optional `proof` file. Refuses an oversized body before reading it into the
- * Worker's memory. The service checks the file itself.
+ * Bound the multipart body before parsing it, even for streamed uploads without a declared size.
+ * The service checks the file itself.
  */
 export async function readTransferForm(
 	request: Request,
 ): Promise<
 	{ form: FormData; ok: true; proof: TransferProofFile | null } | { ok: false; response: Response }
 > {
-	if (Number(request.headers.get("content-length")) > MAX_FORM_BYTES) {
-		return {
-			ok: false,
-			response: transferError(413, {
-				errors: { proof: ["El comprobante no puede superar 10 MB."] },
-				message: "El comprobante no puede superar 10 MB.",
-			}),
-		};
-	}
+	if (Number(request.headers.get("content-length")) > MAX_FORM_BYTES) return oversizedForm();
+	if (!request.body) return { ok: false, response: invalidTransferRequestResponse() };
+	let size = 0;
 	try {
-		const form = await request.formData();
+		const bounded = request.body.pipeThrough(
+			new TransformStream<Uint8Array, Uint8Array>({
+				transform(chunk, controller) {
+					size += chunk.byteLength;
+					if (size > MAX_FORM_BYTES) throw new Error("Transfer form is too large.");
+					controller.enqueue(chunk);
+				},
+			}),
+		);
+		const form = await new Response(bounded, {
+			headers: { "content-type": request.headers.get("content-type") ?? "" },
+		}).formData();
 		const files = form.getAll("proof");
 		const file = files[0];
 		if (files.length > 1 || (file !== undefined && !(file instanceof File))) {
@@ -183,6 +196,7 @@ export async function readTransferForm(
 					: null,
 		};
 	} catch {
+		if (size > MAX_FORM_BYTES) return oversizedForm();
 		return { ok: false, response: invalidTransferRequestResponse() };
 	}
 }

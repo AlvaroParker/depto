@@ -136,7 +136,7 @@ export async function GET(request: Request, { params }: ProofRouteContext): Prom
 	const authenticated = await authenticateRequestActor(request, { requiredScope: "expenses:read" });
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const proof = await findSharePaymentProof(authenticated.actor.householdId, (await params).id);
+	const proof = await findSharePaymentProof(authenticated.actor, (await params).id);
 	if (proof.err) return databaseErrorResponse();
 	return paymentProofFileResponse(proof.val);
 }
