@@ -207,7 +207,8 @@ amount this action affects. Attaching a proof to an already paid share changes o
 Older clients can omit the three inputs on an unchanged debt. Require a fresh `shareId` if the
 creditor changed or the caller paid any part of a previous share of this expense. A retry with
 the same share ID and the requested status already in effect leaves that payment untouched.
-After a release or proof replacement,
+After a release or proof replacement (including a reopening or replacement still documented
+in expense history from before migration `0030`),
 `paymentEffect.requiresReview` is true and the current `paymentReview` is required. A matching
 share ID and balance alone cannot identify a corrected payment. A changed expense description
 alone does not invalidate a review.

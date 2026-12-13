@@ -293,6 +293,8 @@ export async function findShareByExpenseAndParticipant(
 /**
  * Older clients only identify the expense. A change of creditor or a payment on an earlier
  * share makes it impossible to distinguish a retry from a decision to pay the new share.
+ * A mark corrected before the ledger may survive only in history, including if
+ * the old share was reopened before it was removed.
  */
 export async function needsShareIdentity(
 	householdId: string,
@@ -307,9 +309,12 @@ export async function needsShareIdentity(
 			.prepare(
 				`SELECT 1 WHERE EXISTS (
 				   SELECT 1 FROM expense_history h JOIN expenses e ON e.id = h.expense_id
-				   WHERE e.household_id = ?1 AND h.expense_id = ?2 AND h.action = 'participant_removed'
+				   WHERE e.household_id = ?1 AND h.expense_id = ?2
+				     AND h.action IN ('participant_removed', 'share_updated')
 				     AND json_extract(h.before_json, '$.participantId') = ?3
-				     AND json_extract(h.before_json, '$.paidToParticipantId') <> ?4
+				     AND (json_extract(h.before_json, '$.paidToParticipantId') <> ?4
+				          OR (json_extract(h.before_json, '$.shareId') <> ?5
+				              AND json_extract(h.before_json, '$.reimbursedMinor') > 0))
 				 ) OR EXISTS (
 				   SELECT 1 FROM reimbursement_allocations a JOIN reimbursements r ON r.id = a.reimbursement_id
 				   WHERE r.household_id = ?1 AND a.expense_id = ?2 AND r.debtor_id = ?3 AND a.share_id <> ?5

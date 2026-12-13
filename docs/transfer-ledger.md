@@ -185,6 +185,8 @@ cuando se conoce. La diferencia nunca queda disponible para pagar otro gasto.
 
 Los pagos que se reabrieron o recalcularon antes de `0030` no se reconstruyen. Los montos exactos ya
 tenían su transferencia. Si alguno se revirtió antes, su dinero aparece sin aplicar y sin motivo.
+Si el historial indica que se reabrió una parte o se reemplazó un comprobante, Depto pide revisar
+el pago actual antes de aceptar cambios, incluso si la parte sigue teniendo el mismo identificador.
 
 Reconstruir una transferencia no agrega eventos al historial del gasto, porque no es algo que ocurrió
 al migrar. Lo que pase después sí queda: cada vez que se libere o se vuelva a aplicar, a ese gasto o

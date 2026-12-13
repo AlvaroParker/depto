@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as bindingsModule from "@/lib/db/bindings";
 import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payments";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { paymentReview } from "@/lib/const/payment-proofs";
@@ -18,6 +19,7 @@ import {
 	previewTransferApplication,
 	releaseAllocation,
 } from "@/lib/db/transfers";
+import { resolveReviewedShare, setActorPaymentStatus } from "@/lib/services/reimbursements";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
@@ -77,7 +79,8 @@ const LEGACY: Record<string, LegacyShare> = {
 	initial: { markedBy: "user_camila", paidAt: CREATED, shareMinor: 800 },
 	marked: { paidAt: PAID, shareMinor: 1_000 },
 	mixed: { paidAt: PAID, partialMinor: 100, shareMinor: 500 },
-	owed: { paidAt: null, shareMinor: 900 },
+	owed: { paidAt: PAID, shareMinor: 500 },
+	reopened: { paidAt: PAID, shareMinor: 400 },
 };
 
 describe("backfill of payments made before the transfer ledger", () => {
@@ -90,6 +93,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 	beforeEach(async () => {
 		bindings = await createUnmigratedTestBindings();
 		database = bindings.database;
+		vi.spyOn(bindingsModule, "getDatabase").mockReturnValue(database);
 		const files = await migrationFiles();
 		await applyMigrations(
 			database,
@@ -123,6 +127,26 @@ describe("backfill of payments made before the transfer ledger", () => {
 			});
 		for (const [id, share] of Object.entries(LEGACY)) await insertLegacyShare(id, share);
 		await database.batch([
+			// Both corrections left the original manual payment only in expense history.
+			database.prepare("DELETE FROM expense_shares WHERE id = 'share-owed'"),
+			database
+				.prepare("UPDATE expenses SET amount_minor = 900, updated_at = ? WHERE id = 'owed'")
+				.bind(LATER),
+			database
+				.prepare(
+					`INSERT INTO expense_shares
+					 (id, expense_id, participant_id, share_amount_minor, status, paid_to_participant_id,
+					  created_at, updated_at)
+					 VALUES ('corrected-owed', 'owed', 'participant_alvaro', 900, 'pending',
+					         'participant_camila', ?, ?)`,
+				)
+				.bind(LATER, LATER),
+			database
+				.prepare(
+					`UPDATE expense_shares SET status = 'pending', paid_at = NULL,
+					 marked_by_user_id = NULL, updated_at = ? WHERE id = 'share-reopened'`,
+				)
+				.bind(LATER),
 			database
 				.prepare(
 					`INSERT INTO reimbursements (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor, applied_minor, remaining_minor, created_at, household_id)
@@ -136,7 +160,13 @@ describe("backfill of payments made before the transfer ledger", () => {
 			database
 				.prepare(
 					`INSERT INTO expense_share_payment_proofs (share_id, object_key, filename, content_type, size_bytes, uploaded_by_user_id, uploaded_at)
-					 VALUES ('share-marked', 'payment-proofs/marked.png', 'pago.png', 'image/png', 3, 'user_alvaro', ?)`,
+					 VALUES ('share-marked', 'payment-proofs/first.png', 'primero.png', 'image/png', 3, 'user_alvaro', ?)`,
+				)
+				.bind(PAID),
+			database
+				.prepare(
+					`UPDATE expense_share_payment_proofs SET object_key = 'payment-proofs/marked.png',
+					 filename = 'pago.png', uploaded_at = ? WHERE share_id = 'share-marked'`,
 				)
 				.bind(LATER),
 		]);
@@ -144,7 +174,10 @@ describe("backfill of payments made before the transfer ledger", () => {
 		await applyMigrations(database, [LEDGER]);
 	});
 
-	afterEach(() => bindings.dispose());
+	afterEach(() => {
+		vi.restoreAllMocks();
+		return bindings.dispose();
+	});
 
 	async function insertLegacyShare(id: string, share: LegacyShare) {
 		const paidAt = share.paidAt ?? null;
@@ -229,6 +262,41 @@ describe("backfill of payments made before the transfer ledger", () => {
 			 FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id = r.id
 			 WHERE r.evidence <> 'recorded' GROUP BY r.id ORDER BY expenses`,
 		);
+
+	it.each([
+		["owed", undefined, 900],
+		["reopened", "share-reopened", 400],
+	] as const)(
+		"requires a fresh decision after a pre-ledger correction to %s",
+		async (id, oldShareId, amount) => {
+			// A replaced share needs its current ID. A reopened share still has the old ID.
+			expect((await resolveReviewedShare(id, ALVARO, oldShareId)).unwrap().kind).toBe("changed");
+			expect(
+				(await setActorPaymentStatus(id, "paid", ALVARO, undefined, oldShareId)).unwrap().kind,
+			).toBe("changed");
+			const { shares } = (await findExpenseById(TEST_HOUSEHOLD_ID, id, database)).unwrap()!;
+			const share = shares[0];
+			expect(share.remainingMinor).toBe(amount);
+			expect(
+				(
+					await setActorPaymentStatus(id, "paid", ALVARO, amount, share.id, paymentReview(share))
+				).unwrap().kind,
+			).toBe("updated");
+			expect(
+				await rows(`SELECT amount_minor FROM reimbursement_allocations WHERE expense_id = '${id}'`),
+			).toEqual([{ amount_minor: amount }]);
+		},
+	);
+
+	it("keeps a proof replaced before the ledger safe from an old upload retry", async () => {
+		const {
+			shares: [share],
+		} = (await findExpenseById(TEST_HOUSEHOLD_ID, "marked", database)).unwrap()!;
+		expect((await resolveReviewedShare("marked", ALVARO, share.id)).unwrap().kind).toBe("changed");
+		expect(
+			(await resolveReviewedShare("marked", ALVARO, share.id, paymentReview(share))).unwrap().kind,
+		).toBe("current");
+	});
 
 	it("gives every paid share its transfer, without changing anything people see", async () => {
 		expect(await visibleState()).toEqual(before);
@@ -336,7 +404,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 				kind: "done",
 				replayed,
 			});
-		await setStatus("share-owed", "paid", "2026-03-01T10:00:00.000Z");
+		await setStatus("corrected-owed", "paid", "2026-03-01T10:00:00.000Z");
 
 		// Moving the transfer does not move the proof originally attached to the share.
 		const proof = async (expense: string) =>
@@ -426,7 +494,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			"participant_camila",
 			database,
 		);
-		expect(pending.unwrap()).toMatchObject({ totalAmountMinor: 1_100, unapplied: null });
+		expect(pending.unwrap()).toMatchObject({ totalAmountMinor: 1_500, unapplied: null });
 		const breakdown = await findDebtBreakdown(
 			{
 				callerParticipantId: ALVARO.participantId,
@@ -438,7 +506,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			},
 			database,
 		);
-		expect(breakdown.unwrap()).toMatchObject({ totalAmountMinor: 1_100, unappliedMinor: 0 });
+		expect(breakdown.unwrap()).toMatchObject({ totalAmountMinor: 1_500, unappliedMinor: 0 });
 		expect((await previewTransferApplication(ALVARO, { transferId }, database)).unwrap()).toEqual(
 			unsupported,
 		);
