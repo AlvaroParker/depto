@@ -325,9 +325,12 @@ y no acepta tokens. El contrato está en
 
 - `HeldMoneyNotice` es el único lugar que explica cómo recuperar dinero retenido. Cuando exista una
   pantalla para restaurar gastos, enlázala ahí y en esta guía.
-- `transfer-draft.ts` guarda las transferencias en curso, con su clave de reintento, por cuenta, casa y
-  destinatario. `TransferDraftScope`, en el layout con sesión, las borra al cambiar de casa o de
-  cuenta. No las guardes en el navegador ni en la dirección.
+- `transfer-draft.tsx` guarda las transferencias en curso y su clave de reintento en la memoria de
+  la pestaña. Cada cuenta y casa tiene su propio `TransferDraftScope`. Al cambiar de casa o de
+  cuenta se descartan los borradores. Las pestañas se avisan de los cambios de sesión sin enviar
+  montos, datos de la transferencia ni archivos. Si llega la respuesta después de volver al selector
+  de personas, aparece un enlace al registro. No guardes los borradores en el almacenamiento del
+  navegador ni en la dirección.
 - Toda forma nueva de registrar un pago debe mostrar `UnappliedMoneyNotice`. **Marcar pagado** solo
   reutiliza una transferencia si la parte se reabrió, debe el mismo monto y nadie lo editó desde
   entonces. **Registrar pago total** nunca reutiliza dinero: siempre crea otra transferencia.

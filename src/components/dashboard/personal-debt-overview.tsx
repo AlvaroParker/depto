@@ -138,7 +138,14 @@ export function PersonalDebtOverview({
 									</p>
 								</div>
 								{debt.unsupportedCurrency ? (
-									<p className="text-warning-strong text-sm">Hay deudas en otra moneda.</p>
+									<div className="grid gap-1 sm:justify-items-end">
+										{debt.amountOwedMinor || debt.amountDueToMeMinor ? (
+											<DebtAmounts debt={debt} />
+										) : null}
+										<p className="text-warning-strong text-sm">
+											Hay deudas en otra moneda. No se incluyen en los montos en pesos.
+										</p>
+									</div>
 								) : (
 									<DebtAmounts debt={debt} />
 								)}

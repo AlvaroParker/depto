@@ -95,6 +95,7 @@ describe("personal dashboard", () => {
 		expect(markup).toContain("/transfers/new?to=participant_trinidad");
 		expect(markup).not.toContain("/transfers/new?to=participant_camila");
 		expect(markup).not.toContain("Registrar pago total a Camila");
+		expect(markup).toContain("Debes $2.000");
 		expect(markup).toContain("Hay deudas en otra moneda");
 	});
 

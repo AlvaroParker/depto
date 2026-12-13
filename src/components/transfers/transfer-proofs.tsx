@@ -92,12 +92,12 @@ export function TransferProofs({
 								</p>
 								<p className="text-ink-muted text-xs leading-5">
 									{proof.expenseId !== null
-										? "Comprobante de cuota · visible para la casa"
+										? "Comprobante de cuota · la casa puede verlo mientras el gasto esté activo"
 										: "Solo pueden verlo quien envió el dinero y quien lo recibió"}
 								</p>
 							</div>
 							<a
-								aria-label={`Ver comprobante ${proof.filename} en otra pestaña`}
+								aria-label={`Ver comprobante ${proof.filename} en otra pestaña · ${proof.expenseId !== null ? "de cuota, compartido con la casa mientras el gasto esté activo" : "privado entre las dos partes"}`}
 								className="text-ink-muted hover:text-ink hover:bg-ink/6 inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold transition focus-visible:outline-2"
 								href={`/api/transfers/${encodeURIComponent(transfer.id)}/proofs/${proof.id}`}
 								rel="noreferrer"

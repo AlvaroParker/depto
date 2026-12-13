@@ -584,6 +584,23 @@ describe("transfer form", () => {
 		expect(mocks.router.replace.mock.calls).toEqual([["/transfers/paid?aviso=ya-aplicada"]]);
 	});
 
+	it("replaces a pending attempt with a link when registration finishes on the recipient picker", async () => {
+		const user = userEvent.setup();
+		const reply = Promise.withResolvers<unknown>();
+		mocks.recordTransfer.mockReturnValueOnce(reply.promise);
+		const page = renderPage(form);
+		await fill(user, "15000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(submit());
+		await confirmWithKeyboard(user);
+		page.navigate(<UnansweredTransfers />);
+		expect(screen.getByRole("link", { name: /Revisar/ })).toBeVisible();
+		await act(async () => reply.resolve(Ok({ payment: { id: "late" }, replayed: false })));
+		expect(screen.queryByText(/registros sin confirmar/)).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Camila/ })).toHaveAttribute("href", "/transfers/late");
+		expect(mocks.router.replace).not.toHaveBeenCalled();
+	});
+
 	it("keeps a confirmed conflict resolved across navigation until a distinct transfer is started", async () => {
 		const user = userEvent.setup();
 		const page = renderPage(form);

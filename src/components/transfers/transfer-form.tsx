@@ -3,7 +3,14 @@
 import { CheckCircle2, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import {
+	type FormEvent,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	useTransition,
+} from "react";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
 import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
 import {
@@ -91,28 +98,59 @@ const EMPTY_DRAFT: TransferDraft = {
 const total = (expenses: PayableExpense[]) =>
 	expenses.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 
-/** Keep a way back to a pending registration even after it settled the last expense. */
+/** A reply can arrive here after the last expense for that recipient has been settled. */
 export function UnansweredTransfers() {
+	const router = useRouter();
 	const drafts = useTransferDrafts();
-	const [attempts] = useState(drafts.unanswered);
-	if (!attempts.length) return null;
+	const { attempts, registrations } = useSyncExternalStore(
+		drafts.subscribe,
+		drafts.notices,
+		drafts.notices,
+	);
+	useEffect(() => {
+		if (registrations.length) router.refresh();
+	}, [registrations.length, router]);
+	if (!attempts.length && !registrations.length) return null;
 	return (
-		<Notice className="mb-5">
-			<p>Hay registros sin confirmar. Revisa cada transferencia antes de volver a ingresarla.</p>
-			<ul>
-				{attempts.map(({ input, review }) => (
-					<li key={input.paidToParticipantId}>
-						<Link
-							className="text-warning-strong inline-flex min-h-11 items-center font-semibold tabular-nums underline underline-offset-4"
-							href={`/transfers/new?to=${encodeURIComponent(input.paidToParticipantId)}`}
-						>
-							Revisar {formatMoney(input.amountMinor)} a {review.paidToParticipant.name} del{" "}
-							{formatExpenseDate(input.paidOn)}
-						</Link>
-					</li>
-				))}
-			</ul>
-		</Notice>
+		<>
+			{registrations.length ? (
+				<div className="mb-5 grid gap-2" role="status">
+					{registrations.map(({ transferId, recipientName, message }) =>
+						transferId ? (
+							<Link
+								className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
+								href={`/transfers/${encodeURIComponent(transferId)}`}
+								key={transferId}
+							>
+								Ver transferencia registrada a {recipientName}
+							</Link>
+						) : (
+							<p key={recipientName}>{message}</p>
+						),
+					)}
+				</div>
+			) : null}
+			{attempts.length ? (
+				<Notice className="mb-5">
+					<p>
+						Hay registros sin confirmar. Revisa cada transferencia antes de volver a ingresarla.
+					</p>
+					<ul>
+						{attempts.map(({ input, review }) => (
+							<li key={input.paidToParticipantId}>
+								<Link
+									className="text-warning-strong inline-flex min-h-11 items-center font-semibold tabular-nums underline underline-offset-4"
+									href={`/transfers/new?to=${encodeURIComponent(input.paidToParticipantId)}`}
+								>
+									Revisar {formatMoney(input.amountMinor)} a {review.paidToParticipant.name} del{" "}
+									{formatExpenseDate(input.paidOn)}
+								</Link>
+							</li>
+						))}
+					</ul>
+				</Notice>
+			) : null}
+		</>
 	);
 }
 
@@ -164,8 +202,12 @@ export function TransferForm({
 			setRejected(null);
 		}
 	}
-	/** The transfer this form had already recorded with other data. */
-	const [conflict, setConflict] = useState(initial.conflict ?? null);
+	// The previous instance may still be waiting for the original reply after Back.
+	const registration = useSyncExternalStore(
+		drafts.subscribe,
+		() => drafts.read(recipient.id)?.registration,
+		() => undefined,
+	);
 	const [progress, setProgress] = useState<number | null>(null);
 	const [requesting, startTransition] = useTransition();
 	const [refreshing, startRefresh] = useTransition();
@@ -234,7 +276,7 @@ export function TransferForm({
 	}, [draft, router]);
 
 	useEffect(() => {
-		if (conflict) return;
+		if (registration) return;
 		drafts.keep(recipient.id, {
 			amount,
 			choice,
@@ -243,7 +285,7 @@ export function TransferForm({
 			paidOn,
 			unanswered: unanswered.current,
 		});
-	}, [amount, choice, conflict, drafts, file, paidOn, recipient.id]);
+	}, [amount, choice, drafts, file, paidOn, recipient.id, registration]);
 
 	// After every render: a disabled field cannot take the focus until the request is over.
 	useEffect(() => {
@@ -383,14 +425,29 @@ export function TransferForm({
 			const saved = keepAttempt(attempt);
 			const result = await recordTransfer(attempt.input, attempt.file, setProgress);
 			setProgress(null);
-			// Back can reopen this recipient with the same payment key. Only the form
-			// that still owns the saved fields may replace or clear them.
-			if (drafts.read(recipient.id) !== saved) return;
+			// A definitive reply settles this key, even after Back. An explicit restart
+			// changes the key and must never be displaced by an earlier reply.
+			const current = drafts.read(recipient.id);
+			if (current?.idempotencyKey !== attempt.input.idempotencyKey) return;
+			if (
+				(result.ok && !mounted.current) ||
+				(result.err && result.val.code === TRANSFER_CONFLICT_CODE)
+			) {
+				const registration = {
+					recipientName: attempt.review.paidToParticipant.name,
+					message: result.ok
+						? "Tu transferencia quedó registrada mientras estabas en otra página."
+						: result.val.message,
+					transferId: result.ok ? result.val.payment.id : result.val.transferId,
+				};
+				unanswered.current = null;
+				drafts.keep(recipient.id, { ...EMPTY_DRAFT, registration });
+				return;
+			}
+			if (current !== saved) return;
 			if (result.ok) {
 				const { payment, replayed } = result.val;
 				drafts.forget(recipient.id);
-				// Whoever went back while it was being saved is already somewhere else.
-				if (!mounted.current) return;
 				router.replace(
 					`/transfers/${encodeURIComponent(payment.id)}?aviso=${replayed ? "ya-registrada" : "registrada"}`,
 				);
@@ -399,15 +456,6 @@ export function TransferForm({
 			}
 			const failure = result.val;
 			gesture.reset();
-			if (failure.code === TRANSFER_CONFLICT_CODE) {
-				// The first registration is known. Keep its link across navigation, without
-				// retaining the rejected amount or proof as an unanswered payment.
-				const registered = { message: failure.message, transferId: failure.transferId };
-				unanswered.current = null;
-				drafts.keep(recipient.id, { ...EMPTY_DRAFT, conflict: registered });
-				if (mounted.current) setConflict(registered);
-				return;
-			}
 			// File validation runs before the server can look up an earlier attempt with this key.
 			// Its refusal settles only this upload. Keep the previous request available for retry.
 			if (
@@ -460,7 +508,6 @@ export function TransferForm({
 		moveFocus.current = "heading";
 		setReview(null);
 		setRejected(null);
-		setConflict(null);
 		setError("");
 	}
 
@@ -479,7 +526,7 @@ export function TransferForm({
 		router.refresh();
 	}
 
-	if (review || conflict) {
+	if (review || registration) {
 		const paidIds = new Set(review?.lines.map(({ expenseId }) => expenseId));
 		return (
 			<section aria-labelledby="transfer-step">
@@ -489,16 +536,16 @@ export function TransferForm({
 					ref={heading}
 					tabIndex={-1}
 				>
-					Revisa antes de registrar
+					{registration ? "Transferencia registrada" : "Revisa antes de registrar"}
 				</h2>
-				{conflict ? (
+				{registration ? (
 					<Notice className="mt-5" role="alert">
-						<p>{conflict.message}</p>
+						<p>{registration.message}</p>
 						<div className="mt-1 flex flex-wrap items-center gap-x-5">
-							{conflict.transferId ? (
+							{registration.transferId ? (
 								<Link
 									className="text-warning-strong inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
-									href={`/transfers/${encodeURIComponent(conflict.transferId)}`}
+									href={`/transfers/${encodeURIComponent(registration.transferId)}`}
 								>
 									Ver la transferencia registrada
 								</Link>

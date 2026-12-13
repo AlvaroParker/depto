@@ -15,12 +15,15 @@ export interface TransferAttempt {
 	review: TransferReview;
 }
 
-/** A transfer that is not recorded yet, as far as this tab knows. */
+/** Keep the destination of a late or conflicting reply, without retaining the upload. */
+type Registration = Pick<TransferError, "message" | "transferId"> & { recipientName: string };
+
+/** What this tab can recover for one recipient. */
 export interface TransferDraft {
 	amount: string;
 	choice: ExpenseChoice;
 	/** The key belongs to a registered transfer. Only an explicit restart can start a new one. */
-	conflict?: Pick<TransferError, "message" | "transferId">;
+	registration?: Registration;
 	file: File | null;
 	/** Set once the person tried to record it. Trying again must use the same key. */
 	idempotencyKey: string | null;
@@ -31,23 +34,44 @@ export interface TransferDraft {
 
 function createDrafts() {
 	const drafts = new Map<string, TransferDraft>();
+	const listeners = new Set<() => void>();
+	let notices: { attempts: TransferAttempt[]; registrations: Registration[] } = {
+		attempts: [],
+		registrations: [],
+	};
+
+	function update(recipientId: string, draft?: TransferDraft) {
+		const before = drafts.get(recipientId);
+		if (draft) drafts.set(recipientId, draft);
+		else drafts.delete(recipientId);
+		if (before?.unanswered === draft?.unanswered && before?.registration === draft?.registration)
+			return;
+		const all = Array.from(drafts.values());
+		notices = {
+			attempts: all.flatMap(({ unanswered }) => (unanswered ? [unanswered] : [])),
+			registrations: all.flatMap(({ registration }) => (registration ? [registration] : [])),
+		};
+		for (const listener of listeners) listener();
+	}
+
 	return {
 		read: (recipientId: string) => drafts.get(recipientId),
-		forget: (recipientId: string) => drafts.delete(recipientId),
-		/** A settled recipient may no longer appear among the people owed money. */
-		unanswered: () =>
-			Array.from(drafts.values()).flatMap(({ unanswered }) => (unanswered ? [unanswered] : [])),
+		forget: (recipientId: string) => update(recipientId),
+		notices: () => notices,
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
 		keep(recipientId: string, draft: TransferDraft) {
 			const empty =
 				!draft.amount &&
 				!draft.paidOn &&
 				!draft.file &&
 				!draft.idempotencyKey &&
-				!draft.conflict &&
+				!draft.registration &&
 				draft.choice.mode === "oldest" &&
 				!draft.choice.order.length;
-			if (empty) drafts.delete(recipientId);
-			else drafts.set(recipientId, draft);
+			update(recipientId, empty ? undefined : draft);
 		},
 	};
 }
