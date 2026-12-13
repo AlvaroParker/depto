@@ -40,7 +40,9 @@ export function UnsupportedCurrencyNotice() {
 }
 
 /** Before the ledger, a second payment record could stand for the same bank transfer. */
-export function priorReleaseWarning(allocations: TransferAllocation[]) {
+export function priorReleaseWarning(
+	allocations: readonly Pick<TransferAllocation, "releasedAt" | "releaseReason">[],
+) {
 	return allocations.some(({ releasedAt, releaseReason }) => releasedAt && !releaseReason)
 		? "Este dinero se liberó antes de que Depto guardara el motivo. Comprueba si ya volviste a registrar el mismo pago antes de aplicarlo."
 		: null;

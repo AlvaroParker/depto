@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { updateShareStatus } from "@/lib/db/expense-shares";
+import { paymentReview } from "@/lib/const/payment-proofs";
+import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { recordReimbursement } from "@/lib/db/reimbursements";
@@ -125,14 +126,21 @@ describe("monthly statements", () => {
 			return (await createExpense(home, input, payer.userId, db)).unwrap();
 		};
 		const mark = async (expense: Awaited<ReturnType<typeof owe>>, ...days: string[]) => {
+			const actor = { id: member.userId, participantId: member.participantId };
+			const id = expense.shares.find((s) => s.participant.id === member.participantId)!.id;
 			for (const [i, day] of days.entries()) {
+				const access = (await authorizeSharePaymentProofUpload(home, id, actor, db)).unwrap();
+				if (access.kind !== "allowed") throw new Error(access.kind);
+				const { share } = access.target;
 				const result = await updateShareStatus(
 					home,
-					expense.shares.find((s) => s.participant.id === member.participantId)!.id,
+					id,
 					i % 2 ? "pending" : "paid",
-					{ id: member.userId, participantId: member.participantId },
+					actor,
 					db,
 					new Date(day + "T15:00Z"),
+					share.remainingMinor,
+					paymentReview(share),
 				);
 				expect(result.unwrap().kind).toBe("updated");
 			}
@@ -147,7 +155,13 @@ describe("monthly statements", () => {
 		const [{ id: allocationId }] = (await statement("2025-12")).cash.find(
 			({ id }) => id === unused,
 		)!.allocations;
-		(await releaseAllocation(member, { transferId: unused, allocationId }, db)).unwrap();
+		(
+			await releaseAllocation(
+				member,
+				{ transferId: unused, allocationId, remainingMinor: 5200 },
+				db,
+			)
+		).unwrap();
 		// The same payment, reopened twice. Only its last application has a known day.
 		await mark(
 			await owe("Aseo", "2025-12-07", 13750),
@@ -224,7 +238,7 @@ describe("monthly statements", () => {
 		(
 			await releaseAllocation(
 				member,
-				{ transferId, allocationId },
+				{ transferId, allocationId, remainingMinor: 6001 },
 				db,
 				new Date("2026-01-01T02:00Z"),
 			)
@@ -261,11 +275,13 @@ describe("monthly statements", () => {
 		]);
 		(await restoreExpense(home, bill.id, payer.userId, false, db)).unwrap();
 		expect((await statement("2026-01")).owed).toEqual(january.owed);
-		const activeAllocationIds = [january.adjustments[0].allocations[1].id];
+		const activeAllocations = [
+			{ id: january.adjustments[0].allocations[1].id, remainingMinor: 6001, reimbursedMinor: 4000 },
+		];
 		(
 			await voidTransfer(
 				member,
-				{ transferId, activeAllocationIds },
+				{ transferId, activeAllocations },
 				db,
 				new Date("2026-02-03T12:00Z"),
 			)
@@ -322,7 +338,28 @@ describe("monthly statements", () => {
 
 	it("retains former counterparties and denies stale, disabled or crossed memberships", async () => {
 		await buy();
-		await pay(10);
+		const transfer = await pay(10);
+		const admin = { householdId: home, participantId: "participant_trinidad", userId: "trinidad" };
+		await insertTestUser(db, {
+			id: admin.userId,
+			participantId: admin.participantId,
+			role: "admin",
+		});
+		await db
+			.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+			.bind(admin.participantId)
+			.run();
+		const unrelated = await statement("2025-12", admin);
+		expect(unrelated).toMatchObject({
+			cash: [],
+			counterparties: [],
+			adjustments: [],
+			reserved: [],
+		});
+		expect(JSON.stringify(unrelated)).not.toContain(transfer);
+		expect(
+			unrelated.people.filter(({ name }) => name.startsWith("Camila")).map(({ name }) => name),
+		).toEqual(["Camila (1)", "Camila (2)"]);
 		await insertTestHousehold(db, "cabin", "Sur", "south-");
 		const cabin = { ...member, householdId: "cabin", participantId: "south" };
 		await prepareTestMembership(db, { ...cabin, role: "admin" }).run();
@@ -335,7 +372,12 @@ describe("monthly statements", () => {
 		expect(await statement("2025-12", { ...member, householdId: "cabin" })).toBeNull();
 		await db.prepare("UPDATE participants SET active=0 WHERE id=?").bind(payer.participantId).run();
 		expect(await statement("2025-12", payer)).toBeNull();
-		expect((await statement("2025-12")).owed.closing.amountMinor).toBe(9991);
+		const retained = await statement("2025-12");
+		expect(retained.owed.closing.amountMinor).toBe(9991);
+		expect(retained.people.find(({ id }) => id === payer.participantId)).toMatchObject({
+			active: false,
+			name: "Camila (ya no está en la casa)",
+		});
 		await db
 			.prepare("UPDATE app_users SET disabled_at=? WHERE id=?")
 			.bind(new Date().toISOString(), member.userId)

@@ -228,11 +228,13 @@ export function calculateMonthlyStatement(input: {
 			adjustments.push(payment);
 		if (payment.voidedAt) continue;
 		const totals = payment.debtorId === participantId ? sent : received;
-		if (!payment.paidOn) {
+		// Use the Santiago recording month for the register only. Undated allocations
+		// still affect every applicable range, regardless of when they were entered.
+		if (!payment.paidOn && during(payment.recordedAt)) {
 			undated.push(payment);
 			totals.undatedMinor = add(totals.undatedMinor, payment.amountMinor);
 			totals.undatedAmountIncomplete ||= payment.evidence === "reconstructed_unverified";
-		} else if (payment.paidOn.startsWith(month)) {
+		} else if (payment.paidOn?.startsWith(month)) {
 			cash.push(payment);
 			totals.datedMinor = add(totals.datedMinor, payment.amountMinor);
 			totals.datedAmountIncomplete ||= payment.evidence === "reconstructed_unverified";

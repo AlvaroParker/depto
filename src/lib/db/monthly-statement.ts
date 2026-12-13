@@ -2,7 +2,10 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { participantRoster } from "@/lib/db/participants";
+import { CLP_CONFIRMATION_KEY, HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
+import { originalAmount } from "@/lib/db/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import { ExpenseDateSchema } from "@/lib/types/expense";
 import {
@@ -27,6 +30,7 @@ const SHARES = `SELECT e.id AS expenseId, e.expense_date AS expenseDate, e.name,
 const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
 	r.amount_minor AS amountMinor, r.paid_on AS paidOn, r.created_at AS recordedAt,
 	r.source, r.evidence, r.voided_at AS voidedAt,
+	${CLP_CONFIRMATION_KEY} AS idempotencyKey, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
 	t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, t.unapplied_minor AS unappliedMinor
 	FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
@@ -66,6 +70,13 @@ WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR befo
 ORDER BY at DESC, eventId DESC`;
 
 type AllocationRow = StatementPayment["allocations"][number] & { transferId: string };
+type PaymentRow = Omit<
+	StatementPayment,
+	"allocations" | "unsupportedCurrency" | "originalAmountMinor"
+> & {
+	idempotencyKey: string | null;
+	unsupportedCurrency: number;
+};
 
 export class UnsupportedStatementCurrency extends Error {}
 
@@ -88,7 +99,8 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 		const [members, shares, transfers, allocations, changes] = await db.batch<unknown>([
 			db
 				.prepare(
-					`SELECT id, name, active FROM participants WHERE household_id = ?1
+					`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
+				FROM participants WHERE household_id = ?1
 				AND ?2 = (${activeParticipantIdSql("?1", "?3")}) ORDER BY sort_order, id`,
 				)
 				.bind(householdId, participantId, userId),
@@ -98,18 +110,27 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			db.prepare(CHANGES).bind(householdId, participantId, month),
 		]);
 		if (!members.results.length) return null;
-		const people = (members.results as { id: string; name: string; active: number }[]).map(
-			(person) => ({ ...person, active: Boolean(person.active) }),
-		);
+		const roster = participantRoster(members);
+		const people = Array.from(roster.participants, ([id, name]) => ({
+			id,
+			name,
+			active: !roster.inactiveIds.has(id),
+		}));
 		const byTransfer = Map.groupBy(
 			clpRows<AllocationRow>(allocations.results),
 			(a) => a.transferId,
 		);
-		const payments = (transfers.results as Omit<StatementPayment, "allocations">[]).map((row) => ({
-			...row,
-			paidOn: row.paidOn && ExpenseDateSchema.safeParse(row.paidOn).success ? row.paidOn : null,
-			allocations: byTransfer.get(row.id) ?? [],
-		}));
+		const payments = (transfers.results as PaymentRow[]).map((row): StatementPayment => {
+			const { idempotencyKey, unsupportedCurrency, ...payment } = row;
+			if (unsupportedCurrency) throw new UnsupportedStatementCurrency();
+			return {
+				...payment,
+				...originalAmount({ ...payment, idempotencyKey, unsupportedCurrency }),
+				unsupportedCurrency: false,
+				paidOn: row.paidOn && ExpenseDateSchema.safeParse(row.paidOn).success ? row.paidOn : null,
+				allocations: byTransfer.get(row.id) ?? [],
+			};
+		});
 		return calculateMonthlyStatement({
 			month,
 			householdId,

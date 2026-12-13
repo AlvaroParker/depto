@@ -37,8 +37,9 @@ coinciden con las transferencias del mes o falta una fecha:
   indica los gastos y, si existe, la transferencia que respalda cada uno.
 
 El saldo por persona muestra primero lo pendiente al cierre, luego los abonos posteriores y al final lo
-pendiente hoy. Cada pago aparece con su destino actual. Sus cambios se listan una sola vez, del más
-antiguo al más reciente, con la fecha en que se registraron.
+pendiente hoy. Cada pago aparece con su destino actual. En **Ajustes y reversas** verás los
+cambios anotados en el mes seleccionado. Puedes desplegar el historial completo para saber qué
+pasó antes o después.
 
 ## Correcciones y datos incompletos
 
@@ -48,8 +49,18 @@ que se reasigne. Ninguna de esas operaciones crea otra transferencia. Anular un 
 los movimientos de dinero. Los ajustes y reversas se consultan por mes de registro y ya están
 reflejados en los datos vigentes. No se suman de nuevo.
 
-Los pagos sin fecha aparecen aparte, para todos los meses. Si falta la fecha de aplicación,
-el saldo afectado es incierto. El mínimo descuenta todos esos abonos y el máximo ninguno.
+Los pagos sin fecha aparecen aparte, en el mes en que se registraron según la hora de Santiago.
+Los totales suman los montos documentados. Si un pago se liberó antes de que Depto guardara el
+motivo, alguien pudo volver a anotarlo. Los dos registros podrían representar una sola transferencia.
+Revisa los comprobantes antes de volver a usar ese dinero.
+
+Si una confirmación por $900 solo conserva aplicaciones por $500, se muestran ambas cifras. Solo
+los $500 cuentan para el reparto. No hay constancia del destino de los otros $400. Si la confirmación
+pudo incluir otra moneda, se omite el total original en pesos. Cuando hay aplicaciones de otra
+moneda en el registro, el informe no suma esos importes con los pesos y detiene el cálculo.
+
+Si falta la fecha de aplicación, el saldo afectado es incierto.
+El mínimo descuenta todos esos abonos y el máximo ninguno.
 La parte del gasto muestra lo pendiente hoy. Las partes pagadas sin respaldo en el registro
 también generan incertidumbre. Un pago reconstruido sin verificar puede haber sido mayor que la
 porción conservada. El [registro de transferencias](transfer-ledger.md) no permite recuperar
@@ -67,12 +78,15 @@ la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMin
 `minimumMinor` y `beforeUndatedMinor`. Las líneas de `counterparties` enlazan `expenseId`, `shareId`,
 `transferId` y `allocationId`. `changes` incluye `eventId`. Solo `cash` suma al flujo del mes.
 `sent` y `received` separan montos con fecha y sin ella. Cuando `datedAmountIncomplete` o
-`undatedAmountIncomplete` es verdadero, el total correspondiente es solo el mínimo documentado.
-`undated` y `reserved` abarcan todo el historial y `adjustments` identifica las transferencias con
-cambios ese mes. Estas listas pueden compartir una misma transferencia. Usa su `id` para identificarla.
+`undatedAmountIncomplete` es verdadero, el total incluye solo la parte documentada. Si se conoce
+el monto original de un pago incompleto, `originalAmountMinor` lo indica. La clave de confirmación
+y los datos de los archivos no se incluyen.
+`undated` agrupa los registros sin fecha de pago por mes de registro. `reserved` abarca todo el
+historial y `adjustments` identifica las transferencias con cambios ese mes. Estas listas pueden
+compartir una misma transferencia. Usa su `id` para identificarla.
 `explanation` deriva de las mismas líneas que `owed` y `due`. En cada sentido, la suma de `paid` es
-`appliedMinor`. `paid.thisMonthMinor` más `cashElsewhere` es lo transferido en el mes. `undated` contiene
-las líneas cuyo `closing.undatedMinor` forma el intervalo. En cada línea, `later` son los abonos con
-efecto posterior al mes.
+`appliedMinor`. `paid.thisMonthMinor` más `cashElsewhere` es lo transferido en el mes. Para cada
+sentido, `explanation` incluye en `undated` las líneas cuyo `closing.undatedMinor` forma el intervalo.
+En cada línea, `later` son los abonos con efecto posterior al mes.
 Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo
 del intervalo como deuda efectiva.

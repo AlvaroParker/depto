@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { priorReleaseWarning } from "@/components/transfers/notice";
 import { cn } from "@/lib/util/cn";
 import { formatExpenseDate as date, formatMoney as money } from "@/lib/util/format";
 import {
@@ -26,7 +27,7 @@ const link = "decoration-line-strong hover:decoration-accent underline underline
 function person(statement: MonthlyStatement, id: string) {
 	if (id === statement.participantId) return "Tú";
 	const member = statement.people.find((p) => p.id === id);
-	return member ? member.name + (member.active ? "" : " (exintegrante)") : "Exintegrante";
+	return member?.name ?? "Exintegrante";
 }
 
 function ExpenseLink({ id, name }: { id: string; name: string }) {
@@ -439,6 +440,8 @@ function describeEvent(event: PaymentEvent) {
 	if (event.kind === "applied") return "Se registró para " + expenseName;
 	if (event.kind === "reapplied") return "Se volvió a aplicar a " + expenseName;
 	if (releaseReason === "reopened") return expenseName + " volvió a quedar pendiente";
+	if (releaseReason === "voided") return "Se anuló la aplicación a " + expenseName;
+	if (!releaseReason) return "Se dejó de aplicar a " + expenseName + " (motivo desconocido)";
 	if (releaseReason === "expense_edited")
 		return "Se corrigió " + expenseName + " y se dejó de aplicar";
 	return "Se dejó de aplicar a " + expenseName;
@@ -459,8 +462,7 @@ function History({ events, payment }: { events: PaymentEvent[]; payment: Stateme
 	);
 }
 
-/** One payment and where its money is today. Earlier changes follow, and each payment spells them
- * out only once: in the adjustments if it changed this month. */
+/** Show changes recorded in the selected period separately from the payment's lifetime. */
 function Payment({
 	adjustment = false,
 	payment,
@@ -468,12 +470,17 @@ function Payment({
 }: Props & { adjustment?: boolean; payment: StatementPayment }) {
 	const events = paymentEvents(payment);
 	const changed = events.some(({ kind }) => kind !== "applied");
+	const thisMonth = adjustment
+		? events.filter(
+				({ at, kind }) => kind !== "applied" && santiagoDay(at).startsWith(statement.month),
+			)
+		: [];
+	const priorRelease = priorReleaseWarning(payment.allocations);
 	return (
 		<>
 			<div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 font-semibold">
 				<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
 				<span className={cn("text-right", payment.voidedAt && "line-through")}>
-					{payment.evidence === "reconstructed_unverified" && "Al menos "}
 					{money(payment.amountMinor)}
 				</span>
 			</div>
@@ -506,14 +513,24 @@ function Payment({
 			{payment.evidence !== "recorded" && (
 				<p className="text-pending-strong leading-5">
 					Reconstruido a partir de las partes pagadas.
-					{payment.evidence === "reconstructed_unverified" && " El monto original pudo ser mayor."}
+					{payment.originalAmountMinor === null
+						? " No se conoce el monto original en pesos."
+						: payment.originalAmountMinor !== undefined &&
+							` Se confirmaron ${money(payment.originalAmountMinor)}. Solo se conservan antecedentes por ${money(payment.amountMinor)}.`}
 				</p>
 			)}
+			{priorRelease && <p className="text-pending-strong">{priorRelease}</p>}
 			{changed &&
 				(adjustment ? (
 					<div className="mt-2">
-						<p className="font-semibold">Qué pasó con este pago</p>
-						<History events={events} payment={payment} />
+						<p className="font-semibold">Cambios registrados este mes</p>
+						<History events={thisMonth} payment={payment} />
+						{events.length > thisMonth.length && (
+							<details>
+								<summary className={disclosure}>Ver historial completo del pago</summary>
+								<History events={events} payment={payment} />
+							</details>
+						)}
 					</div>
 				) : statement.adjustments.includes(payment) ? (
 					<p className={hint}>Cambió este mes. El detalle está en Ajustes y reversas.</p>
@@ -530,9 +547,11 @@ function Payment({
 /** Only the money that lowers no debt. The payment itself is described elsewhere. */
 function ReservedMoney({ payment }: { payment: StatementPayment }) {
 	const held = payment.allocations.filter((a) => a.deletedAt && !a.releasedAt);
+	const warning = payment.unappliedMinor > 0 && priorReleaseWarning(payment.allocations);
 	return (
 		<>
 			<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
+			{warning && <p className="text-pending-strong">{warning}</p>}
 			<dl>
 				{payment.unappliedMinor > 0 && (
 					<Amount value={money(payment.unappliedMinor)}>Sin aplicar</Amount>
@@ -636,7 +655,9 @@ export function StatementMovements({ statement: s }: Props) {
 							Recibiste
 						</Amount>
 					</dl>
-					{s.undated.length > 0 && (
+					{(s.undated.length > 0 ||
+						s.owed.closing.undatedMinor > 0 ||
+						s.due.closing.undatedMinor > 0) && (
 						<p className="text-pending-strong py-1">Se excluyen los pagos sin fecha.</p>
 					)}
 					{!s.cash.length ? (
@@ -675,20 +696,21 @@ export function StatementMovements({ statement: s }: Props) {
 				{s.undated.length > 0 && (
 					<details className="border-line mt-3 border-t">
 						<summary className={disclosure}>
-							Pagos sin fecha de todos los meses ({s.undated.length})
+							Pagos sin fecha registrados este mes ({s.undated.length})
 						</summary>
 						<p className={hint}>
-							La fecha de registro solo indica cuándo se anotó el pago. No sabemos en qué mes se
-							movió el dinero.
+							Estos montos corresponden a lo anotado en Depto. Como no conocemos la fecha de las
+							transferencias, quedan fuera del dinero enviado y recibido del mes.
 						</p>
 						<dl className="mt-3">
-							<Amount value={atLeast(s.sent.undatedMinor, s.sent.undatedAmountIncomplete)}>
-								Enviados sin fecha
-							</Amount>
-							<Amount value={atLeast(s.received.undatedMinor, s.received.undatedAmountIncomplete)}>
-								Recibidos sin fecha
-							</Amount>
+							<Amount value={money(s.sent.undatedMinor)}>Registros de envío</Amount>
+							<Amount value={money(s.received.undatedMinor)}>Registros de recepción</Amount>
 						</dl>
+						{(s.sent.undatedAmountIncomplete || s.received.undatedAmountIncomplete) && (
+							<p className="text-pending-strong">
+								Hay registros incompletos. Solo sumamos los montos documentados.
+							</p>
+						)}
 						<PaymentsByPerson payments={s.undated} statement={s}>
 							{(payment) => <Payment payment={payment} statement={s} />}
 						</PaymentsByPerson>
