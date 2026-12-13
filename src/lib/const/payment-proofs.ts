@@ -7,9 +7,14 @@ export const PAYMENT_CHANGED = {
 		"El pago o su comprobante cambió. Revisa el monto, a quién le debes y el archivo actual antes de volver a intentarlo.",
 };
 export const PAYMENT_REVIEW_HEADER = "x-payment-review";
+export const SHARE_AMOUNT_LOCKED_MESSAGE =
+	"Hay pagos aplicados a esta parte. En Transferencias, abre cada pago y elige Dejar de aplicar antes de cambiar el monto. Anula una transferencia solo si nunca se hizo.";
 
 /** Public values from the displayed share. Only the server knows the underlying object key. */
-export function paymentReview({ paymentEffect, ...share }: ExpenseShare) {
+export function paymentReview(
+	{ paymentEffect, ...share }: ExpenseShare,
+	unappliedMinor = paymentEffect?.unappliedMinor ?? 0,
+) {
 	return encodeURIComponent(
 		JSON.stringify([
 			share.id,
@@ -22,14 +27,23 @@ export function paymentReview({ paymentEffect, ...share }: ExpenseShare) {
 			...(paymentEffect
 				? [paymentEffect.revision, paymentEffect.kind, paymentEffect.amountMinor]
 				: []),
+			...(paymentEffect?.kind === "record" ? [unappliedMinor] : []),
 		]),
 	);
 }
 
-/** Before the first correction, a pre-ledger client can still identify a payment by its share. */
-export function matchesPaymentReview(share: ExpenseShare, review: string | null | undefined) {
+/** Older clients can still pay an unchanged share. An edited or partial amount needs confirmation. */
+export function matchesPaymentReview(
+	share: ExpenseShare,
+	review: string | null | undefined,
+	expectedRemainingMinor?: number,
+) {
+	if (expectedRemainingMinor !== undefined && expectedRemainingMinor !== share.remainingMinor)
+		return false;
 	if (review != null && review === paymentReview(share)) return true;
 	if (share.paymentEffect?.requiresReview) return false;
+	if (review == null && share.paymentEffect?.requiresAmount && expectedRemainingMinor === undefined)
+		return false;
 	return review == null || review === paymentReview({ ...share, paymentEffect: undefined });
 }
 /** This request stopped before storing a payment or changing its proof. */

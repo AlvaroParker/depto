@@ -152,7 +152,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		.max(2048)
 		.optional()
 		.describe(
-			"paymentReview de tu parte en get_expense. Envíalo sin cambios tras confirmar el monto, el destinatario y el efecto de cambiar el estado (paymentEffect) o reemplazar el comprobante.",
+			"paymentReview de tu parte en get_expense. Envíalo sin cambios tras confirmar el monto, el destinatario y el efecto del cambio. Si paymentEffect.unappliedMinor es mayor que cero, muestra ese dinero sin aplicar y confirma que se trata de otro pago.",
 		);
 	const reviewedShareId = z
 		.string()

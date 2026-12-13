@@ -30,6 +30,7 @@ export async function resolveReviewedShare(
 	reviewedShareId?: string,
 	review?: string,
 	requestedStatus?: "paid" | "pending",
+	expectedRemainingMinor?: number,
 ): Promise<
 	Result<{ kind: "current"; share: ExpenseShare } | { kind: "changed" | "not_found" }, DbError>
 > {
@@ -39,8 +40,9 @@ export async function resolveReviewedShare(
 	if (!share) return Ok({ kind: "not_found" });
 	// A retry for the same share may already have succeeded. The write checks this
 	// snapshot again, so a later reversal cannot turn that no-op into a payment.
-	const alreadySet = reviewedShareId === share.id && requestedStatus === share.status;
-	if (!alreadySet && !matchesPaymentReview(share, review)) return Ok({ kind: "changed" });
+	const alreadySet = requestedStatus === share.status;
+	if (!alreadySet && !matchesPaymentReview(share, review, expectedRemainingMinor))
+		return Ok({ kind: "changed" });
 	if (reviewedShareId !== undefined)
 		return Ok(share.id === reviewedShareId ? { kind: "current", share } : { kind: "changed" });
 	if (!share.paidToParticipantId) return Ok({ kind: "current", share });
@@ -63,7 +65,14 @@ export async function setActorPaymentStatus(
 	reviewedShareId?: string,
 	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
-	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review, status);
+	const reviewed = await resolveReviewedShare(
+		expenseId,
+		actor,
+		reviewedShareId,
+		review,
+		status,
+		expectedRemainingMinor,
+	);
 	if (reviewed.err) return reviewed;
 	if (reviewed.val.kind !== "current") return Ok({ kind: reviewed.val.kind });
 	const result = await updateShareStatus(

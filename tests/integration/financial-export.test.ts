@@ -465,15 +465,19 @@ describe("financial export snapshot", () => {
 		);
 		const share = expense.shares.find((part) => part.participant.id === member.participantId)!;
 		for (const status of ["paid", "pending"] as const) {
-			(
-				await updateShareStatus(
-					householdId,
-					share.id,
-					status,
-					{ id: member.userId, participantId: member.participantId },
-					db,
-				)
-			).unwrap();
+			expect(
+				(
+					await updateShareStatus(
+						householdId,
+						share.id,
+						status,
+						{ id: member.userId, participantId: member.participantId },
+						db,
+						undefined,
+						status === "paid" ? 2_500 : 0,
+					)
+				).unwrap().kind,
+			).toBe("updated");
 		}
 		function paymentChanges(history: ExportRow[]) {
 			return history

@@ -249,6 +249,10 @@ export interface ExpenseShare {
 		amountMinor: number;
 		revision: number;
 		requiresReview: boolean;
+		/** A pending share's amount changed or a partial payment reduced it. */
+		requiresAmount?: boolean;
+		/** Only in the debtor's own review of a new payment. */
+		unappliedMinor?: number;
 	};
 	reimbursedMinor?: number;
 	remainingMinor?: number;

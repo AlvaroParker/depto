@@ -14,6 +14,7 @@ export async function uploadPaymentProof(
 	share: ExpenseShare,
 	file: File,
 	onProgress?: (percent: number) => void,
+	unappliedMinor?: number,
 ): Promise<Result<ExpenseShare, ApiError>> {
 	const result = await sendReceiptFile<ExpenseShare>(
 		"PUT",
@@ -21,7 +22,7 @@ export async function uploadPaymentProof(
 		file,
 		onProgress,
 		{
-			[PAYMENT_REVIEW_HEADER]: paymentReview(share),
+			[PAYMENT_REVIEW_HEADER]: paymentReview(share, unappliedMinor),
 			[EXPECTED_REMAINING_HEADER]: String(
 				share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0),
 			),

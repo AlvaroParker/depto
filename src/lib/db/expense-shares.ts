@@ -77,9 +77,10 @@ export type OpenShareAmountMutation =
 	| { kind: "unsupported_currency" }
 	| { kind: "forbidden" };
 
-const SHARE_SELECT = `
+function shareSelect(viewer: "shared" | "owner") {
+	return `
 	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
-	       ${paymentStateSql("s")} AS payment_state,
+	       ${paymentStateSql("s", viewer)} AS payment_state,
 	       s.paid_at, s.marked_by_user_id, p.id AS participant_id,
 	       p.name AS participant_name, p.slug AS participant_slug,
 	       p.sort_order AS participant_sort_order,
@@ -95,6 +96,9 @@ const SHARE_SELECT = `
 	JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
 	JOIN participants p ON p.id = s.participant_id
 	LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id`;
+}
+
+const SHARE_SELECT = shareSelect("owner");
 
 async function readShare(
 	database: D1Database,
@@ -110,7 +114,7 @@ async function readExpenseShares(
 	expenseId: string,
 ): Promise<ShareRow[]> {
 	const result = await database
-		.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? ORDER BY p.sort_order ASC`)
+		.prepare(`${shareSelect("shared")} WHERE s.expense_id = ? ORDER BY p.sort_order ASC`)
 		.bind(householdId, expenseId)
 		.all<ShareRow>();
 	return result.results;
@@ -203,7 +207,7 @@ const OWN_LIVE_SHARE = `id = ? AND participant_id = ? AND share_amount_minor > 0
 const REVIEWED_SHARE = `${OWN_LIVE_SHARE} AND paid_to_participant_id = ?
 	AND status = ? AND status != 'settled'
 	AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
-	AND ${paymentStateSql("expense_shares")} = ?
+	AND ${paymentStateSql("expense_shares", "owner")} = ?
 	AND (SELECT object_key FROM expense_share_payment_proofs
 	     WHERE share_id = expense_shares.id) IS ?`;
 
@@ -291,10 +295,8 @@ export async function findShareByExpenseAndParticipant(
 }
 
 /**
- * Older clients only identify the expense. A change of creditor or a payment on an earlier
- * share makes it impossible to distinguish a retry from a decision to pay the new share.
- * A mark corrected before the ledger may survive only in history, including if
- * the old share was reopened before it was removed.
+ * An expense-only confirmation could refer to a previous share, even if that share was never
+ * paid and the creditor is unchanged. Allocations can predate the expense history.
  */
 export async function needsShareIdentity(
 	householdId: string,
@@ -313,8 +315,7 @@ export async function needsShareIdentity(
 				     AND h.action IN ('participant_removed', 'share_updated')
 				     AND json_extract(h.before_json, '$.participantId') = ?3
 				     AND (json_extract(h.before_json, '$.paidToParticipantId') <> ?4
-				          OR (json_extract(h.before_json, '$.shareId') <> ?5
-				              AND json_extract(h.before_json, '$.reimbursedMinor') > 0))
+				          OR json_extract(h.before_json, '$.shareId') <> ?5)
 				 ) OR EXISTS (
 				   SELECT 1 FROM reimbursement_allocations a JOIN reimbursements r ON r.id = a.reimbursement_id
 				   WHERE r.household_id = ?1 AND a.expense_id = ?2 AND r.debtor_id = ?3 AND a.share_id <> ?5
@@ -350,9 +351,7 @@ export async function updateShareStatus(
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		if (existing.status === status) return { kind: "updated", share: mapShare(existing) };
 		const { share } = access.target;
-		if (expectedRemainingMinor !== undefined && share.remainingMinor !== expectedRemainingMinor)
-			return { kind: "changed" };
-		if (!matchesPaymentReview(share, review)) return { kind: "changed" };
+		if (!matchesPaymentReview(share, review, expectedRemainingMinor)) return { kind: "changed" };
 		const reviewed = reviewedShareParams(householdId, actor, access.target);
 		const timestamp = now.toISOString();
 		const ownShare = [id, actor.participantId, householdId];

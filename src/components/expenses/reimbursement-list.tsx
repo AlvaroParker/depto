@@ -228,9 +228,11 @@ export function ReimbursementList({
 		}
 		startTransition(async () => {
 			const result = file
-				? await uploadPaymentProof(paymentShare, file, setProgress)
+				? await uploadPaymentProof(paymentShare, file, setProgress, unapplied?.amountMinor ?? 0)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
-						headers: { [PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare) },
+						headers: {
+							[PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare, unapplied?.amountMinor ?? 0),
+						},
 						body: JSON.stringify({
 							expectedRemainingMinor: remainingMinor(paymentShare),
 							status: "paid",

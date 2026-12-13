@@ -308,12 +308,13 @@ function sharesStatement(
 	householdId: string,
 	expense: string | { sql: string; bindings: unknown[] },
 	reviewFiles = false,
+	reviewerId?: string,
 ) {
 	const selection = typeof expense === "string" ? { sql: "?", bindings: [expense] } : expense;
 	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
-			        ${paymentStateSql("s")} AS payment_state,
+			        ${paymentStateSql("s", reviewerId ? "participant" : "shared")} AS payment_state,
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,
@@ -328,7 +329,7 @@ function sharesStatement(
 			 WHERE s.expense_id IN (${selection.sql})
 			 ORDER BY p.sort_order ASC`,
 		)
-		.bind(householdId, ...selection.bindings);
+		.bind(...(reviewerId ? [reviewerId] : []), householdId, ...selection.bindings);
 }
 
 async function groupShares(rows: ShareRow[]) {
@@ -349,6 +350,7 @@ async function findExpense(
 	householdId: string,
 	id: string,
 	reviewFiles = false,
+	reviewerId?: string,
 ): Promise<ExpenseDetail | null> {
 	// The displayed creditor and the share being confirmed must come from the same revision.
 	const [header, parts, applications, previousProofs] = await database.batch<unknown>([
@@ -357,7 +359,7 @@ async function findExpense(
 				`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
 			)
 			.bind(householdId, id),
-		sharesStatement(database, householdId, id, reviewFiles),
+		sharesStatement(database, householdId, id, reviewFiles, reviewerId),
 		expenseReimbursementsStatement(database, householdId, id),
 		previousPaymentProofsStatement(database, householdId, id),
 	]);
@@ -694,8 +696,9 @@ export async function findExpenseById(
 	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
+	reviewerId?: string,
 ): Promise<Result<ExpenseDetail | null, DbError>> {
-	return safeDbCall(() => findExpense(database, householdId, id));
+	return safeDbCall(() => findExpense(database, householdId, id, false, reviewerId));
 }
 
 export async function listExpenses(

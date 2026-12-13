@@ -8,6 +8,7 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { updateOpenShareAmount } from "@/lib/db/expense-shares";
+import { SHARE_AMOUNT_LOCKED_MESSAGE } from "@/lib/const/payment-proofs";
 import { OpenShareAmountInputSchema, type OpenShareAmountResponse } from "@/lib/types/expense";
 
 interface AmountRouteContext {
@@ -59,10 +60,7 @@ export async function PATCH(
 		);
 	}
 	if (result.val.kind === "paid_locked") {
-		return NextResponse.json(
-			{ message: "Devuelve este reembolso a pendiente antes de cambiar el monto." },
-			{ status: 409 },
-		);
+		return NextResponse.json({ message: SHARE_AMOUNT_LOCKED_MESSAGE }, { status: 409 });
 	}
 	if (result.val.kind === "amount_exceeds_total") {
 		return NextResponse.json(

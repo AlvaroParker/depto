@@ -248,6 +248,13 @@ components:
             revision: { type: integer, minimum: 0 }
             requiresReview:
               { type: boolean, description: A pre-ledger review no longer identifies this payment. }
+            requiresAmount:
+              type: boolean
+              description: An edited or partially paid share needs its reviewed remaining amount or a current review.
+            unappliedMinor:
+              type: integer
+              minimum: 0
+              description: Money already sent to this creditor and not applied to any expense. Only on the debtor's own detail for a new payment.
         status: { type: string, enum: [settled, pending, paid] }
         paidAt: { type: [string, "null"], format: date-time }
         markedByUserId: { type: [string, "null"] }
@@ -1818,10 +1825,12 @@ paths:
           description: >
             Apply encodeURIComponent to the JSON.stringify array of id, shareAmountMinor,
             remainingMinor, paidToParticipantId, status, paidAt, paymentProof.uploadedAt,
-            paymentEffect.revision, paymentEffect.kind and paymentEffect.amountMinor,
-            in that order. Use null for missing values. Older clients may omit the header or the
-            last three fields only when paymentEffect.requiresReview is false. The server rechecks
-            the payment and proof inside the write after reading the upload.
+            paymentEffect.revision, paymentEffect.kind and paymentEffect.amountMinor in that
+            order. For kind record append paymentEffect.unappliedMinor, including zero. Confirm
+            that any unused money is a different payment. Use null for missing values.
+            Older clients may omit the header or send only the first seven fields if requiresReview
+            is false. When requiresAmount is true, omitting the header requires an explicit matching
+            remaining amount. The write rechecks the payment, unused money and proof after upload.
           schema: { type: string }
         - { in: header, name: x-receipt-filename, required: true, schema: { type: string } }
         - {

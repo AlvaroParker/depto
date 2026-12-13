@@ -231,10 +231,9 @@ export function RestoreExpense({
 								))}
 							</dl>
 							<p className="text-ink-muted leading-5">
-								Vuelven tal como se registraron. Si se devolvió dinero o un monto no coincide,
-								resuélvanlo antes de restaurar. Después, solo quien pagó su parte completa y sigue
-								en la casa puede marcarla como pendiente. Un pago parcial o de alguien que ya salió
-								podría no tener corrección aquí.
+								Si un monto no coincide o alguien ya salió de la casa, revísenlo antes de restaurar.
+								Después, quien pagó puede abrir el pago en Transferencias y elegir Dejar de aplicar,
+								incluso si pagó solo una parte. Anulen la transferencia solo si nunca se hizo.
 							</p>
 						</div>
 					) : null}

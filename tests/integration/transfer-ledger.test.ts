@@ -238,8 +238,12 @@ describe("transfer ledger", () => {
 		).toMatchObject({ kind: "done" });
 		expect(await confirm(original)).toEqual({ kind: "changed" });
 		expect(await transferTotals()).toMatchObject([{ amount: 3_000, unapplied: 3_000 }]);
-		const fresh = (await detail(id)).share;
-		expect(fresh.paymentEffect).toMatchObject({ kind: "record", amountMinor: 3_000 });
+		const fresh = (await resolveActorShare(id, ANA)).unwrap()!;
+		expect(fresh.paymentEffect).toMatchObject({
+			kind: "record",
+			amountMinor: 3_000,
+			unappliedMinor: 3_000,
+		});
 		expect(await confirm(paymentReview(fresh))).toMatchObject({ kind: "updated" });
 		expect(await transferTotals()).toMatchObject([{ unapplied: 3_000 }, { applied: 3_000 }]);
 	});
@@ -560,6 +564,7 @@ describe("transfer ledger", () => {
 	it("refuses to pay an amount other than the one reviewed", async () => {
 		const id = await owe(3_000);
 		await pay(1_000, "partial");
+		expect((await setActorPaymentStatus(id, "paid", ANA)).unwrap()).toEqual({ kind: "changed" });
 		expect(await mark(id, "paid", 3_000)).toEqual({ kind: "changed" });
 		const { share } = await detail(id);
 		expect(
@@ -572,7 +577,65 @@ describe("transfer ledger", () => {
 		).toEqual({ kind: "changed" });
 		expect((await bindings.receipts.list()).objects).toEqual([]);
 		expect(await owed()).toBe(2_000);
-		expect(await mark(id, "paid", 2_000)).toMatchObject({ kind: "updated" });
+		expect((await setActorPaymentStatus(id, "paid", ANA, 2_000)).unwrap()).toMatchObject({
+			kind: "updated",
+		});
+	});
+
+	it("asks for the new amount when a pending open share kept its ID", async () => {
+		const { id } = (
+			await createExpense(
+				TEST_HOUSEHOLD_ID,
+				{
+					...fields(10_000),
+					splitMode: "open",
+					shareAllocations: [
+						{ participantId: ANA.participantId, shareAmountMinor: 3_000 },
+						{ participantId: CREDITOR, shareAmountMinor: 7_000 },
+					],
+				},
+				"user_camila",
+			)
+		).unwrap();
+		const { share } = await detail(id);
+		(await updateActorOpenShareAmount(id, 5_000, ANA)).unwrap();
+		const actor = { id: ANA.userId, participantId: ANA.participantId };
+		expect((await updateShareStatus(TEST_HOUSEHOLD_ID, share.id, "paid", actor)).unwrap()).toEqual({
+			kind: "changed",
+		});
+		expect(await transferTotals()).toEqual([]);
+		expect((await setActorPaymentStatus(id, "paid", ANA, 5_000, share.id)).unwrap()).toMatchObject({
+			kind: "updated",
+		});
+	});
+
+	it("rechecks money released from a different expense before recording a new payment", async () => {
+		const previous = await owe(3_000, true);
+		const id = await owe(3_000);
+		const { share } = await detail(id);
+		const actor = { id: ANA.userId, participantId: ANA.participantId };
+		const markFromPage = () =>
+			updateShareStatus(
+				TEST_HOUSEHOLD_ID,
+				share.id,
+				"paid",
+				actor,
+				undefined,
+				undefined,
+				3_000,
+				paymentReview(share),
+			);
+		interleave(async () => {
+			expect(await mark(previous, "pending")).toMatchObject({ kind: "updated" });
+		});
+		expect((await markFromPage()).unwrap()).toEqual({ kind: "changed" });
+		expect((await markFromPage()).unwrap()).toEqual({ kind: "changed" });
+		expect(await transferTotals()).toMatchObject([{ applied: 0, unapplied: 3_000 }]);
+		const shared = (await findExpenseById(TEST_HOUSEHOLD_ID, id, database, CREDITOR)).unwrap()!;
+		expect(shared.shares.find((part) => part.id === share.id)?.paymentEffect).not.toHaveProperty(
+			"unappliedMinor",
+		);
+		expect(await mark(id, "paid")).toMatchObject({ kind: "updated" });
 	});
 
 	it("does not pay an expense deleted after it was read", async () => {

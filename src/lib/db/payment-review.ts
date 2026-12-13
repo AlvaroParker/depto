@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { ExpenseShare } from "@/lib/types/expense";
+import { unappliedMoneySql } from "./transfer-warnings";
 
 /**
  * Allocations and proofs are retained, and an allocation can be released only once.
@@ -10,7 +11,22 @@ import type { ExpenseShare } from "@/lib/types/expense";
  * Before the ledger, a reopening or replaced proof could survive only in
  * expense history. That evidence requires a review, but adds no money.
  */
-export function paymentStateSql(share: "s" | "expense_shares") {
+export function paymentStateSql(
+	share: "s" | "expense_shares",
+	viewer: "shared" | "owner" | "participant" = "shared",
+) {
+	// No other member gets the debtor's unused money in a shared list or detail.
+	// The same amount is checked in the write, including a review that showed zero.
+	const unapplied =
+		viewer === "shared"
+			? "NULL"
+			: `CASE WHEN ${share}.status = 'pending'
+		        ${viewer === "participant" ? `AND ${share}.participant_id = ?` : ""}
+		        THEN COALESCE(json_extract(${unappliedMoneySql(
+							`(SELECT household_id FROM expenses WHERE id = ${share}.expense_id)`,
+							`${share}.participant_id`,
+							`${share}.paid_to_participant_id`,
+						)}, '$.amountMinor'), 0) END`;
 	return `json_array(
 		(SELECT COUNT(*) FROM reimbursement_allocations a WHERE a.share_id = ${share}.id),
 		(SELECT COUNT(a.reversed_at) FROM reimbursement_allocations a WHERE a.share_id = ${share}.id),
@@ -31,7 +47,15 @@ export function paymentStateSql(share: "s" | "expense_shares") {
 			       OR (h.action = 'share_updated' AND json_extract(h.before_json, '$.status') = 'paid'
 			           AND json_extract(h.after_json, '$.status') = 'pending'))
 			  AND json_extract(h.before_json, '$.shareId') = ${share}.id
-		)
+		),
+		EXISTS (
+			SELECT 1 FROM expense_history h
+			WHERE h.expense_id = ${share}.expense_id AND h.action = 'share_updated'
+			  AND json_extract(h.before_json, '$.shareId') = ${share}.id
+			  AND json_extract(h.before_json, '$.shareAmountMinor') > 0
+			  AND json_extract(h.before_json, '$.shareAmountMinor') <> json_extract(h.after_json, '$.shareAmountMinor')
+		),
+		${unapplied}
 	)`;
 }
 
@@ -41,18 +65,25 @@ export function paymentEffect(row: {
 	status: ExpenseShare["status"];
 }): ExpenseShare["paymentEffect"] {
 	if (row.status === "settled" || !row.share_amount_minor) return undefined;
-	const [allocations, releases, proofs, kind, amountMinor, corrected]: [
+	const [allocations, releases, proofs, kind, amountMinor, corrected, amountEdited, unapplied]: [
 		number,
 		number,
 		number,
 		NonNullable<ExpenseShare["paymentEffect"]>["kind"],
 		number,
 		number,
+		number,
+		number | null,
 	] = JSON.parse(row.payment_state);
+	const recording = kind === "record";
 	return {
 		kind,
 		amountMinor,
 		revision: allocations + releases + proofs,
-		requiresReview: releases > 0 || proofs > 1 || corrected === 1,
+		requiresReview: releases > 0 || proofs > 1 || corrected === 1 || (recording && !!unapplied),
+		...(recording && (amountEdited || amountMinor !== row.share_amount_minor)
+			? { requiresAmount: true }
+			: {}),
+		...(recording && unapplied !== null ? { unappliedMinor: unapplied } : {}),
 	};
 }

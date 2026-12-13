@@ -45,6 +45,12 @@ export const ShareSchema = z.object({
 			amountMinor: money,
 			revision: z.number().int().nonnegative(),
 			requiresReview: z.boolean(),
+			requiresAmount: z.boolean().optional(),
+			unappliedMinor: money
+				.optional()
+				.describe(
+					"Dinero enviado a esta persona que no cubre gastos. Si es mayor que cero, confirma que se trata de otro pago.",
+				),
 		})
 		.optional(),
 	reimbursedMinor: money,

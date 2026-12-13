@@ -28,7 +28,11 @@ import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import { findSharePaymentProof, authorizeSharePaymentProofUpload } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
-import { PAYMENT_CHANGED, paymentReview } from "@/lib/const/payment-proofs";
+import {
+	PAYMENT_CHANGED,
+	paymentReview,
+	SHARE_AMOUNT_LOCKED_MESSAGE,
+} from "@/lib/const/payment-proofs";
 import {
 	UNSUPPORTED_PAYMENT_CURRENCY,
 	UNSUPPORTED_RESTORATION_CURRENCY,
@@ -133,8 +137,7 @@ function reimbursementError(kind: string) {
 		forbidden: "Solo puedes cambiar tu propio reembolso.",
 		zero_amount: "Una parte de $0 no admite pagos ni comprobantes.",
 		not_open: "Este gasto no tiene división abierta; consulta su detalle antes de cambiar montos.",
-		paid_locked:
-			"La parte ya está pagada. Para modificarla, confirma primero si deseas volverla a pendiente. El pago y su comprobante se conservan en el historial.",
+		paid_locked: SHARE_AMOUNT_LOCKED_MESSAGE,
 		changed:
 			"No registramos ningún cambio. La parte, el pago o su comprobante cambiaron, o falta confirmar la versión actual. Consulta get_expense, confirma el destinatario, el monto y qué ocurrirá con el pago. Envía shareId, expectedRemainingMinor y paymentReview de esa versión.",
 		amount_exceeds_total:
@@ -411,14 +414,16 @@ export async function markMyPaymentPaidWithProofTool(
 	const parsed = McpFileInputSchema.safeParse(proof);
 	if (!parsed.success)
 		return mcpBusinessError("El descriptor del comprobante no es válido.", "VALIDATION_ERROR");
-	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review);
+	const reviewed = await resolveReviewedShare(
+		expenseId,
+		actor,
+		reviewedShareId,
+		review,
+		undefined,
+		expectedRemainingMinor,
+	);
 	if (reviewed.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
 	if (reviewed.val.kind !== "current") return reimbursementError(reviewed.val.kind);
-	if (
-		expectedRemainingMinor !== undefined &&
-		expectedRemainingMinor !== reviewed.val.share.remainingMinor
-	)
-		return reimbursementError("changed");
 	const shareId = reviewed.val.share.id;
 	const access = await authorizeSharePaymentProofUpload(actor.householdId, shareId, {
 		id: actor.userId,

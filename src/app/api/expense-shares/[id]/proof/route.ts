@@ -71,8 +71,6 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	if (reviewed !== null && access.val.kind === "not_found")
 		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
-	if (!matchesPaymentReview(access.val.target.share, reviewed))
-		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	const remaining = request.headers.get(EXPECTED_REMAINING_HEADER);
 	const expectedRemaining = ExpectedRemainingSchema.safeParse(
 		remaining === null ? access.val.target.share.remainingMinor : Number(remaining),
@@ -80,6 +78,14 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	if (!expectedRemaining.success) return validationErrorResponse(expectedRemaining.error);
 	if (expectedRemaining.data !== access.val.target.share.remainingMinor)
 		return shareChangedResponse();
+	if (
+		!matchesPaymentReview(
+			access.val.target.share,
+			reviewed,
+			remaining === null ? undefined : expectedRemaining.data,
+		)
+	)
+		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 
 	let metadata;
 	try {
