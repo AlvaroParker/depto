@@ -304,8 +304,11 @@ export function ReviewActions({
 						variant={variant}
 					>
 						<span className="grid min-w-0 items-center *:col-start-1 *:row-start-1">
-							<span className={cn(pending && "invisible")}>{confirmLabel}</span>
+							<span aria-hidden={pending} className={cn(pending && "invisible")}>
+								{confirmLabel}
+							</span>
 							<span
+								aria-hidden={!pending}
 								className={cn("flex items-center justify-center gap-2", !pending && "invisible")}
 							>
 								<LoaderCircle aria-hidden className={cn(pending && "animate-spin")} size={16} />
