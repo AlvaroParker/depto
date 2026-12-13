@@ -109,7 +109,7 @@ FROM expense_shares s;
 -- release happened later or at the same instant, including one with an unknown reason, and the
 -- share's amount was not edited since.
 CREATE VIEW expense_share_last_reopening AS
-SELECT a.share_id, a.expense_id, a.reimbursement_id, SUM(a.amount_minor) AS amount_minor
+SELECT a.share_id, a.expense_id, a.reimbursement_id, a.amount_minor
 FROM reimbursement_allocations a
 WHERE a.release_reason = 'reopened' AND a.reversed_at IS NOT NULL AND a.reuse_closed_at IS NULL
   AND NOT EXISTS (
@@ -117,8 +117,24 @@ WHERE a.release_reason = 'reopened' AND a.reversed_at IS NOT NULL AND a.reuse_cl
     WHERE other.share_id = a.share_id
       AND (other.reversed_at > a.reversed_at
         OR (other.reversed_at = a.reversed_at AND other.release_reason IS NOT 'reopened'))
-  )
-GROUP BY a.share_id, a.expense_id, a.reimbursement_id;
+  );
+
+-- Group only this share's releases. Grouping the entire allocation history before filtering
+-- by share makes SQLite scan every household for a single review. A transfer can have several
+-- applications on this share, so it must still cover their sum. Return null unless all do.
+CREATE VIEW expense_share_reusable_payment AS
+SELECT s.id AS share_id, (
+  SELECT SUM(released.amount_minor)
+  FROM (
+    SELECT l.reimbursement_id, SUM(l.amount_minor) AS amount_minor
+    FROM expense_share_last_reopening l
+    WHERE l.share_id = s.id
+    GROUP BY l.reimbursement_id
+  ) released
+  JOIN reimbursement_totals t ON t.reimbursement_id = released.reimbursement_id
+  HAVING MIN(t.unapplied_minor - released.amount_minor) >= 0
+) AS amount_minor
+FROM expense_shares s;
 
 -- Rebuilding the table dropped its triggers. These keep their behavior, and now also require the
 -- same two people, a transfer that was not voided, and enough money left in it.
@@ -270,17 +286,13 @@ BEGIN
   INSERT INTO reimbursement_allocations
     (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, by_mark, applied_at,
      applied_by_user_id)
-  SELECT l.reimbursement_id, l.expense_id, l.share_id, l.amount_minor, 0, 1, NEW.paid_at,
+  SELECT l.reimbursement_id, l.expense_id, l.share_id, SUM(l.amount_minor), 0, 1, NEW.paid_at,
          NEW.marked_by_user_id
   FROM expense_share_last_reopening l
   WHERE l.share_id = NEW.id AND NEW.bulk_payment_id IS NULL
     AND (SELECT uncovered_minor FROM expense_share_coverage WHERE share_id = NEW.id) =
-        (SELECT SUM(amount_minor) FROM expense_share_last_reopening WHERE share_id = NEW.id)
-    AND NOT EXISTS (
-      SELECT 1 FROM expense_share_last_reopening released
-      JOIN reimbursement_totals t ON t.reimbursement_id = released.reimbursement_id
-      WHERE released.share_id = NEW.id AND t.unapplied_minor < released.amount_minor
-    );
+        (SELECT amount_minor FROM expense_share_reusable_payment WHERE share_id = NEW.id)
+  GROUP BY l.share_id, l.expense_id, l.reimbursement_id;
   -- One bulk payment is one transfer. Its shares arrive one by one, and each adds its amount.
   UPDATE reimbursements
   SET amount_minor = amount_minor +
