@@ -481,7 +481,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"get_expense_report",
 		"expenses:read",
-		"Suma los gastos de toda la casa en un rango de fechas inclusivo, agrupados por categoría y pagador. Los importes son pesos CLP enteros, no deudas ni cuotas personales.",
+		"Suma los gastos en pesos chilenos de toda la casa en un rango de fechas inclusivo, agrupados por categoría y pagador. Excluye otras monedas.",
 		ReportInputSchema.shape,
 		{ report: ReportSchema, household },
 		(input) => handlers.getExpenseReportTool(input, actor),

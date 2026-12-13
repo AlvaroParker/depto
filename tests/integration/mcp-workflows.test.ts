@@ -667,6 +667,8 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 		const empty = { totalAmountMinor: 0, expenseCount: 0 };
 		const pesos = { totalAmountMinor: 3000, expenseCount: 1 };
+		const household = await call(client, "get_expense_report", range);
+		expect(household.structuredContent).toMatchObject({ report: pesos });
 		const comparison = await call(client, "get_expense_comparison", { period, baseline });
 		expect(comparison.structuredContent).toMatchObject({
 			comparison: {
