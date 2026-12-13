@@ -59,9 +59,9 @@ CREATE TABLE reimbursement_allocations_next (
 
 INSERT INTO reimbursement_allocations_next
   (id, reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, reversed_at,
-   reversed_by_user_id)
+   reversed_by_user_id, applied_at)
 SELECT rowid, reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, reversed_at,
-       reversed_by_user_id
+       reversed_by_user_id, applied_at
 FROM reimbursement_allocations
 ORDER BY rowid;
 
@@ -413,17 +413,19 @@ CREATE INDEX idx_reimbursement_proofs_transfer ON reimbursement_proofs(reimburse
 CREATE INDEX idx_reimbursement_proofs_object ON reimbursement_proofs(object_key);
 
 -- The transfer a share's proof belongs to: the one that marked it paid, or else its only one.
+-- Resolve only this share, including when a trigger attaches many proofs in the same payment.
 CREATE VIEW expense_share_proof_transfer AS
-SELECT a.share_id,
-       CASE WHEN COUNT(DISTINCT a.reimbursement_id) = 1 THEN MIN(a.reimbursement_id) END
-         AS reimbursement_id
-FROM reimbursement_allocations a
-WHERE a.reversed_at IS NULL AND (a.by_mark = 1 AND a.counted_as_partial = 0) = (
-  SELECT MAX(active.by_mark = 1 AND active.counted_as_partial = 0)
-  FROM reimbursement_allocations active
-  WHERE active.share_id = a.share_id AND active.reversed_at IS NULL
-)
-GROUP BY a.share_id;
+SELECT s.id AS share_id, (
+  SELECT CASE WHEN MIN(a.reimbursement_id) = MAX(a.reimbursement_id) THEN MIN(a.reimbursement_id) END
+  FROM reimbursement_allocations a
+  WHERE a.share_id = s.id AND a.reversed_at IS NULL
+    AND (a.by_mark = 1 AND a.counted_as_partial = 0) = (
+      SELECT MAX(active.by_mark = 1 AND active.counted_as_partial = 0)
+      FROM reimbursement_allocations active
+      WHERE active.share_id = s.id AND active.reversed_at IS NULL
+    )
+) AS reimbursement_id
+FROM expense_shares s;
 
 INSERT INTO reimbursement_proofs
   (reimbursement_id, object_key, filename, content_type, size_bytes, uploaded_by_user_id,
