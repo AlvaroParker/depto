@@ -481,7 +481,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"record_reimbursement",
 		"reimbursements:write",
-		"Registra una transferencia ya hecha en CLP. Consulta get_my_debt_breakdown con direction=owed_by_caller. Si hay dinero sin aplicar, muéstralo al usuario y confirma que hizo otra transferencia. Copia unappliedMinor en confirmedUnappliedMinor incluso si es cero. Si devuelve CONFIRMATION_REQUIRED, revisa y pregunta de nuevo. Usa expenseIds para priorizar gastos u omítelos para pagar los más antiguos. Permite pagos parciales y comprobante. Reutiliza la misma clave y datos al reintentar.",
+		"Registra una transferencia ya hecha en CLP. Consulta get_my_debt_breakdown con direction=owed_by_caller. Si hay dinero sin aplicar, muéstralo al usuario y confirma que hizo otra transferencia. Copia unappliedMinor en confirmedUnappliedMinor incluso si es cero. Si devuelve CONFIRMATION_REQUIRED, revisa y pregunta de nuevo. Usa expenseIds para priorizar gastos u omítelos para pagar los más antiguos. Permite pagos parciales. Solo quien envió el dinero y quien lo recibió pueden ver el comprobante adjunto. Reutiliza la misma clave y datos al reintentar.",
 		{ ...RecordReimbursementSchema.shape, ...proofInput },
 		{ payment: ReimbursementResultSchema, replayed: z.boolean() },
 		(input) => handlers.recordReimbursementTool(input, input.proof ?? input.proofInline, actor),

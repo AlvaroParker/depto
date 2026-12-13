@@ -94,6 +94,11 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 							{voided || transfer.unappliedMinor || heldMinor || !counterparty.member ? (
 								<span className="col-span-2 mt-1 flex flex-wrap gap-1.5 pl-6">
 									{voided ? <Badge>Anulada</Badge> : null}
+									{transfer.unsupportedCurrency &&
+									!voided &&
+									(transfer.unappliedMinor || heldMinor) ? (
+										<Badge tone="pending">Revisa la moneda del pago</Badge>
+									) : null}
 									{!transfer.unsupportedCurrency && !voided && transfer.unappliedMinor ? (
 										<Badge tone="pending">{formatMoney(transfer.unappliedMinor)} sin aplicar</Badge>
 									) : null}

@@ -115,19 +115,22 @@ export function UnansweredTransfers() {
 		<>
 			{registrations.length ? (
 				<div className="mb-5 grid gap-2" role="status">
-					{registrations.map(({ transferId, recipientName, message }) =>
-						transferId ? (
-							<Link
-								className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
-								href={`/transfers/${encodeURIComponent(transferId)}`}
-								key={transferId}
-							>
-								Ver transferencia registrada a {recipientName}
-							</Link>
-						) : (
-							<p key={recipientName}>{message}</p>
-						),
-					)}
+					{registrations.map(({ transferId, recipientName, message }) => (
+						<div
+							key={transferId ?? recipientName}
+							className="text-sm leading-5 [overflow-wrap:anywhere]"
+						>
+							<p>{message}</p>
+							{transferId ? (
+								<Link
+									className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
+									href={`/transfers/${encodeURIComponent(transferId)}`}
+								>
+									Ver transferencia registrada a {recipientName}
+								</Link>
+							) : null}
+						</div>
+					))}
 				</div>
 			) : null}
 			{attempts.length ? (
@@ -429,6 +432,9 @@ export function TransferForm({
 			// changes the key and must never be displaced by an earlier reply.
 			const current = drafts.read(recipient.id);
 			if (current?.idempotencyKey !== attempt.input.idempotencyKey) return;
+			// Replies may arrive in either order. A success for the original submission
+			// must never erase the warning about an edited retry with the same key.
+			if (current.registration && result.ok) return;
 			if (
 				(result.ok && !mounted.current) ||
 				(result.err && result.val.code === TRANSFER_CONFLICT_CODE)
@@ -436,12 +442,17 @@ export function TransferForm({
 				const registration = {
 					recipientName: attempt.review.paidToParticipant.name,
 					message: result.ok
-						? "Tu transferencia quedó registrada mientras estabas en otra página."
+						? `Se registró una transferencia de ${formatMoney(attempt.input.amountMinor)}. Revisa qué datos se guardaron antes de anotar otra.`
 						: result.val.message,
 					transferId: result.ok ? result.val.payment.id : result.val.transferId,
 				};
 				unanswered.current = null;
-				drafts.keep(recipient.id, { ...EMPTY_DRAFT, registration });
+				moveFocus.current = "heading";
+				drafts.keep(recipient.id, {
+					...EMPTY_DRAFT,
+					idempotencyKey: current.idempotencyKey,
+					registration,
+				});
 				return;
 			}
 			if (current !== saved) return;

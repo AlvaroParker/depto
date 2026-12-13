@@ -597,37 +597,56 @@ describe("transfer form", () => {
 		expect(screen.getByRole("link", { name: /Revisar/ })).toBeVisible();
 		await act(async () => reply.resolve(Ok({ payment: { id: "late" }, replayed: false })));
 		expect(screen.queryByText(/registros sin confirmar/)).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("$15.000");
 		expect(screen.getByRole("link", { name: /Camila/ })).toHaveAttribute("href", "/transfers/late");
 		expect(mocks.router.replace).not.toHaveBeenCalled();
 	});
 
-	it("keeps a confirmed conflict resolved across navigation until a distinct transfer is started", async () => {
-		const user = userEvent.setup();
-		const page = renderPage(form);
-		await fill(user, "10000");
-		await user.click(screen.getByRole("button", { name: "Hoy" }));
-		mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
-		await user.click(submit());
-		await confirmWithKeyboard(user, "Registrar $10.000");
-		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
-		page.navigate(form);
-		await fill(user, "15000");
-		mocks.recordTransfer.mockResolvedValueOnce(
-			Err({ code: "TRANSFER_CONFLICT", message: "Ya estaba registrada.", transferId: "original" }),
-		);
-		await user.click(submit());
-		await confirmWithKeyboard(user);
-		const link = { name: "Ver la transferencia registrada" };
-		expect(await screen.findByRole("link", link)).toHaveAttribute("href", "/transfers/original");
-		page.navigate(<UnansweredTransfers />);
-		expect(screen.queryByText(/registros sin confirmar/)).not.toBeInTheDocument();
-		page.navigate(form);
-		expect(screen.getByRole("link", link)).toHaveAttribute("href", "/transfers/original");
-		expect(screen.queryByRole("button", { name: "Reintentar registro" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Registrar otra distinta" }));
-		expect(amountField()).toHaveValue("");
-		expect(mocks.recordTransfer).toHaveBeenCalledTimes(2);
-	});
+	it.each(["in the form", "on the picker"])(
+		"explains a conflict received %s until a distinct transfer is started",
+		async (location) => {
+			const user = userEvent.setup();
+			const page = renderPage(form);
+			await fill(user, "10000");
+			await user.click(screen.getByRole("button", { name: "Hoy" }));
+			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+			await user.click(submit());
+			await confirmWithKeyboard(user, "Registrar $10.000");
+			expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+			page.navigate(form);
+			await fill(user, "15000");
+			const reply = Promise.withResolvers<unknown>();
+			mocks.recordTransfer.mockReturnValueOnce(reply.promise);
+			await user.click(submit());
+			await confirmWithKeyboard(user);
+			if (location === "on the picker") page.navigate(<UnansweredTransfers />);
+			const message = "La transferencia se registró con otros datos.";
+			await act(async () =>
+				reply.resolve(Err({ code: "TRANSFER_CONFLICT", message, transferId: "original" })),
+			);
+			const link = { name: "Ver la transferencia registrada" };
+			if (location === "in the form") {
+				expect(screen.getByRole("link", link)).toHaveAttribute("href", "/transfers/original");
+				page.navigate(<UnansweredTransfers />);
+			}
+			expect(screen.getByRole("status")).toHaveTextContent(message);
+			expect(screen.getByRole("link", { name: /Camila/ })).toHaveAttribute(
+				"href",
+				"/transfers/original",
+			);
+			expect(screen.queryByText(/registros sin confirmar/)).not.toBeInTheDocument();
+			page.navigate(form);
+			expect(screen.getByRole("alert")).toHaveTextContent(message);
+			expect(screen.getByRole("link", link)).toHaveAttribute("href", "/transfers/original");
+			expect(screen.queryByRole("button", { name: "Reintentar registro" })).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Registrar otra distinta" }));
+			expect(amountField()).toHaveValue("");
+			expect(mocks.recordTransfer).toHaveBeenCalledTimes(2);
+			expect(mocks.recordTransfer.mock.calls[1][0].idempotencyKey).toBe(
+				mocks.recordTransfer.mock.calls[0][0].idempotencyKey,
+			);
+		},
+	);
 
 	it.each([
 		["alvaro", "playa"],
