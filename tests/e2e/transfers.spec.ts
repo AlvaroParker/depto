@@ -384,7 +384,7 @@ test("reuses released money instead of paying twice, and voids with its conseque
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	const detailUrl = page.url();
 
-	const release = `Dejar de aplicar a ${names[1]}, $3.000`;
+	const release = `Dejar de aplicar a ${names[1]}, 10 feb 2026, $3.000`;
 	await page.getByRole("button", { name: release, exact: true }).click();
 	await page
 		.getByRole("dialog", { name: "Dejar de aplicar a este gasto" })

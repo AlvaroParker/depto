@@ -192,7 +192,7 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 						</h3>
 						<ul
 							aria-labelledby="void-consequences"
-							className="border-line divide-line focus-visible:outline-ink max-h-64 divide-y overflow-y-auto overscroll-contain rounded-2xl border focus-visible:outline-2 focus-visible:-outline-offset-2"
+							className="border-line divide-line focus-visible:outline-ink max-h-[clamp(8rem,30dvh,16rem)] divide-y overflow-y-auto overscroll-contain rounded-2xl border focus-visible:outline-2 focus-visible:-outline-offset-2"
 							tabIndex={0}
 						>
 							{[...byShare].map(([shareId, { expenseName, paidMinor }]) => {

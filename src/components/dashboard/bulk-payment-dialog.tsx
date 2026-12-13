@@ -39,6 +39,9 @@ interface RejectedReview {
 	previous: BulkPaymentPreview;
 }
 
+const missingBalance =
+	"No pudimos verificar si hay dinero sin aplicar. Espera a que termine la actualización y vuelve a revisar el pago.";
+
 function validateFile(candidate: File): string | null {
 	if (!PAYMENT_PROOF_CONTENT_TYPES.includes(candidate.type as never)) {
 		return "Usa un archivo JPG, PNG o WebP.";
@@ -81,6 +84,7 @@ export function BulkPaymentDialog({
 		void fetchBulkPaymentPreview(recipientId).then((result) => {
 			if (ignored) return;
 			if (result.err) setLoadError(result.val.message);
+			else if (result.val?.unapplied === undefined) setLoadError(missingBalance);
 			else setPreview(result.val);
 		});
 		return () => {
@@ -149,13 +153,14 @@ export function BulkPaymentDialog({
 				onPaid(result.val);
 				return;
 			}
-			if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
+			const legacyReview = result.val.preview && result.val.preview.unapplied === undefined;
+			if (legacyReview || result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
 				setPreview(null);
 				setRejected(null);
 				setFile(null);
 				setChangesReviewed(false);
 				setSeparateTransfer(false);
-				setLoadError(result.val.message);
+				setLoadError(legacyReview ? missingBalance : result.val.message);
 				return;
 			}
 			if (!result.val.preview) {

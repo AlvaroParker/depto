@@ -137,7 +137,7 @@ describe("MCP private file services", () => {
 			"failed",
 		);
 		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toEqual({
-			kind: "failed",
+			kind: "forbidden",
 		});
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
@@ -223,6 +223,36 @@ describe("MCP private file services", () => {
 			paymentProof: null,
 		});
 		expect((await bindings.receipts.list()).objects).toHaveLength(0);
+	});
+
+	it.each(["share", "transfer"])("reports lost access during a %s proof upload", async (kind) => {
+		const db = bindings.database;
+		state.receipts = {
+			delete: bindings.receipts.delete.bind(bindings.receipts),
+			put: async (key: string, value: ArrayBuffer) => {
+				const stored = await bindings.receipts.put(key, value);
+				await db
+					.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+					.bind(actor.participantId)
+					.run();
+				return stored;
+			},
+		} as unknown as R2Bucket;
+		const action =
+			kind === "share"
+				? markMyPaymentPaidWithProofTool(expenseId, proofFile, actor)
+				: recordReimbursementTool(
+						{
+							paidToParticipantId: "participant_alvaro",
+							amountMinor: 500,
+							idempotencyKey: "interrupted-transfer",
+						},
+						proofFile,
+						actor,
+					);
+		expect((await action).structuredContent).toMatchObject({ code: "FORBIDDEN" });
+		expect((await myShare()).remainingMinor).toBe(1_500);
+		expect((await bindings.receipts.list()).objects).toEqual([]);
 	});
 
 	it.each(["partial payment", "replacement proof"])(

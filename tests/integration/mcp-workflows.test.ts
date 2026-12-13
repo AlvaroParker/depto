@@ -1053,7 +1053,10 @@ describe("Authenticated MCP SDK workflows", () => {
 				name: "record_reimbursement",
 				arguments: { ...args, ...changed },
 			});
-			expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+			expect(conflict.structuredContent).toMatchObject({
+				code: "CONFLICT",
+				message: expect.stringContaining(receipt.id),
+			});
 		}
 		const reviewed = await previewPayAll(client);
 		expect(reviewed).toMatchObject({ expenseCount: 2, totalAmountMinor: 800 });

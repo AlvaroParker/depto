@@ -31,7 +31,7 @@ export const RecordReimbursementSchema = z.object({
 		.max(Number.MAX_SAFE_INTEGER)
 		.optional()
 		.describe(
-			"Dinero sin aplicar que revisaste con el usuario. Copia unappliedMinor de get_my_debt_breakdown solo si confirmó otra transferencia. Omitir equivale a cero.",
+			"Copia unappliedMinor de get_my_debt_breakdown, incluso si es cero. Si es mayor que cero, confirma antes con el usuario que hizo otra transferencia. Si falta, espera a que Depto pueda verificarlo.",
 		),
 	expenseIds: z
 		.array(z.string().min(1))

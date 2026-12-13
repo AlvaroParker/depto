@@ -256,6 +256,25 @@ describe("bulk payment dashboard", () => {
 		]);
 	});
 
+	it("waits for the ledger when a rollback omits the available balance from a fresh review", async () => {
+		const previousVersion = { ...review, unapplied: undefined };
+		mocks.payAllDebt.mockResolvedValueOnce(
+			Err({ code: "BULK_PAYMENT_CHANGED", message: "Revisa de nuevo.", preview: previousVersion }),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		mocks.fetchBulkPaymentPreview.mockResolvedValueOnce(Ok(previousVersion));
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		expect(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).toBeEnabled();
+	});
+
 	it("withdraws the reviewed total when the server detects a currency change", async () => {
 		mocks.payAllDebt.mockResolvedValue(
 			Err({ code: "UNSUPPORTED_CURRENCY", message: "Hay gastos en otra moneda." }),

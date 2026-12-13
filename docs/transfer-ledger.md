@@ -25,9 +25,10 @@ hiciste otra transferencia. Reintentar un pago ya registrado con la misma confir
 y solo existe si alguien lo indicó. Depto nunca lo estima.
 
 Para registrar un monto exacto por MCP, revisa el dinero sin aplicar en `get_my_debt_breakdown`
-con `direction: owed_by_caller`. Si el usuario confirma otra transferencia, envía ese monto en
-`confirmedUnappliedMinor`. Omitirlo equivale a confirmar cero. Si cambió, Depto rechaza el pago
-y pide una nueva revisión. Reintentar la misma operación ya registrada devuelve el pago original.
+con `direction: owed_by_caller`. Si hay dinero disponible, confirma que el usuario hizo otra
+transferencia. Envía el monto revisado en `confirmedUnappliedMinor`, incluso si es cero.
+Si cambió, Depto rechaza el pago y pide una nueva revisión. Reintentar la misma operación ya
+registrada devuelve el pago original.
 
 ## Liberar no es anular
 
@@ -163,11 +164,23 @@ anteriores pueden incluir archivos privados en las descargas de otros administra
 que otros integrantes los lean por MCP o contar dos veces un monto reasignado al reintentar.
 
 El Worker anterior reconoce los reintentos de pagos exactos por MCP aunque se hayan registrado
-con fecha. No conoce `paidOn` ni `confirmedUnappliedMinor`, así que no los comprueba y los pagos
-que registra no tienen fecha de movimiento. El Worker nuevo compara la fecha por separado.
+con fecha. Puede recuperar la respuesta original, pero no verifica la fecha. Si el pago es nuevo,
+rechaza `paidOn`, `confirmedUnappliedMinor` y las confirmaciones de partes que no puede verificar.
+La web pide esperar a que termine la actualización y MCP devuelve `PAYMENT_REVIEW_UNSUPPORTED`.
+No quites los campos ni cambies la clave para intentar que el pago pase.
+Los pagos totales conservan su confirmación si ya se registraron. Si una versión distinta
+recibe la confirmación de un pago nuevo, tendrás que revisar de nuevo los gastos y el dinero
+sin aplicar. Si la versión anterior no puede mostrar ese saldo, espera a que se actualice.
+El Worker nuevo compara la fecha por separado.
 Si una clave ya se usó con otra fecha o sin ella, revisa el registro antes de intentar otro pago.
 Al reintentar una transferencia anulada, el Worker anterior devuelve el pago original sin indicar
 la anulación. No vuelve a aplicarlo. Para ver su estado actual, usa la versión nueva.
+
+El asistente puede conservar la definición de las herramientas después de cambiar de versión.
+Si faltan campos nuevos en una respuesta, como `unappliedMinor`, no supongas que son cero. Vuelve
+a consultar `tools/list` y espera a que el servicio muestre el estado actual antes de registrar
+otro pago. Si una conexión anterior rechaza la respuesta, actualiza las herramientas y reintenta
+con la misma clave y los mismos datos para recuperar el resultado.
 
 Aplica la migración antes de publicar el Worker nuevo:
 

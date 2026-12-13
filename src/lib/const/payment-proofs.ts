@@ -11,10 +11,7 @@ export const SHARE_AMOUNT_LOCKED_MESSAGE =
 	"Hay pagos aplicados a esta parte. En Transferencias, abre cada pago y elige Dejar de aplicar antes de cambiar el monto. Anula una transferencia solo si nunca se hizo.";
 
 /** Public values from the displayed share. Only the server knows the underlying object key. */
-export function paymentReview(
-	{ paymentEffect, ...share }: ExpenseShare,
-	unappliedMinor = paymentEffect?.unappliedMinor ?? 0,
-) {
+export function paymentReview({ paymentEffect, ...share }: ExpenseShare) {
 	return encodeURIComponent(
 		JSON.stringify([
 			share.id,
@@ -27,7 +24,7 @@ export function paymentReview(
 			...(paymentEffect
 				? [paymentEffect.revision, paymentEffect.kind, paymentEffect.amountMinor]
 				: []),
-			...(paymentEffect?.kind === "record" ? [unappliedMinor] : []),
+			...(paymentEffect?.kind === "record" ? [paymentEffect.unappliedMinor ?? 0] : []),
 		]),
 	);
 }

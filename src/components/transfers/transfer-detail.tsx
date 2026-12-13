@@ -271,7 +271,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 										</p>
 										{sent && share && !unsupportedCurrency && !allocation.held ? (
 											<Button
-												aria-label={`Dejar de aplicar a ${allocation.expenseName}, ${formatMoney(allocation.amountMinor)}${reassigned ? ` · ${reassigned}` : ""}`}
+												aria-label={`Dejar de aplicar a ${allocation.expenseName}, ${formatExpenseDate(share.expenseDate)}, ${formatMoney(allocation.amountMinor)}${reassigned ? ` · ${reassigned}` : ""}`}
 												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
 												disabled={refreshing}
 												onClick={(event) => {

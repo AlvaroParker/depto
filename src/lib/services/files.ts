@@ -292,6 +292,7 @@ export async function deletePaymentProofObjectIfUnreferenced(objectKey: string):
 
 export type PaymentProofAttachment =
 	| { kind: "attached"; share: ExpenseShare }
+	| { kind: "forbidden" }
 	| { kind: "unsupported_currency" }
 	/** The share was paid, reopened or recalculated after `expectedRemainingMinor` was read. */
 	| { kind: "changed" }
@@ -347,7 +348,7 @@ export async function attachPaymentProofToShare(
 	if (result.err) {
 		if (!isExpenseActorForbidden(result.val.cause)) return { kind: "unconfirmed" };
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return { kind: "failed" };
+		return { kind: "forbidden" };
 	}
 	if (result.val.kind !== "updated") {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);

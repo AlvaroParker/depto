@@ -19,7 +19,8 @@ export interface BulkPaymentConfirmationInput {
  * carries the count and total, so a retry reports the original payment even if part of it was
  * reopened later.
  *
- * Unapplied money is included only when there is some, so other confirmations keep their value.
+ * Include even an empty balance. A Worker without the ledger cannot verify it and must ask for
+ * another review. The token format still lets either version replay a committed payment.
  */
 export async function createBulkPaymentConfirmation({
 	creditorId,
@@ -42,7 +43,7 @@ export async function createBulkPaymentConfirmation({
 			debtorId,
 			creditorId,
 			reviewed,
-			...(unapplied ? [[unapplied.amountMinor, unapplied.transferIds]] : []),
+			unapplied ? [unapplied.amountMinor, unapplied.transferIds] : null,
 		]),
 	);
 	const total = obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);

@@ -93,7 +93,17 @@ export function ReimbursementList({
 	const current = local?.source === initialShares ? local.shares : initialShares;
 	const shares = current.map((share) => {
 		const name = participantNames?.[share.participant.id];
-		return name ? { ...share, participant: { ...share.participant, name } } : share;
+		// A receipt refresh can change unused money without changing this expense. Keep
+		// what the debtor saw in the same snapshot used to compare and submit the review.
+		const effect = share.paymentEffect;
+		return {
+			...share,
+			participant: name ? { ...share.participant, name } : share.participant,
+			paymentEffect:
+				effect?.kind === "record" && share.participant.id === currentUser.participantId
+					? { ...effect, unappliedMinor: unapplied?.amountMinor ?? 0 }
+					: effect,
+		};
 	});
 	const [dialog, setDialog] = useState<{
 		action: "payment" | "revert" | "amount";
@@ -110,7 +120,7 @@ export function ReimbursementList({
 
 	const selected = shares.find((share) => share.id === dialog?.share.id);
 	const canPay = currency === DEFAULT_CURRENCY;
-	const paymentShare = dialog?.action === "payment" ? selected : null;
+	const paymentShare = dialog?.action === "payment" ? dialog.share : null;
 	const revertShare = dialog?.action === "revert" ? selected : null;
 	const amountShare = dialog?.action === "amount" ? selected : null;
 	const proofChanged =
@@ -138,18 +148,23 @@ export function ReimbursementList({
 	) {
 		setDialog(null);
 		setFile(null);
-		setError(
-			!canPay
-				? ""
-				: proofChanged
-					? "Cambió el comprobante de pago. Revísalo antes de continuar."
-					: selected &&
-						  (selected.paidAt !== dialog.share.paidAt ||
-								selected.paymentEffect?.kind !== dialog.share.paymentEffect?.kind ||
-								selected.paymentEffect?.revision !== dialog.share.paymentEffect?.revision)
-						? "Cambió el pago. Revisa su estado antes de continuar."
-						: "Cambió la división. Revisa los montos antes de continuar.",
-		);
+		if (!canPay) setError("");
+		else if (proofChanged) setError("Cambió el comprobante de pago. Revísalo antes de continuar.");
+		else if (
+			selected &&
+			(selected.paidAt !== dialog.share.paidAt ||
+				selected.paymentEffect?.kind !== dialog.share.paymentEffect?.kind ||
+				selected.paymentEffect?.revision !== dialog.share.paymentEffect?.revision)
+		)
+			setError("Cambió el pago. Revisa su estado antes de continuar.");
+		else if (
+			selected &&
+			selected.paymentEffect?.unappliedMinor !== dialog.share.paymentEffect?.unappliedMinor
+		)
+			setError(
+				"Cambió el dinero sin aplicar. Revisa si puedes usarlo antes de registrar otro pago.",
+			);
+		else setError("Cambió la división. Revisa los montos antes de continuar.");
 	}
 
 	function finishUpdate(updated: ExpenseShare | ExpenseShare[]) {
@@ -228,10 +243,10 @@ export function ReimbursementList({
 		}
 		startTransition(async () => {
 			const result = file
-				? await uploadPaymentProof(paymentShare, file, setProgress, unapplied?.amountMinor ?? 0)
+				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
 						headers: {
-							[PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare, unapplied?.amountMinor ?? 0),
+							[PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare),
 						},
 						body: JSON.stringify({
 							expectedRemainingMinor: remainingMinor(paymentShare),

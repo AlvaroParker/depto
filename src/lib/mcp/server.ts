@@ -66,6 +66,33 @@ import {
 	expenseInputShape,
 } from "./schemas";
 
+// A client that ran tools/list on this version can receive a committed reply from the
+// previous Worker during rollback. Only the ledger additions can be absent on the wire.
+// Continue to require them when validating this Worker's own responses.
+const ledgerFields = new Map<z.core.$ZodType, string[]>([
+	[ExpenseSchema, ["previousPaymentProofs"]],
+	[
+		ExpenseUpdatePreviewSchema.shape.changes.element,
+		["remainingBeforeMinor", "remainingAfterMinor", "releasedMinor"],
+	],
+	[
+		ExpenseSchema.shape.reimbursements.element,
+		["evidence", "paidOn", "releaseReason", "source", "voidedAt"],
+	],
+	[DebtSchema, ["unappliedMinor"]],
+	[DebtSchema.shape.expenses.element, ["shareId"]],
+	[BulkPaymentPreviewSchema, ["unapplied"]],
+	[
+		PaymentSchema,
+		["appliedMinor", "evidence", "heldMinor", "recordedMinor", "unappliedMinor", "voidedAt"],
+	],
+	[
+		ReimbursementResultSchema,
+		["appliedMinor", "heldMinor", "paidOn", "unappliedMinor", "voidedAt"],
+	],
+	[ReimbursementResultSchema.shape.allocations.element, ["releasedAt"]],
+]);
+
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const server = new McpServer({ name: "gastos-compartidos", version: "2.3.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
@@ -138,7 +165,16 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			_meta,
 			securitySchemes,
 			inputSchema: z.toJSONSchema(inputSchema, { io: "input" }) as Tool["inputSchema"],
-			outputSchema: { ...z.toJSONSchema(wireOutputSchema), type: "object" } as Tool["outputSchema"],
+			outputSchema: {
+				...z.toJSONSchema(wireOutputSchema, {
+					override({ zodSchema, jsonSchema }) {
+						const additions = ledgerFields.get(zodSchema);
+						if (additions && jsonSchema.required)
+							jsonSchema.required = jsonSchema.required.filter((key) => !additions.includes(key));
+					},
+				}),
+				type: "object",
+			} as Tool["outputSchema"],
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
@@ -445,7 +481,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"record_reimbursement",
 		"reimbursements:write",
-		"Registra una transferencia ya hecha en CLP. Consulta get_my_debt_breakdown con direction=owed_by_caller. Si hay dinero sin aplicar, muéstralo al usuario, confirma que hizo otra transferencia y copia unappliedMinor en confirmedUnappliedMinor. Si devuelve CONFIRMATION_REQUIRED, revisa y pregunta de nuevo. Usa expenseIds para priorizar gastos u omítelos para pagar los más antiguos. Permite pagos parciales y comprobante. Reutiliza la misma clave y datos al reintentar.",
+		"Registra una transferencia ya hecha en CLP. Consulta get_my_debt_breakdown con direction=owed_by_caller. Si hay dinero sin aplicar, muéstralo al usuario y confirma que hizo otra transferencia. Copia unappliedMinor en confirmedUnappliedMinor incluso si es cero. Si devuelve CONFIRMATION_REQUIRED, revisa y pregunta de nuevo. Usa expenseIds para priorizar gastos u omítelos para pagar los más antiguos. Permite pagos parciales y comprobante. Reutiliza la misma clave y datos al reintentar.",
 		{ ...RecordReimbursementSchema.shape, ...proofInput },
 		{ payment: ReimbursementResultSchema, replayed: z.boolean() },
 		(input) => handlers.recordReimbursementTool(input, input.proof ?? input.proofInline, actor),

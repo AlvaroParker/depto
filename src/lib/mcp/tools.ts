@@ -89,6 +89,7 @@ import {
 	findExpensePaymentProof,
 	findReimbursementProof,
 } from "@/lib/db/reimbursements";
+import { findTransferByKey } from "@/lib/db/transfer-history";
 import { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import { createBulkPaymentProofObjectKey } from "@/lib/util/payment-proofs";
 import { SHARE_CHANGED_CODE } from "@/lib/const/payment-proofs";
@@ -111,14 +112,15 @@ import {
 	listExpectedExpenses,
 } from "@/lib/db/expected-expenses";
 
+const membershipEnded = () => mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
+
 /** A storage error can arrive before or after commit. A fresh key could duplicate the purchase. */
 function writeError(
 	cause: unknown,
 	action: string,
 	advice = "Revisa el estado actual del gasto en Depto antes de volver a intentarlo.",
 ) {
-	if (isExpenseActorForbidden(cause))
-		return mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
+	if (isExpenseActorForbidden(cause)) return membershipEnded();
 	if (cause instanceof UnavailableExpenseParticipant || rejectedByAmountCheck(cause))
 		return mcpBusinessError(
 			"No se aplicó el cambio. Revisa las personas y los montos del gasto.",
@@ -442,6 +444,7 @@ export async function markMyPaymentPaidWithProofTool(
 			actor,
 			expectedRemainingMinor,
 		);
+		if (attached.kind === "forbidden") return membershipEnded();
 		if (attached.kind === "failed")
 			return mcpBusinessError("No pudimos adjuntar el comprobante.", "INVALID_TRANSITION");
 		if (attached.kind === "changed")
@@ -800,7 +803,15 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 		}),
 	);
 	const existing = await lookupReimbursement(actor.householdId, actor.userId, data, hash);
-	const conflict = () => mcpBusinessError("La clave ya se usó con otros datos.", "CONFLICT");
+	const conflict = async () => {
+		// A key is unique to the user across houses. Only identify this debtor's transfer here.
+		const recorded = await findTransferByKey(actor, data.idempotencyKey);
+		const reason =
+			recorded.ok && recorded.val
+				? `Esta clave ya registró la transferencia ${recorded.val} con otros datos. Revisa el pago y su fecha en Depto.`
+				: "La clave ya se usó con otros datos. Revisa el pago original en Depto.";
+		return mcpBusinessError(`${reason} No cambies de clave para reintentarlo.`, "CONFLICT");
+	};
 	if (existing)
 		return existing.kind === "conflict"
 			? conflict()
@@ -841,8 +852,9 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	const result = await recordReimbursement(data, actor, hash, metadata).catch(async (cause) => {
 		if (!isExpenseActorForbidden(cause)) return null;
 		if (metadata) await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
-		throw cause;
+		return { kind: "forbidden" } as const;
 	});
+	if (result?.kind === "forbidden") return membershipEnded();
 	if (!result)
 		return mcpBusinessError(
 			"No pudimos confirmar si se registró el reembolso. Revisa el pago en Depto. Si vuelves a intentarlo, usa la misma clave y los mismos datos.",
@@ -923,8 +935,7 @@ export async function payAllMyDebtTool(
 		actor,
 		input.confirmedSeparateTransfer,
 	);
-	if (result.err && result.val.kind === "forbidden")
-		return mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
+	if (result.err && result.val.kind === "forbidden") return membershipEnded();
 	if (result.err)
 		return result.val.kind === "invalid_proof"
 			? mcpBusinessError("No pudimos leer el comprobante de pago.", "INVALID_FILE")

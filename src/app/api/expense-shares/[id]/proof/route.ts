@@ -119,6 +119,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		actor,
 		expectedRemaining.data,
 	);
+	if (attached.kind === "forbidden") return forbiddenResponse();
 	if (attached.kind === "changed")
 		return reviewed === null
 			? shareChangedResponse()
