@@ -15,6 +15,7 @@ function distinctFiles(proofs: TransferDetail["proofs"]): TransferDetail["proofs
 	const files = new Map<string, TransferDetail["proofs"][number]>();
 	for (const proof of proofs) {
 		const key = JSON.stringify([
+			proof.expenseId !== null,
 			proof.filename,
 			proof.sizeBytes,
 			proof.uploadedAt,
@@ -89,6 +90,11 @@ export function TransferProofs({
 										? ` por ${transfer.userNames[proof.uploadedByUserId]}`
 										: ""}
 								</p>
+								<p className="text-ink-muted text-xs leading-5">
+									{proof.expenseId !== null
+										? "Comprobante de cuota · visible para la casa"
+										: "Solo pueden verlo quien envió el dinero y quien lo recibió"}
+								</p>
 							</div>
 							<a
 								aria-label={`Ver comprobante ${proof.filename} en otra pestaña`}
@@ -114,11 +120,7 @@ export function TransferProofs({
 							accept={PAYMENT_PROOF_CONTENT_TYPES}
 							disabled={pending}
 							file={file}
-							hint={
-								proofs.length
-									? "JPG, PNG o WebP · máximo 10 MB · los anteriores se conservan"
-									: "JPG, PNG o WebP · máximo 10 MB. Solo quienes enviaron y recibieron esta transferencia pueden verlo."
-							}
+							hint={`JPG, PNG o WebP · máximo 10 MB. Solo pueden verlo quien envió el dinero y quien lo recibió.${proofs.length ? " Los anteriores se conservan." : ""}`}
 							id="transfer-new-proof"
 							label="Nuevo comprobante"
 							onChange={choose}

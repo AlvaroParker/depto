@@ -117,7 +117,10 @@ cuadrar las cuentas. Se desconoce qué pasó con la diferencia.
 
 En cada transferencia vigente, monto_clp se divide en aplicado_clp, retenido_clp
 (gastos eliminados) y sin_aplicar_clp. Solo el primero reduce deudas. Las anuladas
-se conservan para consulta y no afectan los saldos.
+se conservan para consulta y no afectan los saldos. La administración de la casa
+puede descargar los montos, fechas y saldos sin aplicar de todas las transferencias
+de la casa. Los comprobantes propios de cada transferencia solo se incluyen para
+quien envió el dinero y quien lo recibió.
 
 En aplicaciones.csv cada aplicación tiene su propio id, incluso si vuelve al mismo
 gasto. reaplicada vale 1 cuando se usó dinero liberado. por_marca vale 1 si ese

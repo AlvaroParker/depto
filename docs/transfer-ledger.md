@@ -171,9 +171,12 @@ con fecha. Puede recuperar la respuesta original, pero no verifica la fecha. Si 
 rechaza `paidOn`, `confirmedUnappliedMinor` y las confirmaciones de partes que no puede verificar.
 La web pide esperar a que termine la actualización y MCP devuelve `PAYMENT_REVIEW_UNSUPPORTED`.
 No quites los campos ni cambies la clave para intentar que el pago pase.
-Los pagos totales conservan su confirmación si ya se registraron. Si una versión distinta
-recibe la confirmación de un pago nuevo, tendrás que revisar de nuevo los gastos y el dinero
-sin aplicar. Si la versión anterior no puede mostrar ese saldo, espera a que se actualice.
+El Worker anterior reconoce un pago grupal registrado mientras al menos una cuota conserve su
+confirmación. Si se reabrieron o reemplazaron todas, puede pedir otra revisión aunque el pago
+ya exista. Espera al Worker nuevo y reintenta con la misma confirmación para recuperar el registro.
+Si una versión distinta recibe la confirmación de un pago nuevo, tendrás que revisar de nuevo los
+gastos y el dinero sin aplicar. Si la versión anterior no puede mostrar ese saldo, espera a que se
+actualice.
 El Worker nuevo compara la fecha por separado.
 Si una clave ya se usó con otra fecha o sin ella, revisa el registro antes de intentar otro pago.
 Al reintentar una transferencia anulada, el Worker anterior devuelve el pago original sin indicar

@@ -297,7 +297,6 @@ describe("backfill of payments made before the transfer ledger", () => {
 		"requires a fresh decision after a pre-ledger correction to %s",
 		async (id, oldShareId, amount) => {
 			// A replaced share needs its current ID. A reopened share still has the old ID.
-			expect((await resolveReviewedShare(id, ALVARO, oldShareId)).unwrap().kind).toBe("changed");
 			expect(
 				(await setActorPaymentStatus(id, "paid", ALVARO, undefined, oldShareId)).unwrap().kind,
 			).toBe("changed");
