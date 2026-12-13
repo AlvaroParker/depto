@@ -73,20 +73,31 @@ export function StatementContents({ children }: { children: ReactNode }) {
 			// A correction can remove this entry while the user is away.
 			target = link ?? section.querySelector("summary");
 		}
-		// The entire explanation may have disappeared. Return to the statement.
-		if (!target) target = root.current!;
+		// Releasing the last allocation can leave only the explanation of unused money.
+		target ??=
+			root.current!.querySelector<HTMLElement>(`[data-statement-heading="${saved.section}"]`) ??
+			root.current!;
 		target.focus({ preventScroll: true });
 		// Back restores a pixel offset after mounting. A resize or a change in the
 		// list can put this line outside the viewport at that offset.
 		const frame = requestAnimationFrame(() => {
 			if (target && document.activeElement === target)
-				target.scrollIntoView({ block: "nearest", behavior: "instant" });
+				target.scrollIntoView({
+					block: target === root.current ? "start" : "nearest",
+					behavior: "instant",
+				});
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [positionRef]);
 
 	return (
-		<div onClickCapture={remember} ref={root} tabIndex={-1}>
+		<div
+			aria-label="Detalle del estado de cuenta"
+			onClickCapture={remember}
+			ref={root}
+			role="group"
+			tabIndex={-1}
+		>
 			{children}
 		</div>
 	);

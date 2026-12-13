@@ -44,17 +44,23 @@ function ExpenseLink({ id, name, line }: { id: string; name: string; line?: stri
 	);
 }
 
+function paymentDescription({ amountMinor, originalAmountMinor }: StatementPayment) {
+	if (originalAmountMinor === undefined) return ` por ${money(amountMinor)}`;
+	const documented = `${money(amountMinor)} documentados`;
+	return originalAmountMinor === null
+		? ` · ${documented}, monto original en pesos desconocido`
+		: ` · ${money(originalAmountMinor)} confirmados, ${documented}`;
+}
+
 /** Everyone who reads a payment here sent or received it, so they can also open its transfer. */
 function PaymentLink({
 	allocationId,
-	amountMinor,
-	appliedTo,
+	description,
 	id,
 	paidOn,
 }: {
 	allocationId?: number;
-	amountMinor: number;
-	appliedTo?: string;
+	description: string;
 	id: string;
 	paidOn: string | null;
 }) {
@@ -72,11 +78,7 @@ function PaymentLink({
 			) : (
 				"Pago sin fecha"
 			)}
-			<span className="sr-only">
-				{appliedTo
-					? ` · ${money(amountMinor)} aplicados a ${appliedTo}`
-					: ` por ${money(amountMinor)}`}
-			</span>
+			<span className="sr-only">{description}</span>
 		</Link>
 	);
 }
@@ -92,8 +94,7 @@ function AppliedPayment({
 		<>
 			<PaymentLink
 				allocationId={a.allocationId}
-				amountMinor={a.amountMinor}
-				appliedTo={expense}
+				description={` · ${money(a.amountMinor)} aplicados a ${expense}`}
 				id={a.transferId}
 				paidOn={a.paidOn}
 			/>
@@ -249,7 +250,9 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 	].filter(({ value }) => value);
 	return (
 		<section className="min-w-0">
-			<h2 className="font-semibold">{owed ? "Lo que debes" : "Lo que te deben"}</h2>
+			<h2 className="scroll-mt-24 font-semibold" data-statement-heading={direction} tabIndex={-1}>
+				{owed ? "Lo que debes" : "Lo que te deben"}
+			</h2>
 			{statement[direction].opening.undatedMinor > 0 && paid.undatedMinor > 0 && (
 				<p className={hint}>
 					Partimos del saldo inicial más alto. Descontamos los abonos que ya constan al cierre,
@@ -291,62 +294,61 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 					</p>
 				</div>
 			)}
-			<details
-				className={cn(!applied.length && !undated.length && "hidden")}
-				data-statement={direction}
-			>
-				<summary className={disclosure}>
-					Ver detalle por gasto
-					<span className="sr-only"> de {owed ? "lo que debes" : "lo que te deben"}</span> (
-					{applied.length + undated.length})
-				</summary>
-				{undated.length > 0 && (
-					<>
-						<h3 className="text-pending-strong font-semibold">Sin fecha conocida</h3>
-						<dl className="divide-line mb-3 divide-y">
-							{undated.map((line) => (
-								<Amount
-									className="py-2"
-									key={line.share.shareId}
-									value={money(line.closing.undatedMinor)}
-								>
-									<ExpenseLink
-										id={line.share.expenseId}
-										name={line.share.name}
-										line={line.share.shareId}
-									/>
-									<span className="text-ink-muted block">
-										<UndatedSources line={line} />
-									</span>
-								</Amount>
-							))}
-						</dl>
-					</>
-				)}
-				{applied.length > 0 && (
-					<>
-						<h3 className="font-semibold">Abonos del mes</h3>
-						<dl className="divide-line mb-3 divide-y">
-							{applied.map((a) => (
-								<Amount
-									className="py-2"
-									key={a.allocationId + ":" + a.effectiveOn}
-									value={"−" + money(a.amountMinor)}
-								>
-									<ExpenseLink
-										id={a.share.expenseId}
-										name={a.share.name}
-										line={String(a.allocationId)}
-									/>
-									<span className="text-ink-muted block">
-										<AppliedPayment application={a} expense={a.share.name} />
-									</span>
-								</Amount>
-							))}
-						</dl>
-					</>
-				)}
-			</details>
+			{(applied.length > 0 || undated.length > 0) && (
+				<details data-statement={direction}>
+					<summary className={disclosure}>
+						Ver detalle por gasto
+						<span className="sr-only"> de {owed ? "lo que debes" : "lo que te deben"}</span> (
+						{applied.length + undated.length})
+					</summary>
+					{undated.length > 0 && (
+						<>
+							<h3 className="text-pending-strong font-semibold">Sin fecha conocida</h3>
+							<dl className="divide-line mb-3 divide-y">
+								{undated.map((line) => (
+									<Amount
+										className="py-2"
+										key={line.share.shareId}
+										value={money(line.closing.undatedMinor)}
+									>
+										<ExpenseLink
+											id={line.share.expenseId}
+											name={line.share.name}
+											line={line.share.shareId}
+										/>
+										<span className="text-ink-muted block">
+											<UndatedSources line={line} />
+										</span>
+									</Amount>
+								))}
+							</dl>
+						</>
+					)}
+					{applied.length > 0 && (
+						<>
+							<h3 className="font-semibold">Abonos del mes</h3>
+							<dl className="divide-line mb-3 divide-y">
+								{applied.map((a) => (
+									<Amount
+										className="py-2"
+										key={a.allocationId + ":" + a.effectiveOn}
+										value={"−" + money(a.amountMinor)}
+									>
+										<ExpenseLink
+											id={a.share.expenseId}
+											name={a.share.name}
+											line={String(a.allocationId)}
+										/>
+										<span className="text-ink-muted block">
+											<AppliedPayment application={a} expense={a.share.name} />
+										</span>
+									</Amount>
+								))}
+							</dl>
+						</>
+					)}
+				</details>
+			)}
 		</section>
 	);
 }
@@ -514,6 +516,19 @@ function History({ events, payment }: { events: PaymentEvent[]; payment: Stateme
 	);
 }
 
+function PaymentEvidence({ payment }: { payment: StatementPayment }) {
+	if (payment.evidence === "recorded") return null;
+	return (
+		<p className="text-pending-strong leading-5">
+			Reconstruido a partir de las partes pagadas.
+			{payment.originalAmountMinor === null
+				? " No se conoce el monto original en pesos."
+				: payment.originalAmountMinor !== undefined &&
+					` Se confirmaron ${money(payment.originalAmountMinor)}. Solo se conservan antecedentes por ${money(payment.amountMinor)}.`}
+		</p>
+	);
+}
+
 /** Show changes recorded in the selected period separately from the payment's lifetime. */
 function Payment({
 	adjustment = false,
@@ -531,7 +546,11 @@ function Payment({
 	return (
 		<>
 			<div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 font-semibold">
-				<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
+				<PaymentLink
+					description={paymentDescription(payment)}
+					id={payment.id}
+					paidOn={payment.paidOn}
+				/>
 				<span className={cn("text-right", payment.voidedAt && "line-through")}>
 					{money(payment.amountMinor)}
 				</span>
@@ -562,15 +581,7 @@ function Payment({
 			<p className={hint}>
 				{sources[payment.source]} · Registrado el {date(santiagoDay(payment.recordedAt))}
 			</p>
-			{payment.evidence !== "recorded" && (
-				<p className="text-pending-strong leading-5">
-					Reconstruido a partir de las partes pagadas.
-					{payment.originalAmountMinor === null
-						? " No se conoce el monto original en pesos."
-						: payment.originalAmountMinor !== undefined &&
-							` Se confirmaron ${money(payment.originalAmountMinor)}. Solo se conservan antecedentes por ${money(payment.amountMinor)}.`}
-				</p>
-			)}
+			<PaymentEvidence payment={payment} />
 			{priorRelease && <p className="text-pending-strong">{priorRelease}</p>}
 			{changed &&
 				(adjustment ? (
@@ -602,7 +613,12 @@ function ReservedMoney({ payment }: { payment: StatementPayment }) {
 	const warning = payment.unappliedMinor > 0 && priorReleaseWarning(payment.allocations);
 	return (
 		<>
-			<PaymentLink amountMinor={payment.amountMinor} id={payment.id} paidOn={payment.paidOn} />
+			<PaymentLink
+				description={paymentDescription(payment)}
+				id={payment.id}
+				paidOn={payment.paidOn}
+			/>
+			<PaymentEvidence payment={payment} />
 			{warning && <p className="text-pending-strong">{warning}</p>}
 			<dl>
 				{payment.unappliedMinor > 0 && (
