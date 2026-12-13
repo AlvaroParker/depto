@@ -594,6 +594,41 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("keeps a transfer proof between its sender and recipient even when an admin can read the expense", async () => {
+		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
+		await insertTestUser(bindings.database, {
+			id: "trinidad",
+			participantId: "participant_trinidad",
+			role: "admin",
+		});
+		const debtor = await connect();
+		const creditor = await connect(["expenses:read"], "camila");
+		const admin = await connect(["expenses:read"], "trinidad");
+		const created = await call(debtor, "create_expense", expenseInput());
+		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+			.expense.id;
+		const recorded = await call(debtor, "record_reimbursement", {
+			amountMinor: 1_500,
+			idempotencyKey: "private-transfer",
+			paidToParticipantId: "participant_camila",
+			proofInline,
+		});
+		const { payment } = z
+			.object({ payment: z.object({ id: z.string() }) })
+			.parse(recorded.structuredContent);
+		const args = { expenseId, kind: "reimbursement_proof", reimbursementId: payment.id };
+		for (const party of [debtor, creditor]) {
+			expect((await call(party, "read_expense_file", args)).structuredContent).toMatchObject({
+				file: { filename: "proof.png" },
+			});
+		}
+		await call(admin, "get_expense", { expenseId });
+		expect(await admin.callTool({ name: "read_expense_file", arguments: args })).toMatchObject({
+			isError: true,
+			structuredContent: { code: "NOT_FOUND" },
+		});
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {

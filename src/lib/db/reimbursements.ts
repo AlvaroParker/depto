@@ -6,6 +6,7 @@ import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
 	ReimbursementResultSchema,
@@ -28,7 +29,7 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 }
 
 export function findReimbursementProof(
-	householdId: string,
+	actor: MemberActor,
 	expenseId: string,
 	id: string,
 	database = getDatabase(),
@@ -38,9 +39,11 @@ export function findReimbursementProof(
 			.prepare(
 				`SELECT r.proof_key AS objectKey,r.proof_filename AS filename,r.proof_type AS contentType,r.proof_size AS sizeBytes
 		FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id=r.id JOIN expenses e ON e.id=a.expense_id
-		WHERE e.household_id=? AND r.household_id=e.household_id AND e.id=? AND e.deleted_at IS NULL AND r.id=? AND r.proof_key IS NOT NULL`,
+		WHERE e.household_id=?1 AND r.household_id=e.household_id AND e.id=?2 AND e.deleted_at IS NULL
+		  AND r.id=?3 AND r.proof_key IS NOT NULL AND ?4 IN (r.debtor_id, r.creditor_id)
+		  AND ?4 = (${activeParticipantIdSql("?1", "?5")})`,
 			)
-			.bind(householdId, expenseId, id)
+			.bind(actor.householdId, expenseId, id, actor.participantId, actor.userId)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }

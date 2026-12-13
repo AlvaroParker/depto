@@ -198,7 +198,8 @@ const attachments = `SELECT 'boleta' AS tipo, id AS referencia_id, receipt_filen
 	WHERE e.deleted_at IS NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))
 	UNION ALL
 	SELECT 'transferencia', id, proof_filename, proof_type, proof_size, proof_key
-	FROM selected_transfers r WHERE proof_key IS NOT NULL AND EXISTS (
+	FROM selected_transfers r
+	WHERE proof_key IS NOT NULL AND ?3 IN (r.debtor_id, r.creditor_id) AND EXISTS (
 		SELECT 1 FROM reimbursement_allocations t JOIN expenses e ON e.id = t.expense_id
 		WHERE t.reimbursement_id = r.id AND e.household_id = r.household_id AND e.deleted_at IS NULL
 	)

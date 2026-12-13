@@ -154,8 +154,11 @@ Quien administra esa casa puede elegir la copia de toda la casa. Los adjuntos so
 La copia personal incluye los gastos en que participaste antes de una corrección y los nombres
 que permiten interpretar tus movimientos. Puedes ver cómo se repartió cada gasto. Los pagos,
 sus comprobantes y su historial solo aparecen si pagaste o recibiste el reembolso.
-Solo la copia de la casa incluye la lista completa de
-integrantes y sus fechas de ingreso y salida. Ninguna copia incluye adjuntos de gastos eliminados.
+
+La copia de la casa incluye la lista completa de integrantes, sus fechas de ingreso y salida y
+los movimientos de toda la casa. Solo quien envió o recibió una transferencia puede ver su
+comprobante, incluso en esta copia o a través de un asistente. Los comprobantes adjuntos a una
+cuota siguen visibles para la casa. Ninguna copia incluye adjuntos de gastos eliminados.
 
 Abre `resumen.csv` para revisar los saldos en pesos chilenos. La copia incluye las planillas en
 UTF-8, con punto y coma como separador, y los datos originales en `datos.json`. Los gastos eliminados

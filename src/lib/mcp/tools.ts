@@ -656,7 +656,7 @@ export async function readExpenseFileTool(
 		return mcpBusinessError("Selecciona el ID del reembolso.", "VALIDATION_ERROR");
 	const file =
 		input.kind === "reimbursement_proof"
-			? await findReimbursementProof(actor.householdId, input.expenseId, input.reimbursementId!)
+			? await findReimbursementProof(actor, input.expenseId, input.reimbursementId!)
 			: input.kind === "receipt"
 				? await findExpenseReceipt(actor.householdId, input.expenseId)
 				: await findSharePaymentProof(actor.householdId, input.shareId!);
