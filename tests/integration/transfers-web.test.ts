@@ -32,7 +32,7 @@ import type { TransferReview } from "@/lib/types/transfer";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
-import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { createTestBindings, interceptNextBatch, type TestBindings } from "../fixtures/miniflare";
 
 const ORIGIN = "https://expenses.example";
 const ALVARO = "participant_alvaro";
@@ -414,6 +414,38 @@ describe("transfers on the web", () => {
 		).toMatchObject({ body: { code: "TRANSFER_CHANGED" }, status: 409 });
 		expect(await storedFiles()).toBe(0);
 		expect((await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().total).toBe(0);
+	});
+
+	it("keeps the proof readable when a transfer commits after its response was lost", async () => {
+		await owe("Luz", 3_000);
+		const { confirmationToken } = await review({ amountMinor: 2_000 });
+		const transfer = { amountMinor: 2_000, confirmationToken };
+		let finishPayment!: () => Promise<D1Result[]>;
+		state.receipts = {
+			delete: bindings.receipts.delete.bind(bindings.receipts),
+			put: async (key: string, value: ArrayBuffer) => {
+				const stored = await bindings.receipts.put(key, value);
+				state.database = interceptNextBatch(database, async (commit) => {
+					finishPayment = commit;
+					throw new Error("D1 response lost");
+				});
+				return stored;
+			},
+		} as unknown as R2Bucket;
+		expect((await send(transfer, png())).status).toBe(503);
+		await finishPayment();
+		state.database = database;
+		state.receipts = bindings.receipts;
+		const retry = await send(transfer, png());
+		expect(retry).toMatchObject({ body: { replayed: true }, status: 200 });
+		const { id } = retry.body.payment as { id: string };
+		const proofId = String((await detail(id)).proofs[0].id);
+		const response = await readProof(
+			new Request(`${ORIGIN}/api/transfers/${id}/proofs/${proofId}`),
+			params({ id, proofId }),
+		);
+		expect(response.status).toBe(200);
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG_BYTES);
 	});
 
 	it("explains amounts and selections that cannot be paid", async () => {

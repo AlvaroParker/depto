@@ -224,8 +224,15 @@ export async function recordActorTransfer(
 		return Err({ kind: "storage_error" });
 	}
 	const recorded = await recordReviewedTransfer(actor, input, requestHash, proof);
-	// Keeps the upload only if the transfer uses it, which a competing retry may have prevented.
-	if (proof) await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	// After a lost response, the payment can still commit even if no reference is visible yet.
+	// Only a refusal or a replay can leave this attempt's unique upload unused.
+	if (
+		proof &&
+		(recorded.ok
+			? recorded.val.kind !== "recorded" || recorded.val.replayed
+			: isExpenseActorForbidden(recorded.val.cause))
+	)
+		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	if (recorded.err) return Err(databaseError(recorded.val));
 	if (recorded.val.kind === "recorded" || recorded.val.kind === "unsupported_currency")
 		return Ok(recorded.val);
@@ -269,7 +276,6 @@ export async function attachActorTransferProof(
 	if (!(await storeProof(proof, file.bytes))) return Err({ kind: "storage_error" });
 	const attached = await attachTransferProof(actor, transferId, proof);
 	if (attached.err) return Err(databaseError(attached.val));
-	if (attached.val === "unsupported_currency")
-		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	// Even a refusal here cannot rule out a concurrent attachment using this same content key.
 	return Ok({ kind: attached.val });
 }

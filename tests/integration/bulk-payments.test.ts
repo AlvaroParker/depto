@@ -38,7 +38,7 @@ import {
 	prepareTestAccount,
 	prepareTestMembership,
 } from "../fixtures/households";
-import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { createTestBindings, interceptNextBatch, type TestBindings } from "../fixtures/miniflare";
 
 const NOW = new Date("2026-07-12T15:00:00.000Z");
 const ALVARO_ACTOR: MemberActor = {
@@ -654,19 +654,3 @@ describe("bulk payments", () => {
 			.run();
 	}
 });
-
-/** Passes everything to the real D1 binding except how the next batch is answered. */
-function interceptNextBatch(
-	database: D1Database,
-	answer: (commit: () => Promise<D1Result[]>) => Promise<D1Result[]>,
-): D1Database {
-	let intercepted = false;
-	return {
-		batch: (statements: D1PreparedStatement[]) => {
-			if (intercepted) return database.batch(statements);
-			intercepted = true;
-			return answer(() => database.batch(statements));
-		},
-		prepare: database.prepare.bind(database),
-	} as unknown as D1Database;
-}
