@@ -27,6 +27,9 @@ migrations must already be applied. `initialize` reports `serverInfo.version` as
     connection. Tokens it already holds without draft scopes still work.
   - Drafts are kept. Rolling forward restores the registrations, and any connection that was not
     replaced meanwhile.
+  - The previous Worker can accept a reported net as the final price when both the printed
+    price and discount were cleared. If such drafts exist, roll forward before resuming
+    draft publication so the missing amounts still require review.
 - **Receipts with charges.** Once a draft or expense includes a `charge`, the oldest safe Worker
   is `a41b2700`. Older Workers drop the line type and can redistribute the receipt discount
   across charges when publishing a draft or changing only an expense description. Deploying a

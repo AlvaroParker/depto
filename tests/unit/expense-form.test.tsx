@@ -981,9 +981,9 @@ describe("expense form with receipt lines", () => {
 	])("keeps an unreadable amount in «%s» as written and never saves it", (field, text) => {
 		renderForm(expense);
 		const input = screen.getByLabelText(field);
-		fireEvent.focus(input);
+		act(() => input.focus());
 		fireEvent.change(input, { target: { value: text } });
-		fireEvent.blur(input);
+		act(() => input.blur());
 		expect(input).toHaveValue(text);
 		expect(screen.queryByText("Cuadra con el total")).not.toBeInTheDocument();
 		expect(save()).toBeUndefined();
@@ -992,7 +992,7 @@ describe("expense form with receipt lines", () => {
 
 		// Grouped digits are whole pesos, with or without the sign.
 		fireEvent.change(input, { target: { value: "$1.390" } });
-		fireEvent.blur(input);
+		act(() => input.blur());
 		expect(input).toHaveValue("1.390");
 	});
 

@@ -94,7 +94,11 @@ export const DraftSchema = DraftSummarySchema.extend({
 	content: DraftContentSchema,
 	participants: z.array(
 		ParticipantSchema.extend({
-			active: z.boolean().describe("false si ya no está en la casa; impide publicar."),
+			active: z
+				.boolean()
+				.describe(
+					"false si ya no está en la casa. No puede participar en el gasto que se publique.",
+				),
 		}),
 	),
 	publishedExpenseId: z.string().nullable(),

@@ -11,6 +11,7 @@ import { allocateSplitPreset, type SplitPreset } from "@/lib/split-presets";
 import { ExpenseCreateInputSchema } from "@/lib/types/expense";
 import {
 	draftToExpenseInput,
+	type DraftItem,
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
 	type ExpenseDraftContent,
@@ -730,7 +731,7 @@ describe("editing a stored draft", () => {
 	describe("with receipt lines", () => {
 		const bread = { id: "bread", label: "Pan", netAmountMinor: 1_000, participantIds: [CAMILA] };
 		const meat = { id: "meat", label: "Carne", netAmountMinor: 5_000, participantIds: [ALVARO] };
-		const receipt = (items: (typeof bread)[]) => ({
+		const receipt = (items: DraftItem[]) => ({
 			amountMinor: 6_000,
 			itemization: { discountMinor: null, items },
 			participantIds: [ALVARO],
@@ -786,31 +787,58 @@ describe("editing a stored draft", () => {
 			},
 		);
 
-		it("does not answer a missing discount when retyping the printed price", async () => {
-			const item = { ...bread, netAmountMinor: 4_000, originalAmountMinor: 4_900 };
-			const corrected = { ...item, originalAmountMinor: 6_000 };
-			const saves = serve(
-				draftWith(2, receipt([corrected])),
-				draftWith(3, receipt([{ ...bread, netAmountMinor: 6_000 }])),
-			);
-			const user = edit(draftWith(1, receipt([item])));
+		it.each([4_000, null])(
+			"does not answer a missing discount when retyping the printed price (reported net %s)",
+			async (netAmountMinor) => {
+				const item = { ...bread, netAmountMinor, originalAmountMinor: 4_900 };
+				const corrected = { ...item, originalAmountMinor: 6_000 };
+				const missing =
+					netAmountMinor === null
+						? /Falta el descuento/i
+						: /Falta el descuento.*Neto informado de \$4\.000/i;
+				const saves = serve(
+					draftWith(2, receipt([corrected])),
+					draftWith(3, receipt([{ ...bread, netAmountMinor: 6_000 }])),
+				);
+				const user = edit(draftWith(1, receipt([item])));
+				const price = screen.getByLabelText("Precio del producto 1");
+				await user.clear(price);
+				await user.type(price, "6000");
+				expect(screen.getByText(missing)).toBeVisible();
+				expect(screen.getByRole("checkbox", { name: /Camila.*Por revisar/ })).toBeDisabled();
+				await user.click(save());
+				await screen.findByText("Borrador guardado.");
+				expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
+				const discount = screen.getByLabelText("Descuento del producto 1");
+				await user.type(discount, "500");
+				await user.clear(discount);
+				expect(screen.getByText(missing)).toBeVisible();
+				expect(mark()).toBeDisabled();
+				await user.type(discount, "0");
+				fireEvent.blur(discount);
+				fireEvent.focus(discount);
+				expect(discount).toHaveValue("0");
+				expect(mark()).toBeEnabled();
+				await user.click(save());
+				expect(saves[1].content.itemization?.items[0].netAmountMinor).toBe(6_000);
+			},
+		);
+
+		it("keeps the reported net and payment warning when a matching preview is abandoned after switching tabs", async () => {
+			const item = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
+			const user = edit(draftWith(1, { ...receipt([item]), initialPaidParticipantIds: [CAMILA] }));
+			expect(mark()).toBeChecked();
 			const price = screen.getByLabelText("Precio del producto 1");
-			await user.clear(price);
-			await user.type(price, "6000");
-			expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
-			expect(screen.getByRole("checkbox", { name: /Camila.*Por revisar/ })).toBeDisabled();
-			await user.click(save());
-			await screen.findByText("Borrador guardado.");
-			expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
-			const discount = screen.getByLabelText("Descuento del producto 1");
-			await user.type(discount, "500");
-			await user.clear(discount);
-			expect(screen.getByText(/Falta el descuento.*Neto informado de \$4\.000/i)).toBeVisible();
-			expect(mark()).toBeDisabled();
-			await user.type(discount, "0");
+			await user.type(price, "6500");
+			expect(mark()).not.toBeChecked();
 			expect(mark()).toBeEnabled();
-			await user.click(save());
-			expect(saves[1].content.itemization?.items[0].netAmountMinor).toBe(6_000);
+			// Chromium blurs and refocuses the field while it stays the active element.
+			fireEvent.blur(price);
+			fireEvent.focus(price);
+			await user.clear(price);
+			expect(screen.getByText(/Falta el precio.*Neto informado de \$4\.000/i)).toBeVisible();
+			expect(mark()).toBeDisabled();
+			expect(mark()).toHaveAccessibleDescription(/Camila.*Completa la división/);
 		});
 
 		it("waits for all discounted products to have recipients before quoting a payment", async () => {
