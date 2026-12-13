@@ -599,9 +599,15 @@ describe("Authenticated MCP SDK workflows", () => {
 		await call(client, "create_expense", expenseInput());
 		const hotel = await call(client, "create_expense", { ...expenseInput(), name: "Hotel" });
 		const foreign = z.object({ expense: ExpenseSchema }).parse(hotel.structuredContent).expense.id;
-		// Paid and reopened, so its transfer has money that no expense uses.
-		for (const status of ["paid", "pending"])
-			await call(client, "set_my_payment_status", { expenseId: foreign, status });
+		// A legacy exact payment is still replayable after its foreign share was reopened.
+		const request = {
+			amountMinor: 1_500,
+			expenseIds: [foreign],
+			paidToParticipantId: "participant_camila",
+			idempotencyKey: "foreign-replay",
+		};
+		await call(client, "record_reimbursement", request);
+		await call(client, "set_my_payment_status", { expenseId: foreign, status: "pending" });
 		const paid = await call(client, "create_expense", {
 			...expenseInput(),
 			name: "Agua",
@@ -614,6 +620,15 @@ describe("Authenticated MCP SDK workflows", () => {
 			.prepare("UPDATE expenses SET currency='USD' WHERE id IN (?, ?)")
 			.bind(foreign, settled)
 			.run();
+
+		const retry = await call(client, "record_reimbursement", request);
+		expect(retry.structuredContent).toMatchObject({
+			replayed: true,
+			payment: { amountMinor: 1_500, unappliedMinor: 1_500, unsupportedCurrency: true },
+		});
+		expect(retry.content).toMatchObject([
+			{ type: "text", text: expect.stringContaining("otra moneda") },
+		]);
 
 		const breakdown = await call(client, "get_my_debt_breakdown", {
 			counterpartyId: "participant_camila",
@@ -779,6 +794,56 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(paid.structuredContent).toMatchObject({
 			share: { id: current.shareId, paidToParticipantId: "participant_trinidad", status: "paid" },
 		});
+	});
+
+	it("binds a review to the payment and proof even when the same share still owes zero", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", { ...expenseInput(), amountMinor: 6_000 });
+		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+			.expense.id;
+		const read = async () => {
+			const detail = await call(client, "get_expense", { expenseId });
+			const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+			return expense.shares.find(({ participant }) => participant.id === "participant_alvaro")!;
+		};
+		const pay = (amountMinor: number) =>
+			call(client, "record_reimbursement", {
+				amountMinor,
+				idempotencyKey: crypto.randomUUID(),
+				paidToParticipantId: "participant_camila",
+			});
+		await pay(1_000);
+		await call(client, "set_my_payment_status", { expenseId, status: "paid" });
+		const reviewed = await read();
+		expect(reviewed.paymentEffect).toMatchObject({ kind: "release", amountMinor: 2_000 });
+		expect(reviewed.paymentReview).toEqual(expect.any(String));
+		const args = { expenseId, shareId: reviewed.id, expectedRemainingMinor: 0 };
+		const reopen = { ...args, status: "pending", paymentReview: reviewed.paymentReview };
+		await call(client, "update_expense", { expenseId, name: "Otro nombre" });
+		await call(client, "set_my_payment_status", reopen);
+		await pay(2_000);
+		const latest = await read();
+		expect(latest).toMatchObject({
+			id: reviewed.id,
+			remainingMinor: 0,
+			paymentEffect: { kind: "release", amountMinor: 3_000 },
+		});
+		const changed = { isError: true, structuredContent: { code: "SHARE_CHANGED" } };
+		for (const request of [reopen, { ...args, status: "pending" }])
+			expect(
+				await client.callTool({ name: "set_my_payment_status", arguments: request }),
+			).toMatchObject(changed);
+		const upload = (review: string | undefined) =>
+			client.callTool({
+				name: "mark_my_payment_paid_with_proof",
+				arguments: { ...args, proofInline, paymentReview: review },
+			});
+		expect(await upload(reviewed.paymentReview)).toMatchObject(changed);
+		expect((await bindings.receipts.list()).objects).toHaveLength(0);
+		expect((await upload(latest.paymentReview)).isError).not.toBe(true);
+		expect(await upload(latest.paymentReview)).toMatchObject(changed);
+		expect((await bindings.receipts.list()).objects).toHaveLength(1);
+		expect(await read()).toMatchObject({ status: "paid", paymentProof: { filename: "proof.png" } });
 	});
 
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {

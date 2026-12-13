@@ -5,6 +5,7 @@ import {
 	isExpenseActorForbidden,
 	prepareItemDetailHistory,
 } from "./expense-history";
+import { paymentEffect, paymentStateSql } from "./payment-review";
 
 import type { Result } from "ts-results";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
@@ -73,6 +74,7 @@ interface ExpenseRow {
 }
 
 interface ShareRow {
+	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
 	expense_id: string;
@@ -188,6 +190,7 @@ function mapParticipant(id: string, name: string, slug: string, sortOrder: numbe
 
 function mapShare(row: ShareRow): ExpenseShare {
 	return {
+		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
 		paidAt: row.paid_at,
@@ -309,6 +312,7 @@ async function findShares(
 	const result = await database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
+			        ${paymentStateSql("s")} AS payment_state,
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,

@@ -16,7 +16,7 @@ import {
 	PAYMENT_PROOF_NOT_SAVED,
 	PAYMENT_PROOF_UNCONFIRMED,
 	PAYMENT_REVIEW_HEADER,
-	paymentReview,
+	matchesPaymentReview,
 } from "@/lib/const/payment-proofs";
 import {
 	authorizeSharePaymentProofUpload,
@@ -71,7 +71,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 	if (reviewed !== null && access.val.kind === "not_found")
 		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	if (access.val.kind !== "allowed") return accessErrorResponse(access.val);
-	if (reviewed !== null && reviewed !== paymentReview(access.val.target.share))
+	if (!matchesPaymentReview(access.val.target.share, reviewed))
 		return NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	const remaining = request.headers.get(EXPECTED_REMAINING_HEADER);
 	const expectedRemaining = ExpectedRemainingSchema.safeParse(

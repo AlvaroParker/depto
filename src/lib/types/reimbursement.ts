@@ -38,6 +38,12 @@ export const RecordReimbursementSchema = z.object({
 /** The transfer as it was recorded, plus what became of it since. */
 export const ReimbursementResultSchema = z.object({
 	id: z.string(),
+	unsupportedCurrency: z
+		.literal(true)
+		.optional()
+		.describe(
+			"El pago original incluye gastos en otra moneda. Conserva los importes históricos sin interpretarlos como pesos.",
+		),
 	paidAt: z.string(),
 	paidOn: z.string().nullable(),
 	amountMinor: z.number(),

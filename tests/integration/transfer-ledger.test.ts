@@ -10,8 +10,10 @@ vi.mock("@/lib/db/bindings", () => ({
 	getDatabase: () => state.database!,
 }));
 
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
+import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import {
 	createExpense,
 	findExpenseById,
@@ -30,7 +32,11 @@ import {
 } from "@/lib/db/transfers";
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachPaymentProofToShare } from "@/lib/services/files";
-import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
+import {
+	resolveActorShare,
+	setActorPaymentStatus,
+	updateActorOpenShareAmount,
+} from "@/lib/services/reimbursements";
 import { recordActorTransfer, reviewActorTransfer } from "@/lib/services/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
@@ -101,7 +107,19 @@ describe("transfer ledger", () => {
 		status: "paid" | "pending",
 		expected?: number,
 		reviewedShareId?: string,
-	) => (await setActorPaymentStatus(id, status, ANA, expected, reviewedShareId)).unwrap();
+	) => {
+		const share = (await resolveActorShare(id, ANA)).unwrap();
+		return (
+			await setActorPaymentStatus(
+				id,
+				status,
+				ANA,
+				expected,
+				reviewedShareId,
+				share ? paymentReview(share) : undefined,
+			)
+		).unwrap();
+	};
 
 	const pay = (amountMinor: number, idempotencyKey: string, expenseIds?: string[]) =>
 		recordReimbursement(
@@ -187,6 +205,96 @@ describe("transfer ledger", () => {
 			{ amount: 3_000, applied: 3_000, held: 0, source, unapplied: 0 },
 		]);
 	});
+
+	it("does not repeat an unanswered mark after its allocation was explicitly released", async () => {
+		const id = await owe(3_000);
+		const { share } = await detail(id);
+		const actor = { id: ANA.userId, participantId: ANA.participantId };
+		const confirm = async (review: string) =>
+			(
+				await updateShareStatus(
+					TEST_HOUSEHOLD_ID,
+					share.id,
+					"paid",
+					actor,
+					database,
+					undefined,
+					3_000,
+					review,
+				)
+			).unwrap();
+		const original = paymentReview(share);
+		expect(await confirm(original)).toMatchObject({ kind: "updated" });
+		const { allocations, id: transferId } = await transferOf(id);
+		expect(
+			(
+				await releaseAllocation(ANA, {
+					allocationId: allocations[0].id,
+					remainingMinor: 0,
+					transferId,
+				})
+			).unwrap(),
+		).toMatchObject({ kind: "done" });
+		expect(await confirm(original)).toEqual({ kind: "changed" });
+		expect(await transferTotals()).toMatchObject([{ amount: 3_000, unapplied: 3_000 }]);
+		const fresh = (await detail(id)).share;
+		expect(fresh.paymentEffect).toMatchObject({ kind: "record", amountMinor: 3_000 });
+		expect(await confirm(paymentReview(fresh))).toMatchObject({ kind: "updated" });
+		expect(await transferTotals()).toMatchObject([{ unapplied: 3_000 }, { applied: 3_000 }]);
+	});
+
+	it.each(["mark", "proof"])(
+		"never substitutes new money for a reviewed reuse during a %s",
+		async (method) => {
+			const id = await owe(3_000, true);
+			await mark(id, "pending");
+			const other = await owe(3_000);
+			const { share } = await detail(id);
+			const actor = { id: ANA.userId, participantId: ANA.participantId };
+			const access = (
+				await authorizeSharePaymentProofUpload(TEST_HOUSEHOLD_ID, share.id, actor)
+			).unwrap();
+			if (access.kind !== "allowed") throw new Error("Expected access to the reviewed share.");
+			const input = { expenseIds: [other], transferId: (await transferOf(id)).id };
+			const preview = (await previewTransferApplication(ANA, input)).unwrap();
+			if (preview.kind !== "preview") throw new Error("Expected a preview.");
+			interleave(async () => {
+				expect(
+					(
+						await applyTransfer(ANA, { ...input, confirmationToken: preview.confirmationToken! })
+					).unwrap(),
+				).toMatchObject({ kind: "done" });
+			});
+			const result =
+				method === "mark"
+					? (
+							await updateShareStatus(
+								TEST_HOUSEHOLD_ID,
+								share.id,
+								"paid",
+								actor,
+								undefined,
+								undefined,
+								3_000,
+								paymentReview(share),
+							)
+						).unwrap()
+					: await attachPaymentProofToShare(
+							access.target,
+							{ bytes: PNG_BYTES, contentType: "image/png", filename: "pago.png" },
+							ANA,
+							3_000,
+						);
+			expect(result).toMatchObject({ kind: "changed" });
+			expect(share.paymentEffect).toMatchObject({ kind: "reuse", amountMinor: 3_000 });
+			expect((await detail(id)).share).toMatchObject({
+				status: "pending",
+				paymentProof: null,
+				paymentEffect: { kind: "record" },
+			});
+			expect(await transferTotals()).toMatchObject([{ applied: 3_000, unapplied: 0 }]);
+		},
+	);
 
 	it("reuses all transfers released by the same reopening", async () => {
 		const id = await owe(3_000);

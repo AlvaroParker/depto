@@ -136,7 +136,7 @@ function reimbursementError(kind: string) {
 		paid_locked:
 			"La parte ya está pagada. Para modificarla, confirma primero si deseas volverla a pendiente. El pago y su comprobante se conservan en el historial.",
 		changed:
-			"No registramos ningún cambio. Tu parte cambió de monto, de estado o de destinatario, o no sabemos qué versión revisó el usuario. Consulta get_expense, confirma con el usuario a quién le paga y cuánto, y envía los shareId y expectedRemainingMinor actuales.",
+			"No registramos ningún cambio. La parte, el pago o su comprobante cambiaron, o falta confirmar la versión actual. Consulta get_expense, confirma el destinatario, el monto y qué ocurrirá con el pago. Envía shareId, expectedRemainingMinor y paymentReview de esa versión.",
 		amount_exceeds_total:
 			"El monto supera el saldo disponible del gasto. Consulta el detalle y ajusta tu parte.",
 	};
@@ -256,7 +256,12 @@ export async function getExpenseTool(expenseId: string, actor: OAuthActor) {
 	const result = await getExpenseForActor(expenseId, actor);
 	if (result.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
-	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: result.val });
+	const shares = result.val.shares.map((share) =>
+		share.participant.id === actor.participantId && share.paymentEffect
+			? { ...share, paymentReview: paymentReview(share) }
+			: share,
+	);
+	return mcpSuccess(`Detalle de ${result.val.name}.`, { expense: { ...result.val, shares } });
 }
 
 export async function searchExpenseItemsTool(input: unknown, actor: OAuthActor) {
@@ -399,13 +404,14 @@ export async function markMyPaymentPaidWithProofTool(
 	actor: OAuthActor,
 	expectedRemainingMinor?: number,
 	reviewedShareId?: string,
+	review?: string,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
 	const parsed = McpFileInputSchema.safeParse(proof);
 	if (!parsed.success)
 		return mcpBusinessError("El descriptor del comprobante no es válido.", "VALIDATION_ERROR");
-	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId);
+	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review);
 	if (reviewed.err) return mcpBusinessError("No pudimos cargar tu reembolso.");
 	if (reviewed.val.kind !== "current") return reimbursementError(reviewed.val.kind);
 	if (
@@ -455,6 +461,7 @@ export async function setMyPaymentStatusTool(
 	actor: OAuthActor,
 	expectedRemainingMinor?: number,
 	reviewedShareId?: string,
+	review?: string,
 ) {
 	const denied = requireScope(actor, "reimbursements:write");
 	if (denied) return denied;
@@ -464,6 +471,7 @@ export async function setMyPaymentStatusTool(
 		actor,
 		expectedRemainingMinor,
 		reviewedShareId,
+		review,
 	);
 	if (result.err) return writeError(result.val.cause, "se actualizó el reembolso");
 	if (!result.val || !("kind" in result.val) || result.val.kind !== "updated") {
@@ -840,10 +848,13 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 			"El monto supera la deuda pendiente o la selección contiene gastos que no puedes pagar.",
 			"INSUFFICIENT_BALANCE",
 		);
-	return mcpSuccess("Reembolso registrado.", {
-		payment: result.payment,
-		replayed: result.replayed,
-	});
+	return mcpSuccess(
+		result.replayed ? alreadyRecordedMessage(result.payment) : "Reembolso registrado.",
+		{
+			payment: result.payment,
+			replayed: result.replayed,
+		},
+	);
 }
 
 /** Recording this payment would leave that money unused, so it may be the same transfer. */

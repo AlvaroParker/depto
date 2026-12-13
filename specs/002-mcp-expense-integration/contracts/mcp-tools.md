@@ -14,15 +14,15 @@ older payments where possible and marks their `evidence` separately from `record
   on that original expense. A proof attached directly to a transfer is available only to its payer
   and recipient while they are active members. Applying the transfer elsewhere does not move the
   original expense's proofs.
-- `set_my_payment_status` and `mark_my_payment_paid_with_proof` accept `shareId` and
-  `expectedRemainingMinor`, and return `SHARE_CHANGED`, with nothing written, when the caller's share
-  is another one or owes a different amount. **Send both.** See
-  [reviewed shares](#reviewed-shares) for calls that omit them.
+- For `set_my_payment_status` and `mark_my_payment_paid_with_proof`, read the caller's share with
+  `get_expense` and send `shareId`, `expectedRemainingMinor` and `paymentReview`. A stale review returns
+  `SHARE_CHANGED` without changing the payment. See [reviewed shares](#reviewed-shares).
 - `get_my_debt_breakdown` adds `shareId` to each expense, so it can be sent back when paying it.
 - `record_reimbursement` accepts `paidOn`, the day the money moved. Send it only when the user states
   it. Omitting it keeps the request hash, so earlier retries still match.
 - Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
-  of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it.
+  of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it. When
+  `unsupportedCurrency` is true, preserve the historical numbers without displaying them as pesos.
 - `preview_pay_all_my_debt` includes `unapplied`. When present, show that money to the payer and
   confirm this is a separate transfer. A change to the unused amount or the transfers it came
   from invalidates a pending confirmation. Replays still use the original token.
@@ -193,22 +193,34 @@ exact reimbursements still replay with their original confirmation or idempotenc
 
 - Scope: `reimbursements:write`
 - Annotation: not read-only, potentially destructive when reverting, idempotent
-- Input: `expenseId`, `status: paid|pending`, and the [reviewed share](#reviewed-shares): optional `shareId` and `expectedRemainingMinor`. Reopening a payment while expecting a positive amount returns `SHARE_CHANGED`, because a paid share owes zero.
+- Input: `expenseId`, `status: paid|pending`, and the [reviewed share](#reviewed-shares). Reopening a payment while expecting a positive amount returns `SHARE_CHANGED`, because a paid share owes zero.
 - Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again reuses fully available funds only when reopening was the last release. A simultaneous or later manual release, correction or void prevents automatic reuse. So does editing an open share's amount after reopening it, even if the amount is changed back.
 
 #### Reviewed shares
 
-Correcting who paid an expense, or its amounts, replaces its shares. `shareId` therefore identifies both the creditor and the original amount, and `expectedRemainingMinor` what was still owed. Take them from `get_expense` (`shares[].id`, `remainingMinor`) or `get_my_debt_breakdown` (`shareId`, `shareAmountMinor`). Both are checked again in the transaction that writes.
+Read the caller's share in `get_expense`. Send its `id` as `shareId`, its `remainingMinor` as
+`expectedRemainingMinor`, and its `paymentReview` unchanged. Show the recipient and the effect
+of changing status. `paymentEffect.kind` identifies a new payment (`record`), reusing previously
+recorded money (`reuse`), or freeing money from the expense (`release`). `amountMinor` is the
+amount this action affects. Attaching a proof to an already paid share changes only its proof.
 
-Both fields are optional, so clients with earlier definitions keep working. Without `shareId`, the caller's current share is used only if the caller has never owed that expense to someone else. Otherwise nothing says which creditor the user approved, and the call returns `SHARE_CHANGED` until it includes `shareId`. This is the one earlier call that stops working.
+The three inputs are optional for older clients. Without `shareId`, the share is accepted only
+while the caller has had one creditor for this expense. After a release or proof replacement,
+`paymentEffect.requiresReview` is true and the current `paymentReview` is required. A matching
+share ID and balance alone cannot identify a corrected payment. A changed expense description
+alone does not invalidate a review.
 
-After `SHARE_CHANGED`, read the expense again, show the user the recipient and amount, and ask for confirmation before sending the new values. Reading them requires `expenses:read`. A connection with only `reimbursements:write` cannot recover from this error alone.
+After `SHARE_CHANGED` or `PAYMENT_CHANGED`, read the expense again and ask for confirmation
+before sending the new values. The former covers an outdated review on arrival. The latter
+can occur while acquiring a file. The write checks the share, payment, proof and availability
+of reusable money in the same transaction. Reading the updated review requires `expenses:read`.
+A connection with only `reimbursements:write` cannot recover from this error alone.
 
 ### `mark_my_payment_paid_with_proof`
 
 - Scope: `reimbursements:write`
 - Annotation: not read-only, replaces the proof the share shows, not idempotent (each upload creates new metadata). Replaced proofs are kept.
-- Input: `expenseId`, exactly one of `proof` or `proofInline`, and the [reviewed share](#reviewed-shares): optional `shareId` and `expectedRemainingMinor`. Send zero to replace the proof of a share already paid. Without it, the amount owed when the call starts is used. The share must still owe exactly that when the proof is saved. A share reopened during the upload is not paid again, and one paid during the upload keeps its own proof.
+- Input: `expenseId`, exactly one of `proof` or `proofInline`, and the [reviewed share](#reviewed-shares). Send zero as `expectedRemainingMinor` to replace the proof of a share already paid. Without it, the amount owed when the call starts is used. The share must still owe exactly that when the proof is saved. A share reopened during the upload is not paid again, and one paid during the upload keeps its own proof.
 - After an uncertain result, read the expense before retrying. If the first call succeeded, the share is paid and a retry with the earlier positive amount returns `SHARE_CHANGED`.
 - Output: resolved share, paid state, and safe proof metadata.
 - File metadata: `_meta["openai/fileParams"]` declares the proof descriptor fields.

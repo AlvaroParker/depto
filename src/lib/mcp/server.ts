@@ -146,6 +146,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const expectedRemainingMinor = ExpectedRemainingSchema.optional().describe(
 		"remainingMinor de la parte que el usuario revisó; 0 si ya estaba pagada. Si la parte ya debe otro monto, no se registra nada y se devuelve SHARE_CHANGED.",
 	);
+	const paymentReview = z
+		.string()
+		.min(1)
+		.max(2048)
+		.optional()
+		.describe(
+			"paymentReview de tu parte en get_expense. Envíalo sin cambios tras confirmar el monto, el destinatario y el efecto de cambiar el estado (paymentEffect) o reemplazar el comprobante.",
+		);
 	const reviewedShareId = z
 		.string()
 		.min(1)
@@ -311,12 +319,13 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"set_my_payment_status",
 		"reimbursements:write",
-		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente deja el pago sin aplicar a este gasto; el pago y su comprobante se conservan en el historial. No mueve dinero. Envía shareId y expectedRemainingMinor de la parte que el usuario revisó. Si devuelve SHARE_CHANGED, consulta el gasto y pide confirmar otra vez.",
+		"Marca tu parte como pagada o pendiente. No mueve dinero. Explica cuánto se registrará, se volverá a aplicar o quedará sin aplicar según paymentEffect. El historial conserva el pago y su comprobante. Envía shareId, expectedRemainingMinor y paymentReview de get_expense. Si devuelve SHARE_CHANGED, consulta el gasto y pide confirmar otra vez.",
 		{
 			expenseId,
 			status: z.enum(["paid", "pending"]),
 			shareId: reviewedShareId,
 			expectedRemainingMinor,
+			paymentReview,
 		},
 		{ share: ShareSchema },
 		(input) =>
@@ -326,14 +335,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				actor,
 				input.expectedRemainingMinor,
 				input.shareId,
+				input.paymentReview,
 			),
 		destructive,
 	);
 	register(
 		"mark_my_payment_paid_with_proof",
 		"reimbursements:write",
-		"Marca la parte del usuario conectado como pagada y reemplaza el comprobante que muestra; los anteriores se conservan. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB. Envía shareId y expectedRemainingMinor de la parte que el usuario revisó. Si devuelve SHARE_CHANGED, consulta el gasto y pide confirmar otra vez.",
-		{ expenseId, shareId: reviewedShareId, expectedRemainingMinor, ...proofInput },
+		"Marca tu parte como pagada y adjunta un comprobante visible para el hogar. Si ya estaba pagada, solo cambia el archivo visible y conserva los anteriores. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB. Envía shareId, expectedRemainingMinor y paymentReview de get_expense. Ante SHARE_CHANGED o PAYMENT_CHANGED, consulta el gasto y pide confirmar otra vez.",
+		{ expenseId, shareId: reviewedShareId, expectedRemainingMinor, paymentReview, ...proofInput },
 		{ share: ShareSchema },
 		(input) =>
 			handlers.markMyPaymentPaidWithProofTool(
@@ -342,6 +352,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				actor,
 				input.expectedRemainingMinor,
 				input.shareId,
+				input.paymentReview,
 			),
 		{ ...destructive, fileParams: ["proof"], idempotent: false },
 	);
@@ -429,7 +440,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"record_reimbursement",
 		"reimbursements:write",
-		"Registra un monto exacto en CLP del usuario conectado. Usa expenseIds para priorizar gastos específicos u omítelos para pagar primero los más antiguos. Permite pagos parciales y comprobante opcional. Reutiliza la misma clave al reintentar.",
+		"Registra un monto exacto en CLP del usuario conectado. Revisa unappliedMinor en get_my_debt_breakdown y confirma que es otra transferencia si ya hay dinero sin aplicar. Usa expenseIds para priorizar gastos específicos u omítelos para pagar primero los más antiguos. Permite pagos parciales y comprobante opcional. Reutiliza la misma clave al reintentar.",
 		{ ...RecordReimbursementSchema.shape, ...proofInput },
 		{ payment: ReimbursementResultSchema, replayed: z.boolean() },
 		(input) => handlers.recordReimbursementTool(input, input.proof ?? input.proofInline, actor),

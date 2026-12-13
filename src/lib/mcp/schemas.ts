@@ -29,6 +29,24 @@ const ProofSchema = FileMetadataSchema.extend({
 	uploadedByUserId: z.string(),
 });
 export const ShareSchema = z.object({
+	paymentReview: z
+		.string()
+		.optional()
+		.describe(
+			"Confirmación de esta parte en get_expense. Reenvíala sin cambios al modificar el pago.",
+		),
+	paymentEffect: z
+		.object({
+			kind: z
+				.enum(["record", "reuse", "release"])
+				.describe(
+					"Al cambiar el estado, record registra un pago nuevo, reuse vuelve a aplicar dinero ya registrado y release deja dinero sin aplicar.",
+				),
+			amountMinor: money,
+			revision: z.number().int().nonnegative(),
+			requiresReview: z.boolean(),
+		})
+		.optional(),
 	reimbursedMinor: money,
 	remainingMinor: money,
 	id: z.string(),

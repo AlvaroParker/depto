@@ -9,7 +9,7 @@ export const PAYMENT_CHANGED = {
 export const PAYMENT_REVIEW_HEADER = "x-payment-review";
 
 /** Public values from the displayed share. Only the server knows the underlying object key. */
-export function paymentReview(share: ExpenseShare) {
+export function paymentReview({ paymentEffect, ...share }: ExpenseShare) {
 	return encodeURIComponent(
 		JSON.stringify([
 			share.id,
@@ -19,8 +19,18 @@ export function paymentReview(share: ExpenseShare) {
 			share.status,
 			share.paidAt,
 			share.paymentProof?.uploadedAt,
+			...(paymentEffect
+				? [paymentEffect.revision, paymentEffect.kind, paymentEffect.amountMinor]
+				: []),
 		]),
 	);
+}
+
+/** Before the first correction, a pre-ledger client can still identify a payment by its share. */
+export function matchesPaymentReview(share: ExpenseShare, review: string | null | undefined) {
+	if (review != null && review === paymentReview(share)) return true;
+	if (share.paymentEffect?.requiresReview) return false;
+	return review == null || review === paymentReview({ ...share, paymentEffect: undefined });
 }
 /** This request stopped before storing a payment or changing its proof. */
 export const PAYMENT_PROOF_NOT_SAVED = {
@@ -41,7 +51,7 @@ export const SHARE_CHANGED_CODE = "SHARE_CHANGED";
 /** Editing an expense's amounts replaces its shares, so a page opened earlier may hold an old ID. */
 export const SHARE_NOT_FOUND_CODE = "SHARE_NOT_FOUND";
 export const SHARE_CHANGED_MESSAGE =
-	"No registramos ningún pago porque el monto pendiente cambió. Revisa el monto actualizado y confirma otra vez.";
+	"No registramos ningún pago. Cambió el saldo o el pago disponible. Revisa qué se registrará y confirma otra vez.";
 
 export type PaymentProofContentType = (typeof PAYMENT_PROOF_CONTENT_TYPES)[number];
 

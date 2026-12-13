@@ -1,7 +1,7 @@
 import "server-only";
 
 import { Ok, type Result } from "ts-results";
-import { paymentReview } from "@/lib/const/payment-proofs";
+import { matchesPaymentReview, paymentReview } from "@/lib/const/payment-proofs";
 import {
 	findShareByExpenseAndParticipant,
 	hadOtherCreditor,
@@ -29,6 +29,7 @@ export async function resolveReviewedShare(
 	expenseId: string,
 	actor: MemberActor,
 	reviewedShareId?: string,
+	review?: string,
 ): Promise<
 	Result<{ kind: "current"; share: ExpenseShare } | { kind: "changed" | "not_found" }, DbError>
 > {
@@ -36,6 +37,7 @@ export async function resolveReviewedShare(
 	if (found.err) return found;
 	const share = found.val;
 	if (!share) return Ok({ kind: "not_found" });
+	if (!matchesPaymentReview(share, review)) return Ok({ kind: "changed" });
 	if (reviewedShareId !== undefined)
 		return Ok(share.id === reviewedShareId ? { kind: "current", share } : { kind: "changed" });
 	if (!share.paidToParticipantId) return Ok({ kind: "current", share });
@@ -55,8 +57,9 @@ export async function setActorPaymentStatus(
 	actor: MemberActor,
 	expectedRemainingMinor?: number,
 	reviewedShareId?: string,
+	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
-	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId);
+	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review);
 	if (reviewed.err) return reviewed;
 	if (reviewed.val.kind !== "current") return Ok({ kind: reviewed.val.kind });
 	const result = await updateShareStatus(

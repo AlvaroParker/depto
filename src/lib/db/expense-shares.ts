@@ -1,15 +1,17 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
+import { paymentEffect, paymentStateSql } from "./payment-review";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
-import { paymentReview } from "@/lib/const/payment-proofs";
+import { matchesPaymentReview } from "@/lib/const/payment-proofs";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
 
 interface ShareRow {
+	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
 	expense_amount_minor: number;
@@ -56,6 +58,7 @@ export type ShareMutation =
 
 /** Server-side snapshot taken before reading the file. The R2 key stays on the server. */
 export interface PaymentProofTarget {
+	paymentState: string;
 	share: ExpenseShare;
 	payerId: string;
 	proofKey: string | null;
@@ -76,6 +79,7 @@ export type OpenShareAmountMutation =
 
 const SHARE_SELECT = `
 	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
+	       ${paymentStateSql("s")} AS payment_state,
 	       s.paid_at, s.marked_by_user_id, p.id AS participant_id,
 	       p.name AS participant_name, p.slug AS participant_slug,
 	       p.sort_order AS participant_sort_order,
@@ -136,6 +140,7 @@ function mapStoredProof(row: ShareRow): StoredPaymentProof | null {
 function mapShare(row: ShareRow): ExpenseShare {
 	const proof = mapStoredProof(row);
 	return {
+		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
 		paidAt: row.paid_at,
@@ -174,7 +179,12 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
 	return {
 		kind: "allowed",
-		target: { share: mapShare(row), payerId: row.expense_payer_id, proofKey: row.proof_object_key },
+		target: {
+			share: mapShare(row),
+			paymentState: row.payment_state,
+			payerId: row.expense_payer_id,
+			proofKey: row.proof_object_key,
+		},
 	};
 }
 
@@ -193,13 +203,14 @@ const OWN_LIVE_SHARE = `id = ? AND participant_id = ? AND share_amount_minor > 0
 const REVIEWED_SHARE = `${OWN_LIVE_SHARE} AND paid_to_participant_id = ?
 	AND status = ? AND status != 'settled'
 	AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
+	AND ${paymentStateSql("expense_shares")} = ?
 	AND (SELECT object_key FROM expense_share_payment_proofs
 	     WHERE share_id = expense_shares.id) IS ?`;
 
 function reviewedShareParams(
 	householdId: string,
 	actor: ShareMutationActor,
-	{ share, payerId, proofKey }: PaymentProofTarget,
+	{ share, payerId, proofKey, paymentState }: PaymentProofTarget,
 ) {
 	return [
 		share.id,
@@ -210,6 +221,7 @@ function reviewedShareParams(
 		share.shareAmountMinor,
 		share.remainingMinor,
 		share.paidAt,
+		paymentState,
 		proofKey,
 	];
 }
@@ -329,7 +341,7 @@ export async function updateShareStatus(
 		const { share } = access.target;
 		if (expectedRemainingMinor !== undefined && share.remainingMinor !== expectedRemainingMinor)
 			return { kind: "changed" };
-		if (review !== undefined && paymentReview(share) !== review) return { kind: "changed" };
+		if (!matchesPaymentReview(share, review)) return { kind: "changed" };
 		const reviewed = reviewedShareParams(householdId, actor, access.target);
 		const timestamp = now.toISOString();
 		const ownShare = [id, actor.participantId, householdId];

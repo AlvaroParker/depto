@@ -243,6 +243,13 @@ export type ExpenseQuery = z.infer<typeof ExpenseListQueryWithStateSchema>;
 export type ShareStatus = "settled" | "pending" | "paid";
 
 export interface ExpenseShare {
+	/** What changing payment status would do at this revision of the share. */
+	paymentEffect?: {
+		kind: "record" | "reuse" | "release";
+		amountMinor: number;
+		revision: number;
+		requiresReview: boolean;
+	};
 	reimbursedMinor?: number;
 	remainingMinor?: number;
 	id: string;

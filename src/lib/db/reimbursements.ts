@@ -4,7 +4,7 @@ import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
-import { HAS_FOREIGN_DEBT } from "./payment-currency";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
 import { similarCandidatesSql, unappliedMoneySql } from "./transfer-warnings";
 import type { MemberActor } from "@/lib/types/actor";
@@ -35,6 +35,31 @@ export async function expenseReimbursements(database: D1Database, id: string) {
 	return rows.results.map((row) =>
 		ExpenseReimbursementSchema.parse({ ...row, proofAttached: Boolean(row.proofAttached) }),
 	);
+}
+
+/** Private attachments for the two parties. Never put their metadata in the household share DTO. */
+export function findAppliedTransferProofs(
+	actor: MemberActor,
+	expenseId: string,
+	database = getDatabase(),
+) {
+	return safeDbCall(async () => {
+		const proofs = await database
+			.prepare(
+				`SELECT DISTINCT a.share_id AS shareId, r.id AS transferId, p.id, p.filename
+			 FROM reimbursement_allocations a
+			 JOIN expenses e ON e.id = a.expense_id AND e.household_id = ?1 AND e.deleted_at IS NULL
+			 JOIN reimbursements r ON r.id = a.reimbursement_id AND r.household_id = e.household_id
+			 JOIN reimbursement_proofs p ON p.reimbursement_id = r.id AND p.expense_id IS NULL
+			 WHERE a.expense_id = ?2 AND a.reversed_at IS NULL AND r.voided_at IS NULL
+			   AND ?3 IN (r.debtor_id, r.creditor_id)
+			   AND ?3 = (${activeParticipantIdSql("?1", "?4")})
+			 ORDER BY p.id DESC`,
+			)
+			.bind(actor.householdId, expenseId, actor.participantId, actor.userId)
+			.all<{ shareId: string; transferId: string; id: number; filename: string }>();
+		return proofs.results;
+	});
 }
 
 /** Only the two parties can read the transfer file. Share files stay with their own expense. */
@@ -122,10 +147,11 @@ export async function lookupReimbursement(
 	const row = await database
 		.prepare(
 			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,paid_on AS paidOn,voided_at AS voidedAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached,
-			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=reimbursements.id) AS unappliedMinor,
+			 ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
+			 (SELECT t.unapplied_minor FROM reimbursement_totals t WHERE t.reimbursement_id=r.id) AS unappliedMinor,
 			 (SELECT json_group_array(json_object('expenseId',a.expense_id,'shareId',a.share_id,'amountMinor',a.amount_minor,'remainingMinor',a.remaining_minor,'releasedAt',a.reversed_at))
-			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=reimbursements.id AND applied_at IS NULL ORDER BY id) a) AS allocations
-			 FROM reimbursements WHERE user_id=?1 AND idempotency_key=?2
+			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=r.id AND applied_at IS NULL ORDER BY id) a) AS allocations
+			 FROM reimbursements r WHERE user_id=?1 AND idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
 		.bind(userId, key, householdId)
@@ -133,6 +159,7 @@ export async function lookupReimbursement(
 			allocations: string;
 			household_id: string;
 			proofAttached: number;
+			unsupportedCurrency: number;
 			request_hash: string;
 		}>();
 	if (!row) return null;
@@ -144,6 +171,7 @@ export async function lookupReimbursement(
 		payment: ReimbursementResultSchema.parse({
 			...row,
 			proofAttached: Boolean(row.proofAttached),
+			unsupportedCurrency: row.unsupportedCurrency ? true : undefined,
 			allocations: JSON.parse(row.allocations),
 		}),
 	} as const;
