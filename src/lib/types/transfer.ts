@@ -12,7 +12,9 @@ import {
 type ExpenseReimbursement = z.infer<typeof ExpenseReimbursementSchema>;
 
 /** On the web, whoever records the transfer states the day it was made in Chile. */
-export const RecordTransferSchema = RecordReimbursementSchema.extend({
+export const RecordTransferSchema = RecordReimbursementSchema.omit({
+	confirmedUnappliedMinor: true,
+}).extend({
 	confirmationToken: z.string().min(1).max(128),
 	paidOn: TransferDateSchema,
 });

@@ -6,7 +6,7 @@ import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
-import { similarCandidatesSql, unappliedMoneySql } from "./transfer-warnings";
+import { similarCandidatesSql, unappliedAmountSql, unappliedMoneySql } from "./transfer-warnings";
 import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
@@ -134,6 +134,28 @@ export function findExpensePaymentProof(
 }
 
 /**
+ * Check the recipient and the money already sent before acquiring any proof. Former members
+ * can still be owed money. The write rechecks the currency and unused amount in its transaction.
+ */
+export function findReimbursementTarget(
+	actor: MemberActor,
+	creditorId: string,
+	database = getDatabase(),
+) {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT ${HAS_FOREIGN_DEBT} AS unsupported,
+				    ${unappliedAmountSql("?1", "?2", "?3")} AS unappliedMinor
+				 FROM participants WHERE household_id = ?1 AND id = ?3
+				   AND ?2 = (${activeParticipantIdSql("?1", "?4")})`,
+			)
+			.bind(actor.householdId, actor.participantId, creditorId, actor.userId)
+			.first<{ unsupported: number; unappliedMinor: number }>(),
+	);
+}
+
+/**
  * Replays a recorded payment for the same key, with the amounts it was first applied to even if
  * they were released or voided since. A key first used in another household is a conflict, so
  * retries never cross the household boundary or reveal another household's payment.
@@ -143,7 +165,7 @@ export function findExpensePaymentProof(
 export async function lookupReimbursement(
 	householdId: string,
 	userId: string,
-	key: string,
+	request: Pick<z.infer<typeof RecordReimbursementSchema>, "idempotencyKey" | "paidOn">,
 	hash: string,
 	database = getDatabase(),
 ) {
@@ -158,16 +180,22 @@ export async function lookupReimbursement(
 			 WHERE r.user_id=?1 AND r.idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
-		.bind(userId, key, householdId)
+		.bind(userId, request.idempotencyKey, householdId)
 		.first<{
 			allocations: string;
 			household_id: string;
+			paidOn: string | null;
 			proofAttached: number;
 			unsupportedCurrency: number;
 			request_hash: string;
 		}>();
 	if (!row) return null;
-	if (row.household_id !== householdId || row.request_hash !== hash) {
+	// Keep the MCP hash readable by the previous Worker. Only this Worker understands paid_on.
+	if (
+		row.household_id !== householdId ||
+		row.request_hash !== hash ||
+		row.paidOn !== (request.paidOn ?? null)
+	) {
 		return { kind: "conflict" } as const;
 	}
 	return {
@@ -210,7 +238,7 @@ export async function recordReimbursement(
 		? `AND ${balance("?2", "?3")} = ?15 AND ${balance("?3", "?2")} = ?16
 		AND ${unappliedMoneySql("?1", "?2", "?3")} IS ?17
 		AND (SELECT json_group_array(id) FROM (${similarCandidatesSql("?8", "?14")})) = ?18`
-		: "";
+		: `AND ${unappliedAmountSql("?1", "?2", "?3")} = ?15`;
 	const statements = [
 		// Even a selected payment reports the pair's remaining debt. Gate the whole payment
 		// before ranking any shares, including those outside the selection.
@@ -240,7 +268,7 @@ export async function recordReimbursement(
 							reviewed.review.unapplied && JSON.stringify(reviewed.review.unapplied),
 							JSON.stringify(reviewed.candidateIds),
 						]
-					: []),
+					: [input.confirmedUnappliedMinor ?? 0]),
 			),
 		database
 			.prepare(
@@ -313,7 +341,7 @@ export async function recordReimbursement(
 		const existing = await lookupReimbursement(
 			actor.householdId,
 			actor.userId,
-			input.idempotencyKey,
+			input,
 			hash,
 			database,
 		);
@@ -322,19 +350,19 @@ export async function recordReimbursement(
 			return { kind: "insufficient_balance" } as const;
 		throw cause;
 	}
-	const saved = await lookupReimbursement(
-		actor.householdId,
-		actor.userId,
-		input.idempotencyKey,
-		hash,
-		database,
-	);
+	const saved = await lookupReimbursement(actor.householdId, actor.userId, input, hash, database);
 	if (!recorded) {
 		if (saved) return { ...saved, replayed: true };
 		// Like a mismatch in the ordered lines, a failed review needs the current balance.
-		return reviewed
-			? ({ kind: "insufficient_balance" } as const)
-			: ({ kind: "unsupported_currency" } as const);
+		if (reviewed) return { kind: "insufficient_balance" } as const;
+		// The insert already refused the payment. Explain which condition needs attention now.
+		const foreign = await database
+			.prepare(`SELECT ${HAS_FOREIGN_DEBT} AS blocked`)
+			.bind(...scopedParticipants)
+			.first<number>("blocked");
+		return foreign
+			? ({ kind: "unsupported_currency" } as const)
+			: ({ kind: "confirmation_required" } as const);
 	}
 	if (!saved || saved.kind !== "recorded") throw new Error("No se pudo leer el pago registrado.");
 	return { ...saved, replayed: false };

@@ -18,6 +18,17 @@ export function similarCandidatesSql(amount: string, paidOn: string) {
 		ORDER BY created_at DESC, id`;
 }
 
+function unappliedFrom(household: string, debtor: string, creditor: string) {
+	return `FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+	  WHERE r.household_id = ${household} AND r.debtor_id = ${debtor}
+	    AND r.creditor_id = ${creditor} AND t.unapplied_minor > 0 AND NOT ${HAS_FOREIGN_ALLOCATION}`;
+}
+
+/** Individual payments and exact MCP confirmations review the available amount, including zero. */
+export function unappliedAmountSql(household: string, debtor: string, creditor: string) {
+	return `(SELECT COALESCE(SUM(t.unapplied_minor), 0) ${unappliedFrom(household, debtor, creditor)})`;
+}
+
 /**
  * What `debtor` already sent `creditor` that no expense uses, as the JSON text of `UnappliedMoney`,
  * or NULL when there is none. It matches `findUnappliedMoney`, so a write can compare it with
@@ -30,9 +41,7 @@ export function unappliedMoneySql(household: string, debtor: string, creditor: s
 	) END
 	FROM (
 	  SELECT r.id, t.unapplied_minor
-	  FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
-	  WHERE r.household_id = ${household} AND r.debtor_id = ${debtor}
-	    AND r.creditor_id = ${creditor} AND t.unapplied_minor > 0 AND NOT ${HAS_FOREIGN_ALLOCATION}
+	  ${unappliedFrom(household, debtor, creditor)}
 	  ORDER BY r.created_at, r.id
 	)
 )`;

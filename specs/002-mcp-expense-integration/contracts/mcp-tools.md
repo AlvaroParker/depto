@@ -19,9 +19,15 @@ older payments where possible and marks their `evidence` separately from `record
   `SHARE_CHANGED` without changing the payment. See [reviewed shares](#reviewed-shares).
 - `get_my_debt_breakdown` adds `shareId` to each expense, so it can be sent back when paying it.
 - `record_reimbursement` accepts `paidOn`, the day the money moved, through today in Santiago. Send
-  it only when the user states it. Omitting it keeps the request hash, so earlier retries still match.
+  it only when the user states it. Retry with the same date or with no date if it was omitted.
+  The stored date is checked separately so the previous Worker can still recognize the request.
   `remainingMinor` is the historical balance just after payment. `appliedMinor` and `heldMinor` are
   the current amounts applied to active expenses and reserved for deleted expenses respectively.
+- Before a new `record_reimbursement`, read `get_my_debt_breakdown` with `direction: owed_by_caller`.
+  If `unappliedMinor` is positive, show it and ask whether the user made a separate transfer. Only
+  then copy it to `confirmedUnappliedMinor`. Omitting the field confirms zero. A mismatch returns
+  `CONFIRMATION_REQUIRED` without recording the payment. Check the balance again with `expenses:read`
+  before reconfirming. A committed retry does not need the acknowledgment.
 - Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
   of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it. When
   `unsupportedCurrency` is true, preserve the historical numbers without displaying them as pesos.
@@ -589,6 +595,8 @@ importes antes y después del descuento global y las partes individuales. Usa `g
 para abrir el gasto y `read_expense_file` para ver el archivo si existe.
 
 `record_reimbursement` registra un importe exacto entre el usuario conectado y otro participante.
+Si queda dinero sin aplicar, confirma que el usuario hizo otra transferencia y envía el monto
+ya revisado en `confirmedUnappliedMinor`. Si cambia, vuelve a consultar y pide confirmación.
 Con `expenseIds` asigna en el orden indicado. Sin selección usa primero los gastos más antiguos.
 Rechaza la operación completa si excede el saldo elegible. Devuelve lo aplicado y lo pendiente por
 parte, además del saldo total con esa persona al registrar el pago. Repite la misma clave en

@@ -24,6 +24,11 @@ hiciste otra transferencia. Reintentar un pago ya registrado con la misma confir
 `created_at` es el momento en que se registró el pago. `paid_on` es el día en que se movió el dinero
 y solo existe si alguien lo indicó. Depto nunca lo estima.
 
+Para registrar un monto exacto por MCP, revisa el dinero sin aplicar en `get_my_debt_breakdown`
+con `direction: owed_by_caller`. Si el usuario confirma otra transferencia, envía ese monto en
+`confirmedUnappliedMinor`. Omitirlo equivale a confirmar cero. Si cambió, Depto rechaza el pago
+y pide una nueva revisión. Reintentar la misma operación ya registrada devuelve el pago original.
+
 ## Liberar no es anular
 
 - **Liberar** deja de aplicar la transferencia a un gasto. Ocurre al volver una parte a pendiente o
@@ -156,6 +161,11 @@ La versión `f8824b12` es la más antigua a la que puedes volver. Reconoce el re
 `applied_at IS NULL` y limita los comprobantes de transferencia a las dos partes. Versiones
 anteriores pueden incluir archivos privados en las descargas de otros administradores, permitir
 que otros integrantes los lean por MCP o contar dos veces un monto reasignado al reintentar.
+
+El Worker anterior reconoce los reintentos de pagos exactos por MCP aunque se hayan registrado
+con fecha. No conoce `paidOn` ni `confirmedUnappliedMinor`, así que no los comprueba y los pagos
+que registra no tienen fecha de movimiento. El Worker nuevo compara la fecha por separado.
+Si una clave ya se usó con otra fecha o sin ella, revisa el registro antes de intentar otro pago.
 
 Aplica la migración antes de publicar el Worker nuevo:
 

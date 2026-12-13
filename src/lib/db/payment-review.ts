@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { ExpenseShare } from "@/lib/types/expense";
-import { unappliedMoneySql } from "./transfer-warnings";
+import { unappliedAmountSql } from "./transfer-warnings";
 
 /**
  * Allocations and proofs are retained, and an allocation can be released only once.
@@ -22,11 +22,11 @@ export function paymentStateSql(
 			? "NULL"
 			: `CASE WHEN ${share}.status = 'pending'
 		        ${viewer === "participant" ? `AND ${share}.participant_id = ?` : ""}
-		        THEN COALESCE(json_extract(${unappliedMoneySql(
+		        THEN ${unappliedAmountSql(
 							`(SELECT household_id FROM expenses WHERE id = ${share}.expense_id)`,
 							`${share}.participant_id`,
 							`${share}.paid_to_participant_id`,
-						)}, '$.amountMinor'), 0) END`;
+						)} END`;
 	return `json_array(
 		(SELECT COUNT(*) FROM reimbursement_allocations a WHERE a.share_id = ${share}.id),
 		(SELECT COUNT(a.reversed_at) FROM reimbursement_allocations a WHERE a.share_id = ${share}.id),

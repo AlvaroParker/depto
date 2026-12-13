@@ -160,9 +160,9 @@ describe("bulk payment dashboard", () => {
 		mocks.payAllDebt.mockResolvedValue(
 			Ok({
 				amountPaidMinor: 100_000,
-				appliedMinor: 60_000,
+				appliedMinor: 40_000,
 				evidence: "reconstructed_unverified",
-				heldMinor: 0,
+				heldMinor: 20_000,
 				paidAt: "2026-07-12T15:00:00.000Z",
 				paidExpenseCount: 6,
 				paidToParticipant: debt.participant,
@@ -181,7 +181,7 @@ describe("bulk payment dashboard", () => {
 		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
-			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto.",
+			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto. Hay $20.000 reservados para gastos eliminados.",
 		);
 	});
 

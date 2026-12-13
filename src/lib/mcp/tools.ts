@@ -41,7 +41,7 @@ import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-pa
 import { bulkPaymentChangedMessage } from "@/lib/util/bulk-payments";
 import { validatePaymentProofMetadata } from "@/lib/util/payment-proofs";
 import { DebtInputSchema, ReportInputSchema } from "./schemas";
-import { findActiveParticipants, findHouseholdParticipant } from "@/lib/db/participants";
+import { findActiveParticipants } from "@/lib/db/participants";
 import { DRAFT_PUBLISH_SCOPES, DRAFT_READ_SCOPES, DRAFT_WRITE_SCOPES } from "@/lib/oauth/constants";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import {
@@ -84,6 +84,7 @@ import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-sear
 
 import {
 	lookupReimbursement,
+	findReimbursementTarget,
 	recordReimbursement,
 	findExpensePaymentProof,
 	findReimbursementProof,
@@ -796,16 +797,9 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 			amount: data.amountMinor,
 			expenses: data.expenseIds ?? null,
 			proof: descriptor && "file_id" in descriptor ? descriptor.file_id : (descriptor ?? null),
-			// Omitted when absent, so requests first sent before this field existed still match.
-			paidOn: data.paidOn,
 		}),
 	);
-	const existing = await lookupReimbursement(
-		actor.householdId,
-		actor.userId,
-		data.idempotencyKey,
-		hash,
-	);
+	const existing = await lookupReimbursement(actor.householdId, actor.userId, data, hash);
 	const conflict = () => mcpBusinessError("La clave ya se usó con otros datos.", "CONFLICT");
 	if (existing)
 		return existing.kind === "conflict"
@@ -814,9 +808,16 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 					payment: existing.payment,
 					replayed: true,
 				});
-	const target = await findHouseholdParticipant(actor.householdId, data.paidToParticipantId);
+	const confirmSeparate = () =>
+		mcpBusinessError(
+			"Revisa unappliedMinor en get_my_debt_breakdown para lo que debes a esta persona. Si el usuario confirma otra transferencia, repite con ese monto en confirmedUnappliedMinor y la misma clave.",
+			"CONFIRMATION_REQUIRED",
+		);
+	const target = await findReimbursementTarget(actor, data.paidToParticipantId);
 	if (target.err) return mcpBusinessError("No pudimos validar a la persona.");
 	if (!target.val) return mcpBusinessError("Selecciona a otra persona.", "INVALID_TARGET");
+	if (target.val.unsupported) return reimbursementError("unsupported_currency");
+	if (target.val.unappliedMinor !== (data.confirmedUnappliedMinor ?? 0)) return confirmSeparate();
 	let metadata: PaymentProofStorageMetadata | null = null;
 	if (descriptor) {
 		try {
@@ -852,6 +853,7 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 		await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
 	if (result.kind === "unsupported_currency") return reimbursementError(result.kind);
 	if (result.kind === "conflict") return conflict();
+	if (result.kind === "confirmation_required") return confirmSeparate();
 	if (result.kind === "insufficient_balance")
 		return mcpBusinessError(
 			"El monto supera la deuda pendiente o la selección contiene gastos que no puedes pagar.",

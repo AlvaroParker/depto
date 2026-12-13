@@ -122,9 +122,20 @@ describe("transfer ledger", () => {
 		).unwrap();
 	};
 
-	const pay = (amountMinor: number, idempotencyKey: string, expenseIds?: string[]) =>
+	const pay = (
+		amountMinor: number,
+		idempotencyKey: string,
+		expenseIds?: string[],
+		confirmedUnappliedMinor?: number,
+	) =>
 		recordReimbursement(
-			{ amountMinor, expenseIds, idempotencyKey, paidToParticipantId: CREDITOR },
+			{
+				amountMinor,
+				expenseIds,
+				idempotencyKey,
+				paidToParticipantId: CREDITOR,
+				confirmedUnappliedMinor,
+			},
 			ANA,
 			`hash:${amountMinor}`,
 			null,
@@ -356,7 +367,8 @@ describe("transfer ledger", () => {
 			expect((await updateActorOpenShareAmount(id, amount, ANA)).unwrap()).toMatchObject({
 				kind: "updated",
 			});
-		if (partialMinor) await pay(partialMinor, "after-edit");
+		if (partialMinor)
+			expect((await pay(partialMinor, "after-edit", [id], 3_000)).kind).toBe("recorded");
 		await mark(id, "paid", 3_000);
 		expect((await transferTotals()).at(0)).toMatchObject({ applied: 0, unapplied: 3_000 });
 		expect((await transferTotals()).at(-1)).toMatchObject({ applied: 3_000, source: "mark" });
@@ -392,7 +404,7 @@ describe("transfer ledger", () => {
 
 		// Paying part of it again differs from what was reopened, so it is a new transfer. The
 		// reopened money stays visible and lowers no debt.
-		await pay(500, "second");
+		expect((await pay(500, "second", [id], 2_000)).kind).toBe("recorded");
 		expect(await owed()).toBe(1_500);
 		await mark(id, "paid");
 		expect(await transferTotals()).toMatchObject([
@@ -620,6 +632,17 @@ describe("transfer ledger", () => {
 		});
 	});
 
+	it("rechecks a zero unapplied amount when another expense releases money during an exact payment", async () => {
+		const previous = await owe(3_000, true);
+		const id = await owe(3_000);
+		interleave(async () => {
+			expect((await mark(previous, "pending")).kind).toBe("updated");
+		});
+		expect(await pay(3_000, "exact", [id], 0)).toEqual({ kind: "confirmation_required" });
+		expect(await transferTotals()).toMatchObject([{ applied: 0, unapplied: 3_000 }]);
+		expect((await detail(id)).share.remainingMinor).toBe(3_000);
+	});
+
 	it("rechecks money released from a different expense before recording a new payment", async () => {
 		const previous = await owe(3_000, true);
 		const id = await owe(3_000);
@@ -786,7 +809,7 @@ describe("transfer ledger", () => {
 			const found = await lookupReimbursement(
 				ANA.householdId,
 				ANA.userId,
-				"snapshot",
+				{ idempotencyKey: "snapshot" },
 				"hash:3000",
 				state.database!,
 			);

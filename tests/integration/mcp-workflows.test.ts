@@ -907,7 +907,32 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(replay.structuredContent).toMatchObject({
 			share: { id: reviewed.id, status: "pending" },
 		});
-		await pay(2_000);
+		const separate = {
+			amountMinor: 2_000,
+			idempotencyKey: crypto.randomUUID(),
+			paidToParticipantId: "participant_camila",
+		};
+		const debt = await call(client, "get_my_debt_breakdown", {
+			counterpartyId: "participant_camila",
+			direction: "owed_by_caller",
+		});
+		expect(debt.structuredContent).toMatchObject({ debt: { unappliedMinor: 2_000 } });
+		for (const confirmedUnappliedMinor of [undefined, 1_500]) {
+			expect(
+				await client.callTool({
+					name: "record_reimbursement",
+					arguments: { ...separate, confirmedUnappliedMinor },
+				}),
+			).toMatchObject({ isError: true, structuredContent: { code: "CONFIRMATION_REQUIRED" } });
+		}
+		const confirmed = await call(client, "record_reimbursement", {
+			...separate,
+			confirmedUnappliedMinor: 2_000,
+		});
+		expect(confirmed.structuredContent).toMatchObject({ replayed: false });
+		expect((await call(client, "record_reimbursement", separate)).structuredContent).toMatchObject({
+			replayed: true,
+		});
 		const latest = await read();
 		expect(latest).toMatchObject({
 			id: reviewed.id,
@@ -949,6 +974,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			paidToParticipantId: "participant_camila",
 			amountMinor: 650,
 			idempotencyKey: "transfer-one",
+			paidOn: "2026-09-05",
 			proofInline,
 		};
 		const retries = await Promise.all([
@@ -966,6 +992,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(retries[0].structuredContent).toMatchObject({
 			payment: {
 				remainingMinor: 850,
+				paidOn: args.paidOn,
 				proofAttached: true,
 				allocations: [
 					{ expenseId: first.id, amountMinor: 500, remainingMinor: 0 },
@@ -1021,11 +1048,13 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(partial.structuredContent).toMatchObject({
 			payment: { remainingMinor: 800, allocations: [{ expenseId: third.id, remainingMinor: 450 }] },
 		});
-		const conflict = await client.callTool({
-			name: "record_reimbursement",
-			arguments: { ...args, amountMinor: 649 },
-		});
-		expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+		for (const changed of [{ amountMinor: 649 }, { paidOn: "2026-09-06" }, { paidOn: undefined }]) {
+			const conflict = await client.callTool({
+				name: "record_reimbursement",
+				arguments: { ...args, ...changed },
+			});
+			expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+		}
 		const reviewed = await previewPayAll(client);
 		expect(reviewed).toMatchObject({ expenseCount: 2, totalAmountMinor: 800 });
 		expect(

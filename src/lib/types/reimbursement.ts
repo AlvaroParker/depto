@@ -24,6 +24,15 @@ export const TransferDateSchema = ExpenseDateSchema.refine(
 export const RecordReimbursementSchema = z.object({
 	paidToParticipantId: z.string().min(1),
 	amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+	confirmedUnappliedMinor: z
+		.number()
+		.int()
+		.nonnegative()
+		.max(Number.MAX_SAFE_INTEGER)
+		.optional()
+		.describe(
+			"Dinero sin aplicar que revisaste con el usuario. Copia unappliedMinor de get_my_debt_breakdown solo si confirmó otra transferencia. Omitir equivale a cero.",
+		),
 	expenseIds: z
 		.array(z.string().min(1))
 		.min(1)

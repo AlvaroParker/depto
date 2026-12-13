@@ -141,6 +141,9 @@ export function ReleaseDialog({
 							Los {amount} siguen registrados como transferidos a {transfer.creditor.name}, pero
 							quedan sin aplicar hasta que los uses en otro gasto.
 						</li>
+						{share.remainingMinor === 0 ? (
+							<li>Si la parte tenía un comprobante, se conserva en el historial del gasto.</li>
+						) : null}
 					</ul>
 					<DialogActions
 						confirmLabel="Dejar de aplicar"
@@ -225,7 +228,12 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 						: ""}
 					Hazlo solo si el dinero nunca se movió. Si solo paga el gasto equivocado, usa «Dejar de
 					aplicar».
-					{transfer.proofs.length ? " El comprobante se conserva como antecedente." : ""}
+					{transfer.proofs.some((proof) => !proof.expenseId)
+						? " Se conservan los comprobantes de la transferencia."
+						: ""}
+					{byShare.size
+						? " Los comprobantes de las partes quedan en el historial de cada gasto."
+						: ""}
 				</p>
 				<DialogActions
 					confirmLabel="Anular transferencia"

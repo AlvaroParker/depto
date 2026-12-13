@@ -80,9 +80,14 @@ export function PersonalDebtOverview({
 					? " Hay dinero de ese pago sin aplicar."
 					: ` Quedan ${formatMoney(payment.unappliedMinor)} de ese pago sin aplicar.`
 				: "";
+		const held = payment.heldMinor
+			? unsupportedCurrency
+				? " Hay dinero reservado para gastos eliminados."
+				: ` Hay ${formatMoney(payment.heldMinor)} reservados para gastos eliminados.`
+			: "";
 		setSuccess(
 			payment.replayed
-				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since} El reintento no modificó los comprobantes. Revisa el pago en Transferencias.`
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since}${held} El reintento no modificó los comprobantes. Revisa el pago en Transferencias.`
 				: `Pago registrado: ${summary}`,
 		);
 		setSelectedDebt(null);

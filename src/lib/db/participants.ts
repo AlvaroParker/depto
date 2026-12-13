@@ -84,26 +84,6 @@ export async function findActiveParticipants(
 	});
 }
 
-/**
- * Any participant of the household, including former members. Debts owed to someone who left are
- * still payable, so payment targets use this rather than the current roster.
- */
-export async function findHouseholdParticipant(
-	householdId: string,
-	id: string,
-	database: D1Database = getDatabase(),
-): Promise<Result<Participant | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await database
-			.prepare(
-				`SELECT id, name, slug, sort_order FROM participants WHERE household_id = ? AND id = ?`,
-			)
-			.bind(householdId, id)
-			.first<ParticipantRow>();
-		return row ? mapParticipant(row) : null;
-	});
-}
-
 /** Current members plus former members who already hold a share of this expense. */
 export async function findParticipantsForExpense(
 	householdId: string,
