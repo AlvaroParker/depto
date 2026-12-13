@@ -426,7 +426,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"read_expense_file",
 		"expenses:read",
-		"Lee un recibo o comprobante privado. Para payment_proof usa shareId de get_expense o proofId de previousPaymentProofs. Para reimbursement_proof usa reimbursementId. Solo quien pagó o recibió la transferencia puede leer su archivo. Si no hay uno visible, devuelve el último comprobante de esa transferencia adjuntado a este gasto. Devuelve imágenes o un PDF incorporado sin enlaces públicos.",
+		"Lee un recibo o comprobante sin enlaces públicos. Todo el hogar puede ver los recibos y comprobantes de las partes. Para payment_proof usa shareId de get_expense o proofId de previousPaymentProofs. Para reimbursement_proof usa reimbursementId. Solo quien pagó o recibió la transferencia puede leer su archivo. Si no hay uno visible, devuelve el último comprobante de esa transferencia adjuntado a este gasto.",
 		{
 			expenseId,
 			kind: z.enum(["receipt", "payment_proof", "reimbursement_proof"]),
@@ -461,7 +461,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"pay_all_my_debt",
 		"reimbursements:write",
-		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante de imagen es opcional. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
+		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. Antes de adjuntar un comprobante, explica que es opcional y que todo el hogar podrá verlo en cada gasto y en el historial de pagos. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
 		{
 			paidToParticipantId,
 			confirmationToken: z

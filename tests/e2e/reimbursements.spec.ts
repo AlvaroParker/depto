@@ -27,7 +27,10 @@ test("marks a reimbursement paid and updates the dashboard", async ({ page }) =>
 	await expect(recentExpenseCard.getByText("Tu parte pagada", { exact: true })).toBeVisible();
 });
 
-test("pays every pending expense owed to one person from the dashboard", async ({ page }) => {
+test("pays every pending expense owed to one person from the dashboard", async ({
+	browser,
+	page,
+}) => {
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	await signIn(page, "alvaro");
 	const expenseUrls: string[] = [];
@@ -45,6 +48,9 @@ test("pays every pending expense owed to one person from the dashboard", async (
 	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();
 	const dialog = page.getByRole("dialog", { name: "Registrar pago a Camila" });
 	await expect(dialog.getByText(/gastos por un total/)).toBeVisible();
+	await expect(dialog.getByRole("button", { name: "Pegar imagen" })).toHaveAccessibleDescription(
+		/Todo el hogar podrá ver este archivo, incluso en el historial de pagos/,
+	);
 	await dialog.getByRole("button", { name: "Copiar datos bancarios" }).click();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
 		"Camila\n9.068.826-K\nCuenta Vista\n009068826\nBanco Estado\ncamila@example.com",
@@ -80,6 +86,28 @@ test("pays every pending expense owed to one person from the dashboard", async (
 			page.getByRole("link", { name: "Ver comprobante de pago de Alvaro" }),
 		).toBeVisible();
 	}
+
+	// The file stays on the expense after reopening, even for a member outside the payment.
+	await page.getByRole("button", { name: "Marcar pendiente: Alvaro" }).click();
+	await page.getByRole("button", { name: "Dejar pendiente" }).click();
+	await expect(page.getByRole("button", { name: "Marcar pagado: Alvaro" })).toBeVisible();
+	const other = await browser.newContext();
+	const viewer = await other.newPage();
+	await signIn(viewer, "trinidad");
+	await viewer.goto(page.url());
+	await viewer.getByText("Comprobantes anteriores (1)").click();
+	const previous = viewer.getByRole("link", { name: "Ver comprobante anterior pago.png" });
+	await expect(previous).toBeVisible();
+	const proof = await viewer.request.get((await previous.getAttribute("href"))!);
+	expect(proof.status()).toBe(200);
+	expect(await proof.body()).toEqual(Buffer.from(PNG_BYTES));
+	await other.close();
+
+	// Apply the existing bulk payment again. Do not leave unused money for the next payment.
+	await page.getByRole("button", { name: "Marcar pagado: Alvaro" }).click();
+	await expect(page.getByRole("dialog")).toContainText("Volveremos a aplicar");
+	await page.getByRole("button", { name: "Marcar pagado sin comprobante" }).click();
+	await expect(page.getByText("Reembolsado")).toBeVisible();
 });
 
 test("asks to confirm again when an expense changes during the payment review", async ({

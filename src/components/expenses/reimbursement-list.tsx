@@ -28,6 +28,7 @@ import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
+	SHARED_PAYMENT_PROOF_HINT,
 	PAYMENT_PROOF_UNCONFIRMED,
 	PAYMENT_REVIEW_HEADER,
 	paymentReview,
@@ -554,7 +555,7 @@ export function ReimbursementList({
 						accept={PAYMENT_PROOF_CONTENT_TYPES}
 						disabled={pending}
 						file={file}
-						hint="JPG, PNG o WebP · máximo 10 MB. Todo el hogar podrá ver este archivo."
+						hint={SHARED_PAYMENT_PROOF_HINT}
 						id="payment-proof"
 						onReadingChange={setReadingProof}
 						label={

@@ -15,6 +15,7 @@ import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
 	PAYMENT_PROOF_CONTENT_TYPES,
+	SHARED_PAYMENT_PROOF_HINT,
 } from "@/lib/const/payment-proofs";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
@@ -228,7 +229,7 @@ export function BulkPaymentDialog({
 							accept={PAYMENT_PROOF_CONTENT_TYPES}
 							disabled={!preview || pending}
 							file={file}
-							hint="JPG, PNG o WebP · máximo 10 MB · privado"
+							hint={SHARED_PAYMENT_PROOF_HINT}
 							id="bulk-payment-proof"
 							onReadingChange={setReadingProof}
 							label="Comprobante de pago (opcional)"

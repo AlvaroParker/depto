@@ -140,7 +140,7 @@ export default async function ExpenseDetailPage({ params }: ExpenseDetailPagePro
 				<div className="min-w-0">
 					<p className="text-ink-muted mb-2 text-sm">
 						{expense.hasReceipt
-							? "Comprobante guardado de forma privada."
+							? "Todo el hogar puede ver el comprobante de este gasto."
 							: "Este gasto todavía no tiene comprobante."}
 					</p>
 					{expense.hasReceipt && expense.receiptFilename ? (

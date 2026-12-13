@@ -44,6 +44,8 @@ export const PAYMENT_PROOF_UNCONFIRMED = {
 };
 
 export const PAYMENT_PROOF_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const SHARED_PAYMENT_PROOF_HINT =
+	"JPG, PNG o WebP · máximo 10 MB. Todo el hogar podrá ver este archivo, incluso en el historial de pagos.";
 
 /** Carries what the share owed when it was reviewed, beside a raw image body. */
 export const EXPECTED_REMAINING_HEADER = "x-expected-remaining-minor";
