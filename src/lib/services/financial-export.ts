@@ -96,6 +96,8 @@ cuota reemplazada por una corrección puede aparecer solo en el historial. Búsc
 por shareId en los valores anteriores. Los números de pago grupal solo sirven para
 relacionar cuotas dentro de esta copia. Los montos de cada cuota explican la división.
 En tu copia personal, los datos de pago entre otras personas quedan en blanco.
+Incluso en la copia de la casa, solo se incluyen comprobantes de transferencias
+que enviaste o recibiste. Los comprobantes de cuotas se comparten con la casa.
 No se incluyen adjuntos de gastos eliminados.
 
 En la copia de la casa, divisiones.csv describe las divisiones guardadas actualmente.
