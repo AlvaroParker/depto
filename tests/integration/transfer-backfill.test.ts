@@ -3,8 +3,8 @@ import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payme
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
-import { updateExpense } from "@/lib/db/expenses";
-import { expenseReimbursements, findReimbursementProof } from "@/lib/db/reimbursements";
+import { findExpenseById, updateExpense } from "@/lib/db/expenses";
+import { findReimbursementProof } from "@/lib/db/reimbursements";
 import {
 	findSimilarTransfers,
 	findTransferDetail,
@@ -343,8 +343,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 		expect(await proof("marked")).toMatchObject({ filename: "pago.png" });
 		expect(await proof("mixed")).toBeNull();
 		const proofAttached = async (expense: string) =>
-			(await expenseReimbursements(database, expense)).find(({ id }) => id === transferId)
-				?.proofAttached;
+			(await findExpenseById(TEST_HOUSEHOLD_ID, expense, database))
+				.unwrap()!
+				.reimbursements!.find(({ id }) => id === transferId)?.proofAttached;
 		expect([await proofAttached("marked"), await proofAttached("mixed")]).toEqual([true, false]);
 		await database
 			.prepare("UPDATE participants SET active = 0 WHERE id = ?")

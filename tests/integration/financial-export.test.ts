@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { getDashboardSummary } from "@/lib/db/dashboard";
-import { attachSharePaymentProof, updateShareStatus } from "@/lib/db/expense-shares";
+import {
+	attachSharePaymentProof,
+	findShareByExpenseAndParticipant,
+	updateShareStatus,
+} from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
@@ -296,16 +301,24 @@ describe("financial export snapshot", () => {
 		const share = expense.shares.find(
 			({ participant }) => participant.id === member.participantId,
 		)!;
-		const setStatus = async (status: "paid" | "pending") =>
-			(
+		const setStatus = async (status: "paid" | "pending") => {
+			const reviewed = (
+				await findShareByExpenseAndParticipant(householdId, expense.id, member.participantId, db)
+			).unwrap()!;
+			const result = (
 				await updateShareStatus(
 					householdId,
 					share.id,
 					status,
 					{ id: member.userId, participantId: member.participantId },
 					db,
+					new Date(),
+					reviewed.remainingMinor,
+					paymentReview(reviewed),
 				)
 			).unwrap();
+			expect(result.kind).toBe("updated");
+		};
 		const exported = async () => (await read(member, "personal"))!.data;
 		const partial = await recordReimbursement(
 			{ paidToParticipantId: admin.participantId, amountMinor: 1000, idempotencyKey: "partial" },

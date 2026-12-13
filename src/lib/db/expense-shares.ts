@@ -291,25 +291,31 @@ export async function findShareByExpenseAndParticipant(
 }
 
 /**
- * Whether this participant ever owed the expense to someone other than `creditorId`. Correcting the
- * payer replaces every share, so only the history still knows the earlier ones.
+ * Older clients only identify the expense. A change of creditor or a payment on an earlier
+ * share makes it impossible to distinguish a retry from a decision to pay the new share.
  */
-export async function hadOtherCreditor(
+export async function needsShareIdentity(
 	householdId: string,
 	expenseId: string,
 	participantId: string,
 	creditorId: string,
+	shareId: string,
 	database: D1Database = getDatabase(),
 ): Promise<Result<boolean, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
 			.prepare(
-				`SELECT 1 FROM expense_history h JOIN expenses e ON e.id = h.expense_id
-				 WHERE e.household_id = ? AND h.expense_id = ? AND h.action = 'participant_removed'
-				   AND json_extract(h.before_json, '$.participantId') = ?
-				   AND json_extract(h.before_json, '$.paidToParticipantId') <> ? LIMIT 1`,
+				`SELECT 1 WHERE EXISTS (
+				   SELECT 1 FROM expense_history h JOIN expenses e ON e.id = h.expense_id
+				   WHERE e.household_id = ?1 AND h.expense_id = ?2 AND h.action = 'participant_removed'
+				     AND json_extract(h.before_json, '$.participantId') = ?3
+				     AND json_extract(h.before_json, '$.paidToParticipantId') <> ?4
+				 ) OR EXISTS (
+				   SELECT 1 FROM reimbursement_allocations a JOIN reimbursements r ON r.id = a.reimbursement_id
+				   WHERE r.household_id = ?1 AND a.expense_id = ?2 AND r.debtor_id = ?3 AND a.share_id <> ?5
+				 )`,
 			)
-			.bind(householdId, expenseId, participantId, creditorId)
+			.bind(householdId, expenseId, participantId, creditorId, shareId)
 			.first();
 		return row !== null;
 	});

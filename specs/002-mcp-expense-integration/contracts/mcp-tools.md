@@ -204,8 +204,10 @@ of changing status. `paymentEffect.kind` identifies a new payment (`record`), re
 recorded money (`reuse`), or freeing money from the expense (`release`). `amountMinor` is the
 amount this action affects. Attaching a proof to an already paid share changes only its proof.
 
-The three inputs are optional for older clients. Without `shareId`, the share is accepted only
-while the caller has had one creditor for this expense. After a release or proof replacement,
+Older clients can omit the three inputs on an unchanged debt. Require a fresh `shareId` if the
+creditor changed or the caller paid any part of a previous share of this expense. A retry with
+the same share ID and the requested status already in effect leaves that payment untouched.
+After a release or proof replacement,
 `paymentEffect.requiresReview` is true and the current `paymentReview` is required. A matching
 share ID and balance alone cannot identify a corrected payment. A changed expense description
 alone does not invalidate a review.
@@ -553,7 +555,9 @@ su división original.
 `preview_expense_update` y `update_expense` reciben el ID del gasto y los campos que cambian.
 `itemEdits: [{ id, participantIds }]` modifica solo esa línea. Usa `participantIds: null` en una
 línea para restablecer los participantes predeterminados. La previsualización devuelve la
-versión, las partes antes y después y los pagos o comprobantes afectados. Envía esa versión en
+versión, las partes antes y después y los pagos o comprobantes afectados. Explica la deuda
+actual (`remainingBeforeMinor`), la que quedará (`remainingAfterMinor`) y cuánto del dinero
+ya registrado dejará de aplicarse al gasto (`releasedMinor`). Envía esa versión en
 `expectedVersion` al aplicar la edición. Si cambió el gasto, un pago o un comprobante, vuelve a
 previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su ID y su pago.
 Cuando una parte cambia y se libera dinero, la transferencia queda registrada. Ese dinero no cubre

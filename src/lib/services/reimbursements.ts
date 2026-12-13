@@ -4,7 +4,7 @@ import { Ok, type Result } from "ts-results";
 import { matchesPaymentReview, paymentReview } from "@/lib/const/payment-proofs";
 import {
 	findShareByExpenseAndParticipant,
-	hadOtherCreditor,
+	needsShareIdentity,
 	type ShareMutation,
 	updateOpenShareAmount,
 	updateShareStatus,
@@ -22,14 +22,14 @@ export async function resolveActorShare(expenseId: string, actor: MemberActor) {
  * so the share ID stands for both the amount and the creditor. Use it for the write as well: if
  * the share is replaced in between, nothing matches.
  *
- * Callers that name only the expense keep working while their debt has had a single creditor. After
- * that, nothing says whom they meant to pay.
+ * A client naming only the expense cannot distinguish a replaced payment or a new creditor.
  */
 export async function resolveReviewedShare(
 	expenseId: string,
 	actor: MemberActor,
 	reviewedShareId?: string,
 	review?: string,
+	requestedStatus?: "paid" | "pending",
 ): Promise<
 	Result<{ kind: "current"; share: ExpenseShare } | { kind: "changed" | "not_found" }, DbError>
 > {
@@ -37,18 +37,22 @@ export async function resolveReviewedShare(
 	if (found.err) return found;
 	const share = found.val;
 	if (!share) return Ok({ kind: "not_found" });
-	if (!matchesPaymentReview(share, review)) return Ok({ kind: "changed" });
+	// A retry for the same share may already have succeeded. The write checks this
+	// snapshot again, so a later reversal cannot turn that no-op into a payment.
+	const alreadySet = reviewedShareId === share.id && requestedStatus === share.status;
+	if (!alreadySet && !matchesPaymentReview(share, review)) return Ok({ kind: "changed" });
 	if (reviewedShareId !== undefined)
 		return Ok(share.id === reviewedShareId ? { kind: "current", share } : { kind: "changed" });
 	if (!share.paidToParticipantId) return Ok({ kind: "current", share });
-	const reassigned = await hadOtherCreditor(
+	const needsIdentity = await needsShareIdentity(
 		actor.householdId,
 		expenseId,
 		actor.participantId,
 		share.paidToParticipantId,
+		share.id,
 	);
-	if (reassigned.err) return reassigned;
-	return Ok(reassigned.val ? { kind: "changed" } : { kind: "current", share });
+	if (needsIdentity.err) return needsIdentity;
+	return Ok(needsIdentity.val ? { kind: "changed" } : { kind: "current", share });
 }
 
 export async function setActorPaymentStatus(
@@ -59,7 +63,7 @@ export async function setActorPaymentStatus(
 	reviewedShareId?: string,
 	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
-	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review);
+	const reviewed = await resolveReviewedShare(expenseId, actor, reviewedShareId, review, status);
 	if (reviewed.err) return reviewed;
 	if (reviewed.val.kind !== "current") return Ok({ kind: reviewed.val.kind });
 	const result = await updateShareStatus(

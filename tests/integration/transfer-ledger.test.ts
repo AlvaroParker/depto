@@ -416,6 +416,31 @@ describe("transfer ledger", () => {
 		expect(await mark(id, "paid")).toMatchObject({ kind: "updated" });
 	});
 
+	it("shows a payment to the same person as the expense when its payer changes during the read", async () => {
+		const id = await owe(3_000);
+		afterFirstRead(async () => {
+			const changed = (
+				await updateExpense(
+					TEST_HOUSEHOLD_ID,
+					id,
+					{
+						...fields(6_000),
+						paidByParticipantId: "participant_trinidad",
+						participantIds: [ANA.participantId, "participant_trinidad"],
+						resetPaidReimbursements: false,
+					},
+					{ householdRole: "member", source: "session", userId: "user_camila" },
+				)
+			).unwrap();
+			expect(changed.kind).toBe("updated");
+		});
+		const { expense, share } = await detail(id);
+		expect(share.paidToParticipantId).toBe(expense.payer.id);
+		expect((await detail(id)).expense.payer.id).toBe("participant_trinidad");
+		expect(await mark(id, "paid", 3_000, share.id)).toEqual({ kind: "changed" });
+		expect(await transferTotals()).toEqual([]);
+	});
+
 	it("does not pay a new creditor with a confirmation given for the previous one", async () => {
 		const id = await owe(1_000);
 		const reviewed = (await detail(id)).share;
@@ -580,31 +605,31 @@ describe("transfer ledger", () => {
 		} as unknown as D1Database;
 	}
 
-	/** Lets something else commit right after the first single-row read. */
+	/** Lets something else commit after the first snapshot, whether one row or a batch. */
 	function afterFirstRead(change: () => Promise<unknown>) {
 		let pending = true;
+		const after = async <T>(result: T) => {
+			if (pending) {
+				pending = false;
+				state.database = database;
+				await change();
+			}
+			return result;
+		};
 		// Miniflare's statements ignore assigned properties, so stand in for them and unwrap in batch.
 		const originals = new Map<unknown, D1PreparedStatement>();
 		const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
 			const wrapped = {
 				all: () => statement.all(),
 				bind: (...values: unknown[]) => wrap(statement.bind(...values)),
-				first: async () => {
-					const row = await statement.first();
-					if (pending) {
-						pending = false;
-						state.database = database;
-						await change();
-					}
-					return row;
-				},
+				first: async () => after(await statement.first()),
 			} as unknown as D1PreparedStatement;
 			originals.set(wrapped, statement);
 			return wrapped;
 		};
 		state.database = {
-			batch: (statements: D1PreparedStatement[]) =>
-				database.batch(statements.map((statement) => originals.get(statement)!)),
+			batch: async (statements: D1PreparedStatement[]) =>
+				after(await database.batch(statements.map((statement) => originals.get(statement)!))),
 			prepare: (sql: string) => wrap(database.prepare(sql)),
 		} as unknown as D1Database;
 	}

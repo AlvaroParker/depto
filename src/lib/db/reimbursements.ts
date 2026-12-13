@@ -11,30 +11,30 @@ import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
 	ReimbursementResultSchema,
-	ExpenseReimbursementSchema,
 } from "@/lib/types/reimbursement";
-import type { PaymentProofStorageMetadata, PreviousPaymentProof } from "@/lib/types/payment-proof";
+import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import type { TransferReview } from "@/lib/types/transfer";
 
 /**
  * Every transfer applied to an expense, including amounts released since. A transfer that returned
  * to the expense after being released appears once for each time it was applied.
  */
-export async function expenseReimbursements(database: D1Database, id: string) {
-	const rows = await database
+export function expenseReimbursementsStatement(
+	database: D1Database,
+	householdId: string,
+	id: string,
+) {
+	return database
 		.prepare(
 			`SELECT r.id,r.created_at AS paidAt,r.paid_on AS paidOn,r.voided_at AS voidedAt,r.source,r.evidence,
 		r.debtor_id AS debtorId,r.creditor_id AS creditorId,
 		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.release_reason AS releaseReason,a.amount_minor AS amountMinor,
 		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id
 			AND (p.expense_id IS NULL OR p.expense_id=a.expense_id)) AS proofAttached FROM reimbursement_allocations a
-		JOIN reimbursements r ON r.id=a.reimbursement_id WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
+		JOIN reimbursements r ON r.id=a.reimbursement_id AND r.household_id=?
+		WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
 		)
-		.bind(id)
-		.all();
-	return rows.results.map((row) =>
-		ExpenseReimbursementSchema.parse({ ...row, proofAttached: Boolean(row.proofAttached) }),
-	);
+		.bind(householdId, id);
 }
 
 /** Private attachments for the two parties. Never put their metadata in the household share DTO. */
@@ -88,15 +88,19 @@ export function findReimbursementProof(
 }
 
 /** The expense's proofs that no share shows anymore, newest first. Their files are kept. */
-export async function previousPaymentProofs(database: D1Database, expenseId: string) {
-	const rows = await database
+export function previousPaymentProofsStatement(
+	database: D1Database,
+	householdId: string,
+	expenseId: string,
+) {
+	return database
 		.prepare(
 			`SELECT p.id, p.share_id AS shareId, p.reimbursement_id AS reimbursementId, p.filename,
 			        p.content_type AS contentType, p.size_bytes AS sizeBytes,
 			        p.uploaded_at AS uploadedAt, p.uploaded_by_user_id AS uploadedByUserId,
 			        member.name AS uploadedByName
 			 FROM reimbursement_proofs p
-			 JOIN expenses e ON e.id = p.expense_id
+			 JOIN expenses e ON e.id = p.expense_id AND e.household_id = ?
 			 LEFT JOIN participants member
 			   ON member.household_id = e.household_id AND member.user_id = p.uploaded_by_user_id
 			 WHERE p.expense_id = ? AND NOT EXISTS (
@@ -105,9 +109,7 @@ export async function previousPaymentProofs(database: D1Database, expenseId: str
 			 )
 			 ORDER BY p.id DESC`,
 		)
-		.bind(expenseId)
-		.all<PreviousPaymentProof>();
-	return rows.results;
+		.bind(householdId, expenseId);
 }
 
 /** Finds any proof ever attached to the expense, whether or not a share still shows it. */

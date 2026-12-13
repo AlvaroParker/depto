@@ -29,6 +29,8 @@ import type {
 import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
+import type { PreviousPaymentProof } from "@/lib/types/payment-proof";
+import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { createId } from "@/lib/util/ids";
@@ -39,7 +41,7 @@ import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization"
 
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 
-import { expenseReimbursements, previousPaymentProofs } from "./reimbursements";
+import { expenseReimbursementsStatement, previousPaymentProofsStatement } from "./reimbursements";
 
 interface ExpenseRow {
 	deleted_at: string | null;
@@ -301,15 +303,14 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 	};
 }
 
-async function findShares(
+function sharesStatement(
 	database: D1Database,
+	householdId: string,
 	expenseIds: string[],
 	reviewFiles = false,
-): Promise<Map<string, ExpenseShare[]>> {
-	const grouped = new Map<string, ExpenseShare[]>();
-	if (expenseIds.length === 0) return grouped;
+) {
 	const placeholders = expenseIds.map(() => "?").join(", ");
-	const result = await database
+	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
 			        ${paymentStateSql("s")} AS payment_state,
@@ -321,14 +322,18 @@ async function findShares(
 			        proof.size_bytes AS proof_size_bytes, proof.uploaded_at AS proof_uploaded_at,
 			        proof.uploaded_by_user_id AS proof_uploaded_by_user_id
 			 FROM expense_shares s
+			 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ? AND e.deleted_at IS NULL
 			 JOIN participants p ON p.id = s.participant_id
 			 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
 			 WHERE s.expense_id IN (${placeholders})
 			 ORDER BY p.sort_order ASC`,
 		)
-		.bind(...expenseIds)
-		.all<ShareRow>();
-	for (const row of result.results) {
+		.bind(householdId, ...expenseIds);
+}
+
+async function groupShares(rows: ShareRow[]) {
+	const grouped = new Map<string, ExpenseShare[]>();
+	for (const row of rows) {
 		const shares = grouped.get(row.expense_id) ?? [];
 		const share = mapShare(row);
 		if (share.paymentProof && row.proof_object_key)
@@ -345,18 +350,27 @@ async function findExpense(
 	id: string,
 	reviewFiles = false,
 ): Promise<ExpenseDetail | null> {
-	const row = await database
-		.prepare(
-			`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
-		)
-		.bind(householdId, id)
-		.first<ExpenseRow>();
-	if (!row) return null;
-	const [shares, reimbursements, previousProofs] = await Promise.all([
-		findShares(database, [id], reviewFiles),
-		expenseReimbursements(database, id),
-		previousPaymentProofs(database, id),
+	// The displayed creditor and the share being confirmed must come from the same revision.
+	const [header, parts, applications, previousProofs] = await database.batch<unknown>([
+		database
+			.prepare(
+				`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
+			)
+			.bind(householdId, id),
+		sharesStatement(database, householdId, [id], reviewFiles),
+		expenseReimbursementsStatement(database, householdId, id),
+		previousPaymentProofsStatement(database, householdId, id),
 	]);
+	const row = header.results[0] as ExpenseRow | undefined;
+	if (!row) return null;
+	const shares = await groupShares(parts.results as ShareRow[]);
+	const reimbursements = applications.results.map((entry) => {
+		const payment = entry as Record<string, unknown>;
+		return ExpenseReimbursementSchema.parse({
+			...payment,
+			proofAttached: Boolean(payment.proofAttached),
+		});
+	});
 	const detail = mapDetail(row, shares.get(id) ?? []);
 	if (reviewFiles) {
 		detail.reviewedReceipt =
@@ -368,7 +382,11 @@ async function findExpense(
 					}
 				: null;
 	}
-	return { ...detail, reimbursements, previousPaymentProofs: previousProofs };
+	return {
+		...detail,
+		reimbursements,
+		previousPaymentProofs: previousProofs.results as PreviousPaymentProof[],
+	};
 }
 
 /** Writes that must commit in the same transaction as the new expense, or not at all. */
@@ -770,9 +788,11 @@ export async function listExpenses(
 			)
 			.bind(...bindings, pageSize, (page - 1) * pageSize)
 			.all<ExpenseRow>();
-		const shares = await findShares(
-			database,
-			result.results.map((expense) => expense.id),
+		const ids = result.results.map((expense) => expense.id);
+		const shares = await groupShares(
+			ids.length
+				? (await sharesStatement(database, context.householdId, ids).all<ShareRow>()).results
+				: [],
 		);
 		return {
 			expenses: result.results.map((expense) => mapSummary(expense, shares.get(expense.id) ?? [])),
@@ -875,6 +895,13 @@ async function prepareExpenseUpdate(
 			requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 	);
 	const affectedIds = new Set(affected.map((s) => s.id));
+	// Only active applications become available again. Old paid marks can have
+	// incomplete transfer records, so never infer released money from the status.
+	const applied = new Map<string, number>();
+	for (const payment of existing.reimbursements ?? []) {
+		if (payment.reversedAt || payment.voidedAt) continue;
+		applied.set(payment.debtorId, (applied.get(payment.debtorId) ?? 0) + payment.amountMinor);
+	}
 	const changes = [...new Set([...currentParticipantIds, ...requestedParticipantIds])]
 		.sort()
 		.map((participantId) => {
@@ -886,6 +913,8 @@ async function prepareExpenseUpdate(
 				beforeAmountMinor,
 				afterAmountMinor,
 				deltaMinor: (afterAmountMinor ?? 0) - (beforeAmountMinor ?? 0),
+				remainingBeforeMinor: share?.remainingMinor ?? 0,
+				releasedMinor: share && affectedIds.has(share.id) ? (applied.get(participantId) ?? 0) : 0,
 				paymentReset: Boolean(
 					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
 				),

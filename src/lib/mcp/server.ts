@@ -368,7 +368,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"preview_expense_update",
 		"expenses:read",
-		"Previsualiza una edición parcial. Muestra partes anteriores y nuevas, pagos y comprobantes afectados y la versión necesaria para aplicar el cambio.",
+		"Previsualiza una edición parcial. Explica cuánto se debe antes y después del cambio, cuánto dinero quedará sin aplicar (releasedMinor) y qué comprobantes pasarán al historial. Usa la versión de esta revisión para aplicar el cambio.",
 		{ expenseId, ...SparseExpensePatchSchema.shape },
 		{ preview: ExpenseUpdatePreviewSchema },
 		(input) => handlers.updateExpenseTool(input.expenseId, input, actor, true),
