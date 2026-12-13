@@ -13,6 +13,7 @@ import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirma
 import type { TransferAllocation, TransferDetail } from "@/lib/types/transfer";
 import { cn } from "@/lib/util/cn";
 import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 
 const ORIGINS: Record<TransferDetail["source"], string> = {
 	bulk: "Pago total de lo que se debía",
@@ -47,6 +48,8 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	);
 	const [refreshing, startRefresh] = useTransition();
 	const { allocations, creditor, debtor, heldMinor, shares, unappliedMinor, userNames } = transfer;
+	const counterparty = sent ? creditor : debtor;
+	const name = counterparty.member ? counterparty.name : withoutDepartureNote(counterparty.name);
 	const voided = transfer.voidedAt !== null;
 	const active = allocations.filter(({ releasedAt }) => !releasedAt);
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
@@ -91,7 +94,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 			<header className="mt-4 min-w-0">
 				<h1 className="[overflow-wrap:anywhere]">
 					<span className="text-ink-muted block text-base font-normal">
-						{sent ? `Transferiste a ${creditor.name}` : `${debtor.name} te transfirió`}
+						{sent ? `Transferiste a ${name}` : `${name} te transfirió`}
 					</span>
 					<span
 						className={cn(
@@ -110,9 +113,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						? ` por ${userNames[transfer.recordedByUserId]}`
 						: ""}
 				</p>
-				{(sent ? creditor : debtor).member ? null : (
-					<Badge className="mt-3">{(sent ? creditor : debtor).name} ya no está en el hogar</Badge>
-				)}
+				{counterparty.member ? null : <Badge className="mt-3">{name} ya no está en el hogar</Badge>}
 			</header>
 
 			{status ? (

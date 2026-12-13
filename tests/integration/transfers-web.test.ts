@@ -28,6 +28,7 @@ import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { findTransferDetail, listTransfers } from "@/lib/db/transfer-history";
+import { reviewActorTransfer } from "@/lib/services/transfers";
 import type { TransferReview } from "@/lib/types/transfer";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
@@ -180,6 +181,57 @@ describe("transfers on the web", () => {
 			}),
 			params({ id }),
 		);
+
+	it("uses one balance for the total and allocations when an older expense arrives during review", async () => {
+		await owe("Luz", 3_000);
+		state.database = interceptNextBatch(database, async (commit) => {
+			const snapshot = await commit();
+			await owe("Agua", 5_000, "2026-06-01");
+			return snapshot;
+		});
+
+		const result = (
+			await reviewActorTransfer(
+				{ ...alvaro, userId: state.userId },
+				{ amountMinor: 4_000, paidToParticipantId: CAMILA },
+			)
+		).unwrap();
+		// The old balance cannot cover this transfer. Only the new balance can leave $4,000.
+		if (result.kind === "review") {
+			expect(result.review.remainingDebtMinor).toBe(4_000);
+			expect(result.review.lines).toMatchObject([{ name: "Agua", amountMinor: 4_000 }]);
+		} else {
+			expect(result).toEqual({ availableMinor: 3_000, kind: "insufficient_balance" });
+		}
+	});
+
+	it("keeps namesake recipients distinct from review through history and corrections", async () => {
+		await database
+			.prepare("UPDATE participants SET name = 'Camila' WHERE id = ?")
+			.bind(TRINIDAD)
+			.run();
+		await owe("Luz", 3_000);
+		const { confirmationToken, paidToParticipant } = await review({ amountMinor: 1_000 });
+		expect(paidToParticipant.name).toBe("Camila (1)");
+		const { body } = await send({ amountMinor: 1_000, confirmationToken });
+		const { id } = body.payment as { id: string };
+		const { transfers } = (await listTransfers(alvaro, { filter: "sent", page: 1 })).unwrap();
+		expect(transfers[0].counterparty.name).toBe(paidToParticipant.name);
+		const saved = await detail(id);
+		expect(saved.creditor.name).toBe(paidToParticipant.name);
+		expect(saved.userNames.user_camila).toBe(paidToParticipant.name);
+	});
+
+	it("records the expense shown first even when both expense timestamps tie", async () => {
+		const ids = [await owe("Luz", 3_000), await owe("Agua", 3_000)].sort();
+		await database
+			.prepare("UPDATE expenses SET created_at = ? WHERE id IN (?, ?)")
+			.bind("2026-07-12T12:00:00.000Z", ...ids)
+			.run();
+		const { confirmationToken, lines } = await review({ amountMinor: 1_000 });
+		expect(lines).toMatchObject([{ expenseId: ids[0], amountMinor: 1_000 }]);
+		expect((await send({ amountMinor: 1_000, confirmationToken })).status).toBe(201);
+	});
 
 	it("records the reviewed lines once, whatever is retried with the same key", async () => {
 		const older = await owe("Luz", 3_000, "2026-06-01");
@@ -563,7 +615,7 @@ describe("transfers on the web", () => {
 			total: 1,
 			transfers: [
 				{
-					counterparty: { member: false, name: "Camila" },
+					counterparty: { member: false, name: "Camila (ya no está en la casa)" },
 					direction: "sent",
 					expenseNames: ["Luz"],
 					hasProof: true,

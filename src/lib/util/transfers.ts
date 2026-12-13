@@ -1,5 +1,22 @@
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import type { TransferLine } from "@/lib/types/transfer";
+import type { TransferLine, TransferPreview } from "@/lib/types/transfer";
+import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
+
+/** Both the review and the final balance check allocate the same ordered inputs. */
+export async function planTransfer(
+	people: { creditorId: string; debtorId: string; householdId: string },
+	eligible: PayableExpense[],
+	amountMinor: number,
+): Promise<TransferPreview | null> {
+	const lines = allocateTransfer(eligible, amountMinor);
+	if (!lines) return null;
+	return {
+		amountMinor,
+		confirmationToken: await createTransferConfirmation({ ...people, lines, transferId: null }),
+		kind: "preview",
+		lines,
+	};
+}
 
 /**
  * Derives a confirmation from what was reviewed, so the server never trusts client amounts. Paying

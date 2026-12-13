@@ -86,7 +86,7 @@ export async function previewBulkPayment(
 					`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
 					        e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor
 					 ${PENDING_OBLIGATIONS}
-					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC`,
+					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC`,
 				)
 				.bind(householdId, participantId, paidToParticipantId),
 		]);

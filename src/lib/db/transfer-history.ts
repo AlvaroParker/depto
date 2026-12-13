@@ -4,6 +4,11 @@ import type { Result } from "ts-results";
 import { TRANSFERS_PAGE_SIZE } from "@/lib/const/transfers";
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import {
+	participantNamesStatement,
+	participantRoster,
+	type ParticipantRoster,
+} from "@/lib/db/participants";
 import { HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { findTransfer, listUnappliedTransfers } from "@/lib/db/transfers";
@@ -27,6 +32,10 @@ import { addDays, santiagoDate } from "@/lib/util/calendar";
 
 const LISTED_EXPENSES = 3;
 
+function transferPerson(roster: ParticipantRoster, id: string): TransferPerson {
+	return { id, member: !roster.inactiveIds.has(id), name: roster.participants.get(id)! };
+}
+
 /** ?1 household, ?2 participant, ?3 filter. */
 const LISTED_TRANSFERS = `FROM reimbursements r
 	JOIN reimbursement_totals t ON t.reimbursement_id = r.id
@@ -43,8 +52,6 @@ type SummaryRow = Omit<
 	"counterparty" | "direction" | "expenseNames" | "hasProof" | "unsupportedCurrency"
 > & {
 	counterpartyId: string;
-	counterpartyMember: number;
-	counterpartyName: string;
 	expenseNames: string;
 	hasProof: number;
 	sent: number;
@@ -58,7 +65,7 @@ export async function listTransfers(
 	database: D1Database = getDatabase(),
 ): Promise<Result<TransferListPage, DbError>> {
 	return safeDbCall(async () => {
-		const [counted, listed] = await database.batch([
+		const [counted, listed, people] = await database.batch([
 			database
 				.prepare(`SELECT COUNT(*) AS total ${LISTED_TRANSFERS}`)
 				.bind(householdId, participantId, filter),
@@ -72,8 +79,8 @@ export async function listTransfers(
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
 					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
 					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
-					        l.debtor_id = ?2 AS sent, p.id AS counterpartyId, p.name AS counterpartyName,
-					        p.active AS counterpartyMember,
+					        l.debtor_id = ?2 AS sent,
+					        CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END AS counterpartyId,
 					        EXISTS (SELECT 1 FROM reimbursement_proofs f WHERE f.reimbursement_id = l.id)
 					          AS hasProof,
 					        (SELECT COUNT(DISTINCT a.expense_id) FROM reimbursement_allocations a
@@ -85,8 +92,6 @@ export async function listTransfers(
 					           GROUP BY e.id ORDER BY MIN(a.id) LIMIT ?6
 					         )) AS expenseNames
 					 FROM listed l
-					 JOIN participants p
-					   ON p.id = CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END
 					 ORDER BY l.created_at DESC, l.id`,
 				)
 				.bind(
@@ -97,27 +102,17 @@ export async function listTransfers(
 					(page - 1) * TRANSFERS_PAGE_SIZE,
 					LISTED_EXPENSES,
 				),
+			participantNamesStatement(database, householdId),
 		]);
+		const roster = participantRoster(people);
 		return {
 			page,
 			pageSize: TRANSFERS_PAGE_SIZE,
 			total: (counted.results[0] as { total: number }).total,
 			transfers: (listed.results as unknown as SummaryRow[]).map(
-				({
-					counterpartyId,
-					counterpartyMember,
-					counterpartyName,
-					expenseNames,
-					hasProof,
-					sent,
-					...row
-				}) => ({
+				({ counterpartyId, expenseNames, hasProof, sent, ...row }) => ({
 					...row,
-					counterparty: {
-						id: counterpartyId,
-						member: Boolean(counterpartyMember),
-						name: counterpartyName,
-					},
+					counterparty: transferPerson(roster, counterpartyId),
 					direction: sent ? "sent" : "received",
 					expenseNames: JSON.parse(expenseNames) as string[],
 					hasProof: Boolean(hasProof),
@@ -138,11 +133,7 @@ export async function findTransferDetail(
 		const transfer = (await findTransfer(householdId, id, database)).unwrap();
 		if (!transfer || ![transfer.debtorId, transfer.creditorId].includes(participantId)) return null;
 		const [people, shares] = await database.batch([
-			database
-				.prepare(
-					"SELECT id, user_id AS userId, name, active FROM participants WHERE household_id = ?",
-				)
-				.bind(householdId),
+			participantNamesStatement(database, householdId),
 			database
 				.prepare(
 					`SELECT s.id, e.expense_date AS expenseDate, s.reimbursed_minor AS reimbursedMinor,
@@ -155,15 +146,11 @@ export async function findTransferDetail(
 				)
 				.bind(householdId, id),
 		]);
-		const roster = people.results as { active: number; id: string; name: string; userId: string }[];
-		const person = (participant: string): TransferPerson => {
-			const found = roster.find((candidate) => candidate.id === participant)!;
-			return { id: found.id, member: Boolean(found.active), name: found.name };
-		};
+		const roster = participantRoster(people);
 		return {
 			...transfer,
-			creditor: person(transfer.creditorId),
-			debtor: person(transfer.debtorId),
+			creditor: transferPerson(roster, transfer.creditorId),
+			debtor: transferPerson(roster, transfer.debtorId),
 			shares: Object.fromEntries(
 				(
 					shares.results as {
@@ -174,9 +161,7 @@ export async function findTransferDetail(
 					}[]
 				).map(({ id: shareId, ...share }) => [shareId, share]),
 			),
-			userNames: Object.fromEntries(
-				roster.filter(({ userId }) => userId).map(({ name, userId }) => [userId, name]),
-			),
+			userNames: Object.fromEntries(roster.actors),
 		};
 	});
 }

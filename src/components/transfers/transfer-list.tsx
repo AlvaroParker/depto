@@ -5,6 +5,7 @@ import type { TransferSummary } from "@/lib/types/transfer";
 import { santiagoDate } from "@/lib/util/calendar";
 import { cn } from "@/lib/util/cn";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { withoutDepartureNote } from "@/lib/util/participant-names";
 
 function expensesLabel({ expenseCount, expenseNames }: TransferSummary): string {
 	if (!expenseCount) return "No paga ningún gasto";
@@ -41,7 +42,10 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 									size={16}
 								/>
 								<span className="min-w-0 [overflow-wrap:anywhere]">
-									{sent ? "A" : "De"} {counterparty.name}
+									{sent ? "A" : "De"}{" "}
+									{counterparty.member
+										? counterparty.name
+										: withoutDepartureNote(counterparty.name)}
 								</span>
 							</span>
 							<span

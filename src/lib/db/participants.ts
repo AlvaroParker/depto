@@ -18,18 +18,26 @@ export async function readParticipantNames(
 	database: D1Database,
 	householdId: string,
 ): Promise<ParticipantRoster> {
-	const rows = await database
+	return participantRoster(await participantNamesStatement(database, householdId).all());
+}
+
+/** Include this in a batch when the records and their labels must come from the same revision. */
+export function participantNamesStatement(database: D1Database, householdId: string) {
+	return database
 		.prepare(
 			`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
 			 FROM participants WHERE household_id = ?`,
 		)
-		.bind(householdId)
-		.all<Participant & { userId: string | null; active: number }>();
+		.bind(householdId);
+}
+
+export function participantRoster(result: D1Result<unknown>): ParticipantRoster {
+	const rows = result.results as (Participant & { userId: string | null; active: number })[];
 	const { participants, inactiveIds } = participantLabels(
-		rows.results.map((person) => ({ ...person, active: person.active === 1 })),
+		rows.map((person) => ({ ...person, active: person.active === 1 })),
 	);
 	const actors = new Map<string, string>();
-	for (const { id, userId } of rows.results) {
+	for (const { id, userId } of rows) {
 		if (userId) actors.set(userId, participants.get(id)!);
 	}
 	return { actors, inactiveIds, participants };

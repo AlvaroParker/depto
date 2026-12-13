@@ -13,7 +13,7 @@ import {
 	findTransferDetail,
 	findUnappliedMoney,
 } from "@/lib/db/transfer-history";
-import { previewTransfer, recordReviewedTransfer } from "@/lib/db/transfers";
+import { recordReviewedTransfer } from "@/lib/db/transfers";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
@@ -28,6 +28,7 @@ import {
 	validatePaymentProofMetadata,
 } from "@/lib/util/payment-proofs";
 import { validateReceiptSignature } from "@/lib/util/receipts";
+import { planTransfer } from "@/lib/util/transfers";
 
 /**
  * Reviewing and recording transfers for whoever is acting, shared by the web app and, later, MCP.
@@ -93,28 +94,38 @@ export async function reviewActorTransfer(
 	if (debt.err) return debt;
 	if (debt.val.kind !== "preview") return Ok(debt.val);
 	const { amountDueToMeMinor, obligations, paidToParticipant, totalAmountMinor } = debt.val.preview;
-	const [preview, similar, unapplied] = await Promise.all([
-		previewTransfer(actor, input),
-		findSimilarTransfers(actor, input),
-		findUnappliedMoney(actor),
-	]);
-	if (preview.err || similar.err || unapplied.err) return Err({ kind: "database_error" });
-	if (preview.val.kind === "unsupported_currency") return Ok(preview.val);
-	if (preview.val.kind !== "preview") {
-		const owed = new Map(
-			obligations.map(({ expenseId, remainingMinor }) => [expenseId, remainingMinor]),
-		);
-		if (input.expenseIds?.some((id) => !owed.has(id))) return Ok({ kind: "selection_unavailable" });
+	// The total and the allocation must describe one snapshot, even if another expense arrives.
+	// Reversing the complete (date, creation time, id) order matches the final payment check.
+	let eligible = obligations.toReversed();
+	if (input.expenseIds) {
+		const owed = new Map(obligations.map((line) => [line.expenseId, line]));
+		if (input.expenseIds.some((id) => !owed.has(id))) return Ok({ kind: "selection_unavailable" });
+		eligible = input.expenseIds.map((id) => owed.get(id)!);
+	}
+	const preview = await planTransfer(
+		{
+			creditorId: paidToParticipant.id,
+			debtorId: actor.participantId,
+			householdId: actor.householdId,
+		},
+		eligible,
+		input.amountMinor,
+	);
+	if (!preview) {
 		return Ok({
-			availableMinor:
-				input.expenseIds?.reduce((sum, id) => sum + owed.get(id)!, 0) ?? totalAmountMinor,
+			availableMinor: eligible.reduce((sum, line) => sum + line.remainingMinor, 0),
 			kind: "insufficient_balance",
 		});
 	}
+	const [similar, unapplied] = await Promise.all([
+		findSimilarTransfers(actor, input),
+		findUnappliedMoney(actor),
+	]);
+	if (similar.err || unapplied.err) return Err({ kind: "database_error" });
 	return Ok({
 		kind: "review",
 		review: {
-			...preview.val,
+			...preview,
 			amountDueToMeMinor,
 			paidToParticipant,
 			remainingDebtMinor: totalAmountMinor - input.amountMinor,

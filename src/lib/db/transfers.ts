@@ -22,7 +22,7 @@ import type {
 	TransferPreview,
 } from "@/lib/types/transfer";
 import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
-import { createTransferConfirmation } from "@/lib/util/transfers";
+import { createTransferConfirmation, planTransfer } from "@/lib/util/transfers";
 
 /**
  * Previews and corrections for recorded transfers, shared by the web app and MCP.
@@ -84,14 +84,9 @@ export async function previewTransfer(
 		};
 		const eligible = await eligibleLines(database, people, input.expenseIds);
 		if (!Array.isArray(eligible)) return eligible;
-		const lines = allocateTransfer(eligible, input.amountMinor);
-		if (!lines) return { kind: "insufficient_balance" };
-		return {
-			amountMinor: input.amountMinor,
-			confirmationToken: await createTransferConfirmation({ ...people, lines, transferId: null }),
-			kind: "preview",
-			lines,
-		};
+		return (
+			(await planTransfer(people, eligible, input.amountMinor)) ?? { kind: "insufficient_balance" }
+		);
 	});
 }
 
