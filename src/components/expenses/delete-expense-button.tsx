@@ -203,7 +203,7 @@ export function DeleteExpenseButton({
 							? null
 							: `El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su historial.${
 									payments
-										? " Depto no mueve dinero. Si hay algo que devolver, acuérdenlo entre ustedes."
+										? " Eliminar el gasto no devuelve dinero ni lo libera para otros gastos. Para corregir un pago, primero restaura el gasto."
 										: ""
 								}`}
 					</ReviewActions>

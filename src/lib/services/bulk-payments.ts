@@ -28,13 +28,14 @@ interface DatabaseError {
 }
 
 export type BulkPaymentServiceError =
-	DatabaseError | { kind: "invalid_proof" } | { kind: "storage_error" };
+	DatabaseError | { kind: "forbidden" } | { kind: "invalid_proof" } | { kind: "storage_error" };
 
 type InvalidTarget =
 	{ kind: "not_found" } | { kind: "self_target" } | { kind: "unsupported_currency" };
 
 export type BulkPaymentOutcome =
 	| InvalidTarget
+	| { kind: "confirmation_required" }
 	| { kind: "changed"; preview: BulkPaymentPreview }
 	| { kind: "paid"; payment: BulkPaymentResponse };
 
@@ -90,10 +91,15 @@ export async function payAllActorDebt(
 	confirmationToken: string,
 	loadProof: (() => Promise<BulkPaymentProofFile>) | null,
 	actor: MemberActor,
+	confirmedSeparateTransfer = false,
 ): Promise<Result<BulkPaymentOutcome, BulkPaymentServiceError>> {
 	const reviewed = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (reviewed.err) return reviewed;
 	if (reviewed.val.kind !== "current") return Ok(reviewed.val);
+	// Older clients forward an up-to-date token without displaying the unapplied money.
+	// Require their explicit acknowledgment only for a new write, before loading any file.
+	if (reviewed.val.preview.unapplied && !confirmedSeparateTransfer)
+		return Ok({ kind: "confirmation_required" });
 
 	let proof: PaymentProofStorageMetadata | null = null;
 	if (loadProof) {
@@ -125,8 +131,10 @@ export async function payAllActorDebt(
 
 	// Either the debt changed first, an identical confirmation won, or the database answer was lost.
 	// A lost answer can precede the commit. Only a confirmed refusal rules out a later reference.
-	if (proof && (paid.ok || isExpenseActorForbidden(paid.val.cause)))
+	const forbidden = paid.err && isExpenseActorForbidden(paid.val.cause);
+	if (proof && (paid.ok || forbidden))
 		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	if (forbidden) return Err({ kind: "forbidden" });
 	const settled = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (settled.err) return settled;
 	if (settled.val.kind === "paid") return Ok(settled.val);

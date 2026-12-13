@@ -42,6 +42,15 @@ export function createPaymentProofObjectKey(
 	return `payment-proofs/${encodeURIComponent(shareId)}/${createId()}.${PAYMENT_PROOF_EXTENSION_BY_TYPE[contentType]}`;
 }
 
+/** Named by content, so uploading the same file to the same transfer again stores it once. */
+export function createTransferProofObjectKey(
+	transferId: string,
+	digest: string,
+	contentType: PaymentProofContentType,
+): string {
+	return `payment-proofs/transfers/${encodeURIComponent(transferId)}/${digest}.${PAYMENT_PROOF_EXTENSION_BY_TYPE[contentType]}`;
+}
+
 export function createBulkPaymentProofObjectKey(contentType: PaymentProofContentType): string {
 	return `payment-proofs/bulk/${createId()}.${PAYMENT_PROOF_EXTENSION_BY_TYPE[contentType]}`;
 }

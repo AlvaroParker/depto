@@ -146,6 +146,9 @@ export function listExpensesForActor(query: Partial<ExpenseQuery>, actor: Member
 	});
 }
 
-export function getExpenseForActor(id: string, actor: Pick<MemberActor, "householdId">) {
-	return findExpenseById(actor.householdId, id);
+export function getExpenseForActor(
+	id: string,
+	actor: Pick<MemberActor, "householdId" | "participantId">,
+) {
+	return findExpenseById(actor.householdId, id, undefined, actor.participantId);
 }

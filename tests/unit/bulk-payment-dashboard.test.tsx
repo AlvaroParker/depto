@@ -18,6 +18,7 @@ vi.mock("@/lib/api/bulk-payments", () => ({
 }));
 
 import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overview";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 
 const debt = {
 	amountDueToMeExpenseCount: 1,
@@ -60,6 +61,7 @@ const review = {
 	],
 	paidToParticipant: debt.participant,
 	totalAmountMinor: 100_000,
+	unapplied: null as UnappliedMoney | null,
 };
 
 describe("bulk payment dashboard", () => {
@@ -149,8 +151,128 @@ describe("bulk payment dashboard", () => {
 			"reviewed",
 			null,
 			expect.any(Function),
+			false,
 		);
 		expect(mocks.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("says when part of an earlier payment is no longer on record", async () => {
+		mocks.payAllDebt.mockResolvedValue(
+			Ok({
+				amountPaidMinor: 100_000,
+				appliedMinor: 40_000,
+				evidence: "reconstructed_unverified",
+				heldMinor: 20_000,
+				paidAt: "2026-07-12T15:00:00.000Z",
+				paidExpenseCount: 6,
+				paidToParticipant: debt.participant,
+				proofAttached: false,
+				recordedMinor: 60_000,
+				replayed: true,
+				unappliedMinor: 0,
+				voidedAt: null,
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
+		await user.keyboard("{Enter}");
+
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto. Hay $20.000 reservados para gastos eliminados.",
+		);
+	});
+
+	it("does not show an older payment in two currencies as pesos", async () => {
+		mocks.payAllDebt.mockResolvedValue(
+			Ok({
+				amountPaidMinor: 250,
+				appliedMinor: 50,
+				evidence: "reconstructed_unverified",
+				heldMinor: 0,
+				paidAt: "2026-07-12T15:00:00.000Z",
+				paidExpenseCount: 2,
+				paidToParticipant: debt.participant,
+				proofAttached: false,
+				recordedMinor: 250,
+				replayed: true,
+				unappliedMinor: 200,
+				unsupportedCurrency: true,
+				voidedAt: null,
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
+		await user.keyboard("{Enter}");
+
+		const status = await screen.findByRole("status");
+		expect(status).toHaveTextContent("2 gastos a Camila. Puede incluir gastos en otra moneda");
+		expect(status).not.toHaveTextContent("$");
+	});
+
+	it("asks about the unapplied money in each review, not the amount the page loaded with", async () => {
+		mocks.fetchBulkPaymentPreview.mockResolvedValue(
+			Ok({ ...review, unapplied: { amountMinor: 3_000, transferIds: ["first"] } }),
+		);
+		mocks.payAllDebt.mockResolvedValue(
+			Err({
+				message: "No registramos el pago.",
+				preview: {
+					...review,
+					confirmationToken: "refreshed",
+					unapplied: { amountMinor: 5_000, transferIds: ["first", "second"] },
+				},
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+
+		const pay = await screen.findByRole("button", { name: "Registrar pago de $100.000" });
+		expect(pay).toBeDisabled();
+		await user.click(screen.getByRole("checkbox", { name: /distinta de los \$3\.000/ }));
+		pay.focus();
+		await user.keyboard("{Enter}");
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("pasó de $3.000 a $5.000");
+		expect(screen.getByRole("link", { name: "Ver esas transferencias" })).toBeVisible();
+		const separate = screen.getByRole("checkbox", { name: /distinta de los \$5\.000/ });
+		expect(separate).not.toBeChecked();
+		await user.click(screen.getByRole("checkbox", { name: /Revisé los cambios/ }));
+		expect(pay).toBeDisabled();
+		await user.click(separate);
+		expect(pay).toBeEnabled();
+		await user.click(pay);
+		expect(
+			mocks.payAllDebt.mock.calls.map(([, token, , , confirmed]) => [token, confirmed]),
+		).toEqual([
+			["reviewed", true],
+			["refreshed", true],
+		]);
+	});
+
+	it("waits for the ledger when a rollback omits the available balance from a fresh review", async () => {
+		const previousVersion = { ...review, unapplied: undefined };
+		mocks.payAllDebt.mockResolvedValueOnce(
+			Err({ code: "BULK_PAYMENT_CHANGED", message: "Revisa de nuevo.", preview: previousVersion }),
+		);
+		const user = userEvent.setup();
+		render(<PersonalDebtOverview debts={[debt]} />);
+		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
+		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		mocks.fetchBulkPaymentPreview.mockResolvedValueOnce(Ok(previousVersion));
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Reintentar" }));
+		expect(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).toBeEnabled();
 	});
 
 	it("withdraws the reviewed total when the server detects a currency change", async () => {

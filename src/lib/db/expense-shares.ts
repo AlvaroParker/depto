@@ -1,14 +1,19 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
+import { activeParticipantIdSql } from "./membership-sql";
+import { paymentEffect, paymentStateSql } from "./payment-review";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { matchesPaymentReview } from "@/lib/const/payment-proofs";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
 
 interface ShareRow {
+	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
 	expense_amount_minor: number;
@@ -40,7 +45,7 @@ export interface ShareMutationActor {
 	participantId: string;
 }
 
-type ShareMutationDenied =
+type ShareMutationDenial =
 	| { kind: "not_found" }
 	| { kind: "payer_immutable" }
 	| { kind: "zero_amount" }
@@ -48,31 +53,21 @@ type ShareMutationDenied =
 	| { kind: "forbidden" };
 
 export type ShareMutation =
-	| {
-			kind: "updated";
-			removedProofObjectKey: string | null;
-			share: ExpenseShare;
-	  }
-	| ShareMutationDenied;
-
-export type PaymentProofMutation =
-	| {
-			kind: "updated";
-			previousObjectKey: string | null;
-			share: ExpenseShare;
-	  }
+	| { kind: "updated"; share: ExpenseShare }
+	/** The share no longer owes what was reviewed, for example because it was reopened. */
 	| { kind: "changed" }
-	| ShareMutationDenied;
+	| ShareMutationDenial;
 
 /** Server-side snapshot taken before reading the file. The R2 key stays on the server. */
 export interface PaymentProofTarget {
+	paymentState: string;
 	share: ExpenseShare;
 	payerId: string;
 	proofKey: string | null;
 }
 
 export type ShareMutationAccess =
-	{ kind: "allowed"; target: PaymentProofTarget } | ShareMutationDenied;
+	{ kind: "allowed"; target: PaymentProofTarget } | ShareMutationDenial;
 
 export type OpenShareAmountMutation =
 	| { kind: "updated"; shares: ExpenseShare[] }
@@ -84,12 +79,10 @@ export type OpenShareAmountMutation =
 	| { kind: "unsupported_currency" }
 	| { kind: "forbidden" };
 
-// Recheck in the batch, including writes that would remove a proof or reverse an allocation.
-const CLP_SHARE = `SELECT s.id FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-	WHERE s.id = ? AND e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'`;
-
-const SHARE_SELECT = `
+function shareSelect(viewer: "shared" | "owner") {
+	return `
 	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
+	       ${paymentStateSql("s", viewer)} AS payment_state,
 	       s.paid_at, s.marked_by_user_id, p.id AS participant_id,
 	       p.name AS participant_name, p.slug AS participant_slug,
 	       p.sort_order AS participant_sort_order,
@@ -105,6 +98,9 @@ const SHARE_SELECT = `
 	JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
 	JOIN participants p ON p.id = s.participant_id
 	LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id`;
+}
+
+const SHARE_SELECT = shareSelect("owner");
 
 async function readShare(
 	database: D1Database,
@@ -120,7 +116,7 @@ async function readExpenseShares(
 	expenseId: string,
 ): Promise<ShareRow[]> {
 	const result = await database
-		.prepare(`${SHARE_SELECT} WHERE s.expense_id = ? ORDER BY p.sort_order ASC`)
+		.prepare(`${shareSelect("shared")} WHERE s.expense_id = ? ORDER BY p.sort_order ASC`)
 		.bind(householdId, expenseId)
 		.all<ShareRow>();
 	return result.results;
@@ -150,6 +146,7 @@ function mapStoredProof(row: ShareRow): StoredPaymentProof | null {
 function mapShare(row: ShareRow): ExpenseShare {
 	const proof = mapStoredProof(row);
 	return {
+		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
 		paidAt: row.paid_at,
@@ -188,8 +185,51 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
 	return {
 		kind: "allowed",
-		target: { share: mapShare(row), payerId: row.expense_payer_id, proofKey: row.proof_object_key },
+		target: {
+			share: mapShare(row),
+			paymentState: row.payment_state,
+			payerId: row.expense_payer_id,
+			proofKey: row.proof_object_key,
+		},
 	};
+}
+
+/**
+ * Repeats the access check inside the write, because the share or its expense may change after it
+ * was read. Binds the share, its participant, and the household.
+ */
+const OWN_LIVE_SHARE = `id = ? AND participant_id = ? AND share_amount_minor > 0
+	AND EXISTS (
+	  SELECT 1 FROM expenses e
+	  WHERE e.id = expense_shares.expense_id AND e.household_id = ? AND e.deleted_at IS NULL
+	    AND e.currency = 'CLP'
+	)`;
+
+// Both a status change and a proof upload must still refer to the same obligation.
+const REVIEWED_SHARE = `${OWN_LIVE_SHARE} AND paid_to_participant_id = ?
+	AND status = ? AND status != 'settled'
+	AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
+	AND ${paymentStateSql("expense_shares", "owner")} = ?
+	AND (SELECT object_key FROM expense_share_payment_proofs
+	     WHERE share_id = expense_shares.id) IS ?`;
+
+function reviewedShareParams(
+	householdId: string,
+	actor: ShareMutationActor,
+	{ share, payerId, proofKey, paymentState }: PaymentProofTarget,
+) {
+	return [
+		share.id,
+		actor.participantId,
+		householdId,
+		payerId,
+		share.status,
+		share.shareAmountMinor,
+		share.remainingMinor,
+		share.paidAt,
+		paymentState,
+		proofKey,
+	];
 }
 
 export async function authorizeSharePaymentProofUpload(
@@ -208,14 +248,22 @@ export async function authorizeSharePaymentProofUpload(
 }
 
 export async function findSharePaymentProof(
-	householdId: string,
+	actor: MemberActor,
 	id: string,
 	database: D1Database = getDatabase(),
-): Promise<Result<StoredPaymentProof | null, DbError>> {
-	return safeDbCall(async () => {
-		const row = await readShare(database, householdId, id);
-		return row ? mapStoredProof(row) : null;
-	});
+): Promise<Result<PaymentProofStorageMetadata | null, DbError>> {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT p.object_key AS objectKey, p.filename, p.content_type AS contentType, p.size_bytes AS sizeBytes
+				 FROM expense_share_payment_proofs p JOIN expense_shares s ON s.id = p.share_id
+				 JOIN expenses e ON e.id = s.expense_id
+				 WHERE s.id = ?1 AND e.household_id = ?2 AND e.deleted_at IS NULL
+				   AND ?3 = (${activeParticipantIdSql("?2", "?4")})`,
+			)
+			.bind(id, actor.householdId, actor.participantId, actor.userId)
+			.first<PaymentProofStorageMetadata>(),
+	);
 }
 
 export async function countPaymentProofObjectReferences(
@@ -224,9 +272,8 @@ export async function countPaymentProofObjectReferences(
 ): Promise<Result<number, DbError>> {
 	return safeDbCall(async () => {
 		const row = await database
-			.prepare(
-				"SELECT (SELECT COUNT(*) FROM expense_share_payment_proofs WHERE object_key = ?1) + (SELECT COUNT(*) FROM reimbursements WHERE proof_key = ?1) AS total",
-			)
+			// Triggers copy every proof here and nothing removes it, so this covers replaced files too.
+			.prepare("SELECT COUNT(*) AS total FROM reimbursement_proofs WHERE object_key = ?")
 			.bind(objectKey)
 			.first<{ total: number }>();
 		return row?.total ?? 0;
@@ -257,6 +304,46 @@ export async function findShareByExpenseAndParticipant(
 	});
 }
 
+/**
+ * An expense-only confirmation could refer to a previous share, even if that share was never
+ * paid and the creditor is unchanged. Allocations can predate the expense history.
+ */
+export async function needsShareIdentity(
+	householdId: string,
+	expenseId: string,
+	participantId: string,
+	creditorId: string,
+	shareId: string,
+	database: D1Database = getDatabase(),
+): Promise<Result<boolean, DbError>> {
+	return safeDbCall(async () => {
+		const row = await database
+			.prepare(
+				`SELECT 1 WHERE EXISTS (
+				   SELECT 1 FROM expense_history h JOIN expenses e ON e.id = h.expense_id
+				   WHERE e.household_id = ?1 AND h.expense_id = ?2
+				     AND h.action IN ('participant_removed', 'share_updated')
+				     AND json_extract(h.before_json, '$.participantId') = ?3
+				     AND (json_extract(h.before_json, '$.paidToParticipantId') <> ?4
+				          OR json_extract(h.before_json, '$.shareId') <> ?5)
+				 ) OR EXISTS (
+				   SELECT 1 FROM reimbursement_allocations a JOIN reimbursements r ON r.id = a.reimbursement_id
+				   WHERE r.household_id = ?1 AND a.expense_id = ?2 AND r.debtor_id = ?3 AND a.share_id <> ?5
+				 )`,
+			)
+			.bind(householdId, expenseId, participantId, creditorId, shareId)
+			.first();
+		return row !== null;
+	});
+}
+
+/**
+ * Marks the actor's own share as paid or pending. Triggers keep the transfer ledger in step: paying
+ * records a transfer, and reopening releases it without claiming that it never happened.
+ *
+ * `expectedRemainingMinor` is the amount the person reviewed. A payment is recorded only while the
+ * share still owes exactly that, and only a share reviewed as paid, owing zero, is reopened.
+ */
 export async function updateShareStatus(
 	householdId: string,
 	id: string,
@@ -264,67 +351,88 @@ export async function updateShareStatus(
 	actor: ShareMutationActor,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	expectedRemainingMinor?: number,
+	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
 		const existing = await readShare(database, householdId, id);
 		const access = accessFor(existing, actor);
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
-		const proof = mapStoredProof(existing);
-		if (existing.status === status) {
-			return { kind: "updated", removedProofObjectKey: null, share: mapShare(existing) };
-		}
+		if (existing.status === status) return { kind: "updated", share: mapShare(existing) };
+		const { share } = access.target;
+		if (!matchesPaymentReview(share, review, expectedRemainingMinor)) return { kind: "changed" };
+		const reviewed = reviewedShareParams(householdId, actor, access.target);
 		const timestamp = now.toISOString();
-		const statements: D1PreparedStatement[] = [];
-		// Reopening a share undoes whatever completed it. When recorded transfers alone paid it,
-		// reverse them. When a manual or bulk mark completed a partial balance, keep the transfers
-		// that were really made and only reopen the rest.
-		if (status === "pending") {
-			statements.push(
-				database
-					.prepare(
-						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?
-				WHERE share_id=(${CLP_SHARE}) AND reversed_at IS NULL
-				AND EXISTS(SELECT 1 FROM expense_shares WHERE id=? AND status='paid' AND partial_paid_minor=share_amount_minor)`,
-					)
-					.bind(timestamp, actor.id, id, householdId, id),
-			);
-		}
-		if (status === "pending" && proof) {
-			statements.push(
-				database
-					.prepare(`DELETE FROM expense_share_payment_proofs WHERE share_id = (${CLP_SHARE})`)
-					.bind(id, householdId),
-			);
-		}
-		statements.push(
-			database
-				.prepare(
-					`UPDATE expense_shares
-					 SET partial_paid_minor = CASE WHEN ? = 'pending' AND partial_paid_minor = share_amount_minor THEN 0 ELSE partial_paid_minor END, status = ?, paid_at = ?, marked_by_user_id = ?, updated_at = ?,
-					     bulk_payment_id = NULL
-					 WHERE id = (${CLP_SHARE}) AND status = ? AND share_amount_minor > 0`,
-				)
-				.bind(
-					status,
-					status,
-					status === "paid" ? timestamp : null,
-					status === "paid" ? actor.id : null,
-					timestamp,
-					id,
-					householdId,
-					existing.status,
-				),
-		);
-		await expenseActorBatch(database, householdId, actor.id, timestamp, statements);
-		const updated = await readShare(database, householdId, id);
+		const ownShare = [id, actor.participantId, householdId];
+		const statements =
+			status === "paid"
+				? [
+						database
+							.prepare(
+								`UPDATE expense_shares
+								 SET status = 'paid', paid_at = ?, marked_by_user_id = ?, updated_at = ?,
+								     bulk_payment_id = NULL
+								 WHERE ${REVIEWED_SHARE}`,
+							)
+							.bind(timestamp, actor.id, timestamp, ...reviewed),
+					]
+				: [
+						// Reopening releases allocations and detaches the proof before it can change
+						// status. Abort the entire batch on a stale review using the expense version
+						// constraint, as for an expense correction. A match updates no expense.
+						database
+							.prepare(
+								`UPDATE expenses SET version = 0
+								 WHERE id = ? AND household_id = ? AND deleted_at IS NULL AND currency = 'CLP'
+								   AND NOT EXISTS (SELECT 1 FROM expense_shares WHERE ${REVIEWED_SHARE})`,
+							)
+							.bind(existing.expense_id, householdId, ...reviewed),
+						// Reopening a share undoes whatever completed it. When recorded transfers alone
+						// paid it, release them. When a manual or bulk mark completed a partial balance,
+						// keep the transfers that had paid part of it and only reopen the rest.
+						database
+							.prepare(
+								`UPDATE reimbursement_allocations
+								 SET reversed_at = ?, reversed_by_user_id = ?, release_reason = 'reopened'
+								 WHERE reversed_at IS NULL AND share_id IN (
+								   SELECT id FROM expense_shares
+								   WHERE ${OWN_LIVE_SHARE} AND status = 'paid'
+								     AND partial_paid_minor = share_amount_minor
+								 )`,
+							)
+							.bind(timestamp, actor.id, ...ownShare),
+						// The file itself stays in the expense's proof history.
+						database
+							.prepare(
+								`DELETE FROM expense_share_payment_proofs
+								 WHERE share_id IN (SELECT id FROM expense_shares WHERE ${OWN_LIVE_SHARE})`,
+							)
+							.bind(...ownShare),
+						database
+							.prepare(
+								`UPDATE expense_shares
+								 SET partial_paid_minor = CASE WHEN partial_paid_minor = share_amount_minor
+								       THEN 0 ELSE partial_paid_minor END,
+								     status = 'pending', paid_at = NULL, marked_by_user_id = NULL, updated_at = ?,
+								     bulk_payment_id = NULL
+								 WHERE ${OWN_LIVE_SHARE} AND status = 'paid'`,
+							)
+							.bind(timestamp, ...ownShare),
+					];
+		const result = await expenseActorBatch<ShareRow>(database, householdId, actor.id, timestamp, [
+			...statements,
+			database.prepare(`${SHARE_SELECT} WHERE s.id = ?`).bind(householdId, id),
+		]).catch((cause: unknown) => {
+			if (String(cause).includes("valid_expense_version")) return null;
+			throw cause;
+		});
+		if (!result) return { kind: "changed" };
+		const updated = result.at(-1)?.results[0];
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
-		return {
-			kind: "updated",
-			removedProofObjectKey: status === "pending" ? (proof?.objectKey ?? null) : null,
-			share: mapShare(updated),
-		};
+		if (updated.status !== status) return { kind: "changed" };
+		return { kind: "updated", share: mapShare(updated) };
 	});
 }
 
@@ -426,6 +534,13 @@ export async function updateOpenShareAmount(
 	});
 }
 
+/**
+ * Attaches a proof to the actor's own share, marking it paid if it is pending.
+ *
+ * `expectedRemainingMinor` is what the share owed when the upload started: zero if it was already
+ * paid. Nothing is written if it owes anything else now. Reopened or recalculated, attaching would
+ * record a payment nobody confirmed. Paid meanwhile, the file would back someone else's transfer.
+ */
 export async function attachSharePaymentProof(
 	householdId: string,
 	reviewed: string | PaymentProofTarget,
@@ -433,15 +548,18 @@ export async function attachSharePaymentProof(
 	actor: ShareMutationActor,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
-): Promise<Result<PaymentProofMutation, DbError>> {
+	expectedRemainingMinor?: number,
+): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
 		const access =
 			typeof reviewed === "string"
 				? accessFor(await readShare(database, householdId, reviewed), actor)
 				: { kind: "allowed" as const, target: reviewed };
 		if (access.kind !== "allowed") return access;
-		const { share, payerId, proofKey: previousObjectKey } = access.target;
+		const { share } = access.target;
 		const { id } = share;
+		if (expectedRemainingMinor !== undefined && expectedRemainingMinor !== share.remainingMinor)
+			return { kind: "changed" };
 		const timestamp = now.toISOString();
 		// A correction may have replaced the share. A partial payment or another
 		// proof can also change the same row while we are acquiring these bytes.
@@ -459,26 +577,14 @@ export async function attachSharePaymentProof(
 					     marked_by_user_id = CASE WHEN status = 'paid' THEN marked_by_user_id ELSE ? END,
 					     bulk_payment_id = CASE WHEN status = 'paid' THEN bulk_payment_id ELSE NULL END,
 					     updated_at = ?
-					 WHERE id = (${CLP_SHARE} AND e.paid_by_participant_id = ?)
-					   AND participant_id = ? AND status = ? AND status != 'settled'
-					   AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
-					   AND (SELECT object_key FROM expense_share_payment_proofs
-					        WHERE share_id = expense_shares.id) IS ?
+					 WHERE ${REVIEWED_SHARE}
 					 RETURNING id`,
 					)
 					.bind(
 						timestamp,
 						actor.id,
 						timestamp,
-						id,
-						householdId,
-						payerId,
-						actor.participantId,
-						share.status,
-						share.shareAmountMinor,
-						share.remainingMinor,
-						share.paidAt,
-						previousObjectKey,
+						...reviewedShareParams(householdId, actor, access.target),
 					),
 				database
 					.prepare(
@@ -510,6 +616,6 @@ export async function attachSharePaymentProof(
 		const updated = saved.results[0];
 		if (updated?.proof_object_key !== metadata.objectKey)
 			throw new Error("Payment proof was not confirmed.");
-		return { kind: "updated", previousObjectKey, share: mapShare(updated) };
+		return { kind: "updated", share: mapShare(updated) };
 	});
 }

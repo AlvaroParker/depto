@@ -8,7 +8,15 @@ import {
 	responsiveViewports,
 } from "./ui-quality";
 
-const coreRoutes = ["/", "/expenses", "/expenses/new", "/household", "/settings"];
+const coreRoutes = [
+	"/",
+	"/expenses",
+	"/expenses/new",
+	"/household",
+	"/settings",
+	"/transfers",
+	"/transfers/new",
+];
 
 test("keeps core routes within every supported viewport", async ({ page }) => {
 	await signIn(page);

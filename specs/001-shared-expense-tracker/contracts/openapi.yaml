@@ -14,6 +14,28 @@ servers:
 security:
   - sessionCookie: []
 components:
+  parameters:
+    TransferId: { in: path, name: transferId, required: true, schema: { type: string } }
+  responses:
+    UnsupportedPaymentCurrency:
+      description: >-
+        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk payments,
+        exact transfers and applications (including previews) require all pending balances between both
+        participants to be in CLP, in both directions. A transfer linked to a non-CLP expense cannot be
+        changed. No payment review is returned and no changes are made.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    ChangedTransfer:
+      description: Done, now or by an earlier identical request
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [replayed, transfer]
+            properties:
+              replayed: { type: boolean }
+              transfer: { $ref: "#/components/schemas/Transfer" }
   securitySchemes:
     sessionCookie:
       type: apiKey
@@ -34,15 +56,6 @@ components:
             offline_access: Receive a rotating refresh token.
             drafts:read: Read the person's drafts and those shared in the household. MCP only.
             drafts:write: Create, edit, share, and discard those drafts. MCP only.
-  responses:
-    UnsupportedPaymentCurrency:
-      description: >-
-        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk reviews and
-        payments require all pending balances between both participants to be in CLP,
-        in both directions. No payment review is returned and no changes are made.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/ApiError" }
   schemas:
     ApiError:
       type: object
@@ -219,6 +232,29 @@ components:
         id: { type: string }
         participant: { $ref: "#/components/schemas/Participant" }
         shareAmountMinor: { type: integer, minimum: 0 }
+        paidToParticipantId: { type: [string, "null"] }
+        reimbursedMinor: { type: integer, minimum: 0 }
+        remainingMinor: { type: integer, minimum: 0 }
+        paymentEffect:
+          type: object
+          description: The result of changing the status of this reimbursable share.
+          required: [kind, amountMinor, revision, requiresReview]
+          properties:
+            kind:
+              type: string
+              enum: [record, reuse, release]
+              description: Record a new transfer, reapply an earlier payment, or release money from the expense.
+            amountMinor: { type: integer, minimum: 0 }
+            revision: { type: integer, minimum: 0 }
+            requiresReview:
+              { type: boolean, description: A pre-ledger review no longer identifies this payment. }
+            requiresAmount:
+              type: boolean
+              description: An edited or partially paid share needs its reviewed remaining amount or a current review.
+            unappliedMinor:
+              type: integer
+              minimum: 0
+              description: Money already sent to this creditor and not applied to any expense. Only on the debtor's own detail for a new payment.
         status: { type: string, enum: [settled, pending, paid] }
         paidAt: { type: [string, "null"], format: date-time }
         markedByUserId: { type: [string, "null"] }
@@ -244,6 +280,62 @@ components:
         sizeBytes: { type: integer, minimum: 1, maximum: 10485760 }
         uploadedAt: { type: string, format: date-time }
         uploadedByUserId: { type: string }
+    PreviousPaymentProof:
+      allOf:
+        - { $ref: "#/components/schemas/PaymentProof" }
+        - type: object
+          required: [id, shareId, reimbursementId, uploadedByName]
+          properties:
+            id: { type: integer, minimum: 1 }
+            shareId: { type: string, description: An edited expense may no longer have this share. }
+            reimbursementId: { type: [string, "null"] }
+            uploadedByName: { type: [string, "null"] }
+    ExpenseReimbursement:
+      type: object
+      description: One application of a transfer to this expense, active or released.
+      required:
+        [
+          id,
+          source,
+          evidence,
+          debtorId,
+          creditorId,
+          amountMinor,
+          paidAt,
+          paidOn,
+          reversedAt,
+          reversedByUserId,
+          releaseReason,
+          voidedAt,
+          proofAttached,
+        ]
+      properties:
+        id:
+          { type: string, description: Transfer ID. It repeats if the transfer was applied again. }
+        source: { type: string, enum: [exact, mark, bulk, initial] }
+        evidence: { type: string, enum: [recorded, reconstructed, reconstructed_unverified] }
+        debtorId: { type: string }
+        creditorId: { type: string }
+        amountMinor: { type: integer, minimum: 1, description: Amount applied to this expense. }
+        paidAt: { type: string, format: date-time, description: When the payment was recorded. }
+        paidOn:
+          type: [string, "null"]
+          format: date
+          description: Day the money moved, if someone stated it.
+        reversedAt: { type: [string, "null"], format: date-time }
+        reversedByUserId: { type: [string, "null"] }
+        releaseReason:
+          type: [string, "null"]
+          enum: [reopened, released, expense_edited, voided, null]
+        voidedAt: { type: [string, "null"], format: date-time }
+        proofAttached: { type: boolean }
+    UnappliedMoney:
+      description: Money already sent to that person that no expense uses. Apply it first.
+      type: [object, "null"]
+      required: [amountMinor, transferIds]
+      properties:
+        amountMinor: { type: integer, minimum: 1 }
+        transferIds: { type: array, items: { type: string } }
     BulkPaymentPreview:
       type: object
       required:
@@ -252,6 +344,7 @@ components:
           expenseCount,
           totalAmountMinor,
           amountDueToMeMinor,
+          unapplied,
           obligations,
           confirmationToken,
         ]
@@ -265,7 +358,8 @@ components:
           description: Amount owed in the other direction. This payment never offsets it.
         confirmationToken:
           type: [string, "null"]
-          description: Identifies these people, shares, amounts, and versions. Null without debt.
+          description: Identifies the people, shares, amounts, versions and unapplied money. Null without debt.
+        unapplied: { $ref: "#/components/schemas/UnappliedMoney" }
         obligations:
           type: array
           items:
@@ -285,7 +379,28 @@ components:
       properties:
         paidToParticipant: { $ref: "#/components/schemas/Participant" }
         paidExpenseCount: { type: integer, minimum: 1 }
-        amountPaidMinor: { type: integer, minimum: 1 }
+        unsupportedCurrency:
+          type: boolean
+          description: If true, the confirmation may include another currency. Do not display its amounts as CLP.
+        amountPaidMinor:
+          type: integer
+          minimum: 1
+          description: Total originally confirmed. It never changes.
+        recordedMinor:
+          type: integer
+          minimum: 1
+          description: >-
+            What Depto can account for. Less than amountPaidMinor only for an older payment whose
+            evidence is reconstructed_unverified. Nothing says what became of the difference.
+        evidence: { type: string, enum: [recorded, reconstructed, reconstructed_unverified] }
+        appliedMinor:
+          type: integer
+          minimum: 0
+          description: Part of recordedMinor that pays active expenses now.
+        heldMinor:
+          type: integer
+          minimum: 0
+          description: Part of recordedMinor kept by deleted expenses.
         paidAt: { type: string, format: date-time }
         proofAttached:
           type: boolean
@@ -293,6 +408,147 @@ components:
         replayed:
           type: boolean
           description: True when an earlier request with this confirmation recorded the payment.
+        unappliedMinor:
+          type: integer
+          minimum: 0
+          description: Part of recordedMinor that no expense uses since shares were reopened or edited.
+        voidedAt: { type: [string, "null"], format: date-time }
+    TransferSelection:
+      type: array
+      minItems: 1
+      maxItems: 100
+      uniqueItems: true
+      description: Expenses to pay, in this order.
+      items: { type: string }
+    TransferLine:
+      type: object
+      required:
+        [
+          shareId,
+          expenseId,
+          expenseVersion,
+          name,
+          expenseDate,
+          owedMinor,
+          amountMinor,
+          remainingMinor,
+        ]
+      properties:
+        shareId: { type: string }
+        expenseId: { type: string }
+        expenseVersion: { type: integer }
+        name: { type: string }
+        expenseDate: { type: string, format: date }
+        owedMinor: { type: integer, description: Debt before the transfer }
+        amountMinor: { type: integer, description: What the transfer pays }
+        remainingMinor: { type: integer, description: Debt afterwards }
+    TransferReview:
+      type: object
+      required:
+        [
+          kind,
+          amountMinor,
+          confirmationToken,
+          lines,
+          paidToParticipant,
+          remainingDebtMinor,
+          amountDueToMeMinor,
+          similar,
+          unapplied,
+        ]
+      properties:
+        kind: { const: preview }
+        amountMinor: { type: integer }
+        confirmationToken:
+          type: string
+          description: Identifies exactly these people, expenses, versions, and amounts.
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/TransferLine" }
+        paidToParticipant: { $ref: "#/components/schemas/Participant" }
+        remainingDebtMinor: { type: integer, description: Owed to that person afterwards }
+        amountDueToMeMinor: { type: integer, description: Reciprocal debt. Never offset. }
+        similar:
+          type: array
+          description: Recorded transfers to the same person that could be this one.
+          items:
+            type: object
+            required: [id, paidOn, recordedAt]
+            properties:
+              id: { type: string }
+              paidOn: { type: [string, "null"], format: date }
+              recordedAt: { type: string, format: date-time }
+        unapplied: { $ref: "#/components/schemas/UnappliedMoney" }
+    TransferError:
+      allOf:
+        - $ref: "#/components/schemas/ApiError"
+        - type: object
+          properties:
+            availableMinor: { type: integer }
+            review: { $ref: "#/components/schemas/TransferReview" }
+            transferId: { type: string }
+    RecordedTransfer:
+      type: object
+      required: [payment, replayed]
+      properties:
+        replayed: { type: boolean }
+        payment:
+          type: object
+          description: The transfer as first recorded, plus what became of it since.
+          required:
+            [
+              id,
+              paidAt,
+              paidOn,
+              amountMinor,
+              remainingMinor,
+              proofAttached,
+              appliedMinor,
+              heldMinor,
+              unappliedMinor,
+              voidedAt,
+              allocations,
+            ]
+          properties:
+            id: { type: string }
+            paidAt: { type: string, format: date-time, description: When it was recorded }
+            paidOn: { type: [string, "null"], format: date, description: When the money moved }
+            amountMinor: { type: integer }
+            remainingMinor: { type: integer, description: Debt left when the transfer was recorded }
+            proofAttached: { type: boolean, description: Whether it was recorded with a proof }
+            appliedMinor: { type: integer, description: Currently applied to active expenses }
+            heldMinor: { type: integer, description: Reserved for deleted expenses until restored }
+            unsupportedCurrency:
+              type: boolean
+              description: An older transfer includes non-CLP allocations. Never treat the amounts as pesos.
+            unappliedMinor: { type: integer }
+            voidedAt: { type: [string, "null"], format: date-time }
+            allocations: { type: array, items: { type: object } }
+    Transfer:
+      type: object
+      description: >-
+        A transfer, everything it was ever applied to, and where its money is now. See
+        docs/transfer-ledger.md.
+      required: [id, amountMinor, appliedMinor, heldMinor, unappliedMinor, allocations, proofs]
+      properties:
+        id: { type: string }
+        debtorId: { type: string }
+        creditorId: { type: string }
+        amountMinor: { type: integer, description: Recorded portion accounted for in the ledger }
+        originalAmountMinor:
+          type: [integer, "null"]
+          description: >-
+            Only for incomplete historical payments. Original confirmed pesos when known, otherwise
+            null. The difference from amountMinor is never available to apply to another expense.
+        appliedMinor: { type: integer }
+        unsupportedCurrency: { type: boolean, description: Linked to a non-CLP expense }
+        heldMinor: { type: integer, description: Kept by deleted expenses }
+        unappliedMinor: { type: integer }
+        paidOn: { type: [string, "null"], format: date }
+        recordedAt: { type: string, format: date-time }
+        voidedAt: { type: [string, "null"], format: date-time }
+        allocations: { type: array, items: { type: object } }
+        proofs: { type: array, items: { type: object } }
     ExpenseSummary:
       type: object
       required:
@@ -321,6 +577,13 @@ components:
             receiptFilename: { type: [string, "null"] }
             receiptContentType: { type: [string, "null"] }
             receiptSizeBytes: { type: [integer, "null"] }
+            reimbursements:
+              type: array
+              items: { $ref: "#/components/schemas/ExpenseReimbursement" }
+            previousPaymentProofs:
+              type: array
+              description: Proofs that no share shows anymore, newest first.
+              items: { $ref: "#/components/schemas/PreviousPaymentProof" }
             createdByUserId: { type: string }
             createdAt: { type: string, format: date-time }
             updatedAt: { type: string, format: date-time }
@@ -367,7 +630,9 @@ components:
               type: array
               uniqueItems: true
               default: []
-              description: Selected non-payer share recipients whose shares start paid.
+              description: >-
+                Each non-payer listed here records a new transfer. Leave the share pending
+                to apply an existing transfer after creation.
               items: { type: string }
             idempotencyKey:
               type: string
@@ -1119,6 +1384,20 @@ paths:
         "204": { description: Receipt removed, or expense retained without a receipt }
         "401": { description: Unauthenticated }
         "404": { description: Expense not found }
+  /expenses/{expenseId}/payment-proofs/{proofId}:
+    get:
+      operationId: getExpensePaymentProof
+      summary: Stream any payment proof ever attached to an active expense, including replaced ones
+      security:
+        - sessionCookie: []
+        - expenseOAuth: [expenses:read]
+      parameters:
+        - { in: path, name: expenseId, required: true, schema: { type: string } }
+        - { in: path, name: proofId, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: Private proof image body with safe inline response headers }
+        "401": { description: Unauthenticated }
+        "404": { description: Expense or proof not found }
   /expense-shares/{shareId}/status:
     patch:
       operationId: updateExpenseShareStatus
@@ -1128,6 +1407,13 @@ paths:
         - expenseOAuth: [reimbursements:write]
       parameters:
         - { in: path, name: shareId, required: true, schema: { type: string } }
+        - in: header
+          name: x-payment-review
+          required: false
+          description: >-
+            The displayed share's payment and proof, encoded as on the proof endpoint. Send this
+            header on every change. A correction can invalidate the review even at the same balance.
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -1137,16 +1423,31 @@ paths:
               required: [status]
               properties:
                 status: { type: string, enum: [pending, paid] }
+                expectedRemainingMinor:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    Amount the person reviewed. Paying fails if the share owes another. Reopening
+                    fails unless it is zero, what a paid share owes.
       responses:
         "200":
-          description: Updated share
+          description: >-
+            Updated share. Pending releases the payment; its transfer and proof stay in the
+            expense's history.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Share" }
         "400": { description: Invalid transition or body }
         "401": { description: Unauthenticated }
-        "403": { description: Only the share owner or root/admin may mutate it }
-        "404": { description: Share not found }
+        "403": { description: Only the share owner may mutate it }
+        "404":
+          {
+            description: "Share not found (SHARE_NOT_FOUND), or replaced when its expense was edited",
+          }
+        "409":
+          description: >-
+            The reviewed balance or payment changed. Paying returns SHARE_CHANGED and
+            reopening returns PAYMENT_CHANGED. Read the share again before confirming.
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /reimbursements/pay-all/{paidToParticipantId}:
     get:
@@ -1183,6 +1484,14 @@ paths:
             description: confirmationToken of the approved preview. Repeating it never pays twice.,
             schema: { type: string },
           }
+        - in: header
+          name: x-confirm-separate-transfer
+          required: false
+          description: >-
+            Required as true for a new payment when the approved preview includes unapplied
+            money. Confirm with the user that this is a separate transfer. Recorded retries
+            need only the original confirmation token.
+          schema: { type: boolean }
         - { in: header, name: x-receipt-filename, required: false, schema: { type: string } }
         - {
             in: header,
@@ -1223,6 +1532,262 @@ paths:
         "413": { description: Proof exceeds 10 MB }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503": { description: Proof storage unavailable }
+  /transfers/preview:
+    post:
+      operationId: previewTransfer
+      summary: Show what an exact or partial transfer would pay, without recording it
+      description: >-
+        Session-only, like every /transfers operation. The sender is always the signed-in member of
+        the selected household. Without expenseIds the oldest pending expenses are paid first.
+        Otherwise they are paid in the order given. A change to either balance, the allocation,
+        similar transfers or unapplied money requires a new confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paidToParticipantId, amountMinor, paidOn]
+              properties:
+                paidToParticipantId: { type: string }
+                amountMinor: { type: integer, minimum: 1 }
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+                paidOn:
+                  type: string
+                  format: date
+                  description: Date of the transfer in Chile, no later than today. Use the same date when recording.
+      responses:
+        "200":
+          description: Lines, balance left, and everything to check before confirming
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferReview" }
+        "400": { description: "Invalid input, or the actor chose themselves" }
+        "401": { description: "Unauthenticated, including any bearer token" }
+        "404": { description: Recipient not found in this household }
+        "422":
+          description: >-
+            The amount exceeds availableMinor (INSUFFICIENT_BALANCE), a chosen expense is not
+            pending with that person (SELECTION_UNAVAILABLE), or either person has pending debt
+            in another currency with the other (UNSUPPORTED_CURRENCY).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferError" }
+  /transfers:
+    post:
+      operationId: recordTransfer
+      summary: Record a reviewed transfer that was already made outside Depto
+      description: >-
+        Repeating the request with the same idempotencyKey, data, and file returns the original
+        transfer with its current state, even if it was released or voided. It never records twice
+        and never replaces the original proof.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [transfer]
+              properties:
+                transfer:
+                  type: string
+                  contentMediaType: application/json
+                  contentSchema:
+                    type: object
+                    required:
+                      [paidToParticipantId, amountMinor, paidOn, idempotencyKey, confirmationToken]
+                    properties:
+                      paidToParticipantId: { type: string }
+                      amountMinor: { type: integer, minimum: 1 }
+                      expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+                      paidOn:
+                        type: string
+                        format: date
+                        description: Day the money moved. Not later than today in America/Santiago.
+                      idempotencyKey: { type: string, minLength: 1, maxLength: 128 }
+                      confirmationToken: { type: string }
+                proof:
+                  type: string
+                  contentEncoding: binary
+                  description: Optional JPG, PNG, or WebP of up to 10 MB. Part of the retried data.
+      responses:
+        "200":
+          description: Already recorded by an earlier request with this key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordedTransfer" }
+        "201":
+          description: Recorded now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordedTransfer" }
+        "400": { description: Invalid data or proof }
+        "401": { description: "Unauthenticated, including any bearer token" }
+        "403": { description: The actor left the household }
+        "404": { description: Recipient not found in this household }
+        "409":
+          description: >-
+            Nothing was recorded. TRANSFER_CHANGED carries the review to confirm instead.
+            TRANSFER_CONFLICT means the key already recorded other data, in transferId.
+            INSUFFICIENT_BALANCE and SELECTION_UNAVAILABLE mean it can no longer be paid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferError" }
+        "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+        "503": { description: Storage unavailable. Safe to retry with the same key. }
+  /transfers/{transferId}/application/preview:
+    post:
+      operationId: previewTransferApplication
+      summary: Show which pending expenses a transfer's unapplied money would pay
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+      responses:
+        "200":
+          description: >-
+            Lines to apply. confirmationToken is null when nothing can be applied, including when a
+            chosen expense is no longer pending.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, amountMinor, lines, unappliedAfterMinor, confirmationToken]
+                properties:
+                  kind: { const: preview }
+                  amountMinor: { type: integer }
+                  unappliedAfterMinor: { type: integer }
+                  confirmationToken: { type: [string, "null"] }
+                  lines:
+                    type: array
+                    items: { $ref: "#/components/schemas/TransferLine" }
+        "404": { description: Not a transfer the actor sent }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /transfers/{transferId}/application:
+    post:
+      operationId: applyTransfer
+      summary: Apply a transfer's unapplied money exactly as previewed
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmationToken]
+              properties:
+                confirmationToken: { type: string }
+                expenseIds: { $ref: "#/components/schemas/TransferSelection" }
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409":
+          { description: Something reviewed changed and nothing was applied (TRANSFER_CHANGED) }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /transfers/{transferId}/allocations/{allocationId}/release:
+    post:
+      operationId: releaseTransferAllocation
+      summary: Stop applying a transfer to one expense, which is owed again
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+        - { in: path, name: allocationId, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remainingMinor]
+              properties:
+                remainingMinor:
+                  type: integer
+                  minimum: 0
+                  description: Outstanding share balance shown before releasing this allocation.
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409":
+          description: A deleted expense holds the money (TRANSFER_HELD) or the balance changed (TRANSFER_CHANGED).
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /transfers/{transferId}/void:
+    post:
+      operationId: voidTransfer
+      summary: Declare that a transfer never happened. This cannot be undone.
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [activeAllocations]
+              properties:
+                activeAllocations:
+                  type: array
+                  maxItems: 10000
+                  description: Every active allocation the person reviewed. Empty if there are none.
+                  items:
+                    type: object
+                    required: [id, remainingMinor, reimbursedMinor]
+                    properties:
+                      id: { type: integer, minimum: 1 }
+                      remainingMinor: { type: integer, minimum: 0 }
+                      reimbursedMinor: { type: integer, minimum: 0 }
+      responses:
+        "200": { $ref: "#/components/responses/ChangedTransfer" }
+        "404": { description: Not a transfer the actor sent }
+        "409":
+          description: >-
+            Nothing was voided. The allocations or share balances changed (TRANSFER_CHANGED) or a deleted expense
+            holds part of the money (TRANSFER_HELD).
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+  /transfers/{transferId}/proofs:
+    post:
+      operationId: addTransferProof
+      summary: Add a proof to a recorded transfer. Repeating the same file adds nothing.
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [proof]
+              properties:
+                proof: { type: string, contentEncoding: binary }
+      responses:
+        "204": { description: Attached }
+        "400": { description: Invalid proof }
+        "404": { description: Not a transfer the actor sent }
+        "409": { description: The transfer was voided }
+        "413": { description: Proof exceeds 10 MB }
+        "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
+        "503": { description: Storage unavailable }
+  /transfers/{transferId}/proofs/{proofId}:
+    get:
+      operationId: readTransferProof
+      summary: Read a transfer's proof, even after its expense was deleted or it was voided
+      parameters:
+        - { $ref: "#/components/parameters/TransferId" }
+        - { in: path, name: proofId, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Private image
+          content:
+            image/jpeg: { schema: { type: string, contentEncoding: binary } }
+            image/png: { schema: { type: string, contentEncoding: binary } }
+            image/webp: { schema: { type: string, contentEncoding: binary } }
+        "404": { description: "Not found, or the actor neither sent nor received the transfer" }
   /expense-shares/{shareId}/amount:
     patch:
       operationId: updateOpenExpenseShareAmount
@@ -1272,10 +1837,14 @@ paths:
         - in: header
           name: x-payment-review
           description: >
-            Optional review from the displayed share. Apply encodeURIComponent to the JSON.stringify
-            array of id, shareAmountMinor, remainingMinor, paidToParticipantId, status, paidAt and
-            paymentProof.uploadedAt in that order, using null for missing values. Even without this
-            header the server rechecks the obligation and the existing proof after reading the upload.
+            Apply encodeURIComponent to the JSON.stringify array of id, shareAmountMinor,
+            remainingMinor, paidToParticipantId, status, paidAt, paymentProof.uploadedAt,
+            paymentEffect.revision, paymentEffect.kind and paymentEffect.amountMinor in that
+            order. For kind record append paymentEffect.unappliedMinor, including zero. Confirm
+            that any unused money is a different payment. Use null for missing values.
+            Older clients may omit the header or send only the first seven fields if requiresReview
+            is false. When requiresAmount is true, omitting the header requires an explicit matching
+            remaining amount. The write rechecks the payment, unused money and proof after upload.
           schema: { type: string }
         - { in: header, name: x-receipt-filename, required: true, schema: { type: string } }
         - {
@@ -1284,6 +1853,14 @@ paths:
             required: true,
             schema: { type: integer, maximum: 10485760 },
           }
+        - in: header
+          name: x-expected-remaining-minor
+          required: false
+          description: >-
+            What the share owed when reviewed, or zero if it was already paid. Defaults to what it
+            owes when the upload starts. It must owe exactly this when the proof is saved, so a
+            payment recorded during the upload keeps its own proof.
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -1292,16 +1869,19 @@ paths:
           image/webp: { schema: { type: string, contentEncoding: binary } }
       responses:
         "200":
-          description: Updated paid share with current proof metadata
+          description: Updated paid share with current proof metadata. A replaced proof is kept.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Share" }
         "400": { description: "Invalid type, name, body, size, or settled share" }
         "401": { description: Unauthenticated }
-        "403": { description: Only the person owing the share may upload }
-        "404": { description: Share not found }
+        "403": { description: Only the share owner may upload }
+        "404":
+          {
+            description: "Share not found (SHARE_NOT_FOUND), or replaced when its expense was edited",
+          }
         "409":
-          description: PAYMENT_CHANGED. Review the obligation and existing proof again before confirming.
+          description: PAYMENT_CHANGED for a payment review or SHARE_CHANGED for a changed remaining amount. Confirm the amount, creditor and proof again.
         "413": { description: Proof exceeds 10 MB }
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
         "503":

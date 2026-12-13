@@ -172,7 +172,7 @@ describe("expense corrections", () => {
 					.bind(older[index], share.id),
 			),
 		]);
-		(
+		const paid = (
 			await updateShareStatus(
 				TEST_HOUSEHOLD_ID,
 				created.shares[1].id,
@@ -180,8 +180,10 @@ describe("expense corrections", () => {
 				{ id: "user_camila", participantId: "participant_camila" },
 				database,
 				NOW,
+				older[1],
 			)
 		).unwrap();
+		expect(paid.kind).toBe("updated");
 
 		async function correct(label: string, netAmountMinor: number, defaults = people) {
 			const result = await updateExpense(

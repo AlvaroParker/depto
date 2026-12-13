@@ -132,6 +132,21 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(result.isError, JSON.stringify(result)).not.toBe(true);
 		return result;
 	}
+	async function reviewedShare(client: Client, expenseId: string) {
+		const detail = await call(client, "get_expense", { expenseId });
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+		return expense.shares.find(({ participant }) => participant.id === "participant_alvaro")!;
+	}
+	async function reopenWithProof(client: Client, expenseId: string) {
+		const share = await reviewedShare(client, expenseId);
+		await call(client, "set_my_payment_status", {
+			expenseId,
+			status: "pending",
+			shareId: share.id,
+			expectedRemainingMinor: share.remainingMinor,
+			paymentReview: share.paymentReview,
+		});
+	}
 	async function previewPayAll(client: Client) {
 		const reviewed = await call(client, "preview_pay_all_my_debt", {
 			paidToParticipantId: "participant_camila",
@@ -344,6 +359,9 @@ describe("Authenticated MCP SDK workflows", () => {
 						beforeAmountMinor: 50,
 						afterAmountMinor: 0,
 						deltaMinor: -50,
+						remainingBeforeMinor: 50,
+						remainingAfterMinor: 0,
+						releasedMinor: 0,
 						proofRemoved: false,
 						paymentReset: false,
 					},
@@ -594,7 +612,117 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
-	it("keeps a transfer proof between its sender and recipient even when an admin can read the expense", async () => {
+	it("keeps foreign expenses and their transfers out of peso balances and spending reports", async () => {
+		const client = await connect();
+		await call(client, "create_expense", expenseInput());
+		const hotel = await call(client, "create_expense", { ...expenseInput(), name: "Hotel" });
+		const foreign = z.object({ expense: ExpenseSchema }).parse(hotel.structuredContent).expense.id;
+		// A legacy exact payment is still replayable after its foreign share was reopened.
+		const request = {
+			amountMinor: 1_500,
+			expenseIds: [foreign],
+			paidToParticipantId: "participant_camila",
+			idempotencyKey: "foreign-replay",
+		};
+		await call(client, "record_reimbursement", request);
+		await call(client, "set_my_payment_status", { expenseId: foreign, status: "pending" });
+		const paid = await call(client, "create_expense", {
+			...expenseInput(),
+			name: "Agua",
+			kindId: "kind-water",
+			expenseDate: "2026-08-31",
+			initialPaidParticipantIds: ["participant_alvaro"],
+		});
+		const settled = z.object({ expense: ExpenseSchema }).parse(paid.structuredContent).expense.id;
+		await bindings.database
+			.prepare("UPDATE expenses SET currency='USD' WHERE id IN (?, ?)")
+			.bind(foreign, settled)
+			.run();
+
+		const retry = await call(client, "record_reimbursement", request);
+		expect(retry.structuredContent).toMatchObject({
+			replayed: true,
+			payment: { amountMinor: 1_500, unappliedMinor: 1_500, unsupportedCurrency: true },
+		});
+		expect(retry.content).toMatchObject([
+			{ type: "text", text: expect.stringContaining("otra moneda") },
+		]);
+
+		const breakdown = await call(client, "get_my_debt_breakdown", {
+			counterpartyId: "participant_camila",
+			direction: "owed_by_caller",
+		});
+		expect(breakdown.structuredContent).toMatchObject({
+			debt: {
+				expenses: [{ name: "SDK expense" }],
+				totalAmountMinor: 1500,
+				totalExpenseCount: 1,
+				unappliedMinor: 0,
+				unsupportedCurrency: true,
+			},
+		});
+		expect((await call(client, "get_my_balance")).structuredContent).toMatchObject({
+			balance: {
+				amountOwedMinor: 1500,
+				debtsByParticipant: [{ amountOwedMinor: 1500, unsupportedCurrency: true }],
+			},
+		});
+
+		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
+		const creditor = await connect(["expenses:read"], "camila");
+		const period = { dateFrom: "2026-09-01", dateTo: "2026-09-30" };
+		const baseline = { dateFrom: "2026-08-01", dateTo: "2026-08-31" };
+		const range = { dateFrom: baseline.dateFrom, dateTo: period.dateTo };
+		for (const reader of [client, creditor]) {
+			const amounts = {
+				expenseCount: 1,
+				allocatedAmountMinor: 1500,
+				paidUpfrontAmountMinor: reader === creditor ? 3000 : 0,
+				pendingToPayAmountMinor: reader === creditor ? 0 : 1500,
+				pendingToReceiveAmountMinor: reader === creditor ? 1500 : 0,
+				reimbursedAmountMinor: 0,
+				receivedReimbursementsAmountMinor: 0,
+			};
+			const personal = await call(reader, "get_my_spending_report", range);
+			expect(personal.structuredContent).toMatchObject({
+				report: { ...amounts, categories: [{ kindId: "kind-other", ...amounts }] },
+			});
+		}
+		const foreignOnly = await call(creditor, "get_my_spending_report", baseline);
+		expect(foreignOnly.structuredContent).toMatchObject({
+			report: {
+				expenseCount: 0,
+				allocatedAmountMinor: 0,
+				paidUpfrontAmountMinor: 0,
+				receivedReimbursementsAmountMinor: 0,
+				categories: [],
+			},
+		});
+		const empty = { totalAmountMinor: 0, expenseCount: 0 };
+		const pesos = { totalAmountMinor: 3000, expenseCount: 1 };
+		const household = await call(client, "get_expense_report", range);
+		expect(household.structuredContent).toMatchObject({ report: pesos });
+		const comparison = await call(client, "get_expense_comparison", { period, baseline });
+		expect(comparison.structuredContent).toMatchObject({
+			comparison: {
+				period: pesos,
+				baseline: empty,
+				categories: [{ kindId: "kind-other", periodAmountMinor: 3000, baselineAmountMinor: 0 }],
+			},
+		});
+		const trends = await call(client, "get_expense_trends", range);
+		expect(trends.structuredContent).toMatchObject({
+			trends: {
+				...pesos,
+				months: [
+					{ ...empty, categories: [] },
+					{ ...pesos, categories: [{ kindId: "kind-other", amountMinor: 3000, expenseCount: 1 }] },
+				],
+			},
+		});
+	});
+
+	it("limits transfer files to the parties while keeping share files in the household", async () => {
 		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
 		await insertTestUser(bindings.database, {
 			id: "trinidad",
@@ -617,55 +745,216 @@ describe("Authenticated MCP SDK workflows", () => {
 			.object({ payment: z.object({ id: z.string() }) })
 			.parse(recorded.structuredContent);
 		const args = { expenseId, kind: "reimbursement_proof", reimbursementId: payment.id };
-		for (const party of [debtor, creditor]) {
-			expect((await call(party, "read_expense_file", args)).structuredContent).toMatchObject({
-				file: { filename: "proof.png" },
-			});
-		}
-		await call(admin, "get_expense", { expenseId });
 		expect(await admin.callTool({ name: "read_expense_file", arguments: args })).toMatchObject({
 			isError: true,
 			structuredContent: { code: "NOT_FOUND" },
 		});
+
+		await call(debtor, "mark_my_payment_paid_with_proof", {
+			expenseId,
+			proofInline: { ...proofInline, filename: "share.png" },
+		});
+		await reopenWithProof(debtor, expenseId);
+		const read = async (client: Client) =>
+			(await call(client, "read_expense_file", args)).structuredContent;
+		expect(await read(debtor)).toMatchObject({ file: { filename: "proof.png" } });
+		expect(await read(creditor)).toMatchObject({ file: { filename: "proof.png" } });
+		expect(await read(admin)).toMatchObject({ file: { filename: "share.png" } });
+		const detail = await call(admin, "get_expense", { expenseId });
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+		await call(admin, "read_expense_file", {
+			expenseId,
+			kind: "payment_proof",
+			proofId: expense.previousPaymentProofs[0].id,
+		});
 	});
 
-	it("refuses a newer payment review without losing an exact payment retry", async () => {
+	it.each([
+		["set_my_payment_status", { status: "paid" }],
+		["mark_my_payment_paid_with_proof", { proofInline }],
+	])("keeps a %s confirmation with the creditor that was reviewed", async (tool, args) => {
 		const client = await connect();
 		const created = await call(client, "create_expense", expenseInput());
-		const { expense } = z.object({ expense: ExpenseSchema }).parse(created.structuredContent);
-		const share = expense.shares.find((s) => s.participant.id === "participant_alvaro")!;
-		const review = {
-			expenseId: expense.id,
-			shareId: share.id,
-			expectedRemainingMinor: share.remainingMinor,
-			paymentReview: "reviewed-reuse",
-		};
-		const exact = {
-			paidToParticipantId: "participant_camila",
-			amountMinor: 500,
-			idempotencyKey: "payment-across-versions",
-			proofInline,
-		};
-		const dated = { ...exact, paidOn: "2026-09-30" };
-		for (const [name, args] of [
-			["set_my_payment_status", { ...review, status: "paid" }],
-			["mark_my_payment_paid_with_proof", { ...review, proofInline }],
-			["record_reimbursement", dated],
-			["record_reimbursement", { ...exact, confirmedUnappliedMinor: 0 }],
-		] as const) {
-			expect(await client.callTool({ name, arguments: args })).toMatchObject({
-				isError: true,
-				structuredContent: { code: "PAYMENT_REVIEW_UNSUPPORTED" },
+		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+			.expense.id;
+		// The same share identity is available wherever an agent can review what the user owes.
+		const reviewedShare = async (counterpartyId: string) => {
+			const listed = await call(client, "get_my_debt_breakdown", {
+				counterpartyId,
+				direction: "owed_by_caller",
 			});
-		}
+			const [{ shareAmountMinor, shareId }] = z
+				.object({ debt: DebtSchema })
+				.parse(listed.structuredContent).debt.expenses;
+			return { expectedRemainingMinor: shareAmountMinor, shareId };
+		};
+		const reviewed = await reviewedShare("participant_camila");
+		await call(client, "update_expense", {
+			expenseId,
+			paidByParticipantId: "participant_trinidad",
+			participantIds: ["participant_alvaro", "participant_trinidad"],
+		});
+
+		// The new creditor is owed the same amount, so only the share tells them apart.
+		const { expectedRemainingMinor } = reviewed;
+		for (const review of [reviewed, { expectedRemainingMinor }, {}])
+			expect(
+				await client.callTool({ name: tool, arguments: { expenseId, ...args, ...review } }),
+			).toMatchObject({ isError: true, structuredContent: { code: "SHARE_CHANGED" } });
+		expect(
+			await bindings.database.prepare("SELECT COUNT(*) AS total FROM reimbursements").first(),
+		).toEqual({ total: 0 });
 		expect((await bindings.receipts.list()).objects).toEqual([]);
-		expect((await previewPayAll(client)).totalAmountMinor).toBe(1500);
-		const saved = await call(client, "record_reimbursement", exact);
-		const retry = await call(client, "record_reimbursement", dated);
-		const { payment } = z
-			.object({ payment: z.record(z.string(), z.unknown()) })
-			.parse(saved.structuredContent);
-		expect(retry.structuredContent).toEqual({ payment, replayed: true });
+
+		const current = await reviewedShare("participant_trinidad");
+		expect(current.expectedRemainingMinor).toBe(expectedRemainingMinor);
+		const paid = await call(client, tool, { expenseId, ...args, ...current });
+		expect(paid.structuredContent).toMatchObject({
+			share: { id: current.shareId, paidToParticipantId: "participant_trinidad", status: "paid" },
+		});
+	});
+
+	it.each([true, false])(
+		"requires the replacement share after an amount correction with the same creditor (paid: %s)",
+		async (paidBefore) => {
+			const client = await connect();
+			const created = await call(client, "create_expense", {
+				...expenseInput(),
+				amountMinor: 6_000,
+			});
+			const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+				.expense.id;
+			const mark = { expenseId, status: "paid" };
+			if (paidBefore) await call(client, "set_my_payment_status", mark);
+			await call(client, "update_expense", {
+				expenseId,
+				amountMinor: 10_000,
+				resetPaidReimbursements: true,
+			});
+
+			// Both legacy calls name only the expense. Neither can silently pay the replacement share.
+			for (const request of [
+				{ name: "set_my_payment_status", arguments: mark },
+				{ name: "mark_my_payment_paid_with_proof", arguments: { expenseId, proofInline } },
+			]) {
+				expect(await client.callTool(request)).toMatchObject({
+					isError: true,
+					structuredContent: { code: "SHARE_CHANGED" },
+				});
+			}
+			expect((await bindings.receipts.list()).objects).toHaveLength(0);
+			expect(
+				await bindings.database
+					.prepare("SELECT COUNT(*) AS n, SUM(amount_minor) AS amount FROM reimbursements")
+					.first(),
+			).toEqual(paidBefore ? { n: 1, amount: 3_000 } : { n: 0, amount: null });
+			const detail = await call(client, "get_expense", { expenseId });
+			const { expense } = z.object({ expense: ExpenseSchema }).parse(detail.structuredContent);
+			const fresh = expense.shares.find(
+				({ participant }) => participant.id === "participant_alvaro",
+			)!;
+			expect(fresh.remainingMinor).toBe(5_000);
+			expect(fresh.paymentEffect?.unappliedMinor).toBe(paidBefore ? 3_000 : 0);
+			const paid = await call(client, "set_my_payment_status", {
+				...mark,
+				shareId: fresh.id,
+				paymentReview: fresh.paymentReview,
+			});
+			expect(paid.structuredContent).toMatchObject({ share: { status: "paid" } });
+		},
+	);
+
+	it("binds a review to the payment and proof even when the same share still owes zero", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", { ...expenseInput(), amountMinor: 6_000 });
+		const expenseId = z.object({ expense: ExpenseSchema }).parse(created.structuredContent)
+			.expense.id;
+		const read = () => reviewedShare(client, expenseId);
+		const pay = (amountMinor: number) =>
+			call(client, "record_reimbursement", {
+				amountMinor,
+				idempotencyKey: crypto.randomUUID(),
+				paidToParticipantId: "participant_camila",
+			});
+		await pay(1_000);
+		const preview = await call(client, "preview_expense_update", { expenseId, amountMinor: 8_000 });
+		expect(preview.structuredContent).toMatchObject({
+			preview: {
+				requiresPaidReset: true,
+				changes: expect.arrayContaining([
+					expect.objectContaining({
+						participantId: "participant_alvaro",
+						remainingBeforeMinor: 2_000,
+						remainingAfterMinor: 4_000,
+						releasedMinor: 1_000,
+					}),
+				]),
+			},
+		});
+		await call(client, "set_my_payment_status", {
+			expenseId,
+			status: "paid",
+			expectedRemainingMinor: 2_000,
+		});
+		const reviewed = await read();
+		expect(reviewed.paymentEffect).toMatchObject({ kind: "release", amountMinor: 2_000 });
+		expect(reviewed.paymentReview).toEqual(expect.any(String));
+		const args = { expenseId, shareId: reviewed.id, expectedRemainingMinor: 0 };
+		const reopen = { ...args, status: "pending", paymentReview: reviewed.paymentReview };
+		await call(client, "update_expense", { expenseId, name: "Otro nombre" });
+		await call(client, "set_my_payment_status", reopen);
+		const replay = await call(client, "set_my_payment_status", reopen);
+		expect(replay.structuredContent).toMatchObject({
+			share: { id: reviewed.id, status: "pending" },
+		});
+		const separate = {
+			amountMinor: 2_000,
+			idempotencyKey: crypto.randomUUID(),
+			paidToParticipantId: "participant_camila",
+		};
+		const debt = await call(client, "get_my_debt_breakdown", {
+			counterpartyId: "participant_camila",
+			direction: "owed_by_caller",
+		});
+		expect(debt.structuredContent).toMatchObject({ debt: { unappliedMinor: 2_000 } });
+		for (const confirmedUnappliedMinor of [undefined, 1_500]) {
+			expect(
+				await client.callTool({
+					name: "record_reimbursement",
+					arguments: { ...separate, confirmedUnappliedMinor },
+				}),
+			).toMatchObject({ isError: true, structuredContent: { code: "CONFIRMATION_REQUIRED" } });
+		}
+		const confirmed = await call(client, "record_reimbursement", {
+			...separate,
+			confirmedUnappliedMinor: 2_000,
+		});
+		expect(confirmed.structuredContent).toMatchObject({ replayed: false });
+		expect((await call(client, "record_reimbursement", separate)).structuredContent).toMatchObject({
+			replayed: true,
+		});
+		const latest = await read();
+		expect(latest).toMatchObject({
+			id: reviewed.id,
+			remainingMinor: 0,
+			paymentEffect: { kind: "release", amountMinor: 3_000 },
+		});
+		const changed = { isError: true, structuredContent: { code: "SHARE_CHANGED" } };
+		for (const request of [reopen, { ...args, status: "pending" }])
+			expect(
+				await client.callTool({ name: "set_my_payment_status", arguments: request }),
+			).toMatchObject(changed);
+		const upload = (review: string | undefined) =>
+			client.callTool({
+				name: "mark_my_payment_paid_with_proof",
+				arguments: { ...args, proofInline, paymentReview: review },
+			});
+		expect(await upload(reviewed.paymentReview)).toMatchObject(changed);
+		expect((await bindings.receipts.list()).objects).toHaveLength(0);
+		expect((await upload(latest.paymentReview)).isError).not.toBe(true);
+		expect(await upload(latest.paymentReview)).toMatchObject(changed);
+		expect((await bindings.receipts.list()).objects).toHaveLength(1);
+		expect(await read()).toMatchObject({ status: "paid", paymentProof: { filename: "proof.png" } });
 	});
 
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
@@ -685,6 +974,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			paidToParticipantId: "participant_camila",
 			amountMinor: 650,
 			idempotencyKey: "transfer-one",
+			paidOn: "2026-09-05",
 			proofInline,
 		};
 		const retries = await Promise.all([
@@ -702,6 +992,7 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(retries[0].structuredContent).toMatchObject({
 			payment: {
 				remainingMinor: 850,
+				paidOn: args.paidOn,
 				proofAttached: true,
 				allocations: [
 					{ expenseId: first.id, amountMinor: 500, remainingMinor: 0 },
@@ -757,11 +1048,16 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(partial.structuredContent).toMatchObject({
 			payment: { remainingMinor: 800, allocations: [{ expenseId: third.id, remainingMinor: 450 }] },
 		});
-		const conflict = await client.callTool({
-			name: "record_reimbursement",
-			arguments: { ...args, amountMinor: 649 },
-		});
-		expect(conflict.structuredContent).toMatchObject({ code: "CONFLICT" });
+		for (const changed of [{ amountMinor: 649 }, { paidOn: "2026-09-06" }, { paidOn: undefined }]) {
+			const conflict = await client.callTool({
+				name: "record_reimbursement",
+				arguments: { ...args, ...changed },
+			});
+			expect(conflict.structuredContent).toMatchObject({
+				code: "CONFLICT",
+				message: expect.stringContaining(receipt.id),
+			});
+		}
 		const reviewed = await previewPayAll(client);
 		expect(reviewed).toMatchObject({ expenseCount: 2, totalAmountMinor: 800 });
 		expect(
@@ -788,7 +1084,10 @@ describe("Authenticated MCP SDK workflows", () => {
 			(await call(client, "get_expense", { expenseId: third.id })).structuredContent,
 		).toMatchObject({
 			expense: {
-				reimbursements: [{ amountMinor: 50, reversedAt: null }],
+				reimbursements: [
+					{ amountMinor: 50, releaseReason: null, source: "exact" },
+					{ amountMinor: 450, releaseReason: "reopened", source: "bulk" },
+				],
 				shares: expect.arrayContaining([
 					expect.objectContaining({ remainingMinor: 450, reimbursedMinor: 50, status: "pending" }),
 				]),
@@ -841,7 +1140,11 @@ describe("Authenticated MCP SDK workflows", () => {
 			amountMinor: 100,
 			idempotencyKey: "history-transfer",
 		});
-		await call(client, "mark_my_payment_paid_with_proof", { expenseId: expense.id, proofInline });
+		await call(client, "mark_my_payment_paid_with_proof", {
+			expenseId: expense.id,
+			proofInline,
+			expectedRemainingMinor: 1_400,
+		});
 		await call(client, "update_expense", {
 			expenseId: expense.id,
 			paidByParticipantId: "participant_trinidad",
@@ -1076,7 +1379,14 @@ describe("Authenticated MCP SDK workflows", () => {
 		await call(client, "list_expenses", { dateFrom: "2026-09-30", dateTo: "2026-09-30" });
 		await call(client, "get_my_balance");
 		await call(client, "update_my_open_share_amount", { expenseId, amountMinor: 1200 });
-		await call(client, "mark_my_payment_paid_with_proof", { expenseId, proofInline });
+		const upload = { expenseId, proofInline };
+		expect(
+			await client.callTool({ name: "mark_my_payment_paid_with_proof", arguments: upload }),
+		).toMatchObject({ isError: true, structuredContent: { code: "SHARE_CHANGED" } });
+		await call(client, "mark_my_payment_paid_with_proof", {
+			...upload,
+			expectedRemainingMinor: 1200,
+		});
 		const shareId = expense.shares.find(
 			(share) => share.participant.id === "participant_alvaro",
 		)!.id;
@@ -1090,17 +1400,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			data: PNG_BASE64,
 			mimeType: "image/png",
 		});
-		// A client may retain both identifiers across rollback. The current image is
-		// never an acceptable substitute for the requested historical proof.
-		const previous = await client.callTool({
-			name: "read_expense_file",
-			arguments: { expenseId, kind: "payment_proof", shareId, proofId: 7 },
-		});
-		expect(previous).toMatchObject({
-			isError: true,
-			structuredContent: { code: "PROOF_HISTORY_UNAVAILABLE" },
-		});
-		await call(client, "set_my_payment_status", { expenseId, status: "pending" });
+		await reopenWithProof(client, expenseId);
 		await call(client, "update_expense", {
 			...input,
 			expenseId,
@@ -1164,11 +1464,20 @@ describe("Authenticated MCP SDK workflows", () => {
 			code: "BULK_PAYMENT_CHANGED",
 			message: expect.any(String),
 		});
+		const request = {
+			confirmationToken: refreshed.confirmationToken,
+			paidToParticipantId: "participant_camila",
+			proofInline,
+		};
+		expect(refreshed.unapplied?.amountMinor).toBe(1200);
+		expect(await client.callTool({ name: "pay_all_my_debt", arguments: request })).toMatchObject({
+			isError: true,
+			structuredContent: { code: "CONFIRMATION_REQUIRED" },
+		});
 		for (const replayed of [false, true]) {
 			const confirmed = await call(client, "pay_all_my_debt", {
-				confirmationToken: refreshed.confirmationToken,
-				paidToParticipantId: "participant_camila",
-				proofInline,
+				...request,
+				...(!replayed ? { confirmedSeparateTransfer: true } : {}),
 			});
 			expect(confirmed.structuredContent).toMatchObject({
 				payment: { amountPaidMinor: 1200, proofAttached: true },
@@ -1314,7 +1623,6 @@ describe("Authenticated MCP SDK workflows", () => {
 			["attach_expense_receipt", { expenseId: "missing", receiptInline: proofInline }],
 			["remove_expense_receipt", { expenseId: "missing" }],
 			["set_my_payment_status", { expenseId: "missing", status: "paid" }],
-			["set_my_payment_status", { expenseId: "missing", status: "paid", paymentReview: "newer" }],
 			["mark_my_payment_paid_with_proof", { expenseId: "missing", proofInline }],
 			["update_my_open_share_amount", { expenseId: "missing", amountMinor: 10 }],
 			[

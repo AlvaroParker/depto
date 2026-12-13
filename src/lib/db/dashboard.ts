@@ -25,6 +25,7 @@ interface PersonalAggregateRow {
 	paid_by_me_minor: number;
 }
 interface PersonalDebtRow extends ParticipantRow {
+	unsupported_currency: number;
 	amount_due_to_me_minor: number;
 	amount_owed_minor: number;
 	amount_due_to_me_expense_count: number;
@@ -42,10 +43,10 @@ async function getPersonalSummary(
 	participantId: string,
 	database: D1Database,
 ): Promise<PersonalDashboardSummary> {
-	const [aggregate, debtResult, recentResult, names] = await Promise.all([
-		database
-			.prepare(
-				`SELECT
+	// A payment between reads must not make the total disagree with the people listed below it.
+	const totals = database
+		.prepare(
+			`SELECT
 				   COALESCE(SUM(CASE
 				     WHEN s.participant_id = ? AND s.status = 'pending' AND s.remaining_minor > 0 THEN s.remaining_minor
 				     ELSE 0 END), 0) AS amount_owed_minor,
@@ -70,35 +71,36 @@ async function getPersonalSummary(
 				   (SELECT COALESCE(SUM(paid_expense.amount_minor), 0)
 				    FROM expenses paid_expense
 				    WHERE paid_expense.deleted_at IS NULL
+				      AND paid_expense.currency = 'CLP'
 				      AND paid_expense.paid_by_participant_id = ?
 				      AND paid_expense.household_id = ?) AS paid_by_me_minor
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
-				 WHERE e.deleted_at IS NULL AND e.household_id = ?`,
-			)
-			.bind(
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				householdId,
-				householdId,
-			)
-			.first<PersonalAggregateRow>(),
-		database
-			.prepare(
-				`SELECT p.id, p.name, p.slug, p.sort_order,
-				        COALESCE(SUM(CASE WHEN s.participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
+				 WHERE e.deleted_at IS NULL AND e.currency = 'CLP' AND e.household_id = ?`,
+		)
+		.bind(
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			householdId,
+			householdId,
+		);
+	const breakdown = database
+		.prepare(
+			`SELECT p.id, p.name, p.slug, p.sort_order,
+				        MAX(e.currency <> 'CLP' AND s.remaining_minor > 0) AS unsupported_currency,
+				        COALESCE(SUM(CASE WHEN s.participant_id = ? AND e.currency = 'CLP' THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_owed_minor,
-				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? THEN s.remaining_minor ELSE 0 END), 0)
+				        COALESCE(SUM(CASE WHEN s.paid_to_participant_id = ? AND e.currency = 'CLP' THEN s.remaining_minor ELSE 0 END), 0)
 				          AS amount_due_to_me_minor,
-				        COUNT(DISTINCT CASE WHEN s.participant_id = ? THEN s.expense_id END)
+				        COUNT(DISTINCT CASE WHEN s.participant_id = ? AND e.currency = 'CLP' THEN s.expense_id END)
 				          AS amount_owed_expense_count,
-				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? THEN s.expense_id END)
+				        COUNT(DISTINCT CASE WHEN s.paid_to_participant_id = ? AND e.currency = 'CLP' THEN s.expense_id END)
 				          AS amount_due_to_me_expense_count
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL AND e.household_id = ?
@@ -111,18 +113,19 @@ async function getPersonalSummary(
 				   AND (s.participant_id = ? OR s.paid_to_participant_id = ?)
 				 GROUP BY p.id, p.name, p.slug, p.sort_order
 				 ORDER BY amount_owed_minor + amount_due_to_me_minor DESC, p.sort_order ASC, p.id ASC`,
-			)
-			.bind(
-				participantId,
-				participantId,
-				participantId,
-				participantId,
-				householdId,
-				participantId,
-				participantId,
-				participantId,
-			)
-			.all<PersonalDebtRow>(),
+		)
+		.bind(
+			participantId,
+			participantId,
+			participantId,
+			participantId,
+			householdId,
+			participantId,
+			participantId,
+			participantId,
+		);
+	const [[aggregate, debtResult], recentResult, names] = await Promise.all([
+		database.batch([totals, breakdown]),
 		listExpenses(
 			{ page: 1, pageSize: 5 },
 			{ database, householdId, participantScopeId: participantId },
@@ -134,7 +137,7 @@ async function getPersonalSummary(
 		...person,
 		name: names.participants.get(person.id) ?? person.name,
 	});
-	const values: PersonalAggregateRow = aggregate ?? {
+	const values = (aggregate.results[0] as PersonalAggregateRow | undefined) ?? {
 		amount_due_to_me_minor: 0,
 		amount_owed_minor: 0,
 		completed_received_minor: 0,
@@ -147,18 +150,21 @@ async function getPersonalSummary(
 	return {
 		amountDueToMeMinor: values.amount_due_to_me_minor,
 		amountOwedMinor: values.amount_owed_minor,
-		debtsByParticipant: debtResult.results.map((row): PersonalDebtByParticipant => ({
-			amountDueToMeMinor: row.amount_due_to_me_minor,
-			amountDueToMeExpenseCount: row.amount_due_to_me_expense_count,
-			amountOwedMinor: row.amount_owed_minor,
-			amountOwedExpenseCount: row.amount_owed_expense_count,
-			participant: labelled({
-				id: row.id,
-				name: row.name,
-				slug: row.slug,
-				sortOrder: row.sort_order,
+		debtsByParticipant: (debtResult.results as PersonalDebtRow[]).map(
+			(row): PersonalDebtByParticipant => ({
+				...(row.unsupported_currency ? { unsupportedCurrency: true } : {}),
+				amountDueToMeMinor: row.amount_due_to_me_minor,
+				amountDueToMeExpenseCount: row.amount_due_to_me_expense_count,
+				amountOwedMinor: row.amount_owed_minor,
+				amountOwedExpenseCount: row.amount_owed_expense_count,
+				participant: labelled({
+					id: row.id,
+					name: row.name,
+					slug: row.slug,
+					sortOrder: row.sort_order,
+				}),
 			}),
-		})),
+		),
 		dueToMeExpenseCount: values.due_to_me_expense_count,
 		expectedSpendMinor: values.expected_spend_minor,
 		owedExpenseCount: values.owed_expense_count,

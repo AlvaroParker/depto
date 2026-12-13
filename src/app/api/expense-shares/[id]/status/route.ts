@@ -4,12 +4,14 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	shareChangedResponse,
+	shareNotFoundResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
-import { PAYMENT_REVIEW_UNAVAILABLE, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { updateShareStatus } from "@/lib/db/expense-shares";
-import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
+import { PAYMENT_CHANGED, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
 
 interface ShareRouteContext {
@@ -31,12 +33,6 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			{ status: 400 },
 		);
 	}
-	// A newer tab may have reviewed reusing money. This Worker cannot check that decision.
-	if (
-		request.headers.has(PAYMENT_REVIEW_HEADER) ||
-		(typeof body === "object" && body !== null && "expectedRemainingMinor" in body)
-	)
-		return NextResponse.json(PAYMENT_REVIEW_UNAVAILABLE, { status: 409 });
 	const parsed = ShareStatusInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await updateShareStatus(
@@ -47,11 +43,17 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			id: authenticated.actor.userId,
 			participantId: authenticated.actor.participantId,
 		},
+		undefined,
+		undefined,
+		parsed.data.expectedRemainingMinor,
+		request.headers.get(PAYMENT_REVIEW_HEADER) ?? undefined,
 	);
-	if (result.err) return databaseErrorResponse();
+	if (result.err)
+		return isExpenseActorForbidden(result.val.cause)
+			? forbiddenResponse()
+			: databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
-	if (result.val.kind === "not_found")
-		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });
+	if (result.val.kind === "not_found") return shareNotFoundResponse();
 	if (result.val.kind === "payer_immutable")
 		return NextResponse.json(
 			{ message: "La parte de quien pagó no se puede cambiar." },
@@ -63,8 +65,9 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			{ status: 400 },
 		);
 	if (result.val.kind === "forbidden") return forbiddenResponse();
-	if (result.val.removedProofObjectKey) {
-		await deletePaymentProofObjectIfUnreferenced(result.val.removedProofObjectKey);
-	}
+	if (result.val.kind === "changed")
+		return parsed.data.status === "pending"
+			? NextResponse.json(PAYMENT_CHANGED, { status: 409 })
+			: shareChangedResponse();
 	return NextResponse.json(result.val.share);
 }

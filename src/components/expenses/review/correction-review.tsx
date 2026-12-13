@@ -35,7 +35,7 @@ import {
 	reviewNames,
 	selectionErrors,
 } from "@/lib/util/expense-review";
-import { formatCount } from "@/lib/util/format";
+import { formatMoney } from "@/lib/util/format";
 
 export type CorrectionStep =
 	| { error: ExpenseSelectionError; kind: "failed" }
@@ -231,8 +231,8 @@ export function useCorrectionReview(
 	};
 }
 
-function confirmLabel(payments: number, competing: boolean, replaces: boolean): string {
-	if (payments > 0) return `Guardar y anular pagos de ${formatCount(payments, "parte", "partes")}`;
+function confirmLabel(released: number, competing: boolean, replaces: boolean): string {
+	if (released > 0) return `Guardar y liberar ${formatMoney(released)}`;
 	if (competing) return "Guardar mi versión";
 	return replaces ? "Guardar y reemplazar archivo" : "Guardar cambios";
 }
@@ -257,8 +257,7 @@ function ReviewedCorrection({
 	const fields = describeFieldChanges(review.before, review.after, comparison).filter(
 		(change) => !named.has(change.key),
 	);
-	const payments = review.people.filter((person) => person.paymentMinor > 0).length;
-	const retained = review.after.people.some((person) => person.paidMinor > 0);
+	const released = review.people.reduce((sum, person) => sum + person.paymentMinor, 0);
 	const replaces = Boolean(file && review.attachment);
 	const refreshed = useRef<HTMLParagraphElement>(null);
 	useLayoutEffect(() => {
@@ -328,17 +327,17 @@ function ReviewedCorrection({
 			<ReviewActions
 				cancelLabel="Seguir editando"
 				confirmLabel={
-					recheck ? "Volver a revisar" : confirmLabel(payments, competing.length > 0, replaces)
+					recheck ? "Volver a revisar" : confirmLabel(released, competing.length > 0, replaces)
 				}
 				error={error}
 				onCancel={onClose}
 				onConfirm={onConfirm}
 				pending={pending}
 				pendingLabel={recheck ? "Revisando…" : "Guardando cambios…"}
-				variant={payments > 0 || replaces ? "danger" : "primary"}
+				variant={released > 0 || replaces ? "danger" : "primary"}
 			>
-				{payments > 0
-					? `${retained ? "Los demás pagos de este gasto se mantienen. " : ""}Depto solo cambia el registro. No mueve dinero ni toca lo que la misma transferencia pagó de otros gastos. Si ya transfirieron, acuerden cómo reconocer ese pago antes de guardar. Puede que la nueva deuda no permita registrarlo de nuevo.`
+				{released > 0
+					? "El dinero liberado queda sin aplicar. Las transferencias siguen registradas. No vuelvas a ingresarlas."
 					: null}
 			</ReviewActions>
 		</>

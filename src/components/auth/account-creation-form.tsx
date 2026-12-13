@@ -4,6 +4,7 @@ import { House, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { announceSessionChange } from "@/components/layout/household-tab-sync";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { signInWithCredentials } from "@/lib/api/credential-sign-in";
@@ -72,6 +73,7 @@ export function AccountCreationForm(target: AccountCreationProps) {
 				setCreated(true);
 				return;
 			}
+			announceSessionChange("signed-in");
 			router.replace("/");
 			router.refresh();
 		});

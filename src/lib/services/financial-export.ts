@@ -94,11 +94,8 @@ suma solo las filas donde gasto_eliminado esté vacío.
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala
 por shareId en los valores anteriores. Los números de pago grupal solo sirven para
-relacionar cuotas dentro de esta copia. Los montos de cada cuota explican la división.
-En tu copia personal, los datos de pago entre otras personas quedan en blanco.
-Incluso en la copia de la casa, solo se incluyen comprobantes de transferencias
-que enviaste o recibiste. Los comprobantes de cuotas se comparten con la casa.
-No se incluyen adjuntos de gastos eliminados.
+relacionar cuotas dentro de esta copia. En las cuotas de otras personas se conserva
+el reparto y se omiten los pagos que no te corresponden.
 
 En la copia de la casa, divisiones.csv describe las divisiones guardadas actualmente.
 Cada fila representa una persona. En percentage, 100 puntos equivalen a 1 %. En weight,
@@ -106,13 +103,46 @@ el valor indica el peso relativo. En fixed, cada monto está en CLP y las person
 monto se reparten el resto. En equal, todos reciben partes iguales. Para consultar
 lo que le correspondió a cada persona en un gasto, usa cuotas.csv.
 
+En transferencias.csv, fecha indica cuándo se registró el pago. fecha_pago es el día
+en que se movió el dinero y queda en blanco si se desconoce. El origen puede ser un
+monto exacto (exact), una cuota marcada como pagada (mark), un pago grupal (bulk) o
+una cuota ya pagada al crear el gasto (initial). La evidencia distingue los registros
+originales (recorded) de los reconstruidos (reconstructed).
+
+monto_clp es la parte documentada del pago. monto_original_clp indica el total
+original y queda en blanco (null en datos.json) si se desconoce. Cuando la evidencia
+es reconstructed_unverified, el pago pudo ser mayor que la parte documentada.
+Si se confirmaron $900 y solo se conservan registros por $500, usa los $500 para
+cuadrar las cuentas. Se desconoce qué pasó con la diferencia.
+
+En cada transferencia vigente, monto_clp se divide en aplicado_clp, retenido_clp
+(gastos eliminados) y sin_aplicar_clp. Solo el primero reduce deudas. Las anuladas
+se conservan para consulta y no afectan los saldos. La administración de la casa
+puede descargar los montos, fechas y saldos sin aplicar de todas las transferencias
+de la casa. Los comprobantes propios de cada transferencia solo se incluyen para
+quien envió el dinero y quien lo recibió.
+
+En aplicaciones.csv cada aplicación tiene su propio id, incluso si vuelve al mismo
+gasto. reaplicada vale 1 cuando se usó dinero liberado. por_marca vale 1 si ese
+monto se aplicó al marcar la cuota completa como pagada.
+Ese dato no cambia aunque después se corrija otro pago de la misma cuota.
+Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
+vacío en pagos antiguos. En ese caso, comprueba si ya volviste a registrar el mismo
+pago antes de aplicarlo a otro gasto. Busca los nombres de las personas en participantes.csv.
+
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el
 descuento propio quedan en blanco cuando no se registraron por separado.
 
-Relaciona las tablas por sus identificadores. En adjuntos, referencia_id apunta al gasto
-para una boleta y a la cuota o transferencia para un comprobante. Varios pagos pueden
-compartir el mismo archivo. Revisa la columna estado antes de guardar esta copia.
+En comprobantes.csv figuran también los comprobantes anteriores. vigente_en_cuota
+vale 1 si la cuota aún muestra ese archivo. Un comprobante de cuota puede no tener
+una transferencia única. Solo las dos partes ven los comprobantes adjuntos directamente
+a su transferencia. No se descargan archivos vinculados únicamente a gastos eliminados.
+
+Si descargable vale 1, busca el id en comprobante_id de adjuntos.csv. referencia_id
+apunta al gasto para una boleta y a la cuota o transferencia para un comprobante.
+Varios pagos pueden compartir el mismo archivo. Revisa la columna estado para saber
+si se incluyó en el ZIP.
 Las fechas de gastos son locales y los instantes con Z están en UTC.
 `;
 

@@ -3,12 +3,14 @@ import { authenticateRequestActor } from "@/lib/auth/actor";
 import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
+	forbiddenResponse,
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import {
 	BULK_PAYMENT_CHANGED_CODE,
 	BULK_PAYMENT_CONFIRMATION_HEADER,
 	BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+	SEPARATE_TRANSFER_HEADER,
 } from "@/lib/const/bulk-payments";
 import {
 	payAllActorDebt,
@@ -112,8 +114,10 @@ export async function POST(
 		confirmationToken,
 		loadProof,
 		authenticated.actor,
+		request.headers.get(SEPARATE_TRANSFER_HEADER) === "true",
 	);
 	if (result.err) {
+		if (result.val.kind === "forbidden") return forbiddenResponse();
 		if (result.val.kind === "database_error") return databaseErrorResponse();
 		if (result.val.kind === "invalid_proof") {
 			return NextResponse.json(
@@ -126,6 +130,15 @@ export async function POST(
 			{ status: 503 },
 		);
 	}
+	if (result.val.kind === "confirmation_required")
+		return NextResponse.json(
+			{
+				code: BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
+				message:
+					"Actualiza la página, revisa el dinero sin aplicar y confirma que se trata de otra transferencia.",
+			},
+			{ status: 400 },
+		);
 	if (result.val.kind === "changed") {
 		const { actor } = authenticated;
 		const canReadExpenses = actor.source === "session" || actor.scopes.has("expenses:read");

@@ -1,7 +1,8 @@
 import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
-import { HAS_FOREIGN_DEBT } from "./payment-currency";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
+import { unappliedMoneySql } from "./transfer-warnings";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
@@ -15,6 +16,7 @@ import type {
 	BulkPaymentResponse,
 } from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 import {
 	createBulkPaymentConfirmation,
 	parseBulkPaymentConfirmation,
@@ -28,8 +30,15 @@ interface ParticipantRow {
 }
 
 interface RecordedPaymentRow extends ParticipantRow {
+	amount_minor: number;
+	applied_minor: number;
+	evidence: BulkPaymentResponse["evidence"];
+	held_minor: number;
 	paid_at: string;
 	proof_attached: number;
+	unapplied_minor: number;
+	unsupported_currency: number;
+	voided_at: string | null;
 }
 
 async function creditor(database: D1Database, householdId: string, row: ParticipantRow) {
@@ -70,7 +79,8 @@ export async function previewBulkPayment(
 					`SELECT id, name, slug, sort_order,
 					        CASE WHEN ${HAS_FOREIGN_DEBT} THEN NULL ELSE
 					          (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS})
-					        END AS due_to_me
+					        END AS due_to_me,
+					        ${unappliedMoneySql("?1", "?3", "?2")} AS unapplied
 					 FROM participants WHERE id = ?2 AND household_id = ?1`,
 				)
 				// The opposite direction is informational only. It never reduces the payment.
@@ -80,16 +90,17 @@ export async function previewBulkPayment(
 					`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
 					        e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor
 					 ${PENDING_OBLIGATIONS}
-					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC`,
+					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC`,
 				)
 				.bind(householdId, participantId, paidToParticipantId),
 		]);
 		const target = targets.results[0] as unknown as
-			(ParticipantRow & { due_to_me: number | null }) | undefined;
+			(ParticipantRow & { due_to_me: number | null; unapplied: string | null }) | undefined;
 		if (!target) return null;
 		if (target.due_to_me === null) return { kind: "unsupported_currency" } as const;
 		if (!Number.isSafeInteger(target.due_to_me)) throw new Error("Unsafe reciprocal balance.");
 		const obligations = pending.results as unknown as BulkPaymentObligation[];
+		const unapplied = target.unapplied ? (JSON.parse(target.unapplied) as UnappliedMoney) : null;
 		return {
 			amountDueToMeMinor: target.due_to_me,
 			confirmationToken: obligations.length
@@ -98,19 +109,24 @@ export async function previewBulkPayment(
 						debtorId: participantId,
 						householdId,
 						obligations,
+						unapplied,
 					})
 				: null,
 			expenseCount: obligations.length,
 			obligations,
 			paidToParticipant: await creditor(database, householdId, target),
 			totalAmountMinor: obligations.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0),
+			unapplied,
 		};
 	});
 }
 
 /**
- * Finds the payment this confirmation already recorded for this actor. Shares reopened or
- * recalculated later no longer carry it, so once none are left the confirmation is simply stale.
+ * Finds the payment this confirmation already recorded for this actor, even if all of it was
+ * reopened, recalculated, or voided since. A late retry must never look like a new payment.
+ *
+ * The confirmation remembers what was paid, but the transfer of an older payment holds only what
+ * was still paid when the ledger was built. Both are returned, and the gap is never explained away.
  */
 export async function findRecordedBulkPayment(
 	actor: MemberActor,
@@ -123,16 +139,19 @@ export async function findRecordedBulkPayment(
 		if (!confirmed) return null;
 		const row = await database
 			.prepare(
-				`SELECT p.id, p.name, p.slug, p.sort_order, MIN(s.paid_at) AS paid_at,
-				        s.bulk_payment_id = ?6 AS proof_attached
-				 FROM expense_shares s
-				 JOIN expenses e ON e.id = s.expense_id
-				 JOIN participants p ON p.id = s.paid_to_participant_id
-				 WHERE s.bulk_payment_id IN (?1, ?6) AND s.status = 'paid'
-				   AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3
-				   AND e.household_id = ?4
-				   AND s.participant_id = (${activeParticipantIdSql("?4", "?5")})
-				 GROUP BY p.id, p.name, p.slug, p.sort_order, s.bulk_payment_id`,
+				// Triggers record each bulk payment as one transfer under its confirmation. The space
+				// keeps that key apart from the keys clients send.
+				`SELECT p.id, p.name, p.slug, p.sort_order, r.created_at AS paid_at,
+				        r.idempotency_key = ' bulk:' || ?6 AS proof_attached,
+				        r.amount_minor, r.evidence, r.voided_at,
+				        t.applied_minor, t.held_minor, t.unapplied_minor,
+				        r.original_currency_uncertain OR ${HAS_FOREIGN_ALLOCATION} AS unsupported_currency
+				 FROM reimbursements r
+				 JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+				 JOIN participants p ON p.id = r.creditor_id
+				 WHERE r.user_id = ?5 AND r.idempotency_key IN (' bulk:' || ?1, ' bulk:' || ?6)
+				   AND r.debtor_id = ?2 AND r.creditor_id = ?3 AND r.household_id = ?4
+				   AND r.debtor_id = (${activeParticipantIdSql("?4", "?5")})`,
 			)
 			.bind(
 				confirmationToken,
@@ -146,18 +165,26 @@ export async function findRecordedBulkPayment(
 		if (!row) return null;
 		return {
 			amountPaidMinor: confirmed.amountMinor,
+			appliedMinor: row.applied_minor,
+			evidence: row.evidence,
+			heldMinor: row.held_minor,
 			paidAt: row.paid_at,
 			paidExpenseCount: confirmed.expenseCount,
 			paidToParticipant: await creditor(database, actor.householdId, row),
 			proofAttached: Boolean(row.proof_attached),
+			recordedMinor: row.amount_minor,
 			replayed: true,
+			unappliedMinor: row.unapplied_minor,
+			...(row.unsupported_currency ? { unsupportedCurrency: true } : {}),
+			voidedAt: row.voided_at,
 		};
 	});
 }
 
 /**
- * Pays the reviewed obligations only if they are still exactly what the actor owes. The check and
- * the writes share one D1 transaction. Returns null, with nothing written, when anything changed.
+ * Pays the reviewed obligations only if they are still exactly what the actor owes, and the money
+ * already sent that pays nothing is still what they were warned about. The checks and the writes
+ * share one D1 transaction. Returns null, with nothing written, when anything changed.
  */
 export async function payReviewedObligations(
 	actor: MemberActor,
@@ -190,6 +217,7 @@ export async function payReviewedObligations(
 					   AND NOT ${HAS_FOREIGN_DEBT}
 					   AND (SELECT COUNT(*) FROM live) = (SELECT COUNT(*) FROM reviewed)
 					   AND NOT EXISTS (SELECT * FROM live EXCEPT SELECT * FROM reviewed)
+					   AND ${unappliedMoneySql("?1", "?2", "?3")} IS ?8
 					 RETURNING id`,
 				)
 				.bind(
@@ -200,6 +228,7 @@ export async function payReviewedObligations(
 					paidAt,
 					actor.userId,
 					paymentId,
+					reviewed.unapplied && JSON.stringify(reviewed.unapplied),
 				),
 		];
 		if (proof) {
@@ -236,11 +265,17 @@ export async function payReviewedObligations(
 		if (paid.results.length === 0) return null;
 		return {
 			amountPaidMinor: reviewed.totalAmountMinor,
+			appliedMinor: reviewed.totalAmountMinor,
+			evidence: "recorded",
+			heldMinor: 0,
 			paidAt,
 			paidExpenseCount: reviewed.expenseCount,
 			paidToParticipant: reviewed.paidToParticipant,
 			proofAttached: Boolean(proof),
+			recordedMinor: reviewed.totalAmountMinor,
 			replayed: false,
+			unappliedMinor: 0,
+			voidedAt: null,
 		};
 	});
 }

@@ -14,7 +14,8 @@ export function getExpenseReport(
 			e.paid_by_participant_id AS payerId, p.name AS payerName,
 			SUM(e.amount_minor) AS amountMinor, COUNT(*) AS expenseCount
 			FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id JOIN participants p ON p.id = e.paid_by_participant_id
-			WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
+			WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'
+			AND e.expense_date >= ? AND e.expense_date <= ?
 			AND (? IS NULL OR e.paid_by_participant_id = ?) AND (? IS NULL OR e.kind_id = ?)
 			GROUP BY e.kind_id, e.paid_by_participant_id ORDER BY amountMinor DESC, kindId, payerId`,
 			)

@@ -8,6 +8,8 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { updateOpenShareAmount } from "@/lib/db/expense-shares";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
+import { SHARE_AMOUNT_LOCKED_MESSAGE } from "@/lib/const/payment-proofs";
 import { OpenShareAmountInputSchema, type OpenShareAmountResponse } from "@/lib/types/expense";
 
 interface AmountRouteContext {
@@ -40,7 +42,10 @@ export async function PATCH(
 		parsed.data.shareAmountMinor,
 		{ id: authenticated.actor.userId, participantId: authenticated.actor.participantId },
 	);
-	if (result.err) return databaseErrorResponse();
+	if (result.err)
+		return isExpenseActorForbidden(result.val.cause)
+			? forbiddenResponse()
+			: databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "not_found") {
 		return NextResponse.json({ message: "No encontramos ese reembolso." }, { status: 404 });
@@ -59,10 +64,7 @@ export async function PATCH(
 		);
 	}
 	if (result.val.kind === "paid_locked") {
-		return NextResponse.json(
-			{ message: "Devuelve este reembolso a pendiente antes de cambiar el monto." },
-			{ status: 409 },
-		);
+		return NextResponse.json({ message: SHARE_AMOUNT_LOCKED_MESSAGE }, { status: 409 });
 	}
 	if (result.val.kind === "amount_exceeds_total") {
 		return NextResponse.json(

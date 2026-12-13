@@ -206,6 +206,8 @@ test("lets one account work in two households with different roles", async ({ br
 
 	// Both accounts belong to this house. The old dialog must not remove the new account.
 	const stale = await page.context().newPage();
+	// Exercise the server refusal independently of cross-tab account notifications.
+	await stale.addInitScript(() => Reflect.deleteProperty(window, "BroadcastChannel"));
 	await stale.goto("/households");
 	await stale.getByRole("button", { name: "Salir de Casa E2E" }).click();
 	await page.context().clearCookies();

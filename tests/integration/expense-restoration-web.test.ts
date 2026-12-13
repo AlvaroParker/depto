@@ -125,8 +125,12 @@ describe("web expense history and restoration", () => {
 			share.id,
 			{ bytes: PNG_BYTES, contentType: "image/png", filename: "transferencia.png" },
 			CAMILA,
+			share.remainingMinor ?? share.shareAmountMinor,
 		);
-		expect(paid).toMatchObject({ paymentProof: { filename: "transferencia.png" }, status: "paid" });
+		expect(paid).toMatchObject({
+			kind: "attached",
+			share: { paymentProof: { filename: "transferencia.png" }, status: "paid" },
+		});
 		const original = (await findExpenseById(HOME, expense.id, database)).unwrap()!;
 		await remove(expense.id);
 		const reviewed = (await view(expense.id)).restoration!;
@@ -420,7 +424,7 @@ describe("web expense history and restoration", () => {
 		});
 	});
 
-	it("shows each correction whole, with old and new allocations and reverted payments", async () => {
+	it("shows each correction whole and reports the released payment only once", async () => {
 		const expense = await create();
 		const share = expense.shares.find(
 			({ participant }) => participant.id === CAMILA.participantId,
@@ -461,19 +465,23 @@ describe("web expense history and restoration", () => {
 		]);
 		// Every correction replaces the three shares. None may look like someone joining or leaving.
 		for (const entry of entries.slice(0, corrections)) {
-			expect(entry.changes.map(({ label }) => label)).toEqual([
+			expect(entry.changes.slice(0, 4).map(({ label }) => label)).toEqual([
 				"Monto",
 				"Parte de Alvaro",
 				"Parte de Camila",
 				"Parte de Trinidad",
 			]);
 		}
-		expect(entries[corrections - 1].changes[2]).toEqual({
+		const firstCorrection = entries[corrections - 1];
+		expect(firstCorrection.changes[2]).toEqual({
 			after: "$3.100, por pagar a Alvaro",
 			before: "$3.000, reembolsada a Alvaro",
 			label: "Parte de Camila",
-			note: "Se revirtieron $3.000 ya pagados.",
 		});
+		expect(firstCorrection.changes.slice(4)).toEqual([
+			{ after: "Dinero liberado", before: "$3.000", label: "Pago de Camila a Alvaro" },
+		]);
+		for (const later of entries.slice(0, corrections - 1)) expect(later.changes).toHaveLength(4);
 		await remove(expense.id);
 		expect((await view(expense.id)).restoration?.payments).toEqual([]);
 	});
@@ -605,5 +613,6 @@ describe("web expense history and restoration", () => {
 		});
 		const mcp = await listExpenses({ state: "deleted" }, { database, householdId: HOME });
 		expect(mcp.unwrap().expenses.map(({ id }) => id)).toEqual([newer.id, older.id]);
+		expect(mcp.unwrap().expenses[1].shares).toEqual(older.shares);
 	});
 });

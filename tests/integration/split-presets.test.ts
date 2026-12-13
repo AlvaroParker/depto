@@ -5,12 +5,7 @@ import { configureExpectation } from "@/lib/db/expected-expenses";
 import { allocateSplitPreset, type SplitPresetInput } from "@/lib/split-presets";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser } from "../fixtures/households";
-import {
-	applyMigrations,
-	createUnmigratedTestBindings,
-	migrationFiles,
-	type TestBindings,
-} from "../fixtures/miniflare";
+import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 
 const admin = { householdId, participantId: "participant_alvaro", userId: "a" };
 const member = { householdId, participantId: "participant_camila", userId: "b" };
@@ -36,11 +31,8 @@ const legacyExpense = {
 let fixture: TestBindings;
 let db: D1Database;
 beforeEach(async () => {
-	fixture = await createUnmigratedTestBindings();
+	fixture = await createTestBindings();
 	db = fixture.database;
-	const previous = (await migrationFiles()).filter((file) => file < "0028");
-	await applyMigrations(db, previous);
-	await insertTestHousehold(db, householdId, "Casa de prueba", "");
 	await insertTestHousehold(db, other.householdId, "Otra", "other-");
 	for (const actor of [admin, member, other])
 		await insertTestUser(db, {
@@ -51,9 +43,8 @@ beforeEach(async () => {
 		});
 });
 afterEach(async () => fixture.dispose());
-const migrate = () => applyMigrations(db, ["0028_split_presets.sql"]);
 
-it("upgrades populated D1 and keeps legacy writes and historical snapshots independent of preset changes", async () => {
+it("keeps ordinary expenses and saved allocations independent of later preset changes", async () => {
 	const before = (
 		await createExpense(
 			householdId,
@@ -62,8 +53,6 @@ it("upgrades populated D1 and keeps legacy writes and historical snapshots indep
 			db,
 		)
 	).unwrap();
-	await migrate();
-	expect((await findExpenseById(householdId, before.id, db)).unwrap()).toEqual(before);
 	const saved = (await changeSplitPreset(admin, { action: "create", input }, db)).unwrap()!;
 	const catalog = (await readPresetCatalog(member, db)).unwrap();
 	const allocation = allocateSplitPreset(catalog.presets[0], 100, catalog.people);
@@ -80,6 +69,7 @@ it("upgrades populated D1 and keeps legacy writes and historical snapshots indep
 	expect((await changeSplitPreset(admin, { action: "delete", ...updated }, db)).unwrap()).toEqual(
 		updated,
 	);
+	expect((await findExpenseById(householdId, before.id, db)).unwrap()).toEqual(before);
 	expect(
 		(await findExpenseById(householdId, expense.id, db))
 			.unwrap()
@@ -88,7 +78,6 @@ it("upgrades populated D1 and keeps legacy writes and historical snapshots indep
 });
 
 it("limits writes and default references to an active admin's own household", async () => {
-	await migrate();
 	const create = { action: "create", input } as const;
 	expect((await changeSplitPreset(member, create, db)).unwrap()).toBeNull();
 	expect((await changeSplitPreset(other, create, db)).unwrap()).toBeNull();
@@ -141,7 +130,6 @@ it("limits writes and default references to an active admin's own household", as
 });
 
 it("makes unavailable people explicit and blocks their reuse", async () => {
-	await migrate();
 	const saved = (await changeSplitPreset(admin, { action: "create", input }, db)).unwrap()!;
 	await db
 		.prepare("UPDATE app_users SET disabled_at='2026-12-01' WHERE id=?")
@@ -157,14 +145,13 @@ it("makes unavailable people explicit and blocks their reuse", async () => {
 	expect((await readPresetCatalog(admin, db)).unwrap().people).toContainEqual({
 		id: member.participantId,
 		name: "Camila",
-		slug: member.participantId,
+		slug: "camila",
 		sortOrder: 2,
 		active: false,
 	});
 });
 
 it("serializes competing defaults, retries and concurrent versioned changes", async () => {
-	await migrate();
 	const create = { action: "create", input } as const;
 	const saved = (await changeSplitPreset(admin, create, db)).unwrap()!;
 	expect((await changeSplitPreset(admin, create, db)).unwrap()).toBeNull();

@@ -10,6 +10,22 @@ export interface TestBindings {
 	receipts: R2Bucket;
 }
 
+/** Passes everything to the real D1 binding except how the next batch is answered. */
+export function interceptNextBatch(
+	database: D1Database,
+	answer: (commit: () => Promise<D1Result[]>) => Promise<D1Result[]>,
+): D1Database {
+	let intercepted = false;
+	return {
+		batch: (statements: D1PreparedStatement[]) => {
+			if (intercepted) return database.batch(statements);
+			intercepted = true;
+			return answer(() => database.batch(statements));
+		},
+		prepare: database.prepare.bind(database),
+	} as unknown as D1Database;
+}
+
 export async function migrationFiles(): Promise<string[]> {
 	const files = await readdir(path.join(process.cwd(), "migrations"));
 	return files.filter((file) => file.endsWith(".sql")).sort();

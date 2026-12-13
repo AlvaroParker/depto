@@ -4,30 +4,65 @@ import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
-import { HAS_FOREIGN_DEBT } from "./payment-currency";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
+import { similarCandidatesSql, unappliedAmountSql, unappliedMoneySql } from "./transfer-warnings";
 import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
 	ReimbursementResultSchema,
-	ExpenseReimbursementSchema,
 } from "@/lib/types/reimbursement";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
+import type { TransferReview } from "@/lib/types/transfer";
 
-export async function expenseReimbursements(database: D1Database, id: string) {
-	const rows = await database
+/**
+ * Every transfer applied to an expense, including amounts released since. A transfer that returned
+ * to the expense after being released appears once for each time it was applied.
+ */
+export function expenseReimbursementsStatement(
+	database: D1Database,
+	householdId: string,
+	id: string,
+) {
+	return database
 		.prepare(
-			`SELECT r.id,r.created_at AS paidAt,r.debtor_id AS debtorId,r.creditor_id AS creditorId,
-		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.amount_minor AS amountMinor,r.proof_key IS NOT NULL AS proofAttached FROM reimbursement_allocations a
-		JOIN reimbursements r ON r.id=a.reimbursement_id WHERE a.expense_id=? ORDER BY r.created_at,r.id`,
+			`SELECT r.id,r.created_at AS paidAt,r.paid_on AS paidOn,r.voided_at AS voidedAt,r.source,r.evidence,
+		r.debtor_id AS debtorId,r.creditor_id AS creditorId,
+		a.reversed_at AS reversedAt,a.reversed_by_user_id AS reversedByUserId,a.release_reason AS releaseReason,a.amount_minor AS amountMinor,
+		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id
+			AND (p.expense_id IS NULL OR p.expense_id=a.expense_id)) AS proofAttached FROM reimbursement_allocations a
+		JOIN reimbursements r ON r.id=a.reimbursement_id AND r.household_id=?
+		WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
 		)
-		.bind(id)
-		.all();
-	return rows.results.map((row) =>
-		ExpenseReimbursementSchema.parse({ ...row, proofAttached: Boolean(row.proofAttached) }),
-	);
+		.bind(householdId, id);
 }
 
+/** Private attachments for the two parties. Never put their metadata in the household share DTO. */
+export function findAppliedTransferProofs(
+	actor: MemberActor,
+	expenseId: string,
+	database = getDatabase(),
+) {
+	return safeDbCall(async () => {
+		const proofs = await database
+			.prepare(
+				`SELECT DISTINCT a.share_id AS shareId, r.id AS transferId, p.id, p.filename
+			 FROM reimbursement_allocations a
+			 JOIN expenses e ON e.id = a.expense_id AND e.household_id = ?1 AND e.deleted_at IS NULL
+			 JOIN reimbursements r ON r.id = a.reimbursement_id AND r.household_id = e.household_id
+			 JOIN reimbursement_proofs p ON p.reimbursement_id = r.id AND p.expense_id IS NULL
+			 WHERE a.expense_id = ?2 AND a.reversed_at IS NULL AND r.voided_at IS NULL
+			   AND ?3 IN (r.debtor_id, r.creditor_id)
+			   AND ?3 = (${activeParticipantIdSql("?1", "?4")})
+			 ORDER BY p.id DESC`,
+			)
+			.bind(actor.householdId, expenseId, actor.participantId, actor.userId)
+			.all<{ shareId: string; transferId: string; id: number; filename: string }>();
+		return proofs.results;
+	});
+}
+
+/** Only the two parties can read the transfer file. Share files stay with their own expense. */
 export function findReimbursementProof(
 	actor: MemberActor,
 	expenseId: string,
@@ -37,83 +72,181 @@ export function findReimbursementProof(
 	return safeDbCall(() =>
 		database
 			.prepare(
-				`SELECT r.proof_key AS objectKey,r.proof_filename AS filename,r.proof_type AS contentType,r.proof_size AS sizeBytes
-		FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id=r.id JOIN expenses e ON e.id=a.expense_id
-		WHERE e.household_id=?1 AND r.household_id=e.household_id AND e.id=?2 AND e.deleted_at IS NULL
-		  AND r.id=?3 AND r.proof_key IS NOT NULL AND ?4 IN (r.debtor_id, r.creditor_id)
-		  AND ?4 = (${activeParticipantIdSql("?1", "?5")})`,
+				`SELECT p.object_key AS objectKey,p.filename,p.content_type AS contentType,p.size_bytes AS sizeBytes
+		FROM reimbursement_proofs p JOIN reimbursements r ON r.id=p.reimbursement_id
+		WHERE r.household_id=?1 AND r.id=?3
+		  AND ?4 = (${activeParticipantIdSql("?1", "?5")})
+		  AND (p.expense_id = ?2 OR (p.expense_id IS NULL AND ?4 IN (r.debtor_id, r.creditor_id)))
+		  AND EXISTS (
+		    SELECT 1 FROM reimbursement_allocations a JOIN expenses e ON e.id=a.expense_id
+		    WHERE a.reimbursement_id=r.id AND e.id=?2 AND e.household_id=?1 AND e.deleted_at IS NULL)
+		ORDER BY p.expense_id IS NULL DESC,p.id DESC LIMIT 1`,
 			)
 			.bind(actor.householdId, expenseId, id, actor.participantId, actor.userId)
 			.first<PaymentProofStorageMetadata>(),
 	);
 }
 
+/** The expense's proofs that no share shows anymore, newest first. Their files are kept. */
+export function previousPaymentProofsStatement(
+	database: D1Database,
+	householdId: string,
+	expenseId: string,
+) {
+	return database
+		.prepare(
+			`SELECT p.id, p.share_id AS shareId, p.reimbursement_id AS reimbursementId, p.filename,
+			        p.content_type AS contentType, p.size_bytes AS sizeBytes,
+			        p.uploaded_at AS uploadedAt, p.uploaded_by_user_id AS uploadedByUserId,
+			        member.name AS uploadedByName
+			 FROM reimbursement_proofs p
+			 JOIN expenses e ON e.id = p.expense_id AND e.household_id = ?
+			 LEFT JOIN participants member
+			   ON member.household_id = e.household_id AND member.user_id = p.uploaded_by_user_id
+			 WHERE p.expense_id = ? AND NOT EXISTS (
+			   SELECT 1 FROM expense_share_payment_proofs shown
+			   WHERE shown.share_id = p.share_id AND shown.object_key = p.object_key
+			 )
+			 ORDER BY p.id DESC`,
+		)
+		.bind(householdId, expenseId);
+}
+
+/** Finds any proof ever attached to the expense, whether or not a share still shows it. */
+export function findExpensePaymentProof(
+	actor: MemberActor,
+	expenseId: string,
+	proofId: number,
+	database = getDatabase(),
+) {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT p.object_key AS objectKey, p.filename, p.content_type AS contentType,
+				        p.size_bytes AS sizeBytes
+				 FROM reimbursement_proofs p JOIN expenses e ON e.id = p.expense_id
+				 WHERE p.id = ?1 AND e.id = ?2 AND e.household_id = ?3 AND e.deleted_at IS NULL
+				   AND ?4 = (${activeParticipantIdSql("?3", "?5")})`,
+			)
+			.bind(proofId, expenseId, actor.householdId, actor.participantId, actor.userId)
+			.first<PaymentProofStorageMetadata>(),
+	);
+}
+
 /**
- * Replays a recorded payment for the same key. A key first used in another household is a
- * conflict, so retries never cross the household boundary or reveal another household's payment.
+ * Check the recipient and the money already sent before acquiring any proof. Former members
+ * can still be owed money. The write rechecks the currency and unused amount in its transaction.
+ */
+export function findReimbursementTarget(
+	actor: MemberActor,
+	creditorId: string,
+	database = getDatabase(),
+) {
+	return safeDbCall(() =>
+		database
+			.prepare(
+				`SELECT ${HAS_FOREIGN_DEBT} AS unsupported,
+				    ${unappliedAmountSql("?1", "?2", "?3")} AS unappliedMinor
+				 FROM participants WHERE household_id = ?1 AND id = ?3
+				   AND ?2 = (${activeParticipantIdSql("?1", "?4")})`,
+			)
+			.bind(actor.householdId, actor.participantId, creditorId, actor.userId)
+			.first<{ unsupported: number; unappliedMinor: number }>(),
+	);
+}
+
+/**
+ * Replays a recorded payment for the same key, with the amounts it was first applied to even if
+ * they were released or voided since. A key first used in another household is a conflict, so
+ * retries never cross the household boundary or reveal another household's payment.
+ *
+ * One statement reads the totals and the lines, so a release between two reads cannot mix them.
  */
 export async function lookupReimbursement(
 	householdId: string,
 	userId: string,
-	key: string,
+	request: Pick<z.infer<typeof RecordReimbursementSchema>, "idempotencyKey" | "paidOn">,
 	hash: string,
 	database = getDatabase(),
 ) {
 	const row = await database
 		.prepare(
-			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached
-			 FROM reimbursements WHERE user_id=?1 AND idempotency_key=?2
+			`SELECT id,request_hash,household_id,amount_minor AS amountMinor,created_at AS paidAt,paid_on AS paidOn,voided_at AS voidedAt,remaining_minor AS remainingMinor,proof_key IS NOT NULL AS proofAttached,
+			 ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
+			 t.applied_minor AS appliedMinor,t.held_minor AS heldMinor,t.unapplied_minor AS unappliedMinor,
+			 (SELECT json_group_array(json_object('expenseId',a.expense_id,'shareId',a.share_id,'amountMinor',a.amount_minor,'remainingMinor',a.remaining_minor,'releasedAt',a.reversed_at))
+			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=r.id AND applied_at IS NULL ORDER BY id) a) AS allocations
+			 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id=r.id
+			 WHERE r.user_id=?1 AND r.idempotency_key=?2
 			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
 		)
-		.bind(userId, key, householdId)
-		.first<{ id: string; household_id: string; request_hash: string; proofAttached: number }>();
+		.bind(userId, request.idempotencyKey, householdId)
+		.first<{
+			allocations: string;
+			household_id: string;
+			paidOn: string | null;
+			proofAttached: number;
+			unsupportedCurrency: number;
+			request_hash: string;
+		}>();
 	if (!row) return null;
-	if (row.household_id !== householdId || row.request_hash !== hash) {
+	// Keep the MCP hash readable by the previous Worker. Only this Worker understands paid_on.
+	if (
+		row.household_id !== householdId ||
+		row.request_hash !== hash ||
+		row.paidOn !== (request.paidOn ?? null)
+	) {
 		return { kind: "conflict" } as const;
 	}
-	// Replaying confirms where the transfer went when it was recorded. Keep
-	// reversed originals, but never count a subsequent use of the money twice.
-	const lines = await database
-		.prepare(
-			`SELECT expense_id AS expenseId, share_id AS shareId, amount_minor AS amountMinor,
-			        remaining_minor AS remainingMinor
-			 FROM reimbursement_allocations
-			 WHERE reimbursement_id=? AND applied_at IS NULL
-			 ORDER BY rowid`,
-		)
-		.bind(row.id)
-		.all();
 	return {
 		kind: "recorded",
 		payment: ReimbursementResultSchema.parse({
 			...row,
 			proofAttached: Boolean(row.proofAttached),
-			allocations: lines.results,
+			unsupportedCurrency: row.unsupportedCurrency ? true : undefined,
+			allocations: JSON.parse(row.allocations),
 		}),
 	} as const;
 }
 
+/**
+ * Records an exact transfer, or nothing if the eligible expenses cannot take all of it. With
+ * `reviewed`, the balances, warnings and ordered allocation must all still match the web review.
+ */
 export async function recordReimbursement(
 	input: z.infer<typeof RecordReimbursementSchema>,
 	actor: { householdId: string; participantId: string; userId: string },
 	hash: string,
 	proof: PaymentProofStorageMetadata | null,
 	database = getDatabase(),
+	reviewed: { id: string; review: TransferReview; candidateIds: string[] } | null = null,
 ) {
-	const id = crypto.randomUUID(),
+	const id = reviewed?.id ?? crypto.randomUUID(),
 		timestamp = new Date().toISOString();
 	const selection = input.expenseIds ? JSON.stringify(input.expenseIds) : null;
 	const source = `FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
 		WHERE e.household_id=? AND e.deleted_at IS NULL AND s.participant_id=? AND s.paid_to_participant_id=? AND s.remaining_minor>0`;
 	const scopedParticipants = [actor.householdId, actor.participantId, input.paidToParticipantId];
+	const balance = (debtor: string, creditor: string) => `(
+		SELECT COALESCE(SUM(s.remaining_minor),0) FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
+		WHERE e.household_id=?1 AND e.deleted_at IS NULL AND s.participant_id=${debtor}
+		  AND s.paid_to_participant_id=${creditor} AND s.status='pending' AND s.remaining_minor>0
+	)`;
+	// Use the same candidates as the Santiago date filter, even if a proof upload took time.
+	// An unexpected change returns a fresh review before any money is recorded.
+	const guard = reviewed
+		? `AND ${balance("?2", "?3")} = ?15 AND ${balance("?3", "?2")} = ?16
+		AND ${unappliedMoneySql("?1", "?2", "?3")} IS ?17
+		AND (SELECT json_group_array(id) FROM (${similarCandidatesSql("?8", "?14")})) = ?18`
+		: `AND ${unappliedAmountSql("?1", "?2", "?3")} = ?15`;
 	const statements = [
 		// Even a selected payment reports the pair's remaining debt. Gate the whole payment
 		// before ranking any shares, including those outside the selection.
 		database
 			.prepare(
-				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size)
-			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?
-			WHERE NOT ${HAS_FOREIGN_DEBT} RETURNING id`,
+				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size,paid_on)
+			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
+			WHERE NOT ${HAS_FOREIGN_DEBT} ${guard} RETURNING id`,
 			)
 			.bind(
 				...scopedParticipants,
@@ -127,6 +260,15 @@ export async function recordReimbursement(
 				proof?.filename ?? null,
 				proof?.contentType ?? null,
 				proof?.sizeBytes ?? null,
+				input.paidOn ?? null,
+				...(reviewed
+					? [
+							reviewed.review.remainingDebtMinor + input.amountMinor,
+							reviewed.review.amountDueToMeMinor,
+							reviewed.review.unapplied && JSON.stringify(reviewed.review.unapplied),
+							JSON.stringify(reviewed.candidateIds),
+						]
+					: [input.confirmedUnappliedMinor ?? 0]),
 			),
 		database
 			.prepare(
@@ -157,9 +299,19 @@ export async function recordReimbursement(
 			),
 		database
 			.prepare(
-				`UPDATE reimbursements SET applied_minor=(SELECT COALESCE(SUM(amount_minor),0) FROM reimbursement_allocations WHERE reimbursement_id=?) WHERE id=?`,
+				// An amount other than the transfer's breaks reimbursement_exact and aborts the batch.
+				`WITH applied AS (
+			SELECT a.share_id,e.version,a.amount_minor,a.remaining_minor,ROW_NUMBER() OVER (ORDER BY a.id) - 1
+			FROM reimbursement_allocations a JOIN expenses e ON e.id=a.expense_id WHERE a.reimbursement_id=?1
+		), reviewed AS (
+			SELECT json_extract(value,'$.shareId'),json_extract(value,'$.expenseVersion'),
+				json_extract(value,'$.amountMinor'),json_extract(value,'$.remainingMinor'),key FROM json_each(?2)
+		)
+		UPDATE reimbursements SET applied_minor=CASE
+			WHEN ?2 IS NULL OR NOT EXISTS (SELECT * FROM applied EXCEPT SELECT * FROM reviewed)
+			THEN (SELECT COALESCE(SUM(amount_minor),0) FROM applied) ELSE -1 END WHERE id=?1`,
 			)
-			.bind(id, id),
+			.bind(id, reviewed && JSON.stringify(reviewed.review.lines)),
 		database
 			.prepare(
 				`UPDATE expense_shares AS s SET partial_paid_minor=s.partial_paid_minor+a.amount_minor,
@@ -189,7 +341,7 @@ export async function recordReimbursement(
 		const existing = await lookupReimbursement(
 			actor.householdId,
 			actor.userId,
-			input.idempotencyKey,
+			input,
 			hash,
 			database,
 		);
@@ -198,15 +350,20 @@ export async function recordReimbursement(
 			return { kind: "insufficient_balance" } as const;
 		throw cause;
 	}
-	const saved = await lookupReimbursement(
-		actor.householdId,
-		actor.userId,
-		input.idempotencyKey,
-		hash,
-		database,
-	);
-	if (!recorded)
-		return saved ? { ...saved, replayed: true } : ({ kind: "unsupported_currency" } as const);
+	const saved = await lookupReimbursement(actor.householdId, actor.userId, input, hash, database);
+	if (!recorded) {
+		if (saved) return { ...saved, replayed: true };
+		// Like a mismatch in the ordered lines, a failed review needs the current balance.
+		if (reviewed) return { kind: "insufficient_balance" } as const;
+		// The insert already refused the payment. Explain which condition needs attention now.
+		const foreign = await database
+			.prepare(`SELECT ${HAS_FOREIGN_DEBT} AS blocked`)
+			.bind(...scopedParticipants)
+			.first<number>("blocked");
+		return foreign
+			? ({ kind: "unsupported_currency" } as const)
+			: ({ kind: "confirmation_required" } as const);
+	}
 	if (!saved || saved.kind !== "recorded") throw new Error("No se pudo leer el pago registrado.");
 	return { ...saved, replayed: false };
 }

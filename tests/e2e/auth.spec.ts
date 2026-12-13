@@ -50,9 +50,13 @@ test("signs out from account settings below the desktop breakpoint", async ({ pa
 	await page.setViewportSize({ height: 1024, width: 768 });
 	await signIn(page, "camila");
 	await page.goto("/settings");
+	const other = await page.context().newPage();
+	await other.goto("/");
+	await expect(other.getByText("Deudas por persona")).toBeVisible();
 
 	await page.getByRole("button", { exact: true, name: "Cerrar sesión" }).click();
 	await expect(page).toHaveURL(/\/login$/);
+	await expect(other).toHaveURL(/\/login$/);
 });
 
 test("returns no household data from unauthenticated APIs", async ({ request }) => {

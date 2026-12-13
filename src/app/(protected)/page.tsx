@@ -7,10 +7,12 @@ import { PersonalDebtOverview } from "@/components/dashboard/personal-debt-overv
 import { PersonalObligations } from "@/components/dashboard/personal-obligations";
 import { PersonalSummaryCards } from "@/components/dashboard/personal-summary-cards";
 import { ExpenseList } from "@/components/expenses/expense-list";
+import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { canManageHousehold } from "@/lib/const/roles";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { findBankTransferDetailsByParticipantIds } from "@/lib/db/bank-accounts";
+import { findUnappliedMoney, listTransfers } from "@/lib/db/transfer-history";
 import type { ExpenseSummary } from "@/lib/types/expense";
 
 function RecentExpenses({
@@ -57,17 +59,23 @@ export default async function DashboardPage() {
 	});
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
-	const firstMembers =
+	const [bankTransferDetails, unapplied, openTransfers, firstMembers] = await Promise.all([
+		findBankTransferDetailsByParticipantIds(
+			actor.householdId,
+			dashboard.debtsByParticipant
+				.filter(
+					({ amountOwedMinor, unsupportedCurrency }) => amountOwedMinor > 0 && !unsupportedCurrency,
+				)
+				.map(({ participant }) => participant.id),
+		),
+		findUnappliedMoney(actor),
+		listTransfers(actor, { filter: "open", page: 1 }),
 		!dashboard.recentExpenses.length && canManageHousehold(actor.householdRole)
-			? await findActiveParticipants(actor.householdId)
-			: null;
-	const bankTransferDetails = await findBankTransferDetailsByParticipantIds(
-		actor.householdId,
-		dashboard.debtsByParticipant
-			.filter(({ amountOwedMinor }) => amountOwedMinor > 0)
-			.map(({ participant }) => participant.id),
-	);
+			? findActiveParticipants(actor.householdId)
+			: null,
+	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
+	if (unapplied.err || openTransfers.err) throw new Error("Could not load transfers.");
 	return (
 		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
 			<div className="mx-auto max-w-6xl">
@@ -89,10 +97,17 @@ export default async function DashboardPage() {
 					</Link>
 				) : null}
 				{remindAboutEmail ? <EmailReminder accountId={account.id} /> : null}
+				{dashboard.debtsByParticipant.some((debt) => debt.unsupportedCurrency) ? (
+					<div className="mt-5">
+						<UnsupportedCurrencyNotice />
+					</div>
+				) : null}
 				<PersonalObligations summary={dashboard} />
 				<PersonalDebtOverview
 					bankTransferDetailsByParticipantId={bankTransferDetails.val}
 					debts={dashboard.debtsByParticipant}
+					openTransferCount={openTransfers.val.total}
+					unappliedByParticipantId={unapplied.val}
 				/>
 				<PersonalSummaryCards summary={dashboard} />
 				<RecentExpenses

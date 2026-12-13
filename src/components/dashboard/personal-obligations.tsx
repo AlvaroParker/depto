@@ -9,6 +9,7 @@ function expenseCountLabel(count: number): string {
 
 export function PersonalObligations({ summary }: { summary: PersonalDashboardSummary }) {
 	const allClear = summary.owedExpenseCount === 0 && summary.dueToMeExpenseCount === 0;
+	const mixed = summary.debtsByParticipant.some((debt) => debt.unsupportedCurrency);
 	return (
 		<section className="border-line bg-paper mt-9 max-w-full min-w-0 overflow-hidden rounded-3xl border shadow-sm">
 			<div className="grid min-w-0 lg:grid-cols-[1.35fr_0.65fr]">
@@ -27,7 +28,11 @@ export function PersonalObligations({ summary }: { summary: PersonalDashboardSum
 							Tus pagos pendientes
 						</p>
 						<h2 className="font-display mt-5 text-2xl font-semibold">
-							{summary.owedExpenseCount ? "Debes" : "No debes nada"}
+							{mixed
+								? "Debes en pesos chilenos"
+								: summary.owedExpenseCount
+									? "Debes"
+									: "No debes nada"}
 						</h2>
 						<p className="font-display mt-1 max-w-full text-[clamp(2rem,12vw,3.75rem)] leading-none font-semibold tracking-[-0.04em] [overflow-wrap:anywhere]">
 							{formatMoney(summary.amountOwedMinor)}
@@ -35,9 +40,11 @@ export function PersonalObligations({ summary }: { summary: PersonalDashboardSum
 						<p className="text-paper/65 mt-3 text-sm">
 							{summary.owedExpenseCount
 								? `En ${expenseCountLabel(summary.owedExpenseCount)} pendiente${summary.owedExpenseCount === 1 ? "" : "s"}.`
-								: allClear
-									? "Todo está al día por ahora."
-									: "Tus pagos están al día."}
+								: mixed
+									? "Sin pagos pendientes en CLP."
+									: allClear
+										? "Todo está al día por ahora."
+										: "Tus pagos están al día."}
 						</p>
 						{summary.owedExpenseCount ? (
 							<Link
@@ -52,7 +59,8 @@ export function PersonalObligations({ summary }: { summary: PersonalDashboardSum
 				<div className="bg-paper-strong/55 flex min-w-0 flex-col justify-between p-6 sm:p-8">
 					<div className="min-w-0">
 						<p className="text-positive-strong flex items-center gap-2 text-xs font-bold tracking-[0.16em] uppercase">
-							<ArrowDownLeft aria-hidden size={16} /> Te deben
+							<ArrowDownLeft aria-hidden size={16} />{" "}
+							{mixed ? "Te deben en pesos chilenos" : "Te deben"}
 						</p>
 						<p className="font-display mt-4 max-w-full text-[clamp(1.75rem,8vw,1.875rem)] leading-tight font-semibold [overflow-wrap:anywhere]">
 							{formatMoney(summary.amountDueToMeMinor)}
@@ -60,7 +68,9 @@ export function PersonalObligations({ summary }: { summary: PersonalDashboardSum
 						<p className="text-ink-muted mt-2 text-sm leading-6">
 							{summary.dueToMeExpenseCount
 								? `${expenseCountLabel(summary.dueToMeExpenseCount)} por cobrar.`
-								: "No tienes reembolsos por cobrar."}
+								: mixed
+									? "Sin reembolsos por cobrar en CLP."
+									: "No tienes reembolsos por cobrar."}
 						</p>
 					</div>
 					{summary.dueToMeExpenseCount ? (

@@ -15,23 +15,20 @@ const unconfirmed = {
 	message: "No pudimos confirmar si el comprobante quedó guardado.",
 };
 
-/** Sends a receipt or payment proof with progress, which fetch cannot report. */
-export function sendReceiptFile<T>(
+/** Reports upload progress for files and multipart forms. Callers check their own success contract. */
+export function sendUpload<T>(
 	method: "POST" | "PUT",
 	path: string,
-	file: File,
+	body: File | FormData,
 	onProgress?: (percent: number) => void,
 	headers: Record<string, string> = {},
-): Promise<Result<T, ApiError>> {
+): Promise<Result<{ status: number; payload: T | null }, ApiError>> {
 	return new Promise((resolve) => {
 		const request = new XMLHttpRequest();
 		request.open(method, path);
-		request.setRequestHeader("content-type", file.type);
 		for (const [name, value] of Object.entries({ ...householdRequestHeaders(), ...headers })) {
 			request.setRequestHeader(name, value);
 		}
-		request.setRequestHeader("x-receipt-filename", encodeURIComponent(file.name));
-		request.setRequestHeader("x-receipt-size", String(file.size));
 		request.upload.addEventListener("progress", (event) => {
 			if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
 		});
@@ -43,7 +40,12 @@ export function sendReceiptFile<T>(
 				payload = null;
 			}
 			if (request.status >= 200 && request.status < 300) {
-				resolve(payload && typeof payload === "object" ? Ok(payload as T) : Err(unconfirmed));
+				resolve(
+					Ok({
+						status: request.status,
+						payload: payload && typeof payload === "object" ? (payload as T) : null,
+					}),
+				);
 			} else
 				resolve(
 					Err({
@@ -55,11 +57,28 @@ export function sendReceiptFile<T>(
 		for (const event of ["error", "abort", "timeout"])
 			request.addEventListener(event, () => resolve(Err(unconfirmed)));
 		try {
-			request.send(file);
+			request.send(body);
 		} catch {
 			resolve(Err(unconfirmed));
 		}
 	});
+}
+
+export async function sendReceiptFile<T>(
+	method: "POST" | "PUT",
+	path: string,
+	file: File,
+	onProgress?: (percent: number) => void,
+	headers: Record<string, string> = {},
+): Promise<Result<T, ApiError>> {
+	const result = await sendUpload<T>(method, path, file, onProgress, {
+		...headers,
+		"content-type": file.type,
+		"x-receipt-filename": encodeURIComponent(file.name),
+		"x-receipt-size": String(file.size),
+	});
+	if (result.err) return result;
+	return result.val.payload ? Ok(result.val.payload) : Err(unconfirmed);
 }
 
 /**

@@ -4,7 +4,7 @@ import { ExpenseKindIconKeySchema } from "@/lib/types/expense-kind";
 
 import { AllocatedReceiptSchema } from "@/lib/types/itemization";
 
-import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
+import { ExpenseReimbursementSchema, ReimbursementEvidenceSchema } from "@/lib/types/reimbursement";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ParticipantSchema = z.object({
@@ -29,6 +29,30 @@ const ProofSchema = FileMetadataSchema.extend({
 	uploadedByUserId: z.string(),
 });
 export const ShareSchema = z.object({
+	paymentReview: z
+		.string()
+		.optional()
+		.describe(
+			"Confirmación de esta parte en get_expense. Reenvíala sin cambios al modificar el pago.",
+		),
+	paymentEffect: z
+		.object({
+			kind: z
+				.enum(["record", "reuse", "release"])
+				.describe(
+					"Al cambiar el estado, record registra un pago nuevo, reuse vuelve a aplicar dinero ya registrado y release deja dinero sin aplicar.",
+				),
+			amountMinor: money,
+			revision: z.number().int().nonnegative(),
+			requiresReview: z.boolean(),
+			requiresAmount: z.boolean().optional(),
+			unappliedMinor: money
+				.optional()
+				.describe(
+					"Dinero enviado a esta persona que no cubre gastos. Si es mayor que cero, confirma que se trata de otro pago.",
+				),
+		})
+		.optional(),
 	reimbursedMinor: money,
 	remainingMinor: money,
 	id: z.string(),
@@ -56,6 +80,18 @@ export const ExpenseSummarySchema = z.object({
 });
 export const ExpenseSchema = ExpenseSummarySchema.extend({
 	reimbursements: z.array(ExpenseReimbursementSchema),
+	previousPaymentProofs: z
+		.array(
+			ProofSchema.extend({
+				id: z.number().int(),
+				reimbursementId: z.string().nullable(),
+				shareId: z.string(),
+				uploadedByName: z.string().nullable(),
+			}),
+		)
+		.describe(
+			"Comprobantes que ya no se muestran en ninguna parte. Lee uno con read_expense_file y su id como proofId.",
+		),
 	merchantName: z.string().nullable(),
 	merchantRut: z.string().nullable(),
 	receiptType: z.string().nullable(),
@@ -75,6 +111,12 @@ export const PageSchema = z.object({
 	pageSize: z.number().int(),
 	total: money,
 });
+const UnsupportedCurrencySchema = z
+	.boolean()
+	.optional()
+	.describe(
+		"true si hay una deuda pendiente en otra moneda entre ambas personas. Los montos solo incluyen CLP, y los pagos completos y exactos se rechazan con UNSUPPORTED_CURRENCY.",
+	);
 export const BalanceSchema = z.object({
 	view: z.literal("personal"),
 	participantId: z.string(),
@@ -91,6 +133,7 @@ export const BalanceSchema = z.object({
 			amountDueToMeMinor: money,
 			amountOwedExpenseCount: money,
 			amountDueToMeExpenseCount: money,
+			unsupportedCurrency: UnsupportedCurrencySchema,
 		}),
 	),
 	recentExpenses: z.array(ExpenseSummarySchema),
@@ -109,12 +152,19 @@ export const DebtInputSchema = z.object({
 export const DebtSchema = z.object({
 	totalAmountMinor: money,
 	totalExpenseCount: money,
+	unappliedMinor: money.describe(
+		"Pagos en la misma dirección que hoy no cubren ningún gasto, por ejemplo tras reabrirlo. Es informativo: no está descontado de totalAmountMinor.",
+	),
+	unsupportedCurrency: UnsupportedCurrencySchema,
 	expenses: z.array(
 		z.object({
 			id: z.string(),
 			name: z.string(),
 			expenseDate: z.string(),
-			shareAmountMinor: money,
+			shareAmountMinor: money.describe("Lo que la parte todavía debe."),
+			shareId: z
+				.string()
+				.describe("ID de la parte pendiente. Envíalo al pagarla con set_my_payment_status."),
 		}),
 	),
 	page: z.number().int(),
@@ -164,9 +214,25 @@ export const BulkPaymentPreviewSchema = z.object({
 	),
 	paidToParticipant: ParticipantSchema,
 	totalAmountMinor: money,
+	unapplied: z
+		.object({
+			amountMinor: money,
+			transferIds: z
+				.array(z.string())
+				.describe("Transferencias con ese dinero, la más antigua primero."),
+		})
+		.nullable()
+		.describe(
+			"Dinero que el usuario ya transfirió a esa persona y que no cubre ningún gasto. Este pago no lo usa. Si no es null, pregunta si se trata de otra transferencia antes de confirmar.",
+		),
 });
 export const PaymentSchema = z.object({
-	amountPaidMinor: money,
+	amountPaidMinor: money.describe("Total confirmado originalmente. No cambia en un reintento."),
+	appliedMinor: money.describe("Parte de recordedMinor que hoy cubre gastos activos."),
+	evidence: ReimbursementEvidenceSchema.describe(
+		"reconstructed_unverified: pago antiguo del que no se conserva todo. No supongas qué pasó con la diferencia entre amountPaidMinor y recordedMinor.",
+	),
+	heldMinor: money.describe("Parte de recordedMinor retenida en gastos eliminados."),
 	paidAt: z.string(),
 	paidExpenseCount: money,
 	paidToParticipant: ParticipantSchema,
@@ -175,6 +241,15 @@ export const PaymentSchema = z.object({
 		.describe(
 			"Indica si el pago original incluyó un comprobante. Un reintento no agrega ni sustituye archivos.",
 		),
+	recordedMinor: money.describe("Monto del pago que Depto tiene registrado."),
+	unappliedMinor: money.describe("Parte de recordedMinor que ya no cubre ningún gasto."),
+	unsupportedCurrency: z
+		.boolean()
+		.optional()
+		.describe(
+			"true si el pago antiguo pudo incluir gastos en otra moneda. No presentes los montos de esta confirmación como pesos ni los sumes.",
+		),
+	voidedAt: z.string().nullable().describe("Fecha en que se anuló el pago, o null."),
 });
 
 export const expenseInputShape = {

@@ -20,9 +20,11 @@ vi.mock("@/lib/db/bindings", () => ({
 }));
 
 import { createExpense } from "@/lib/db/expenses";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { findExpenseReceipt } from "@/lib/db/receipts";
 import { findShareByExpenseAndParticipant } from "@/lib/db/expense-shares";
 import * as context from "@/lib/mcp/context";
+import * as reimbursements from "@/lib/services/reimbursements";
 import { acquireMcpFile } from "@/lib/mcp/files";
 import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachMcpReceipt, attachPaymentProofToShare } from "@/lib/services/files";
@@ -134,7 +136,9 @@ describe("MCP private file services", () => {
 		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(
 			"failed",
 		);
-		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toBeNull();
+		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toEqual({
+			kind: "forbidden",
+		});
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
 		).toEqual(original);
@@ -153,6 +157,46 @@ describe("MCP private file services", () => {
 				bindings.database,
 			)
 		).unwrap()!;
+
+	it("keeps a newer proof on the same payment if it changes while checking the reviewed share", async () => {
+		await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		const share = await myShare();
+		const review = paymentReview(share);
+		const resolve = reimbursements.resolveReviewedShare;
+		vi.spyOn(reimbursements, "resolveReviewedShare").mockImplementationOnce(async (...args) => {
+			const reviewed = await resolve(...args);
+			await markMyPaymentPaidWithProofTool(
+				expenseId,
+				{ ...proofFile, filename: "final.png" },
+				actor,
+				0,
+				share.id,
+				review,
+			);
+			return reviewed;
+		});
+		const attempt = await markMyPaymentPaidWithProofTool(
+			expenseId,
+			proofFile,
+			actor,
+			0,
+			share.id,
+			review,
+		);
+		expect(attempt.structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
+		expect((await myShare()).paymentProof?.filename).toBe("final.png");
+	});
+
+	it("rejects a stale proof amount before reading a file for an already paid share", async () => {
+		const share = await myShare();
+		const attach = () =>
+			markMyPaymentPaidWithProofTool(expenseId, proofFile, actor, share.remainingMinor, share.id);
+		expect((await attach()).isError).not.toBe(true);
+		const read = vi.spyOn(context, "acquireFile");
+		expect((await attach()).structuredContent).toMatchObject({ code: "SHARE_CHANGED" });
+		expect(read).not.toHaveBeenCalled();
+		expect((await bindings.receipts.list()).objects).toHaveLength(1);
+	});
 
 	it("refuses a proof when a correction replaces the debt during file acquisition", async () => {
 		const previous = await myShare();
@@ -181,13 +225,57 @@ describe("MCP private file services", () => {
 		expect((await bindings.receipts.list()).objects).toHaveLength(0);
 	});
 
+	it.each(["share", "transfer"])("reports lost access during a %s proof upload", async (kind) => {
+		const db = bindings.database;
+		state.receipts = {
+			delete: bindings.receipts.delete.bind(bindings.receipts),
+			put: async (key: string, value: ArrayBuffer) => {
+				const stored = await bindings.receipts.put(key, value);
+				await db
+					.prepare("UPDATE participants SET active = 0 WHERE id = ?")
+					.bind(actor.participantId)
+					.run();
+				return stored;
+			},
+		} as unknown as R2Bucket;
+		const action =
+			kind === "share"
+				? markMyPaymentPaidWithProofTool(expenseId, proofFile, actor)
+				: recordReimbursementTool(
+						{
+							paidToParticipantId: "participant_alvaro",
+							amountMinor: 500,
+							idempotencyKey: "interrupted-transfer",
+						},
+						proofFile,
+						actor,
+					);
+		expect((await action).structuredContent).toMatchObject({ code: "FORBIDDEN" });
+		expect((await myShare()).remainingMinor).toBe(1_500);
+		expect((await bindings.receipts.list()).objects).toEqual([]);
+	});
+
 	it.each(["partial payment", "replacement proof"])(
 		"checks for a concurrent %s inside the payment batch",
 		async (change) => {
 			const db = bindings.database;
-			const attach = () => markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
 			const replacing = change === "replacement proof";
-			if (replacing) await attach();
+			if (replacing) await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+			const share = await myShare();
+			const attach = () =>
+				markMyPaymentPaidWithProofTool(
+					expenseId,
+					proofFile,
+					actor,
+					share.remainingMinor,
+					share.id,
+					paymentReview(share),
+				);
+			const currentProof = () =>
+				db
+					.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id IS NOT NULL")
+					.first<string>("object_key");
+			const original = await currentProof();
 			// Intervene after storage and the last preflight. A same-name replacement
 			// changes only the upload identity, not the amount or the payment status.
 			let winner: string | null = null;
@@ -197,9 +285,7 @@ describe("MCP private file services", () => {
 					state.database = db;
 					if (replacing) {
 						await attach();
-						winner = await db
-							.prepare("SELECT object_key FROM expense_share_payment_proofs")
-							.first<string>("object_key");
+						winner = await currentProof();
 					} else {
 						await recordReimbursementTool(
 							{
@@ -216,9 +302,22 @@ describe("MCP private file services", () => {
 			} as unknown as D1Database;
 			expect((await attach()).structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
 			expect((await myShare()).remainingMinor).toBe(replacing ? 0 : 1_000);
-			if (replacing) expect(winner).toBeTruthy();
-			expect((await bindings.receipts.list()).objects.map(({ key }) => key)).toEqual(
-				replacing ? [winner] : [],
+			if (replacing) {
+				expect(original).toBeTruthy();
+				expect(winner).toBeTruthy();
+				expect(winner).not.toBe(original);
+				expect(await currentProof()).toBe(winner);
+			}
+			// The ledger keeps the previous proof as evidence. Only the losing upload is removed.
+			const expected = replacing ? [original, winner].sort() : [];
+			expect(
+				await db
+					.prepare("SELECT object_key FROM reimbursement_proofs ORDER BY object_key")
+					.all<{ object_key: string }>()
+					.then(({ results }) => results.map(({ object_key }) => object_key)),
+			).toEqual(expected);
+			expect((await bindings.receipts.list()).objects.map(({ key }) => key).sort()).toEqual(
+				expected,
 			);
 		},
 	);
@@ -248,10 +347,14 @@ describe("MCP private file services", () => {
 				finish = commit;
 				throw new Error("Lost write response");
 			};
-			// A receipt uses one conditional update. Payments store the proof and the money together.
+			// Let the bulk preview and expense snapshot read normally. Lose the reply to the
+			// write, including the single conditional update used to attach a receipt.
+			let writing = false;
 			const delayed = {
-				batch: (statements: D1PreparedStatement[]) => interrupt(() => db.batch(statements)),
+				batch: (statements: D1PreparedStatement[]) =>
+					writing ? interrupt(() => db.batch(statements)) : db.batch(statements),
 				prepare: (query: string) => {
+					writing ||= /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(query);
 					const statement = db.prepare(query);
 					if (!query.startsWith("UPDATE expenses SET receipt_object_key")) return statement;
 					return {
@@ -261,15 +364,7 @@ describe("MCP private file services", () => {
 					};
 				},
 			} as unknown as D1Database;
-			// The bulk preview also reads in a batch. Delay only the write, after proof acquisition.
-			if (kind === "bulk payment") {
-				const acquire = context.acquireFile;
-				vi.spyOn(context, "acquireFile").mockImplementationOnce(async (...args) => {
-					const proof = await acquire(...args);
-					state.database = delayed;
-					return proof;
-				});
-			} else state.database = delayed;
+			state.database = delayed;
 			const creation = {
 				idempotencyKey: "feria-demorada",
 				amountMinor: 3_000,
@@ -344,18 +439,14 @@ describe("MCP private file services", () => {
 		);
 		const updated = await attachPaymentProofToShare((await myShare()).id, proof, actor);
 		expect(updated).toMatchObject({
-			participant: { id: "participant_camila" },
-			paymentProof: { contentType: "image/png", filename: "proof.png" },
-			status: "paid",
+			kind: "attached",
+			share: {
+				participant: { id: "participant_camila" },
+				paymentProof: { contentType: "image/png", filename: "proof.png" },
+				status: "paid",
+			},
 		});
-		const stored = await findShareByExpenseAndParticipant(
-			TEST_HOUSEHOLD_ID,
-			expenseId,
-			"participant_camila",
-			bindings.database,
-		);
-		if (stored.err) throw stored.val;
-		expect(stored.val?.status).toBe("paid");
+		expect((await myShare()).status).toBe("paid");
 	});
 	it("preserves the new receipt if cleaning the previous object fails", async () => {
 		const file = { bytes: PNG_BYTES, contentType: "image/png", filename: "first.png" };

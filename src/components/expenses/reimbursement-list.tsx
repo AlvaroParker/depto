@@ -11,8 +11,12 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { PaymentProofViewer } from "@/components/expenses/payment-proof-viewer";
+import {
+	PaymentProofViewer,
+	PreviousPaymentProofs,
+} from "@/components/expenses/payment-proof-viewer";
 import { BankAccountCopyAction } from "@/components/payments/bank-account-copy-action";
+import { UnappliedMoneyNotice } from "@/components/transfers/notice";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,40 +28,60 @@ import {
 	MAX_PAYMENT_PROOF_SIZE_BYTES,
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
-	PAYMENT_PROOF_UNCONFIRMED,
 	SHARED_PAYMENT_PROOF_HINT,
+	PAYMENT_PROOF_UNCONFIRMED,
+	PAYMENT_REVIEW_HEADER,
 	paymentReview,
+	SHARE_CHANGED_CODE,
+	SHARE_CHANGED_MESSAGE,
+	SHARE_NOT_FOUND_CODE,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
 import { uploadPaymentProof } from "@/lib/api/payment-proofs";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
 import type { ExpenseShare, ExpenseSplitMode, OpenShareAmountResponse } from "@/lib/types/expense";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
+import type { PreviousPaymentProof } from "@/lib/types/payment-proof";
+import type { UnappliedMoney } from "@/lib/types/transfer";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
 
 interface ReimbursementListProps {
 	amountMinor: number;
 	currency: string;
 	currentUser: { participantId: string };
+	expenseId: string;
 	initialShares: ExpenseShare[];
 	/** The amounts come from the products each person shares. */
 	itemized?: boolean;
 	participantNames?: Record<string, string>;
 	payeeBankTransferDetails: BankTransferDetails | null;
 	payeeName: string;
+	previousProofs: PreviousPaymentProof[];
 	splitMode: ExpenseSplitMode;
+	transferProofs?: { shareId: string; transferId: string; id: number; filename: string }[];
+	/** Money the current user already sent to the payer that pays nothing. */
+	unapplied?: UnappliedMoney | null;
+}
+
+/** What the share still owes: zero once it is paid. */
+function remainingMinor(share: ExpenseShare): number {
+	return share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0);
 }
 
 export function ReimbursementList({
 	amountMinor,
 	currency,
 	currentUser,
+	expenseId,
 	initialShares,
 	itemized = false,
 	participantNames,
 	payeeBankTransferDetails,
 	payeeName,
+	previousProofs,
 	splitMode,
+	transferProofs = [],
+	unapplied = null,
 }: ReimbursementListProps) {
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
@@ -69,11 +93,22 @@ export function ReimbursementList({
 	const current = local?.source === initialShares ? local.shares : initialShares;
 	const shares = current.map((share) => {
 		const name = participantNames?.[share.participant.id];
-		return name ? { ...share, participant: { ...share.participant, name } } : share;
+		// A receipt refresh can change unused money without changing this expense. Keep
+		// what the debtor saw in the same snapshot used to compare and submit the review.
+		const effect = share.paymentEffect;
+		return {
+			...share,
+			participant: name ? { ...share.participant, name } : share.participant,
+			paymentEffect:
+				effect?.kind === "record" && share.participant.id === currentUser.participantId
+					? { ...effect, unappliedMinor: unapplied?.amountMinor ?? 0 }
+					: effect,
+		};
 	});
 	const [dialog, setDialog] = useState<{
 		action: "payment" | "revert" | "amount";
 		share: ExpenseShare;
+		rejectedAt?: ExpenseShare[];
 	} | null>(null);
 	const [amountValue, setAmountValue] = useState("");
 	const openShareAmount = parseClpAmount(amountValue);
@@ -85,30 +120,51 @@ export function ReimbursementList({
 
 	const selected = shares.find((share) => share.id === dialog?.share.id);
 	const canPay = currency === DEFAULT_CURRENCY;
-	const paymentShare = dialog?.action === "payment" ? selected : null;
+	const paymentShare = dialog?.action === "payment" ? dialog.share : null;
 	const revertShare = dialog?.action === "revert" ? selected : null;
 	const amountShare = dialog?.action === "amount" ? selected : null;
 	const proofChanged =
 		selected && selected.paymentProof?.uploadedAt !== dialog?.share.paymentProof?.uploadedAt;
-	if (
+	// Only a rejected payment can start a fresh review in place. A correction may have
+	// replaced the share. Never carry its proof or switch either party to the payment.
+	if (dialog?.rejectedAt && dialog.rejectedAt !== initialShares) {
+		const next = shares.find(
+			(share) =>
+				canPay &&
+				share.participant.id === dialog.share.participant.id &&
+				share.paidToParticipantId === dialog.share.paidToParticipantId &&
+				share.status === "pending" &&
+				remainingMinor(share) > 0 &&
+				!share.paymentProof,
+		);
+		setDialog(next ? { action: "payment", share: next } : null);
+		if (!next) setError("El gasto cambió. No registramos ningún pago. Revisa la división.");
+	} else if (
 		dialog &&
 		(!canPay ||
 			!selected ||
 			paymentReview(selected) !== paymentReview(dialog.share) ||
-			(dialog.action === "amount" && splitMode !== "open") ||
-			(dialog.action === "revert" && !selected.paymentProof))
+			(dialog.action === "amount" && splitMode !== "open"))
 	) {
 		setDialog(null);
 		setFile(null);
-		setError(
-			!canPay
-				? ""
-				: proofChanged
-					? "Cambió el comprobante de pago. Revísalo antes de continuar."
-					: selected && selected.paidAt !== dialog.share.paidAt
-						? "Cambió el pago. Revisa su estado antes de continuar."
-						: "Cambió la división. Revisa los montos antes de continuar.",
-		);
+		if (!canPay) setError("");
+		else if (proofChanged) setError("Cambió el comprobante de pago. Revísalo antes de continuar.");
+		else if (
+			selected &&
+			(selected.paidAt !== dialog.share.paidAt ||
+				selected.paymentEffect?.kind !== dialog.share.paymentEffect?.kind ||
+				selected.paymentEffect?.revision !== dialog.share.paymentEffect?.revision)
+		)
+			setError("Cambió el pago. Revisa su estado antes de continuar.");
+		else if (
+			selected &&
+			selected.paymentEffect?.unappliedMinor !== dialog.share.paymentEffect?.unappliedMinor
+		)
+			setError(
+				"Cambió el dinero sin aplicar. Revisa si puedes usarlo antes de registrar otro pago.",
+			);
+		else setError("Cambió la división. Revisa los montos antes de continuar.");
 	}
 
 	function finishUpdate(updated: ExpenseShare | ExpenseShare[]) {
@@ -189,20 +245,43 @@ export function ReimbursementList({
 			const result = file
 				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
-						body: JSON.stringify({ status: "paid" }),
+						headers: {
+							[PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare),
+						},
+						body: JSON.stringify({
+							expectedRemainingMinor: remainingMinor(paymentShare),
+							status: "paid",
+						}),
 						method: "PATCH",
 					});
 			setProgress(null);
 			if (result.err) {
-				setError(result.val.message);
+				const changed =
+					result.val.code === SHARE_CHANGED_CODE || result.val.code === SHARE_NOT_FOUND_CODE;
 				if (
 					result.val.code === PAYMENT_CHANGED.code ||
 					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
 				) {
-					setDialog(null);
+					setError(result.val.message);
 					setFile(null);
+					setDialog(null);
 					router.refresh();
+					return;
 				}
+				if (!changed) {
+					setError(result.val.message);
+					return;
+				}
+				startTransition(() => {
+					setError(SHARE_CHANGED_MESSAGE);
+					setFile(null);
+					setDialog((open) =>
+						open === dialog && open?.share.status === "pending"
+							? { ...open, rejectedAt: initialShares }
+							: open,
+					);
+					router.refresh();
+				});
 				return;
 			}
 			finishUpdate(result.val);
@@ -213,11 +292,19 @@ export function ReimbursementList({
 		setError("");
 		startTransition(async () => {
 			const result = await apiRequest<ExpenseShare>(`/api/expense-shares/${share.id}/status`, {
-				body: JSON.stringify({ status: "pending" }),
+				headers: { [PAYMENT_REVIEW_HEADER]: paymentReview(share) },
+				body: JSON.stringify({
+					expectedRemainingMinor: remainingMinor(share),
+					status: "pending",
+				}),
 				method: "PATCH",
 			});
 			if (result.err) {
 				setError(result.val.message);
+				if (result.val.code === PAYMENT_CHANGED.code || result.val.code === SHARE_NOT_FOUND_CODE) {
+					setDialog(null);
+					router.refresh();
+				}
 				return;
 			}
 			finishUpdate(result.val);
@@ -268,6 +355,7 @@ export function ReimbursementList({
 			) : null}
 			<div className="divide-line divide-y">
 				{shares.map((share) => {
+					const privateProofs = transferProofs.filter((proof) => proof.shareId === share.id);
 					const ownsShare = share.participant.id === currentUser.participantId;
 					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
 					const amountEditable =
@@ -311,11 +399,36 @@ export function ReimbursementList({
 								</strong>
 							</div>
 
+							{privateProofs.length > 0 ? (
+								<div className="grid min-w-0 justify-items-start">
+									<p className="text-ink-muted text-xs leading-5">
+										Solo visibles para quien transfirió y quien recibió el pago
+									</p>
+									{privateProofs.map(({ transferId, id, filename }) => (
+										<a
+											className="text-accent inline-flex min-h-11 max-w-full items-center gap-2 text-sm font-semibold underline underline-offset-4 focus-visible:outline-2"
+											href={`/api/transfers/${encodeURIComponent(transferId)}/proofs/${id}`}
+											key={id}
+											rel="noreferrer"
+											target="_blank"
+										>
+											<Paperclip aria-hidden className="shrink-0" size={14} />
+											<span className="min-w-0 [overflow-wrap:anywhere]">
+												Ver comprobante de transferencia {filename}
+												<span className="sr-only"> en otra pestaña</span>
+											</span>
+										</a>
+									))}
+								</div>
+							) : null}
 							{share.paymentProof ? (
 								<PaymentProofViewer proof={share.paymentProof} share={share} />
-							) : share.status === "paid" ? (
+							) : share.status === "paid" && privateProofs.length === 0 ? (
 								<p className="text-ink-faint flex items-center gap-2 text-xs">
-									<Paperclip aria-hidden size={14} /> Sin comprobante de pago
+									<Paperclip aria-hidden size={14} />{" "}
+									{ownsShare || share.paidToParticipantId === currentUser.participantId
+										? "Sin comprobante de pago"
+										: "Sin comprobante compartido con el hogar"}
 								</p>
 							) : null}
 
@@ -352,7 +465,6 @@ export function ReimbursementList({
 												aria-label={`Marcar pendiente: ${share.participant.name}`}
 												disabled={pending}
 												onClick={(event) => {
-													if (!share.paymentProof) return markPending(share);
 													gesture.remember(event);
 													setError("");
 													setDialog({ action: "revert", share });
@@ -380,6 +492,7 @@ export function ReimbursementList({
 					);
 				})}
 			</div>
+			<PreviousPaymentProofs expenseId={expenseId} proofs={previousProofs} />
 
 			<Dialog
 				description={
@@ -442,6 +555,18 @@ export function ReimbursementList({
 				title={paymentShare?.status === "paid" ? "Comprobante de pago" : "Registrar pago"}
 			>
 				<div className="grid gap-5">
+					{paymentShare?.status === "pending" ? (
+						<p className="text-ink-muted text-sm leading-6">
+							{paymentShare.paymentEffect?.kind === "reuse"
+								? `Volveremos a aplicar ${formatMoney(paymentShare.paymentEffect.amountMinor, currency)} del dinero que ya registraste. No se sumará otra transferencia.`
+								: `Registraremos una nueva transferencia por ${formatMoney(remainingMinor(paymentShare), currency)}. Depto no mueve dinero.`}
+						</p>
+					) : null}
+					{unapplied &&
+					paymentShare?.status === "pending" &&
+					paymentShare.paymentEffect?.kind !== "reuse" ? (
+						<UnappliedMoneyNotice money={unapplied} recipientName={payeeName} />
+					) : null}
 					<BankAccountCopyAction details={payeeBankTransferDetails} />
 					<AttachmentInput
 						accept={PAYMENT_PROOF_CONTENT_TYPES}
@@ -495,10 +620,14 @@ export function ReimbursementList({
 			</Dialog>
 
 			<Dialog
-				description="Esta parte volverá a quedar pendiente. El comprobante dejará de mostrarse aquí, pero puede conservarse en el historial del hogar."
+				description={
+					revertShare
+						? `Volverás a deber ${formatMoney(revertShare.paymentEffect?.amountMinor ?? revertShare.shareAmountMinor, currency)} a ${payeeName}. Ese monto quedará sin aplicar. El pago y sus comprobantes se conservan en el historial.`
+						: undefined
+				}
 				onClose={() => !pending && setDialog(null)}
 				open={Boolean(revertShare)}
-				title="Quitar comprobante"
+				title="Marcar como pendiente"
 			>
 				{error ? (
 					<p className="text-danger mb-4 text-sm" role="alert">
@@ -518,7 +647,7 @@ export function ReimbursementList({
 						variant="danger"
 					>
 						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-						Quitar comprobante y marcar pendiente
+						Dejar pendiente
 					</Button>
 				</div>
 			</Dialog>

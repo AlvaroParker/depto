@@ -1,5 +1,52 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.3.0
+
+Apply D1 migration `0030` before deploying the Worker. Refresh cached 2.2.0 tool definitions to
+accept the new response fields. The 36 tools keep their scopes. The migration reconstructs
+older payments where possible and marks their `evidence` separately from `recorded` transfers.
+
+- Every payment is now a transfer. `get_expense` lists in `reimbursements` those made by marking a
+  share, paying a reviewed set, or creating an expense with paid shares, not only exact amounts.
+  `source`, `evidence`, `paidOn`, `voidedAt`, and `releaseReason` describe each one.
+- Reopening a share or replacing a payment proof preserves earlier files. `previousPaymentProofs`
+  lists those no share shows anymore. Household members can use `read_expense_file` with `proofId`
+  on that original expense. A proof attached directly to a transfer is available only to its payer
+  and recipient while they are active members. Applying the transfer elsewhere does not move the
+  original expense's proofs.
+- For `set_my_payment_status` and `mark_my_payment_paid_with_proof`, read the caller's share with
+  `get_expense` and send `shareId`, `expectedRemainingMinor` and `paymentReview`. A stale review returns
+  `SHARE_CHANGED` without changing the payment. See [reviewed shares](#reviewed-shares).
+- `get_my_debt_breakdown` adds `shareId` to each expense, so it can be sent back when paying it.
+- `record_reimbursement` accepts `paidOn`, the day the money moved, through today in Santiago. Send
+  it only when the user states it. Retry with the same date or with no date if it was omitted.
+  The stored date is checked separately so the previous Worker can still recognize the request.
+  `remainingMinor` is the historical balance just after payment. `appliedMinor` and `heldMinor` are
+  the current amounts applied to active expenses and reserved for deleted expenses respectively.
+- Before a new `record_reimbursement`, read `get_my_debt_breakdown` with `direction: owed_by_caller`.
+  If `unappliedMinor` is positive, show it and ask whether the user made a separate transfer. Only
+  then copy it to `confirmedUnappliedMinor`. Omitting the field confirms zero. A mismatch returns
+  `CONFIRMATION_REQUIRED` without recording the payment. Check the balance again with `expenses:read`
+  before reconfirming. A committed retry does not need the acknowledgment.
+- Retries of `record_reimbursement` and `pay_all_my_debt` return the original payment even after all
+  of it was reopened, with `unappliedMinor` and `voidedAt` describing what became of it. When
+  `unsupportedCurrency` is true, preserve the historical numbers without displaying them as pesos.
+- `preview_pay_all_my_debt` includes `unapplied`. When present, show that money to the payer and
+  confirm this is a separate transfer before sending `confirmedSeparateTransfer: true` with
+  `pay_all_my_debt`. A change to the unused amount or the transfers it came
+  from invalidates a pending confirmation. Replays still use the original token.
+- `pay_all_my_debt` adds `evidence`, `recordedMinor`, `appliedMinor`, and `heldMinor`. For a payment
+  older than `0030`, `recordedMinor` can be less than the confirmed `amountPaidMinor`. A historical
+  payment linked to a non-CLP expense, including a possible earlier allocation missing from the
+  surviving record, returns `unsupportedCurrency: true`. Its stored numbers
+  may combine different currencies. Never present them as pesos or add them to CLP totals.
+- `get_my_debt_breakdown` adds `unappliedMinor`: transfers in that direction that no expense uses
+  now. It is informational and never subtracted from the debt.
+- `get_my_balance` and `get_my_debt_breakdown` count only CLP. When two people also have a pending
+  debt in another currency, in either direction, they add `unsupportedCurrency: true`. Transfers
+  linked to an expense in another currency are left out of `unappliedMinor`. See
+  [payment currency](#payment-currency).
+
 ## Upgrade to 2.2.0
 
 Version 2.2.0 adds seven tools for [expense drafts and saved splits](#expense-drafts) and the scopes
@@ -124,6 +171,8 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Annotation: not read-only, non-destructive, idempotent
 - Input: every existing creation field; `participantIds` as share recipients; equal/custom/open split inputs; explicit allocations; initially paid participants; optional `sendEmailNotifications` (defaults to `true`); optional `receipt`; required `idempotencyKey`. An active payer may be outside equal/custom recipients; open requires a payer share.
 - Output: created/original expense, `replayed`, notification status, and optional receipt warning.
+- Each person in `initialPaidParticipantIds` records a new transfer to the payer. Leave any already
+  recorded payment off the list so the debtor can apply that transfer to the pending share.
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
 - Retrying with the same financial input and key can recover a missing receipt; it never overwrites an existing receipt or creates another expense. The expense response includes committed receipt metadata.
 
@@ -156,14 +205,39 @@ exact reimbursements still replay with their original confirmation or idempotenc
 
 - Scope: `reimbursements:write`
 - Annotation: not read-only, potentially destructive when reverting, idempotent
-- Input: `expenseId`, `status: paid|pending`
-- Output: resolved caller share and updated state. Pending removes an existing proof.
+- Input: `expenseId`, `status: paid|pending`, and the [reviewed share](#reviewed-shares). Reopening a payment while expecting a positive amount returns `SHARE_CHANGED`, because a paid share owes zero.
+- Output: resolved caller share and updated state. Pending releases the payment from the expense. The transfer and its proof stay in the expense's history, and the released money lowers no debt. Marking the same amount paid again reuses fully available funds only when reopening was the last release. A simultaneous or later manual release, correction or void prevents automatic reuse. So does editing an open share's amount after reopening it, even if the amount is changed back.
+
+#### Reviewed shares
+
+Read the caller's share in `get_expense`. Send its `id` as `shareId`, its `remainingMinor` as
+`expectedRemainingMinor`, and its `paymentReview` unchanged. Show the recipient and the effect
+of changing status. `paymentEffect.kind` identifies a new payment (`record`), reusing previously
+recorded money (`reuse`), or freeing money from the expense (`release`). `amountMinor` is the
+amount this action affects. Attaching a proof to an already paid share changes only its proof.
+
+Older clients can omit the three inputs on an unchanged debt. Require a fresh `shareId` after
+the caller's share was replaced, even if it had no payments. After a partial payment or an edit
+to an open amount, send the current review or the explicit remaining amount. A status retry with
+the same share ID and the requested status already in effect leaves that payment untouched.
+After any proof attachment or release, a correction documented before migration `0030`, or
+when recording a new payment with unapplied money available, `paymentEffect.requiresReview`
+is true and the current `paymentReview` is required. A matching
+share ID and balance alone cannot identify a corrected payment. A changed expense description
+alone does not invalidate a review.
+
+After `SHARE_CHANGED` or `PAYMENT_CHANGED`, read the expense again and ask for confirmation
+before sending the new values. The former covers an outdated review on arrival. The latter
+can occur while acquiring a file. The write checks the share, payment, proof and availability
+of reusable money in the same transaction. Reading the updated review requires `expenses:read`.
+A connection with only `reimbursements:write` cannot recover from this error alone.
 
 ### `mark_my_payment_paid_with_proof`
 
 - Scope: `reimbursements:write`
-- Annotation: not read-only, replaces prior proof, not idempotent (each upload creates new metadata).
-- Input: `expenseId`, exactly one of `proof` or `proofInline`.
+- Annotation: not read-only, replaces the proof the share shows, not idempotent (each upload creates new metadata). Replaced proofs are kept.
+- Input: `expenseId`, exactly one of `proof` or `proofInline`, and the [reviewed share](#reviewed-shares). Send zero as `expectedRemainingMinor` to replace the proof of a share already paid. Without it, the amount owed when the call starts is used. The share must still owe exactly that when the proof is saved. A share reopened during the upload is not paid again, and one paid during the upload keeps its own proof.
+- After an uncertain result, read the expense before retrying. If the first call succeeded, the share is paid and a retry with the earlier positive amount returns `SHARE_CHANGED`.
 - Output: resolved share, paid state, and safe proof metadata.
 - File metadata: `_meta["openai/fileParams"]` declares the proof descriptor fields.
 
@@ -187,22 +261,25 @@ exact reimbursements still replay with their original confirmation or idempotenc
 - Scope: `reimbursements:write`
 - Annotation: not read-only, non-destructive, idempotent
 - Input: `paidToParticipantId`, `confirmationToken` from the approved preview, and at most one of `proof` or `proofInline`.
+- For a new payment when the preview includes `unapplied`, show the unused money and ask if the user made another transfer. Send `confirmedSeparateTransfer: true` only after confirmation. Otherwise the tool returns `CONFIRMATION_REQUIRED` without saving the payment or proof. Recorded retries still work with just the original recipient and token.
 - Output: `{payment, replayed}`. It marks exactly the previewed shares as paid and does not transfer money.
+- Before attaching a proof, tell the payer that everyone in the household can read it on each covered expense. It stays visible in the payment history when a share reopens or its proof is replaced. A file attached directly to a transfer is visible only to the payer and recipient.
 - The payment compares the household, both people, every share, its remaining amount, and its expense version with the live debt in the same transaction that records it. An edit, partial or full payment, deletion, or new obligation rejects the whole payment with `BULK_PAYMENT_CHANGED`, even when the total is unchanged. Nothing is paid and no proof is kept.
 - `BULK_PAYMENT_CHANGED` includes the consented `household` and a refreshed `preview` when the connection also has `expenses:read`. Show them and ask the user to confirm again before sending the new token.
-- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. Once every share in the payment has been reopened, the token is stale and requires a new review.
+- Retry an uncertain result with the same token. A recorded payment returns `replayed: true` and no new debt is paid. `proofAttached` describes the original submission. A retry neither attaches nor replaces a proof. This holds even after every share in the payment was reopened: `unappliedMinor` says how much of it no longer pays anything. A payment made before migration `0030` is found if any of its shares was still paid when that migration was applied.
+- `amountPaidMinor` and `paidExpenseCount` are always what was confirmed. `recordedMinor` is what Depto can account for, divided into `appliedMinor`, `heldMinor` (kept by deleted expenses), and `unappliedMinor` unless the payment was voided. `evidence: reconstructed_unverified` means an older payment is only partly known. Report both amounts and do not guess what happened to the difference.
 
 ## Additional tools
 
-| Tool                     | Scope            | Input / behavior                                                                                                                                                                                   |
-| ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Paid resets require explicit confirmation. |
-| `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                |
-| `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                               |
-| `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                 |
-| `read_expense_file`      | `expenses:read`  | `expenseId`, `kind` (`receipt` or `payment_proof`), `shareId` for proof; returns private image content or embedded PDF resource plus safe metadata, never public object URLs.                      |
-| `get_my_debt_breakdown`  | `expenses:read`  | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details and totals.                                                                          |
-| `get_expense_report`     | `expenses:read`  | Required inclusive `dateFrom`/`dateTo`, optional `kind`/`payer`; household spending grouped by category/payer in integer CLP.                                                                      |
+| Tool                     | Scope            | Input / behavior                                                                                                                                                                                                                                                 |
+| ------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update_expense`         | `expenses:write` | `expenseId`, expense fields, `resetPaidReimbursements=false`. Financially recalculating an existing open split requires an administrator's web session. Explicitly confirm any released amounts. Their transfers and proofs remain in the ledger.                |
+| `delete_expense`         | `expenses:write` | `expenseId`; soft-deletes the expense and removes it from balances.                                                                                                                                                                                              |
+| `attach_expense_receipt` | `expenses:write` | `expenseId`, exactly one of `receipt`/`receiptInline`; replaces an existing receipt.                                                                                                                                                                             |
+| `remove_expense_receipt` | `expenses:write` | `expenseId`; detaches the receipt with best-effort object cleanup.                                                                                                                                                                                               |
+| `read_expense_file`      | `expenses:read`  | `expenseId`, `kind` (`receipt`, `payment_proof`, or `reimbursement_proof`), `shareId` or `proofId` for a payment proof, `reimbursementId` for a transfer's; returns private image content or embedded PDF resource plus safe metadata, never public object URLs. |
+| `get_my_debt_breakdown`  | `expenses:read`  | `counterpartyId`, `direction` (`due_to_caller` or `owed_by_caller`), page/pageSize; caller-bound debt details (with `shareId`) and totals.                                                                                                                       |
+| `get_expense_report`     | `expenses:read`  | Required inclusive `dateFrom`/`dateTo`, optional `kind`/`payer`; household spending grouped by category/payer in integer CLP.                                                                                                                                    |
 
 Expense edits/deletions and receipt replacement/removal declare destructive behavior. File reads, debt details and reports are read-only. File replacement declares non-idempotence because each upload creates new metadata. Access follows the existing household visibility rules.
 
@@ -211,8 +288,10 @@ Expense edits/deletions and receipt replacement/removal declare destructive beha
 The [spending-insights specification](../../003-mcp-spending-insights/spec.md) adds three
 tools. All three require `expenses:read` and are read-only,
 non-destructive, and idempotent. Inputs use inclusive `YYYY-MM-DD` **expense dates**,
-with ordered ranges spanning at most 60 calendar months. Monetary values are integer CLP;
-soft-deleted expenses are excluded. Unsafe integer aggregates return a business error.
+with ordered ranges spanning at most 60 calendar months. All three include only active CLP
+expenses. Personal reimbursement amounts reflect money currently applied to those expenses.
+Released payments do not count until they are applied again. Unsafe integer aggregates
+return a business error.
 
 Resolve relative dates using the user's timezone. Specify whether a comparison uses complete
 calendar months or month-to-date. Every period reports `dateFrom`, `dateTo`, `dayCount`, and
@@ -352,7 +431,9 @@ household, and grants no access by itself. After publication it opens the expens
 - For a receipt upload, matching names, types and sizes cannot confirm which file was saved.
   Ask the user to inspect the attachment at `draft.reviewUrl` before replacing it or publishing.
   A stale update leaves the current file alone and does not fetch a remote descriptor again.
-- `initialPaidParticipantIds` says who already paid their part to the payer. When the draft has
+- `initialPaidParticipantIds` says who already paid their part to the payer. Publishing creates
+  a new transfer for each mark. Omit payments already recorded and apply them after publication.
+  When the draft has
   receipt lines before or after the change, and the change moves a marked part or the payer, send the
   list again. Otherwise `PAYMENT_CONFIRMATION_REQUIRED` names each person in `issues` and nothing
   changes. Ask the user, then repeat the call with everyone who has paid, including those whose part
@@ -492,9 +573,13 @@ su división original.
 `preview_expense_update` y `update_expense` reciben el ID del gasto y los campos que cambian.
 `itemEdits: [{ id, participantIds }]` modifica solo esa línea. Usa `participantIds: null` en una
 línea para restablecer los participantes predeterminados. La previsualización devuelve la
-versión, las partes antes y después y los pagos o comprobantes afectados. Envía esa versión en
+versión, las partes antes y después y los pagos o comprobantes afectados. Explica la deuda
+actual (`remainingBeforeMinor`), la que quedará (`remainingAfterMinor`) y cuánto del dinero
+ya registrado dejará de aplicarse al gasto (`releasedMinor`). Envía esa versión en
 `expectedVersion` al aplicar la edición. Si cambió el gasto, un pago o un comprobante, vuelve a
 previsualizar. Las partes cuyo importe y beneficiario se conservan mantienen su ID y su pago.
+Cuando una parte cambia y se libera dinero, la transferencia queda registrada. Ese dinero no cubre
+otra deuda hasta que vuelva a aplicarse. No registres de nuevo la misma transferencia.
 
 `create_expense`, `get_expense` y `update_expense` admiten `merchantName`, `merchantRut`,
 `receiptType` y `folio`. `find_duplicate_expenses` busca coincidencias activas por identidad
@@ -510,12 +595,17 @@ importes antes y después del descuento global y las partes individuales. Usa `g
 para abrir el gasto y `read_expense_file` para ver el archivo si existe.
 
 `record_reimbursement` registra un importe exacto entre el usuario conectado y otro participante.
+Si queda dinero sin aplicar, confirma que el usuario hizo otra transferencia y envía el monto
+ya revisado en `confirmedUnappliedMinor`. Si cambia, vuelve a consultar y pide confirmación.
 Con `expenseIds` asigna en el orden indicado. Sin selección usa primero los gastos más antiguos.
 Rechaza la operación completa si excede el saldo elegible. Devuelve lo aplicado y lo pendiente por
 parte, además del saldo total con esa persona al registrar el pago. Repite la misma clave en
 reintentos. La confirmación conserva el reparto original, incluso si se reabrió una parte o se
 aplicó el dinero a otro gasto. `get_expense` devuelve las transferencias aplicadas, con el ID para `read_expense_file`
-de tipo `reimbursement_proof`. Los saldos y los informes reconocen pagos parciales.
+de tipo `reimbursement_proof`. Los saldos y los informes reconocen pagos parciales. `paidAt` es el
+momento en que se registró el pago, y `paidOn`, el día en que se movió el dinero si el usuario lo
+indicó. [El registro de transferencias](../../../docs/transfer-ledger.md) explica la diferencia
+entre liberar y anular un pago.
 
 `get_expense_history` muestra eventos del gasto, sus participantes, líneas, comprobantes de
 pago y transferencias en orden descendente. Cada evento incluye actor, hora y valores anteriores

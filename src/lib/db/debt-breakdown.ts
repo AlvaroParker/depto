@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 
 interface DebtAggregateRow {
@@ -14,19 +15,26 @@ interface DebtExpenseRow {
 	id: string;
 	name: string;
 	share_amount_minor: number;
+	share_id: string;
 }
 
 export interface DebtBreakdown {
 	expenses: DebtExpense[];
 	totalAmountMinor: number;
 	totalExpenseCount: number;
+	/** Transfers in this direction that no expense uses now. The total above does not subtract it. */
+	unappliedMinor: number;
+	/** The amounts include only CLP. Another currency in either direction blocks transfers. */
+	unsupportedCurrency?: boolean;
 }
 
 interface DebtExpense {
 	expenseDate: string;
 	id: string;
 	name: string;
+	/** What the share still owes. */
 	shareAmountMinor: number;
+	shareId: string;
 }
 
 interface DebtBreakdownInput {
@@ -42,6 +50,7 @@ const DEBT_FILTER = `FROM expense_shares s
 				 JOIN expenses e ON e.id = s.expense_id
 				 WHERE e.household_id = ?
 				   AND e.deleted_at IS NULL
+				   AND e.currency = 'CLP'
 				   AND s.status = 'pending'
 				   AND s.share_amount_minor > 0
 				   AND s.participant_id = ?
@@ -58,7 +67,7 @@ export async function findDebtBreakdown(
 			input.direction === "due_to_caller" ? input.counterpartyId : input.callerParticipantId;
 		const creditorId =
 			input.direction === "due_to_caller" ? input.callerParticipantId : input.counterpartyId;
-		const [aggregateResult, expensesResult] = await database.batch([
+		const [aggregateResult, expensesResult, unappliedResult] = await database.batch([
 			database
 				.prepare(
 					`SELECT COALESCE(SUM(s.remaining_minor), 0) AS total_amount_minor,
@@ -68,13 +77,30 @@ export async function findDebtBreakdown(
 				.bind(input.householdId, debtorId, creditorId),
 			database
 				.prepare(
-					`SELECT e.id, e.name, e.expense_date, s.remaining_minor AS share_amount_minor
+					`SELECT e.id, e.name, e.expense_date, s.id AS share_id,
+					        s.remaining_minor AS share_amount_minor
 					 ${DEBT_FILTER}
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id ASC
 					 LIMIT ? OFFSET ?`,
 				)
 				.bind(input.householdId, debtorId, creditorId, input.pageSize, offset),
+			database
+				.prepare(
+					`SELECT COALESCE(SUM(t.unapplied_minor), 0) AS unapplied_minor,
+					        ${HAS_FOREIGN_DEBT} AS unsupported_currency
+					 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+					 WHERE r.household_id = ?1 AND r.debtor_id = ?2 AND r.creditor_id = ?3
+					   AND NOT ${HAS_FOREIGN_ALLOCATION}`,
+				)
+				.bind(input.householdId, debtorId, creditorId),
 		]);
+		const unapplied = unappliedResult.results[0] as unknown as {
+			unapplied_minor: number;
+			unsupported_currency: number;
+		};
+		if (!Number.isSafeInteger(unapplied.unapplied_minor)) {
+			throw new Error("The unapplied amount is unsafe.");
+		}
 		const aggregate = aggregateResult.results[0] as unknown as DebtAggregateRow | undefined;
 		if (
 			!aggregate ||
@@ -95,6 +121,7 @@ export async function findDebtBreakdown(
 					id: row.id,
 					name: row.name,
 					shareAmountMinor: row.share_amount_minor,
+					shareId: row.share_id,
 				};
 			},
 		);
@@ -102,6 +129,8 @@ export async function findDebtBreakdown(
 			expenses,
 			totalAmountMinor: aggregate.total_amount_minor,
 			totalExpenseCount: aggregate.total_expense_count,
+			unappliedMinor: unapplied.unapplied_minor,
+			...(unapplied.unsupported_currency ? { unsupportedCurrency: true } : {}),
 		};
 	});
 }

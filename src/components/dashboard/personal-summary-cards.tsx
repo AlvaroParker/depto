@@ -5,13 +5,14 @@ import { formatMoney } from "@/lib/util/format";
 export function PersonalSummaryCards({ summary }: { summary: PersonalDashboardSummary }) {
 	const items = [
 		{
-			description: "Lo que salió de tu bolsillo, considerando los reembolsos completados.",
+			description:
+				"Lo que pagaste por los gastos vigentes, más los reembolsos enviados y menos los recibidos. Si dejas de aplicar un pago, ese monto deja de contar aquí.",
 			icon: WalletCards,
 			label: "Gastado hasta hoy",
 			value: formatMoney(summary.spentSoFarMinor),
 		},
 		{
-			description: "Tu parte acumulada si todos los pagos pendientes se completaran hoy.",
+			description: "La suma de tus partes en los gastos vigentes, estén pagadas o pendientes.",
 			icon: Scale,
 			label: "Tu gasto total",
 			value: formatMoney(summary.expectedSpendMinor),

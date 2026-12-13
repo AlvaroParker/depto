@@ -5,6 +5,7 @@ import {
 	isExpenseActorForbidden,
 	prepareItemDetailHistory,
 } from "./expense-history";
+import { paymentEffect, paymentStateSql } from "./payment-review";
 
 import type { Result } from "ts-results";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
@@ -28,6 +29,8 @@ import type {
 import { canManageHousehold, type HouseholdRole } from "@/lib/const/roles";
 import type { Participant } from "@/lib/types/participant";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
+import type { PreviousPaymentProof } from "@/lib/types/payment-proof";
+import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { createId } from "@/lib/util/ids";
@@ -38,7 +41,7 @@ import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization"
 
 import { normalizeReceiptIdentity } from "@/lib/types/receipt-identity";
 
-import { expenseReimbursements } from "./reimbursements";
+import { expenseReimbursementsStatement, previousPaymentProofsStatement } from "./reimbursements";
 
 interface ExpenseRow {
 	deleted_at: string | null;
@@ -73,6 +76,7 @@ interface ExpenseRow {
 }
 
 interface ShareRow {
+	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
 	expense_id: string;
@@ -188,6 +192,7 @@ function mapParticipant(id: string, name: string, slug: string, sortOrder: numbe
 
 function mapShare(row: ShareRow): ExpenseShare {
 	return {
+		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
 		paidAt: row.paid_at,
@@ -298,17 +303,18 @@ function mapDetail(row: ExpenseRow, shares: ExpenseShare[]): ExpenseDetail {
 	};
 }
 
-async function findShares(
+function sharesStatement(
 	database: D1Database,
-	expenseIds: string[],
+	householdId: string,
+	expense: string | { sql: string; bindings: unknown[] },
 	reviewFiles = false,
-): Promise<Map<string, ExpenseShare[]>> {
-	const grouped = new Map<string, ExpenseShare[]>();
-	if (expenseIds.length === 0) return grouped;
-	const placeholders = expenseIds.map(() => "?").join(", ");
-	const result = await database
+	reviewerId?: string,
+) {
+	const selection = typeof expense === "string" ? { sql: "?", bindings: [expense] } : expense;
+	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
+			        ${paymentStateSql("s", reviewerId ? "participant" : "shared")} AS payment_state,
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
 			        p.slug AS participant_slug, p.sort_order AS participant_sort_order,
@@ -317,14 +323,18 @@ async function findShares(
 			        proof.size_bytes AS proof_size_bytes, proof.uploaded_at AS proof_uploaded_at,
 			        proof.uploaded_by_user_id AS proof_uploaded_by_user_id
 			 FROM expense_shares s
+			 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?
 			 JOIN participants p ON p.id = s.participant_id
 			 LEFT JOIN expense_share_payment_proofs proof ON proof.share_id = s.id
-			 WHERE s.expense_id IN (${placeholders})
+			 WHERE s.expense_id IN (${selection.sql})
 			 ORDER BY p.sort_order ASC`,
 		)
-		.bind(...expenseIds)
-		.all<ShareRow>();
-	for (const row of result.results) {
+		.bind(...(reviewerId ? [reviewerId] : []), householdId, ...selection.bindings);
+}
+
+async function groupShares(rows: ShareRow[]) {
+	const grouped = new Map<string, ExpenseShare[]>();
+	for (const row of rows) {
 		const shares = grouped.get(row.expense_id) ?? [];
 		const share = mapShare(row);
 		if (share.paymentProof && row.proof_object_key)
@@ -340,18 +350,29 @@ async function findExpense(
 	householdId: string,
 	id: string,
 	reviewFiles = false,
+	reviewerId?: string,
 ): Promise<ExpenseDetail | null> {
-	const row = await database
-		.prepare(
-			`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
-		)
-		.bind(householdId, id)
-		.first<ExpenseRow>();
-	if (!row) return null;
-	const [shares, reimbursements] = await Promise.all([
-		findShares(database, [id], reviewFiles),
-		expenseReimbursements(database, id),
+	// The displayed creditor and the share being confirmed must come from the same revision.
+	const [header, parts, applications, previousProofs] = await database.batch<unknown>([
+		database
+			.prepare(
+				`${expenseSelect(true)} WHERE e.household_id = ? AND e.id = ? AND e.deleted_at IS NULL`,
+			)
+			.bind(householdId, id),
+		sharesStatement(database, householdId, id, reviewFiles, reviewerId),
+		expenseReimbursementsStatement(database, householdId, id),
+		previousPaymentProofsStatement(database, householdId, id),
 	]);
+	const row = header.results[0] as ExpenseRow | undefined;
+	if (!row) return null;
+	const shares = await groupShares(parts.results as ShareRow[]);
+	const reimbursements = applications.results.map((entry) => {
+		const payment = entry as Record<string, unknown>;
+		return ExpenseReimbursementSchema.parse({
+			...payment,
+			proofAttached: Boolean(payment.proofAttached),
+		});
+	});
 	const detail = mapDetail(row, shares.get(id) ?? []);
 	if (reviewFiles) {
 		detail.reviewedReceipt =
@@ -363,7 +384,11 @@ async function findExpense(
 					}
 				: null;
 	}
-	return { ...detail, reimbursements };
+	return {
+		...detail,
+		reimbursements,
+		previousPaymentProofs: previousProofs.results as PreviousPaymentProof[],
+	};
 }
 
 /** Writes that must commit in the same transaction as the new expense, or not at all. */
@@ -671,8 +696,9 @@ export async function findExpenseById(
 	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
+	reviewerId?: string,
 ): Promise<Result<ExpenseDetail | null, DbError>> {
-	return safeDbCall(() => findExpense(database, householdId, id));
+	return safeDbCall(() => findExpense(database, householdId, id, false, reviewerId));
 }
 
 export async function listExpenses(
@@ -752,25 +778,28 @@ export async function listExpenses(
 			);
 		}
 		const whereSql = where.join(" AND ");
-		const countRow = await database
-			.prepare(`SELECT COUNT(*) AS total FROM expenses e WHERE ${whereSql}`)
-			.bind(...bindings)
-			.first<{ total: number }>();
-		const result = await database
-			.prepare(
-				`${expenseSelect()}
-				 WHERE ${whereSql}
-				 ORDER BY ${context.latestDeletionFirst ? "e.deleted_at DESC, " : ""}e.expense_date DESC, e.created_at DESC, e.id DESC
-				 LIMIT ? OFFSET ?`,
-			)
-			.bind(...bindings, pageSize, (page - 1) * pageSize)
-			.all<ExpenseRow>();
-		const shares = await findShares(
-			database,
-			result.results.map((expense) => expense.id),
-		);
+		// Resolve the same ordered page inside one snapshot. A payer correction can
+		// change both which expenses match the filter and every share on the page.
+		const pageSql = `WHERE ${whereSql}
+			ORDER BY ${context.latestDeletionFirst ? "e.deleted_at DESC, " : ""}e.expense_date DESC, e.created_at DESC, e.id DESC
+			LIMIT ? OFFSET ?`;
+		const pageBindings = [...bindings, pageSize, (page - 1) * pageSize];
+		const [count, headers, parts] = await database.batch<unknown>([
+			database
+				.prepare(`SELECT COUNT(*) AS total FROM expenses e WHERE ${whereSql}`)
+				.bind(...bindings),
+			database.prepare(`${expenseSelect()} ${pageSql}`).bind(...pageBindings),
+			sharesStatement(database, context.householdId, {
+				sql: `SELECT e.id FROM expenses e ${pageSql}`,
+				bindings: pageBindings,
+			}),
+		]);
+		const shares = await groupShares(parts.results as ShareRow[]);
+		const countRow = count.results[0] as { total: number } | undefined;
 		return {
-			expenses: result.results.map((expense) => mapSummary(expense, shares.get(expense.id) ?? [])),
+			expenses: (headers.results as ExpenseRow[]).map((expense) =>
+				mapSummary(expense, shares.get(expense.id) ?? []),
+			),
 			page,
 			pageSize,
 			total: countRow?.total ?? 0,
@@ -779,7 +808,7 @@ export async function listExpenses(
 }
 
 export type ExpenseMutation =
-	| { kind: "updated"; expense: ExpenseDetail; removedPaymentProofObjectKeys: string[] }
+	| { kind: "updated"; expense: ExpenseDetail }
 	| { kind: "unsupported_currency" }
 	| { kind: "not_found" }
 	| { kind: "itemization_required" }
@@ -870,6 +899,13 @@ async function prepareExpenseUpdate(
 			requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 	);
 	const affectedIds = new Set(affected.map((s) => s.id));
+	// Only active applications become available again. Old paid marks can have
+	// incomplete transfer records, so never infer released money from the status.
+	const applied = new Map<string, number>();
+	for (const payment of existing.reimbursements ?? []) {
+		if (payment.reversedAt || payment.voidedAt) continue;
+		applied.set(payment.debtorId, (applied.get(payment.debtorId) ?? 0) + payment.amountMinor);
+	}
 	const changes = [...new Set([...currentParticipantIds, ...requestedParticipantIds])]
 		.sort()
 		.map((participantId) => {
@@ -881,6 +917,8 @@ async function prepareExpenseUpdate(
 				beforeAmountMinor,
 				afterAmountMinor,
 				deltaMinor: (afterAmountMinor ?? 0) - (beforeAmountMinor ?? 0),
+				remainingBeforeMinor: share?.remainingMinor ?? 0,
+				releasedMinor: share && affectedIds.has(share.id) ? (applied.get(participantId) ?? 0) : 0,
 				paymentReset: Boolean(
 					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
 				),
@@ -1005,24 +1043,14 @@ export async function updateExpense(
 		const retained = new Set(
 			existing.shares.filter((s) => !affectedIds.has(s.id)).map((s) => s.participant.id),
 		);
-		const removedPaymentProofObjectKeys: string[] = [];
 		if (plan.affected.length) {
 			const placeholders = plan.affected.map(() => "?").join(",");
 			statements.push(
 				database
 					.prepare(
-						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=? WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
+						`UPDATE reimbursement_allocations SET reversed_at=?,reversed_by_user_id=?,release_reason='expense_edited' WHERE share_id IN (${placeholders}) AND reversed_at IS NULL`,
 					)
 					.bind(timestamp, actor.userId, ...affectedIds),
-			);
-			const keys = await database
-				.prepare(
-					`SELECT object_key FROM expense_share_payment_proofs WHERE share_id IN (${placeholders})`,
-				)
-				.bind(...affectedIds)
-				.all<{ object_key: string }>();
-			removedPaymentProofObjectKeys.push(...keys.results.map((row) => row.object_key));
-			statements.push(
 				database
 					.prepare(`DELETE FROM expense_shares WHERE expense_id = ? AND id IN (${placeholders})`)
 					.bind(id, ...affectedIds),
@@ -1088,7 +1116,7 @@ export async function updateExpense(
 		}
 		const updated = await findExpense(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
-		return { kind: "updated", expense: updated, removedPaymentProofObjectKeys };
+		return { kind: "updated", expense: updated };
 	});
 }
 

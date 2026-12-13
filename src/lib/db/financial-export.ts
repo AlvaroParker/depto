@@ -2,8 +2,10 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
+import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 
 export type ExportScope = "personal" | "household";
 export type ExportRow = Record<string, number | string | null>;
@@ -34,7 +36,7 @@ function personalShare(snapshot: ExportRow[string], participantId: string) {
 
 // A shared purchase can contain payments between other people. Proof events identify only
 // the share, so resolve both current and replaced shares before exposing their filenames.
-function personalHistory(data: FinancialExport["data"], participantId: string) {
+function filterPersonalPayments(data: FinancialExport["data"], participantId: string) {
 	const transfers = new Set(data.transferencias.map((transfer) => transfer.id));
 	const shares = new Set<string>();
 	for (const row of data.cuotas) {
@@ -49,7 +51,7 @@ function personalHistory(data: FinancialExport["data"], participantId: string) {
 			shares.add(before.shareId);
 		}
 	}
-	return data.historial.filter((row) => {
+	data.historial = data.historial.filter((row) => {
 		const action = String(row.accion);
 		if (
 			action === "share_updated" ||
@@ -67,6 +69,12 @@ function personalHistory(data: FinancialExport["data"], participantId: string) {
 			? shares.has(detail?.shareId)
 			: transfers.has(detail?.reimbursementId);
 	});
+	// A share settled by multiple transfers can have a proof without a transfer ID.
+	data.comprobantes = data.comprobantes.filter(
+		(row) =>
+			(row.cuota_id === null || shares.has(String(row.cuota_id))) &&
+			(row.transferencia_id === null || transfers.has(row.transferencia_id)),
+	);
 }
 
 // The personal archive needs names for historical counterparties too, but never
@@ -77,8 +85,10 @@ function personalParticipants(data: FinancialExport["data"]) {
 	for (const row of data.gastos) ids.add(row.pagado_por);
 	for (const row of data.cuotas)
 		ids.add(row.participante_id).add(row.acreedor_id).add(row.marcada_por);
-	for (const row of data.transferencias) ids.add(row.deudor_id).add(row.acreedor_id);
-	for (const row of data.aplicaciones) ids.add(row.revertida_por);
+	for (const row of data.transferencias)
+		ids.add(row.deudor_id).add(row.acreedor_id).add(row.registrada_por).add(row.anulada_por);
+	for (const row of data.aplicaciones) ids.add(row.aplicada_por).add(row.revertida_por);
+	for (const row of data.comprobantes) ids.add(row.subido_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
 	for (const row of data.historial) {
 		ids.add(row.autor_id);
@@ -144,16 +154,28 @@ const tables = {
 		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
 		LEFT JOIN participants marker ON marker.household_id = e.household_id AND marker.user_id = s.marked_by_user_id
 		ORDER BY e.id, s.id`,
-	transferencias: `SELECT id, debtor_id AS deudor_id, creditor_id AS acreedor_id,
-		amount_minor AS monto_clp, created_at AS fecha
-		FROM selected_transfers ORDER BY created_at, id`,
-	aplicaciones: `SELECT r.id AS transferencia_id, t.expense_id AS gasto_id, t.share_id AS cuota_id,
+	transferencias: `SELECT r.id, r.debtor_id AS deudor_id, r.creditor_id AS acreedor_id,
+		r.amount_minor AS monto_clp, r.created_at AS fecha, r.paid_on AS fecha_pago,
+		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
+		t.applied_minor AS aplicado_clp, t.held_minor AS retenido_clp, t.unapplied_minor AS sin_aplicar_clp,
+		r.voided_at AS anulada, voider.id AS anulada_por,
+		${CLP_CONFIRMATION_KEY} AS confirmationKey
+		FROM selected_transfers r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+		LEFT JOIN participants recorder ON recorder.household_id = r.household_id AND recorder.user_id = r.user_id
+		LEFT JOIN participants voider ON voider.household_id = r.household_id AND voider.user_id = r.voided_by_user_id
+		ORDER BY r.created_at, r.id`,
+	aplicaciones: `SELECT t.id, r.id AS transferencia_id, t.expense_id AS gasto_id, t.share_id AS cuota_id,
 		t.amount_minor AS monto_clp, t.remaining_minor AS saldo_posterior_clp,
-		t.reversed_at AS revertida, p.id AS revertida_por
+		t.by_mark AS por_marca, t.applied_at IS NOT NULL AS reaplicada,
+		COALESCE(t.applied_at, r.created_at) AS aplicada, applier.id AS aplicada_por,
+		t.reversed_at AS revertida, p.id AS revertida_por, t.release_reason AS motivo_reversion,
+		t.reversed_at IS NULL AND e.deleted_at IS NOT NULL AS retenida
 		FROM selected_transfers r JOIN reimbursement_allocations t ON t.reimbursement_id = r.id
 		JOIN expenses e ON e.id = t.expense_id AND e.household_id = r.household_id
+		LEFT JOIN participants applier ON applier.household_id = r.household_id
+			AND applier.user_id = CASE WHEN t.applied_at IS NULL THEN r.user_id ELSE t.applied_by_user_id END
 		LEFT JOIN participants p ON p.user_id = t.reversed_by_user_id AND p.household_id = e.household_id
-		ORDER BY r.created_at, r.id, t.rowid`,
+		ORDER BY r.created_at, r.id, t.id`,
 	historial: `SELECT h.id, h.expense_id AS gasto_id, p.id AS autor_id, h.occurred_at AS fecha,
 		h.action AS accion, h.before_json AS antes, h.after_json AS despues
 		FROM selected_expenses e JOIN expense_history h ON h.expense_id = e.id
@@ -187,23 +209,36 @@ const tables = {
 		WHERE ?4 ORDER BY i.sort_order, f.sort_order`,
 };
 
-// The same proof may settle many shares. Keep every reference, then stream each object once.
-const attachments = `SELECT 'boleta' AS tipo, id AS referencia_id, receipt_filename AS nombre,
+const receipts = `SELECT 'boleta' AS tipo, id AS referencia_id, NULL AS comprobante_id, receipt_filename AS nombre,
 	receipt_content_type AS formato, receipt_size_bytes AS bytes, receipt_object_key AS object_key
 	FROM current_expenses WHERE receipt_object_key IS NOT NULL AND deleted_at IS NULL
-	UNION ALL
-	SELECT 'cuota', s.id, f.filename, f.content_type, f.size_bytes, f.object_key
-	FROM current_expenses e JOIN expense_shares s ON s.expense_id = e.id
-	JOIN expense_share_payment_proofs f ON f.share_id = s.id
-	WHERE e.deleted_at IS NULL AND (?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))
-	UNION ALL
-	SELECT 'transferencia', id, proof_filename, proof_type, proof_size, proof_key
-	FROM selected_transfers r
-	WHERE proof_key IS NOT NULL AND ?3 IN (r.debtor_id, r.creditor_id) AND EXISTS (
-		SELECT 1 FROM reimbursement_allocations t JOIN expenses e ON e.id = t.expense_id
-		WHERE t.reimbursement_id = r.id AND e.household_id = r.household_id AND e.deleted_at IS NULL
-	)
-	ORDER BY tipo, referencia_id`;
+	ORDER BY id`;
+
+// Share proofs stay with their original expense, even if the money moved elsewhere. Only
+// the parties can see a transfer's own proof, including in the household archive. A transfer
+// without allocations stands alone. Deleted expenses alone never authorize a file download.
+const proofs = `SELECT p.id, p.expense_id AS gasto_id, p.share_id AS cuota_id,
+	p.reimbursement_id AS transferencia_id, p.filename AS nombre, p.content_type AS formato,
+	p.size_bytes AS bytes, p.uploaded_at AS subido, uploader.id AS subido_por,
+	p.current_share_proof AS vigente_en_cuota, p.downloadable AS descargable, p.object_key
+	FROM (
+		SELECT f.*, e.household_id, shown.share_id IS NOT NULL AS current_share_proof,
+			e.deleted_at IS NULL AND e.id IN (SELECT id FROM current_expenses) AS downloadable
+		FROM selected_expenses e JOIN reimbursement_proofs f ON f.expense_id = e.id
+		LEFT JOIN expense_share_payment_proofs shown
+			ON shown.share_id = f.share_id AND shown.object_key = f.object_key
+		UNION ALL
+		SELECT f.*, r.household_id, NULL,
+			NOT EXISTS (SELECT 1 FROM reimbursement_allocations t WHERE t.reimbursement_id = r.id)
+			OR EXISTS (
+				SELECT 1 FROM reimbursement_allocations t JOIN expenses e ON e.id = t.expense_id
+				WHERE t.reimbursement_id = r.id AND e.household_id = r.household_id AND e.deleted_at IS NULL
+			)
+		FROM selected_transfers r JOIN reimbursement_proofs f ON f.reimbursement_id = r.id
+		WHERE f.expense_id IS NULL AND ?3 IN (r.debtor_id, r.creditor_id)
+	) p LEFT JOIN participants uploader
+		ON uploader.household_id = p.household_id AND uploader.user_id = p.uploaded_by_user_id
+	ORDER BY p.id`;
 
 /** D1 runs the batch in one transaction, including the live role and membership check. */
 export function readFinancialExport(actor: MemberActor, scope: ExportScope, db = getDatabase()) {
@@ -233,12 +268,12 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			      AND a.id IN (json_extract(h.before_json, '$.participantId'), json_extract(h.before_json, '$.paidByParticipantId'))
 			  ))
 		)`;
-		const statements = [attachments, ...Object.values(tables)].map((query) =>
+		const statements = [receipts, proofs, ...Object.values(tables)].map((query) =>
 			db
 				.prepare(`${context} ${query}`)
 				.bind(actor.householdId, actor.userId, actor.participantId, Number(household)),
 		);
-		const [files, ...results] = await db.batch<ExportRow>(statements);
+		const [files, history, ...results] = await db.batch<ExportRow>(statements);
 		const data = Object.fromEntries(
 			Object.keys(tables).map((name, i) => [name, results[i].results]),
 		);
@@ -246,10 +281,38 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		if (data.gastos.some((expense) => expense.moneda !== "CLP")) {
 			throw new UnsupportedExportCurrency("Only CLP amounts can be included in this export.");
 		}
+		// The currency check covers every selected allocation, even released ones. Decode the
+		// historical total here so neither the snapshot nor its serializers see the retry key.
+		data.transferencias = data.transferencias.map(({ confirmationKey, ...row }) => ({
+			...row,
+			monto_original_clp:
+				row.evidencia === "reconstructed_unverified"
+					? confirmedBulkTransferAmount(
+							typeof confirmationKey === "string" ? confirmationKey : null,
+							Number(row.monto_clp),
+						)
+					: row.monto_clp,
+		}));
+		data.comprobantes = history.results;
 		if (!household) {
-			data.historial = personalHistory(data, actor.participantId);
+			filterPersonalPayments(data, actor.participantId);
 			data.participantes = personalParticipants(data);
 		}
+		// Only file references carry storage keys. Keep proof history even without a download.
+		data.comprobantes = data.comprobantes.map(({ object_key, ...proof }) => {
+			if (proof.descargable) {
+				files.results.push({
+					tipo: proof.cuota_id === null ? "transferencia" : "cuota",
+					referencia_id: proof.cuota_id ?? proof.transferencia_id,
+					comprobante_id: proof.id,
+					nombre: proof.nombre,
+					formato: proof.formato,
+					bytes: proof.bytes,
+					object_key,
+				});
+			}
+			return proof;
+		});
 		for (const row of data.resumen) {
 			if (
 				Object.values(row).some(

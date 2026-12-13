@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { ExpenseFacts, PersonImpact } from "@/lib/types/expense-review";
+import { cn } from "@/lib/util/cn";
 import type { FactChange } from "@/lib/util/expense-review";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { withoutDepartureNote } from "@/lib/util/participant-names";
@@ -118,13 +119,11 @@ function PaymentConsequence({
 			<Undo2 aria-hidden className="mt-0.5 shrink-0" size={16} />
 			<span className="min-w-0 [overflow-wrap:anywhere]">
 				{action === "delete"
-					? `Lo pagado por ${whose} parte (${amount}) deja de contar. Sigue en el historial.`
+					? `${person.isViewer ? "Tu" : "Su"} pago de ${amount} queda reservado para este gasto. Vuelve a contar si lo restauras.`
 					: person.paymentMinor > 0
-						? `Se anula lo pagado por ${whose} parte: ${amount}${person.proofRemoved ? `. También se quita ${whose} comprobante${proof}` : ""}.`
-						: `Se quita ${whose} comprobante de pago${proof}.`}
-				{action === "correct" && !person.active && person.paymentMinor > 0
-					? " Como ya no está en la casa, no podrá registrarlo otra vez."
-					: null}
+						? `Se liberan ${amount} de ${whose} pago.`
+						: null}
+				{person.proofRemoved ? ` El comprobante${proof} se conserva en el historial.` : null}
 			</span>
 		</p>
 	);
@@ -287,7 +286,7 @@ export function ReviewActions({
 					</p>
 				) : null}
 			</div>
-			<div className="mt-4 flex flex-col gap-3 sm:flex-row sm:justify-end">
+			<div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
 				<Button disabled={pending} onClick={onCancel} variant="secondary">
 					{cancelLabel}
 				</Button>
@@ -304,8 +303,18 @@ export function ReviewActions({
 						}}
 						variant={variant}
 					>
-						{pending ? <LoaderCircle aria-hidden className="animate-spin" size={16} /> : null}
-						{pending ? pendingLabel : confirmLabel}
+						<span className="grid min-w-0 items-center *:col-start-1 *:row-start-1">
+							<span aria-hidden={pending} className={cn(pending && "invisible")}>
+								{confirmLabel}
+							</span>
+							<span
+								aria-hidden={!pending}
+								className={cn("flex items-center justify-center gap-2", !pending && "invisible")}
+							>
+								<LoaderCircle aria-hidden className={cn(pending && "animate-spin")} size={16} />
+								{pendingLabel}
+							</span>
+						</span>
 					</Button>
 				) : null}
 			</div>

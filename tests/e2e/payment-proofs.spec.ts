@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { PNG_BYTES } from "../fixtures/files";
 
-test("uploads, views, replaces, and removes proof for an owned reimbursement", async ({ page }) => {
+test("uploads, views, and replaces proof, and keeps earlier files after reopening", async ({
+	page,
+}) => {
 	const expenseName = uniqueName("Pago con respaldo");
 	await signIn(page, "camila");
 	await page.goto("/expenses/new");
@@ -75,7 +77,7 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await stale.getByRole("button", { name: "Marcar pagado y subir comprobante" }).click();
 	await expect(stale.getByText(/El pago o su comprobante cambió/)).toBeVisible();
 	await expect(stale.getByText("transferencia.png")).toBeVisible();
-	await stale.close();
+	await stale.getByRole("button", { name: "Marcar pendiente: Camila" }).click();
 
 	const anonymous = await page.context().browser()!.newContext();
 	expect((await anonymous.request.get(new URL(href!, page.url()).toString())).status()).toBe(401);
@@ -97,7 +99,61 @@ test("uploads, views, replaces, and removes proof for an owned reimbursement", a
 	await expect(page.getByRole("button", { name: "Reemplazar comprobante: Camila" })).toBeFocused();
 	await expect(page.getByText("transferencia-final.png")).toBeVisible();
 
+	// The other tab reviewed the first proof. Its confirmation must leave the replacement intact.
+	await stale.getByRole("button", { name: "Dejar pendiente" }).click();
+	await expect(stale.getByText(/El pago o su comprobante cambió/)).toBeVisible();
+	await expect(stale.getByText("transferencia-final.png")).toBeVisible();
+	await stale.close();
+
 	await page.getByRole("button", { name: "Marcar pendiente: Camila" }).click();
-	await page.getByRole("button", { name: "Quitar comprobante y marcar pendiente" }).click();
+	await page.getByRole("button", { name: "Dejar pendiente" }).click();
 	await expect(proofLink).not.toBeVisible();
+	await page.getByRole("button", { name: "Marcar pagado: Camila" }).click();
+	await expect(page.getByRole("dialog")).toContainText("del dinero que ya registraste");
+	await page.keyboard.press("Escape");
+
+	await page.getByText("Comprobantes anteriores (2)").click();
+	for (const filename of ["transferencia.png", "transferencia-final.png"]) {
+		const link = page.getByRole("link", { name: `Ver comprobante anterior ${filename}` });
+		const file = await page.request.get((await link.getAttribute("href"))!);
+		expect(file.ok()).toBe(true);
+		expect(await file.body()).toEqual(Buffer.from(PNG_BYTES));
+	}
+});
+
+test("asks for a new review when the expense is edited while its payment is open", async ({
+	browser,
+	page,
+}) => {
+	await signIn(page, "camila");
+	await page.goto("/expenses/new");
+	await page.getByLabel("Nombre del gasto").fill(uniqueName("Pago con monto corregido"));
+	await page.getByLabel("Monto (CLP)").fill("9000");
+	await selectExpenseParticipants(page, ["Alvaro", "Camila", "Trinidad"]);
+	await page.getByLabel("¿Quién pagó?").selectOption({ label: "Alvaro" });
+	await saveNewExpense(page);
+	await page.getByRole("button", { name: "Marcar pagado: Camila" }).click();
+	const dialog = page.getByRole("dialog");
+	await expect(dialog).toContainText("Camila debe $3.000 a Alvaro.");
+
+	const payerContext = await browser.newContext();
+	try {
+		const payerPage = await payerContext.newPage();
+		await signIn(payerPage, "alvaro");
+		await payerPage.goto(`${page.url()}/edit`);
+		await payerPage.getByLabel("Monto (CLP)").fill("12000");
+		await payerPage.getByRole("button", { name: "Guardar cambios" }).click();
+		await payerPage.getByRole("dialog").getByRole("button", { name: "Guardar cambios" }).click();
+		await payerPage.waitForURL(page.url());
+	} finally {
+		await payerContext.close();
+	}
+
+	// Nothing is recorded at the old amount, and the open dialog shows what is owed now.
+	const confirm = dialog.getByRole("button", { name: "Marcar pagado sin comprobante" });
+	await confirm.click();
+	await expect(dialog.getByRole("alert")).toContainText("No registramos ningún pago");
+	await expect(dialog).toContainText("Camila debe $4.000 a Alvaro.");
+	await confirm.click();
+	await expect(page.getByRole("button", { name: "Marcar pendiente: Camila" })).toBeVisible();
 });

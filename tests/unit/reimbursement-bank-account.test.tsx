@@ -9,12 +9,14 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import { ReimbursementList } from "@/components/expenses/reimbursement-list";
 import type { ExpenseShare } from "@/lib/types/expense";
 
-function reimbursement(share: Partial<ExpenseShare> = {}) {
+function reimbursement(share: Partial<ExpenseShare> = {}, unappliedMinor = 0) {
 	return (
 		<ReimbursementList
 			amountMinor={10_000}
 			currency="CLP"
 			currentUser={{ participantId: "participant_camila" }}
+			expenseId="expense"
+			previousProofs={[]}
 			initialShares={[
 				{
 					id: "share_camila",
@@ -44,6 +46,7 @@ function reimbursement(share: Partial<ExpenseShare> = {}) {
 			}}
 			payeeName="Alvaro"
 			splitMode="equal"
+			unapplied={unappliedMinor ? { amountMinor: unappliedMinor, transferIds: ["transfer"] } : null}
 		/>
 	);
 }
@@ -62,6 +65,26 @@ describe("reimbursement actions", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Cambió la división");
 	});
 
+	it("stops a new payment if a background refresh finds money that could pay the share", async () => {
+		const user = userEvent.setup();
+		const share = {
+			remainingMinor: 5_000,
+			paymentEffect: {
+				kind: "record" as const,
+				amountMinor: 5_000,
+				revision: 0,
+				requiresReview: false,
+			},
+		};
+		const { rerender } = render(reimbursement(share));
+		await user.click(screen.getByRole("button", { name: "Marcar pagado: Camila" }));
+		rerender(reimbursement(share));
+		expect(screen.getByRole("dialog")).toBeVisible();
+		rerender(reimbursement(share, 3_000));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("dinero sin aplicar");
+	});
+
 	it("keeps the proof dialog only while it still refers to the same payment", async () => {
 		const user = userEvent.setup();
 		const payment = (paidAt: string) =>
@@ -75,7 +98,7 @@ describe("reimbursement actions", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Cambió el pago");
 	});
 
-	it("does not let a removal confirmation carry over to a replacement proof with the same name", async () => {
+	it("does not let a reopening confirmation carry over to a replacement proof with the same name", async () => {
 		const user = userEvent.setup();
 		const payment = (uploadedAt: string) =>
 			reimbursement({
@@ -91,11 +114,9 @@ describe("reimbursement actions", () => {
 			});
 		const { rerender } = render(payment("2026-12-01T10:00:00Z"));
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
-		const dialog = screen.getByRole("dialog", { name: "Quitar comprobante" });
+		const dialog = screen.getByRole("dialog", { name: "Marcar como pendiente" });
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
-		within(dialog)
-			.getByRole("button", { name: /Quitar comprobante y marcar/ })
-			.focus();
+		within(dialog).getByRole("button", { name: "Dejar pendiente" }).focus();
 		await user.keyboard("{Enter}");
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));

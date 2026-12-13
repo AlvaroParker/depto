@@ -15,6 +15,8 @@ export interface PersonalDashboardSummary {
 }
 
 export interface PersonalDebtByParticipant {
+	/** The amounts include only CLP. Another currency in either direction blocks transfers. */
+	unsupportedCurrency?: boolean;
 	participant: Participant;
 	amountOwedMinor: number;
 	amountDueToMeMinor: number;
