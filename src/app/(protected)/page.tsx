@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CalendarDays } from "lucide-react";
 import { cookies } from "next/headers";
 import { EmailReminder } from "@/components/dashboard/email-reminder";
 import { isAccountMailAvailable } from "@/lib/services/account-email";
@@ -85,9 +86,18 @@ export default async function DashboardPage() {
 				<h1 className="font-display mt-2 max-w-full text-4xl font-semibold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-5xl">
 					Hola, {account.displayName}.
 				</h1>
-				<p className="text-ink-muted mt-3 max-w-xl text-sm leading-6">
-					Lo que debes, lo que te deben y cuánto has gastado hasta ahora.
-				</p>
+				<div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+					<p className="text-ink-muted max-w-xl text-sm leading-6">
+						Lo que debes, lo que te deben y cuánto has gastado hasta ahora.
+					</p>
+					<Link
+						href="/statements"
+						prefetch={false}
+						className="border-line-strong bg-paper text-accent-strong hover:border-accent focus-visible:outline-accent inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
+					>
+						<CalendarDays aria-hidden size={17} /> Estado de cuenta
+					</Link>
+				</div>
 				{firstMembers?.ok && firstMembers.val.length === 1 ? (
 					<Link
 						className="text-accent-strong mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
