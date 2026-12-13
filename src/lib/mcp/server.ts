@@ -69,6 +69,7 @@ const paymentResults = new Set<z.core.$ZodType>([
 	ShareSchema,
 	ExpenseSchema,
 	ExpenseSchema.shape.reimbursements.element,
+	ExpenseUpdatePreviewSchema.shape.changes.element,
 	BalanceSchema.shape.debtsByParticipant.element,
 	DebtSchema,
 	DebtSchema.shape.expenses.element,
@@ -339,7 +340,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"set_my_payment_status",
 		"reimbursements:write",
-		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente elimina su comprobante de pago.",
+		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Al volver a pendiente, el comprobante deja de mostrarse en esa parte, pero puede conservarse en el historial del hogar.",
 		{ expenseId, status: z.enum(["paid", "pending"]) },
 		{ share: ShareSchema },
 		(input) => handlers.setMyPaymentStatusTool(input.expenseId, input.status, actor),
@@ -348,7 +349,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"mark_my_payment_paid_with_proof",
 		"reimbursements:write",
-		"Marca la parte del usuario conectado como pagada y reemplaza su comprobante. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
+		"Marca tu parte como pagada y adjunta un comprobante visible para todo el hogar. Si reemplazas el anterior, puede quedar en el historial del hogar. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
 		{ expenseId, ...proofInput },
 		{ share: ShareSchema },
 		(input) =>
@@ -463,7 +464,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"pay_all_my_debt",
 		"reimbursements:write",
-		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante de imagen es opcional. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
+		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante es opcional, visible para todo el hogar y puede quedar en el historial de pagos. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
 		{
 			paidToParticipantId,
 			confirmationToken: z

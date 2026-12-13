@@ -1,6 +1,8 @@
 import type { ExpenseShare } from "@/lib/types/expense";
 
 export const MAX_PAYMENT_PROOF_SIZE_BYTES = 10 * 1024 * 1024;
+export const SHARED_PAYMENT_PROOF_HINT =
+	"JPG, PNG o WebP · máximo 10 MB. Todo el hogar podrá ver el archivo. Puede quedar en el historial de pagos.";
 export const PAYMENT_CHANGED = {
 	code: "PAYMENT_CHANGED",
 	message:
