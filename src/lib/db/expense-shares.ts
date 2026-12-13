@@ -352,7 +352,7 @@ export async function updateShareStatus(
 						database
 							.prepare(
 								`UPDATE expenses SET version = 0
-								 WHERE id = ? AND household_id = ? AND deleted_at IS NULL
+								 WHERE id = ? AND household_id = ? AND deleted_at IS NULL AND currency = 'CLP'
 								   AND NOT EXISTS (SELECT 1 FROM expense_shares WHERE ${REVIEWED_SHARE})`,
 							)
 							.bind(existing.expense_id, householdId, ...reviewed),
