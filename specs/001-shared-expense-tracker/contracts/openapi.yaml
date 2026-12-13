@@ -17,6 +17,15 @@ components:
   parameters:
     TransferId: { in: path, name: transferId, required: true, schema: { type: string } }
   responses:
+    UnsupportedPaymentCurrency:
+      description: >-
+        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk payments,
+        exact transfers and applications (including previews) require all pending balances between both
+        participants to be in CLP, in both directions. A transfer linked to a non-CLP expense cannot be
+        changed. No payment review is returned and no changes are made.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
     ChangedTransfer:
       description: Done, now or by an earlier identical request
       content:
@@ -47,16 +56,6 @@ components:
             offline_access: Receive a rotating refresh token.
             drafts:read: Read the person's drafts and those shared in the household. MCP only.
             drafts:write: Create, edit, share, and discard those drafts. MCP only.
-  responses:
-    UnsupportedPaymentCurrency:
-      description: >-
-        UNSUPPORTED_CURRENCY. Expense edits and individual changes require a CLP expense. Bulk payments,
-        exact transfers and applications (including previews) require all pending balances between both
-        participants to be in CLP, in both directions. A transfer linked to a non-CLP expense cannot be
-        changed. No payment review is returned and no changes are made.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/ApiError" }
   schemas:
     ApiError:
       type: object
@@ -233,6 +232,22 @@ components:
         id: { type: string }
         participant: { $ref: "#/components/schemas/Participant" }
         shareAmountMinor: { type: integer, minimum: 0 }
+        paidToParticipantId: { type: [string, "null"] }
+        reimbursedMinor: { type: integer, minimum: 0 }
+        remainingMinor: { type: integer, minimum: 0 }
+        paymentEffect:
+          type: object
+          description: The result of changing the status of this reimbursable share.
+          required: [kind, amountMinor, revision, requiresReview]
+          properties:
+            kind:
+              type: string
+              enum: [record, reuse, release]
+              description: Record a new transfer, reapply an earlier payment, or release money from the expense.
+            amountMinor: { type: integer, minimum: 0 }
+            revision: { type: integer, minimum: 0 }
+            requiresReview:
+              { type: boolean, description: A pre-ledger review no longer identifies this payment. }
         status: { type: string, enum: [settled, pending, paid] }
         paidAt: { type: [string, "null"], format: date-time }
         markedByUserId: { type: [string, "null"] }
@@ -492,6 +507,9 @@ components:
             amountMinor: { type: integer }
             remainingMinor: { type: integer }
             proofAttached: { type: boolean, description: Whether it was recorded with a proof }
+            unsupportedCurrency:
+              type: boolean
+              description: An older transfer includes non-CLP allocations. Never treat the amounts as pesos.
             unappliedMinor: { type: integer }
             voidedAt: { type: [string, "null"], format: date-time }
             allocations: { type: array, items: { type: object } }
@@ -505,7 +523,12 @@ components:
         id: { type: string }
         debtorId: { type: string }
         creditorId: { type: string }
-        amountMinor: { type: integer }
+        amountMinor: { type: integer, description: Recorded portion accounted for in the ledger }
+        originalAmountMinor:
+          type: [integer, "null"]
+          description: >-
+            Only for incomplete historical payments. Original confirmed pesos when known, otherwise
+            null. The difference from amountMinor is never available to apply to another expense.
         appliedMinor: { type: integer }
         unsupportedCurrency: { type: boolean, description: Linked to a non-CLP expense }
         heldMinor: { type: integer, description: Kept by deleted expenses }
@@ -1374,7 +1397,9 @@ paths:
         - in: header
           name: x-payment-review
           required: false
-          description: The payment and proof displayed when the user chose the new status. A changed payment requires a new review.
+          description: >-
+            The displayed share's payment and proof, encoded as on the proof endpoint. Send this
+            header on every change. A correction can invalidate the review even at the same balance.
           schema: { type: string }
       requestBody:
         required: true
@@ -1498,7 +1523,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [paidToParticipantId, amountMinor]
+              required: [paidToParticipantId, amountMinor, paidOn]
               properties:
                 paidToParticipantId: { type: string }
                 amountMinor: { type: integer, minimum: 1 }
@@ -1506,7 +1531,7 @@ paths:
                 paidOn:
                   type: string
                   format: date
-                  description: Only used to find a possible duplicate.
+                  description: Date of the transfer in Chile, no later than today. Use the same date when recording.
       responses:
         "200":
           description: Lines, balance left, and everything to check before confirming
@@ -1788,10 +1813,12 @@ paths:
         - in: header
           name: x-payment-review
           description: >
-            Optional review from the displayed share. Apply encodeURIComponent to the JSON.stringify
-            array of id, shareAmountMinor, remainingMinor, paidToParticipantId, status, paidAt and
-            paymentProof.uploadedAt in that order, using null for missing values. Even without this
-            header the server rechecks the obligation and the existing proof after reading the upload.
+            Apply encodeURIComponent to the JSON.stringify array of id, shareAmountMinor,
+            remainingMinor, paidToParticipantId, status, paidAt, paymentProof.uploadedAt,
+            paymentEffect.revision, paymentEffect.kind and paymentEffect.amountMinor,
+            in that order. Use null for missing values. Older clients may omit the header or the
+            last three fields only when paymentEffect.requiresReview is false. The server rechecks
+            the payment and proof inside the write after reading the upload.
           schema: { type: string }
         - { in: header, name: x-receipt-filename, required: true, schema: { type: string } }
         - {

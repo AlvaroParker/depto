@@ -172,7 +172,11 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 	const total = formatMoney(transfer.amountMinor);
 	return (
 		<Dialog
-			description={`Los ${total} a ${transfer.creditor.name} dejarán de contar como transferidos. Esto no se puede deshacer.`}
+			description={
+				transfer.originalAmountMinor === undefined
+					? `Los ${total} a ${transfer.creditor.name} dejarán de contar como transferidos. Esto no se puede deshacer.`
+					: `Anularás el pago a ${transfer.creditor.name}. Solo los ${total} que conservamos en el registro afectan los saldos. Esto no se puede deshacer.`
+			}
 			onClose={close}
 			open={open}
 			title="Anular transferencia"

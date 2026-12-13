@@ -13,11 +13,12 @@ import {
 import { HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { similarCandidatesSql } from "@/lib/db/transfer-warnings";
-import { listUnappliedTransfers, readTransferSnapshot } from "@/lib/db/transfers";
+import { listUnappliedTransfers, originalAmount, readTransferSnapshot } from "@/lib/db/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import type {
 	SimilarTransfer,
+	Transfer,
 	TransferDetail,
 	TransferListPage,
 	TransferListQuery,
@@ -51,11 +52,18 @@ const LISTED_TRANSFERS = `FROM reimbursements r
 
 type SummaryRow = Omit<
 	TransferSummary,
-	"counterparty" | "direction" | "expenseNames" | "hasProof" | "unsupportedCurrency"
+	| "counterparty"
+	| "direction"
+	| "expenseNames"
+	| "hasProof"
+	| "originalAmountMinor"
+	| "unsupportedCurrency"
 > & {
 	counterpartyId: string;
+	evidence: Transfer["evidence"];
 	expenseNames: string;
 	hasProof: number;
+	idempotencyKey: string;
 	sent: number;
 	unsupportedCurrency: number;
 };
@@ -80,6 +88,7 @@ export async function listTransfers(
 					 )
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
 					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
+					        l.evidence, l.idempotency_key AS idempotencyKey,
 					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
 					        l.debtor_id = ?2 AS sent,
 					        CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END AS counterpartyId,
@@ -112,8 +121,9 @@ export async function listTransfers(
 			pageSize: TRANSFERS_PAGE_SIZE,
 			total: (counted.results[0] as { total: number }).total,
 			transfers: (listed.results as unknown as SummaryRow[]).map(
-				({ counterpartyId, expenseNames, hasProof, sent, ...row }) => ({
+				({ counterpartyId, evidence, expenseNames, hasProof, idempotencyKey, sent, ...row }) => ({
 					...row,
+					...originalAmount({ ...row, evidence, idempotencyKey }),
 					counterparty: transferPerson(roster, counterpartyId),
 					direction: sent ? "sent" : "received",
 					expenseNames: JSON.parse(expenseNames) as string[],
@@ -242,6 +252,9 @@ const SIMILAR_WITHIN_DAYS = 7;
  * Transfers for the same amount to the same person that could be the one being entered: stated for
  * the same day or, if nobody stated the day, recorded within a week after it. This also covers a
  * form that lost its connection and was opened again, and payments an assistant recorded.
+ *
+ * An older payment counts for what was confirmed, even if less of it is known. When nothing says
+ * what that was, the part that is known is the best hint left.
  */
 export async function findSimilarTransfers(
 	{ householdId, participantId }: Pick<MemberActor, "householdId" | "participantId">,
@@ -258,14 +271,24 @@ export async function findSimilarTransfers(
 				input.amountMinor,
 				input.paidOn ?? null,
 			)
-			.all<SimilarTransfer>();
+			.all<
+				SimilarTransfer & {
+					amountMinor: number;
+					evidence: Transfer["evidence"];
+					idempotencyKey: string;
+				}
+			>();
 		const from = input.paidOn ?? addDays(santiagoDate(), -SIMILAR_WITHIN_DAYS);
 		const until = addDays(from, SIMILAR_WITHIN_DAYS);
-		const similar = rows.results.filter(({ paidOn, recordedAt }) => {
-			if (paidOn && input.paidOn) return paidOn === input.paidOn;
-			const day = paidOn ?? santiagoDate(recordedAt);
-			return day >= from && day <= until;
-		});
+		const similar = rows.results
+			.filter((row) => {
+				const { originalAmountMinor } = originalAmount({ ...row, unsupportedCurrency: false });
+				if ((originalAmountMinor ?? row.amountMinor) !== input.amountMinor) return false;
+				if (row.paidOn && input.paidOn) return row.paidOn === input.paidOn;
+				const day = row.paidOn ?? santiagoDate(row.recordedAt);
+				return day >= from && day <= until;
+			})
+			.map(({ id, paidOn, recordedAt }) => ({ id, paidOn, recordedAt }));
 		return { candidateIds: rows.results.map(({ id }) => id), similar };
 	});
 }

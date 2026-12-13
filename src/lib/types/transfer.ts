@@ -12,14 +12,6 @@ import {
 
 type ExpenseReimbursement = z.infer<typeof ExpenseReimbursementSchema>;
 
-/** What to pay, before anything is recorded. The date only helps to find a possible duplicate. */
-export const TransferPreviewInputSchema = RecordReimbursementSchema.pick({
-	amountMinor: true,
-	expenseIds: true,
-	paidOn: true,
-	paidToParticipantId: true,
-});
-
 /** On the web, whoever records the transfer states the day it was made in Chile. */
 export const RecordTransferSchema = RecordReimbursementSchema.extend({
 	confirmationToken: z.string().min(1).max(128),
@@ -27,6 +19,14 @@ export const RecordTransferSchema = RecordReimbursementSchema.extend({
 		(date) => date <= santiagoDate(),
 		"La fecha de la transferencia no puede ser futura.",
 	),
+});
+
+/** A web review checks duplicates for the same day the confirmation will record. */
+export const TransferPreviewInputSchema = RecordTransferSchema.pick({
+	amountMinor: true,
+	expenseIds: true,
+	paidOn: true,
+	paidToParticipantId: true,
 });
 
 export const TransferApplicationInputSchema = RecordReimbursementSchema.pick({ expenseIds: true });
@@ -108,7 +108,13 @@ export interface TransferAllocation {
 /** A transfer between two people, everything it was ever applied to, and where its money is now. */
 export interface Transfer {
 	allocations: TransferAllocation[];
+	/** What Depto can account for: the applied, held, and unapplied money. */
 	amountMinor: number;
+	/**
+	 * Only in older payments that may have covered more than `amountMinor`: what was confirmed, or
+	 * null when that is unknown or is not an amount in pesos. The difference is never available.
+	 */
+	originalAmountMinor?: number | null;
 	appliedMinor: number;
 	creditorId: string;
 	debtorId: string;
@@ -150,6 +156,8 @@ export interface TransferSummary {
 	hasProof: boolean;
 	heldMinor: number;
 	id: string;
+	/** As in `Transfer`. */
+	originalAmountMinor?: number | null;
 	paidOn: string | null;
 	recordedAt: string;
 	source: ExpenseReimbursement["source"];

@@ -57,6 +57,26 @@ export function parseBulkPaymentConfirmation(
 	return match ? { amountMinor: Number(match[2]), expenseCount: Number(match[1]) } : null;
 }
 
+/** How the ledger names the transfer of a bulk payment, confirmed with or without a proof. */
+const BULK_TRANSFER_KEY_PATTERN = /^ bulk:(.+?)(?:\.proof)?$/;
+
+/**
+ * The total confirmed for a bulk payment, read from its transfer's key. Null when the key predates
+ * confirmations with a total, or claims less than the `recordedMinor` that is still known.
+ */
+export function confirmedBulkTransferAmount(
+	idempotencyKey: string,
+	recordedMinor: number,
+): number | null {
+	const confirmation = BULK_TRANSFER_KEY_PATTERN.exec(idempotencyKey)?.[1];
+	const confirmed = confirmation ? parseBulkPaymentConfirmation(confirmation) : null;
+	return confirmed &&
+		Number.isSafeInteger(confirmed.amountMinor) &&
+		confirmed.amountMinor >= recordedMinor
+		? confirmed.amountMinor
+		: null;
+}
+
 /** Whether both reviews warn about the same transfers and amount. */
 export function sameUnappliedMoney(
 	left: UnappliedMoney | null | undefined,

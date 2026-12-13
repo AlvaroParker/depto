@@ -55,7 +55,12 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const missingBalance = active.some(({ shareId }) => !shares[shareId]);
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
 	const { unsupportedCurrency } = transfer;
-	const total = unsupportedCurrency ? "Otra moneda" : formatMoney(transfer.amountMinor);
+	// Older payments may have lost part of their record. Without pesos there is no total to compare.
+	const originalMinor = unsupportedCurrency ? undefined : transfer.originalAmountMinor;
+	const recorded = formatMoney(transfer.amountMinor);
+	const total = unsupportedCurrency
+		? "Otra moneda"
+		: formatMoney(originalMinor ?? transfer.amountMinor);
 	// A refresh can change the expenses an open confirmation would make pending.
 	// A new proof or a changed description leaves the reviewed debts alone.
 	const review = JSON.stringify([
@@ -108,6 +113,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 							voided && "text-ink-faint line-through",
 						)}
 					>
+						{originalMinor === null ? <span className="text-2xl">Al menos </span> : null}
 						{total}
 					</span>
 				</h1>
@@ -119,6 +125,13 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						? ` por ${userNames[transfer.recordedByUserId]}`
 						: ""}
 				</p>
+				{originalMinor === undefined || originalMinor === transfer.amountMinor ? null : (
+					<p className="text-ink-muted mt-2 max-w-xl text-sm leading-6">
+						{originalMinor === null
+							? `No conservamos el monto original de este pago. Solo tenemos registro de ${recorded}, pero pudo ser mayor.`
+							: `Este pago se confirmó por ${total}, pero solo conservamos el registro de ${recorded}. No sabemos qué pasó con el resto, así que no se puede aplicar a ningún gasto.`}
+					</p>
+				)}
 				{counterparty.member ? null : <Badge className="mt-3">{name} ya no está en el hogar</Badge>}
 			</header>
 
@@ -343,7 +356,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					{transfer.evidence === "recorded"
 						? null
 						: " Es anterior al historial de transferencias, así que la reconstruimos a partir de los pagos que ya estaban registrados."}
-					{transfer.evidence === "reconstructed_unverified"
+					{transfer.evidence === "reconstructed_unverified" && unsupportedCurrency
 						? " El pago original pudo cubrir más de lo que se ve aquí."
 						: null}
 				</span>

@@ -19,6 +19,7 @@ import type {
 	VoidTransferReview,
 } from "@/lib/types/transfer";
 import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
+import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 import { createTransferConfirmation } from "@/lib/util/transfers";
 
 /**
@@ -70,6 +71,7 @@ interface TransferRow {
 	evidence: Transfer["evidence"];
 	heldMinor: number;
 	id: string;
+	idempotencyKey: string;
 	paidOn: string | null;
 	recordedAt: string;
 	recordedByUserId: string;
@@ -78,6 +80,26 @@ interface TransferRow {
 	unsupportedCurrency: number;
 	voidedAt: string | null;
 	voidedByUserId: string | null;
+}
+
+/**
+ * The original amount of a transfer that was rebuilt without all of its money. Empty for any other,
+ * where `amountMinor` already is the original. The key holds a confirmation, so never return it.
+ */
+export function originalAmount({
+	amountMinor,
+	evidence,
+	idempotencyKey,
+	unsupportedCurrency,
+}: Pick<TransferRow, "amountMinor" | "evidence" | "idempotencyKey"> & {
+	unsupportedCurrency: boolean | number;
+}): Pick<Transfer, "originalAmountMinor"> {
+	if (evidence !== "reconstructed_unverified") return {};
+	return {
+		originalAmountMinor: unsupportedCurrency
+			? null
+			: confirmedBulkTransferAmount(idempotencyKey, amountMinor),
+	};
 }
 
 /** A correction must describe the shares as they stood when the applications were read. */
@@ -91,6 +113,7 @@ export async function readTransferSnapshot(
 			.prepare(
 				`SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
 				        r.amount_minor AS amountMinor, r.source, r.evidence, r.paid_on AS paidOn,
+				        r.idempotency_key AS idempotencyKey,
 				        r.created_at AS recordedAt, r.user_id AS recordedByUserId,
 				        r.voided_at AS voidedAt, r.voided_by_user_id AS voidedByUserId,
 				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor,
@@ -122,8 +145,9 @@ export async function readTransferSnapshot(
 			)
 			.bind(householdId, id),
 	]);
-	const transfer = transfers.results[0] as unknown as TransferRow | undefined;
-	if (!transfer) return null;
+	const row = transfers.results[0] as unknown as TransferRow | undefined;
+	if (!row) return null;
+	const { idempotencyKey, ...transfer } = row;
 	type Row = Omit<TransferAllocation, "held"> & {
 		held: number;
 		expenseDate: string;
@@ -142,6 +166,7 @@ export async function readTransferSnapshot(
 		shares,
 		transfer: {
 			...transfer,
+			...originalAmount({ ...transfer, idempotencyKey }),
 			unsupportedCurrency: Boolean(transfer.unsupportedCurrency),
 			allocations: applications,
 			proofs: proofs.results as unknown as Transfer["proofs"],

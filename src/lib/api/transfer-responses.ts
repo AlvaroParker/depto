@@ -165,7 +165,11 @@ export async function readTransferForm(
 	}
 	try {
 		const form = await request.formData();
-		const file = form.get("proof");
+		const files = form.getAll("proof");
+		const file = files[0];
+		if (files.length > 1 || (file !== undefined && !(file instanceof File))) {
+			return { ok: false, response: invalidTransferRequestResponse() };
+		}
 		return {
 			form,
 			ok: true,

@@ -13,6 +13,16 @@ function expensesLabel({ expenseCount, expenseNames }: TransferSummary): string 
 	return `${expenseNames.join(", ")}${others ? ` y ${others} más` : ""}`;
 }
 
+/** What is missing from an older payment, when Depto does not know all of it. */
+function missingRecord(transfer: TransferSummary): string {
+	const { amountMinor, originalAmountMinor, unsupportedCurrency } = transfer;
+	if (unsupportedCurrency || originalAmountMinor === undefined) return "";
+	if (originalAmountMinor === null) return " · No conservamos el monto original";
+	return originalAmountMinor === amountMinor
+		? ""
+		: ` · Solo conservamos el registro de ${formatMoney(amountMinor)}`;
+}
+
 export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 	return (
 		<ul className="border-line divide-line bg-paper divide-y overflow-hidden rounded-3xl border">
@@ -54,13 +64,23 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 									voided && "text-ink-faint line-through",
 								)}
 							>
-								{transfer.unsupportedCurrency ? "Otra moneda" : formatMoney(amountMinor)}
+								{transfer.unsupportedCurrency ? (
+									"Otra moneda"
+								) : (
+									<>
+										{transfer.originalAmountMinor === null ? (
+											<span className="text-xs font-normal">Al menos </span>
+										) : null}
+										{formatMoney(transfer.originalAmountMinor ?? amountMinor)}
+									</>
+								)}
 							</span>
 							<span className="text-ink-muted col-span-2 min-w-0 pl-6 text-xs leading-5 [overflow-wrap:anywhere]">
 								{paidOn
 									? formatExpenseDate(paidOn)
 									: `Sin fecha de pago · registrada el ${formatExpenseDate(santiagoDate(recordedAt))}`}
 								{voided ? null : ` · ${expensesLabel(transfer)}`}
+								{missingRecord(transfer)}
 								{transfer.hasProof ? (
 									<>
 										{" · "}

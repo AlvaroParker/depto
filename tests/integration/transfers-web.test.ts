@@ -308,7 +308,9 @@ describe("transfers on the web", () => {
 			const before = await financialState();
 			changeCurrencyOnUpload(other.id);
 			await expectUnsupported(await record(submission(next, png(OTHER_PNG))));
-			await expectUnsupported(await preview(json("/api/transfers/preview", input)));
+			await expectUnsupported(
+				await preview(json("/api/transfers/preview", { ...input, paidOn: "2026-07-13" })),
+			);
 			await expectUnsupported(await record(submission(next)));
 			expect(await send(first, png())).toMatchObject({ body: { replayed: true }, status: 200 });
 			expect(await financialState()).toEqual(before);
@@ -560,7 +562,11 @@ describe("transfers on the web", () => {
 		const agua = await owe("Agua", 5_000);
 		const refused = async (input: object) => {
 			const response = await preview(
-				json("/api/transfers/preview", { paidToParticipantId: CAMILA, ...input }),
+				json("/api/transfers/preview", {
+					paidToParticipantId: CAMILA,
+					paidOn: "2026-07-13",
+					...input,
+				}),
 			);
 			return { body: await response.json(), status: response.status };
 		};
@@ -588,12 +594,20 @@ describe("transfers on the web", () => {
 		try {
 			const { confirmationToken } = await review({ amountMinor: 1_000 });
 			const transfer = { amountMinor: 1_000, confirmationToken };
+			const undated = { amountMinor: 1_000, paidToParticipantId: CAMILA };
+			expect((await preview(json("/api/transfers/preview", undated))).status).toBe(400);
 			// Already the 14th in UTC, still the 13th in Santiago.
 			expect(await send({ ...transfer, paidOn: "2026-07-14" })).toMatchObject({
 				body: { errors: { paidOn: [expect.stringContaining("futura")] } },
 				status: 400,
 			});
 			expect(await send(transfer, png(Uint8Array.from([1, 2, 3])))).toMatchObject({ status: 400 });
+			const form = await submission(transfer).formData();
+			form.set("proof", "transferencia.png");
+			expect(
+				(await record(new Request(`${ORIGIN}/api/transfers`, { body: form, method: "POST" })))
+					.status,
+			).toBe(400);
 			expect(await storedFiles()).toBe(0);
 			expect(await send(transfer)).toMatchObject({ status: 201 });
 		} finally {
@@ -801,7 +815,7 @@ describe("transfers on the web", () => {
 				         'user_alvaro', 'admin', 'x')`,
 			)
 			.run();
-		const input = { amountMinor: 1_000, paidToParticipantId: CAMILA };
+		const input = { amountMinor: 1_000, paidToParticipantId: CAMILA, paidOn: "2026-07-13" };
 		const inHousehold = (household: string) =>
 			preview(json("/api/transfers/preview", input, { "x-depto-household": household }));
 		expect((await inHousehold(TEST_HOUSEHOLD_ID)).status).toBe(200);

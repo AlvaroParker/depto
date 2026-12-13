@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payments";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
-import { updateShareStatus } from "@/lib/db/expense-shares";
+import { paymentReview } from "@/lib/const/payment-proofs";
+import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { updateExpense } from "@/lib/db/expenses";
 import { expenseReimbursements, findReimbursementProof } from "@/lib/db/reimbursements";
-import { findUnappliedMoney } from "@/lib/db/transfer-history";
+import {
+	findSimilarTransfers,
+	findTransferDetail,
+	findUnappliedMoney,
+	listTransfers,
+} from "@/lib/db/transfer-history";
 import {
 	applyTransfer,
 	findTransfer,
@@ -30,6 +36,7 @@ const COMPLETE_BULK = confirmation(2, 700);
 const PARTIAL_BULK = confirmation(3, 900);
 /** Workers before the peso-only checks could pay expenses in two currencies together. */
 const MIXED_BULK = confirmation(2, 250);
+const PARTIAL_MIXED_BULK = confirmation(2, 75);
 const ALVARO: MemberActor = {
 	householdId: TEST_HOUSEHOLD_ID,
 	participantId: "participant_alvaro",
@@ -54,8 +61,16 @@ const LEGACY: Record<string, LegacyShare> = {
 	"bulk-b": { bulkPaymentId: COMPLETE_BULK, paidAt: PAID, shareMinor: 400 },
 	"bulk-left": { bulkPaymentId: PARTIAL_BULK, paidAt: PAID, shareMinor: 500 },
 	"bulk-old": { bulkPaymentId: "6f1c7a2e", paidAt: PAID, shareMinor: 150 },
+	/** What is left is as much as the complete payment of 700, but this one was for 1,200. */
+	"bulk-proof": { bulkPaymentId: `${confirmation(2, 1_200)}.proof`, paidAt: PAID, shareMinor: 700 },
 	deleted: { deletedAt: LATER, paidAt: PAID, shareMinor: 600 },
 	"foreign-clp": { bulkPaymentId: MIXED_BULK, paidAt: PAID, shareMinor: 200 },
+	"foreign-left": {
+		bulkPaymentId: PARTIAL_MIXED_BULK,
+		currency: "USD",
+		paidAt: PAID,
+		shareMinor: 50,
+	},
 	"foreign-usd": { bulkPaymentId: MIXED_BULK, currency: "USD", paidAt: PAID, shareMinor: 50 },
 	former: { debtor: "participant_old", paidAt: PAID, shareMinor: 250 },
 	initial: { markedBy: "user_camila", paidAt: CREATED, shareMinor: 800 },
@@ -177,17 +192,25 @@ describe("backfill of payments made before the transfer ledger", () => {
 		shares: await rows("SELECT * FROM expense_shares ORDER BY id"),
 	});
 
-	const setStatus = async (share: string, status: "paid" | "pending", at: string) =>
-		(
+	const setStatus = async (share: string, status: "paid" | "pending", at: string) => {
+		const actor = { id: ALVARO.userId, participantId: ALVARO.participantId };
+		const access = (
+			await authorizeSharePaymentProofUpload(TEST_HOUSEHOLD_ID, share, actor, database)
+		).unwrap();
+		const reviewed = access.kind === "allowed" ? access.target.share : undefined;
+		return (
 			await updateShareStatus(
 				TEST_HOUSEHOLD_ID,
 				share,
 				status,
-				{ id: ALVARO.userId, participantId: ALVARO.participantId },
+				actor,
 				database,
 				new Date(at),
+				reviewed?.remainingMinor,
+				reviewed ? paymentReview(reviewed) : undefined,
 			)
 		).unwrap();
+	};
 
 	const paymentHistory = (expenseId: string) =>
 		rows(
@@ -232,8 +255,10 @@ describe("backfill of payments made before the transfer ledger", () => {
 			transfer("bulk-a,bulk-b", 700, "bulk"),
 			transfer("bulk-left", 500, "bulk", unverified),
 			transfer("bulk-old", 150, "bulk", unverified),
+			transfer("bulk-proof", 700, "bulk", unverified),
 			transfer("deleted", 600, "mark"),
 			transfer("foreign-clp,foreign-usd", 250, "bulk"),
+			transfer("foreign-left", 50, "bulk", unverified),
 			transfer("former", 250, "mark", { debtor: "participant_old" }),
 			transfer("initial", 800, "initial", { at: CREATED }),
 			transfer("marked", 1_000, "mark"),
@@ -464,5 +489,98 @@ describe("backfill of payments made before the transfer ledger", () => {
 		});
 		await setStatus("share-bulk-left", "pending", LATER);
 		expect(await retry()).toMatchObject({ ...known, appliedMinor: 0, unappliedMinor: 500 });
+
+		// Knowing the original never makes the 400 available.
+		const money = (await findUnappliedMoney(ALVARO, database)).unwrap().participant_camila;
+		expect(money).toEqual({ amountMinor: 500, transferIds: [expect.any(String)] });
+		const detail = await findTransferDetail(ALVARO, money.transferIds[0], database);
+		expect(detail.unwrap()).toMatchObject({
+			amountMinor: 500,
+			originalAmountMinor: 900,
+			unappliedMinor: 500,
+		});
+	});
+
+	const similarTo = async (amountMinor: number, paidOn: string) =>
+		(
+			await findSimilarTransfers(
+				ALVARO,
+				{ amountMinor, paidOn, paidToParticipantId: "participant_camila" },
+				database,
+			)
+		).unwrap();
+
+	it("shows and compares what an older bulk payment was confirmed for, not what is left", async () => {
+		const { transfers } = (
+			await listTransfers(ALVARO, { filter: "all", page: 1 }, database)
+		).unwrap();
+		const byExpense = new Map(
+			transfers.flatMap((transfer) =>
+				transfer.expenseNames.map((name) => [name, transfer] as const),
+			),
+		);
+		const id = (expense: string) => byExpense.get(expense)!.id;
+		// Undefined when the amount already is the original. Null when nobody can tell it in pesos.
+		for (const [expense, amountMinor, originalAmountMinor] of [
+			["bulk-a", 700, undefined],
+			["bulk-left", 500, 900],
+			["bulk-old", 150, null],
+			["bulk-proof", 700, 1_200],
+			["foreign-left", 50, null],
+			["marked", 1_000, undefined],
+		] as const) {
+			const summary = byExpense.get(expense)!;
+			const detail = (await findTransferDetail(ALVARO, summary.id, database)).unwrap()!;
+			for (const shown of [summary, detail]) {
+				expect([expense, shown.amountMinor, shown.originalAmountMinor]).toEqual([
+					expense,
+					amountMinor,
+					originalAmountMinor,
+				]);
+				// The key holds the confirmation itself, so it stays on the server.
+				expect(shown).not.toHaveProperty("idempotencyKey");
+			}
+		}
+
+		const day = "2026-02-03";
+		const warnings: [number, string[]][] = [
+			[900, ["bulk-left"]],
+			[500, []],
+			[1_200, ["bulk-proof"]],
+			[700, ["bulk-a"]],
+			// Its original amount is unknown, so what is left is the only hint.
+			[150, ["bulk-old"]],
+			[75, []],
+			[50, []],
+		];
+		for (const [amountMinor, expected] of warnings)
+			expect([amountMinor, (await similarTo(amountMinor, day)).similar]).toEqual([
+				amountMinor,
+				expected.map((expense) => ({ id: id(expense), paidOn: null, recordedAt: PAID })),
+			]);
+		expect((await similarTo(900, "2026-02-04")).similar).toEqual([]);
+	});
+
+	it("finds a similar payment behind many newer ones without a date", async () => {
+		const [{ id: older }] = await rows(
+			`SELECT reimbursement_id AS id FROM reimbursement_allocations WHERE expense_id = 'bulk-left'`,
+		);
+		await database
+			.prepare(
+				`WITH RECURSIVE numbers (n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM numbers WHERE n < 51)
+				 INSERT INTO reimbursements
+				   (id, user_id, debtor_id, creditor_id, idempotency_key, request_hash, amount_minor,
+				    created_at, household_id, paid_on)
+				 SELECT 'newer-' || n, 'user_alvaro', 'participant_alvaro', 'participant_camila',
+				        'newer-' || n, '', 900,
+				        CASE n WHEN 0 THEN '2026-03-10T10:00:00.000Z' ELSE '2026-06-01T10:00:00.000Z' END,
+				        ?, CASE n WHEN 0 THEN '2026-03-10' END
+				 FROM numbers`,
+			)
+			.bind(TEST_HOUSEHOLD_ID)
+			.run();
+		const dated = await similarTo(900, "2026-03-10");
+		expect(dated.similar.map(({ id }) => id)).toEqual(["newer-0"]);
+		expect((await similarTo(900, "2026-02-03")).similar.map(({ id }) => id)).toEqual([older]);
 	});
 });

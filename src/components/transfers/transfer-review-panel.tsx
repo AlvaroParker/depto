@@ -79,8 +79,8 @@ export function TransferReviewPanel({
 				<Notice>
 					<p>
 						{similar.length === 1
-							? `Ya registraste una transferencia de ${total} a esta persona. Revisa que no sea la misma.`
-							: `Ya registraste ${similar.length} transferencias de ${total} a esta persona. Revisa que no sea una de ellas.`}
+							? `Ya hay una transferencia a esta persona que podría coincidir con este pago de ${total}. Revisa que no sea la misma.`
+							: `Hay ${similar.length} transferencias a esta persona que podrían coincidir con este pago de ${total}. Revisa que no sea una de ellas.`}
 					</p>
 					<ul>
 						{similar.map((transfer) => (
