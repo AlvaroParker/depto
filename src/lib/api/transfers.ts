@@ -10,6 +10,7 @@ import type {
 	TransferError,
 	TransferPreviewInputSchema,
 	TransferReview,
+	VoidTransferReview,
 } from "@/lib/types/transfer";
 
 type TransferResult<T> = Promise<Result<T, TransferError>>;
@@ -144,15 +145,16 @@ export function applyTransfer(
 export function releaseAllocation(
 	transferId: string,
 	allocationId: number,
+	remainingMinor: number,
 ): TransferResult<ChangedTransfer> {
-	return changeTransfer(transferId, `allocations/${allocationId}/release`, {});
+	return changeTransfer(transferId, `allocations/${allocationId}/release`, { remainingMinor });
 }
 
 export function voidTransfer(
 	transferId: string,
-	activeAllocationIds: number[],
+	activeAllocations: VoidTransferReview["activeAllocations"],
 ): TransferResult<ChangedTransfer> {
-	return changeTransfer(transferId, "void", { activeAllocationIds });
+	return changeTransfer(transferId, "void", { activeAllocations });
 }
 
 /** Safe to repeat: the same file is stored once. */

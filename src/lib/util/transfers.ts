@@ -1,22 +1,23 @@
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import type { TransferLine, TransferPreview } from "@/lib/types/transfer";
-import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
+import type { TransferLine, UnappliedMoney } from "@/lib/types/transfer";
 
-/** Both the review and the final balance check allocate the same ordered inputs. */
-export async function planTransfer(
-	people: { creditorId: string; debtorId: string; householdId: string },
-	eligible: PayableExpense[],
-	amountMinor: number,
-): Promise<TransferPreview | null> {
-	const lines = allocateTransfer(eligible, amountMinor);
-	if (!lines) return null;
-	return {
-		amountMinor,
-		confirmationToken: await createTransferConfirmation({ ...people, lines, transferId: null }),
-		kind: "preview",
-		lines,
-	};
-}
+type TransferConfirmation = {
+	creditorId: string;
+	debtorId: string;
+	expenseIds?: string[];
+	householdId: string;
+	lines: TransferLine[];
+} & (
+	| { transferId: string; availableMinor: number }
+	| {
+			transferId: null;
+			amountDueToMeMinor: number;
+			totalAmountMinor: number;
+			paidOn?: string;
+			similarIds: string[];
+			unapplied: UnappliedMoney | null;
+	  }
+);
 
 /**
  * Derives a confirmation from what was reviewed, so the server never trusts client amounts. Paying
@@ -25,19 +26,8 @@ export async function planTransfer(
  * `transferId` is null for a new transfer, and names the transfer whose released money is applied
  * otherwise. That keeps one kind of confirmation from standing in for the other.
  */
-export async function createTransferConfirmation({
-	creditorId,
-	debtorId,
-	householdId,
-	lines,
-	transferId,
-}: {
-	creditorId: string;
-	debtorId: string;
-	householdId: string;
-	lines: TransferLine[];
-	transferId: string | null;
-}): Promise<string> {
+export async function createTransferConfirmation(input: TransferConfirmation): Promise<string> {
+	const { creditorId, debtorId, expenseIds, householdId, lines, transferId } = input;
 	const reviewed = lines.map((line) => [
 		line.shareId,
 		line.expenseId,
@@ -45,8 +35,27 @@ export async function createTransferConfirmation({
 		line.owedMinor,
 		line.amountMinor,
 	]);
+	const consequences =
+		input.transferId === null
+			? [
+					input.totalAmountMinor,
+					input.amountDueToMeMinor,
+					input.paidOn,
+					input.similarIds,
+					input.unapplied,
+				]
+			: input.availableMinor;
 	const digest = await sha256Base64Url(
-		JSON.stringify(["transfer", householdId, debtorId, creditorId, transferId, reviewed]),
+		JSON.stringify([
+			"transfer",
+			householdId,
+			debtorId,
+			creditorId,
+			transferId,
+			expenseIds,
+			reviewed,
+			consequences,
+		]),
 	);
 	return `t1.${digest}`;
 }

@@ -34,9 +34,23 @@ export const ApplyTransferSchema = TransferApplicationInputSchema.extend({
 	confirmationToken: z.string().min(1).max(128),
 });
 
-export const VoidTransferSchema = z.object({
-	activeAllocationIds: z.array(z.number().int().positive()).max(10_000),
+/** The balance shown before removing an application, including payments from other transfers. */
+export const ReleaseAllocationSchema = z.object({
+	remainingMinor: z.number().int().nonnegative(),
 });
+
+export const VoidTransferSchema = z.object({
+	activeAllocations: z
+		.array(
+			ReleaseAllocationSchema.extend({
+				id: z.number().int().positive(),
+				reimbursedMinor: z.number().int().nonnegative(),
+			}),
+		)
+		.max(10_000),
+});
+
+export type VoidTransferReview = z.infer<typeof VoidTransferSchema>;
 
 export const TransferListQuerySchema = z.object({
 	/** `open` lists what the person sent and can still resolve: unapplied or held money. */

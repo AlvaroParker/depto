@@ -101,7 +101,7 @@ export function transferRecordResponse(outcome: TransferRecordOutcome) {
 				? transferError(409, {
 						code: TRANSFER_CHANGED_CODE,
 						message:
-							"No registramos nada. Cambió lo que debes desde que lo revisaste. Revisa cómo queda ahora.",
+							"No registramos nada. Cambiaron los gastos o los pagos. Revisa el reparto antes de confirmar.",
 						review: outcome.current.review,
 					})
 				: transferReviewErrorResponse(outcome.current, 409);
@@ -128,7 +128,8 @@ export function transferChangeResponse(result: Result<TransferChange, DbError>) 
 		case "changed":
 			return transferError(409, {
 				code: TRANSFER_CHANGED_CODE,
-				message: "No cambiamos nada. Esta transferencia cambió desde que la revisaste.",
+				message:
+					"No cambiamos nada. Cambió la transferencia o el saldo de un gasto. Revisa los montos antes de confirmar.",
 			});
 		case "held":
 			return transferError(409, {

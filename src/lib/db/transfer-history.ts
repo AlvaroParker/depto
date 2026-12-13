@@ -8,10 +8,12 @@ import {
 	participantNamesStatement,
 	participantRoster,
 	type ParticipantRoster,
+	readParticipantNames,
 } from "@/lib/db/participants";
 import { HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
-import { findTransfer, listUnappliedTransfers } from "@/lib/db/transfers";
+import { similarCandidatesSql } from "@/lib/db/transfer-warnings";
+import { listUnappliedTransfers, readTransferSnapshot } from "@/lib/db/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import type {
@@ -130,37 +132,16 @@ export async function findTransferDetail(
 	database: D1Database = getDatabase(),
 ): Promise<Result<TransferDetail | null, DbError>> {
 	return safeDbCall(async () => {
-		const transfer = (await findTransfer(householdId, id, database)).unwrap();
-		if (!transfer || ![transfer.debtorId, transfer.creditorId].includes(participantId)) return null;
-		const [people, shares] = await database.batch([
-			participantNamesStatement(database, householdId),
-			database
-				.prepare(
-					`SELECT s.id, e.expense_date AS expenseDate, s.reimbursed_minor AS reimbursedMinor,
-					        s.remaining_minor AS remainingMinor
-					 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-					 WHERE e.household_id = ?1 AND s.id IN (
-					   SELECT share_id FROM reimbursement_allocations
-					   WHERE reimbursement_id = ?2 AND reversed_at IS NULL
-					 )`,
-				)
-				.bind(householdId, id),
-		]);
-		const roster = participantRoster(people);
+		const snapshot = await readTransferSnapshot(database, householdId, id);
+		if (!snapshot) return null;
+		const { transfer, shares } = snapshot;
+		if (![transfer.debtorId, transfer.creditorId].includes(participantId)) return null;
+		const roster = await readParticipantNames(database, householdId);
 		return {
 			...transfer,
 			creditor: transferPerson(roster, transfer.creditorId),
 			debtor: transferPerson(roster, transfer.debtorId),
-			shares: Object.fromEntries(
-				(
-					shares.results as {
-						expenseDate: string;
-						id: string;
-						reimbursedMinor: number;
-						remainingMinor: number;
-					}[]
-				).map(({ id: shareId, ...share }) => [shareId, share]),
-			),
+			shares,
 			userNames: Object.fromEntries(roster.actors),
 		};
 	});
@@ -266,24 +247,26 @@ export async function findSimilarTransfers(
 	{ householdId, participantId }: Pick<MemberActor, "householdId" | "participantId">,
 	input: { amountMinor: number; paidOn?: string; paidToParticipantId: string },
 	database: D1Database = getDatabase(),
-): Promise<Result<SimilarTransfer[], DbError>> {
+): Promise<Result<{ candidateIds: string[]; similar: SimilarTransfer[] }, DbError>> {
 	return safeDbCall(async () => {
 		const rows = await database
-			.prepare(
-				`SELECT id, paid_on AS paidOn, created_at AS recordedAt FROM reimbursements r
-				 WHERE household_id = ? AND debtor_id = ? AND creditor_id = ? AND amount_minor = ?
-				   AND voided_at IS NULL AND NOT ${HAS_FOREIGN_ALLOCATION}
-				 ORDER BY created_at DESC, id LIMIT 50`,
+			.prepare(similarCandidatesSql("?4", "?5"))
+			.bind(
+				householdId,
+				participantId,
+				input.paidToParticipantId,
+				input.amountMinor,
+				input.paidOn ?? null,
 			)
-			.bind(householdId, participantId, input.paidToParticipantId, input.amountMinor)
 			.all<SimilarTransfer>();
 		const from = input.paidOn ?? addDays(santiagoDate(), -SIMILAR_WITHIN_DAYS);
 		const until = addDays(from, SIMILAR_WITHIN_DAYS);
-		return rows.results.filter(({ paidOn, recordedAt }) => {
+		const similar = rows.results.filter(({ paidOn, recordedAt }) => {
 			if (paidOn && input.paidOn) return paidOn === input.paidOn;
 			const day = paidOn ?? santiagoDate(recordedAt);
 			return day >= from && day <= until;
 		});
+		return { candidateIds: rows.results.map(({ id }) => id), similar };
 	});
 }
 

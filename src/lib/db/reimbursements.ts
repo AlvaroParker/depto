@@ -6,6 +6,7 @@ import { getDatabase } from "./bindings";
 import { activeParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
+import { similarCandidatesSql, unappliedMoneySql } from "./transfer-warnings";
 import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
@@ -13,7 +14,7 @@ import {
 	ExpenseReimbursementSchema,
 } from "@/lib/types/reimbursement";
 import type { PaymentProofStorageMetadata, PreviousPaymentProof } from "@/lib/types/payment-proof";
-import type { TransferLine } from "@/lib/types/transfer";
+import type { TransferReview } from "@/lib/types/transfer";
 
 /**
  * Every transfer applied to an expense, including amounts released since. A transfer that returned
@@ -150,8 +151,7 @@ export async function lookupReimbursement(
 
 /**
  * Records an exact transfer, or nothing if the eligible expenses cannot take all of it. With
- * `reviewed`, it is also recorded only if it pays exactly those lines at those expense versions.
- * Use `recordReviewedTransfer` for that.
+ * `reviewed`, the balances, warnings and ordered allocation must all still match the web review.
  */
 export async function recordReimbursement(
 	input: z.infer<typeof RecordReimbursementSchema>,
@@ -159,14 +159,26 @@ export async function recordReimbursement(
 	hash: string,
 	proof: PaymentProofStorageMetadata | null,
 	database = getDatabase(),
-	reviewed: TransferLine[] | null = null,
+	reviewed: { id: string; review: TransferReview; candidateIds: string[] } | null = null,
 ) {
-	const id = crypto.randomUUID(),
+	const id = reviewed?.id ?? crypto.randomUUID(),
 		timestamp = new Date().toISOString();
 	const selection = input.expenseIds ? JSON.stringify(input.expenseIds) : null;
 	const source = `FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
 		WHERE e.household_id=? AND e.deleted_at IS NULL AND s.participant_id=? AND s.paid_to_participant_id=? AND s.remaining_minor>0`;
 	const scopedParticipants = [actor.householdId, actor.participantId, input.paidToParticipantId];
+	const balance = (debtor: string, creditor: string) => `(
+		SELECT COALESCE(SUM(s.remaining_minor),0) FROM expense_shares s JOIN expenses e ON e.id=s.expense_id
+		WHERE e.household_id=?1 AND e.deleted_at IS NULL AND s.participant_id=${debtor}
+		  AND s.paid_to_participant_id=${creditor} AND s.status='pending' AND s.remaining_minor>0
+	)`;
+	// Use the same candidates as the Santiago date filter, even if a proof upload took time.
+	// An unexpected change returns a fresh review before any money is recorded.
+	const guard = reviewed
+		? `AND ${balance("?2", "?3")} = ?15 AND ${balance("?3", "?2")} = ?16
+		AND ${unappliedMoneySql("?1", "?2", "?3")} IS ?17
+		AND (SELECT json_group_array(id) FROM (${similarCandidatesSql("?8", "?14")})) = ?18`
+		: "";
 	const statements = [
 		// Even a selected payment reports the pair's remaining debt. Gate the whole payment
 		// before ranking any shares, including those outside the selection.
@@ -174,7 +186,7 @@ export async function recordReimbursement(
 			.prepare(
 				`INSERT INTO reimbursements (household_id,debtor_id,creditor_id,id,user_id,idempotency_key,request_hash,amount_minor,created_at,proof_key,proof_filename,proof_type,proof_size,paid_on)
 			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?
-			WHERE NOT ${HAS_FOREIGN_DEBT} RETURNING id`,
+			WHERE NOT ${HAS_FOREIGN_DEBT} ${guard} RETURNING id`,
 			)
 			.bind(
 				...scopedParticipants,
@@ -189,6 +201,14 @@ export async function recordReimbursement(
 				proof?.contentType ?? null,
 				proof?.sizeBytes ?? null,
 				input.paidOn ?? null,
+				...(reviewed
+					? [
+							reviewed.review.remainingDebtMinor + input.amountMinor,
+							reviewed.review.amountDueToMeMinor,
+							reviewed.review.unapplied && JSON.stringify(reviewed.review.unapplied),
+							JSON.stringify(reviewed.candidateIds),
+						]
+					: []),
 			),
 		database
 			.prepare(
@@ -221,17 +241,17 @@ export async function recordReimbursement(
 			.prepare(
 				// An amount other than the transfer's breaks reimbursement_exact and aborts the batch.
 				`WITH applied AS (
-			SELECT a.share_id,e.version,a.amount_minor,a.remaining_minor
+			SELECT a.share_id,e.version,a.amount_minor,a.remaining_minor,ROW_NUMBER() OVER (ORDER BY a.id) - 1
 			FROM reimbursement_allocations a JOIN expenses e ON e.id=a.expense_id WHERE a.reimbursement_id=?1
 		), reviewed AS (
 			SELECT json_extract(value,'$.shareId'),json_extract(value,'$.expenseVersion'),
-				json_extract(value,'$.amountMinor'),json_extract(value,'$.remainingMinor') FROM json_each(?2)
+				json_extract(value,'$.amountMinor'),json_extract(value,'$.remainingMinor'),key FROM json_each(?2)
 		)
 		UPDATE reimbursements SET applied_minor=CASE
 			WHEN ?2 IS NULL OR NOT EXISTS (SELECT * FROM applied EXCEPT SELECT * FROM reviewed)
 			THEN (SELECT COALESCE(SUM(amount_minor),0) FROM applied) ELSE -1 END WHERE id=?1`,
 			)
-			.bind(id, reviewed && JSON.stringify(reviewed)),
+			.bind(id, reviewed && JSON.stringify(reviewed.review.lines)),
 		database
 			.prepare(
 				`UPDATE expense_shares AS s SET partial_paid_minor=s.partial_paid_minor+a.amount_minor,
@@ -277,8 +297,13 @@ export async function recordReimbursement(
 		hash,
 		database,
 	);
-	if (!recorded)
-		return saved ? { ...saved, replayed: true } : ({ kind: "unsupported_currency" } as const);
+	if (!recorded) {
+		if (saved) return { ...saved, replayed: true };
+		// Like a mismatch in the ordered lines, a failed review needs the current balance.
+		return reviewed
+			? ({ kind: "insufficient_balance" } as const)
+			: ({ kind: "unsupported_currency" } as const);
+	}
 	if (!saved || saved.kind !== "recorded") throw new Error("No se pudo leer el pago registrado.");
 	return { ...saved, replayed: false };
 }

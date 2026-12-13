@@ -1,7 +1,6 @@
 import "server-only";
 
 import type { Result } from "ts-results";
-import type { z } from "zod";
 import { getDatabase } from "@/lib/db/bindings";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
@@ -10,19 +9,17 @@ import {
 	HAS_FOREIGN_DEBT,
 	hasForeignDebtSql,
 } from "@/lib/db/payment-currency";
-import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
-import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
-import type { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import type {
 	Transfer,
 	TransferAllocation,
 	TransferApplicationPreview,
-	TransferPreview,
+	TransferDetail,
+	VoidTransferReview,
 } from "@/lib/types/transfer";
 import { allocateTransfer, type PayableExpense } from "@/lib/util/allocate-transfer";
-import { createTransferConfirmation, planTransfer } from "@/lib/util/transfers";
+import { createTransferConfirmation } from "@/lib/util/transfers";
 
 /**
  * Previews and corrections for recorded transfers, shared by the web app and MCP.
@@ -65,73 +62,6 @@ async function eligibleLines(
 	return expenseIds && rows.results.length !== expenseIds.length ? [] : rows.results;
 }
 
-/**
- * Shows what recording an exact amount would pay, without changing anything. Pass the confirmation
- * to `recordReviewedTransfer` to record it only if every line is still the same.
- */
-export async function previewTransfer(
-	actor: MemberActor,
-	input: { amountMinor: number; expenseIds?: string[]; paidToParticipantId: string },
-	database: D1Database = getDatabase(),
-): Promise<
-	Result<TransferPreview | UnsupportedCurrency | { kind: "insufficient_balance" }, DbError>
-> {
-	return safeDbCall(async () => {
-		const people = {
-			creditorId: input.paidToParticipantId,
-			debtorId: actor.participantId,
-			householdId: actor.householdId,
-		};
-		const eligible = await eligibleLines(database, people, input.expenseIds);
-		if (!Array.isArray(eligible)) return eligible;
-		return (
-			(await planTransfer(people, eligible, input.amountMinor)) ?? { kind: "insufficient_balance" }
-		);
-	});
-}
-
-/**
- * Records a transfer exactly as `previewTransfer` showed it. The same transaction compares every
- * line with the live debt. A retry with the same key returns the original transfer, even if the
- * confirmation is no longer current.
- */
-export async function recordReviewedTransfer(
-	actor: MemberActor,
-	input: z.infer<typeof RecordReimbursementSchema> & { confirmationToken: string },
-	requestHash: string,
-	proof: PaymentProofStorageMetadata | null,
-	database: D1Database = getDatabase(),
-) {
-	return safeDbCall(async () => {
-		const replay = async () => {
-			const existing = await lookupReimbursement(
-				actor.householdId,
-				actor.userId,
-				input.idempotencyKey,
-				requestHash,
-				database,
-			);
-			return existing && { ...existing, replayed: true };
-		};
-		const existing = await replay();
-		if (existing) return existing;
-		const preview = (await previewTransfer(actor, input, database)).unwrap();
-		// The debt may differ only because an identical submission has just paid it.
-		if (preview.kind === "unsupported_currency") return (await replay()) ?? preview;
-		if (preview.kind !== "preview" || preview.confirmationToken !== input.confirmationToken)
-			return (await replay()) ?? ({ kind: "changed" } as const);
-		const recorded = await recordReimbursement(
-			input,
-			actor,
-			requestHash,
-			proof,
-			database,
-			preview.lines,
-		);
-		return recorded.kind === "insufficient_balance" ? ({ kind: "changed" } as const) : recorded;
-	});
-}
-
 interface TransferRow {
 	amountMinor: number;
 	appliedMinor: number;
@@ -150,11 +80,12 @@ interface TransferRow {
 	voidedByUserId: string | null;
 }
 
-async function readTransfer(
+/** A correction must describe the shares as they stood when the applications were read. */
+export async function readTransferSnapshot(
 	database: D1Database,
 	householdId: string,
 	id: string,
-): Promise<Transfer | null> {
+): Promise<{ transfer: Transfer; shares: TransferDetail["shares"] } | null> {
 	const [transfers, allocations, proofs] = await database.batch([
 		database
 			.prepare(
@@ -173,8 +104,11 @@ async function readTransfer(
 				`SELECT a.id, a.expense_id AS expenseId, a.share_id AS shareId, e.name AS expenseName,
 				        a.amount_minor AS amountMinor, a.applied_at AS appliedAt,
 				        a.reversed_at AS releasedAt, a.reversed_by_user_id AS releasedByUserId,
-				        a.release_reason AS releaseReason, e.deleted_at IS NOT NULL AS held
+				        a.release_reason AS releaseReason, e.deleted_at IS NOT NULL AS held,
+				        e.expense_date AS expenseDate, s.reimbursed_minor AS reimbursedMinor,
+				        s.remaining_minor AS remainingMinor
 				 FROM reimbursement_allocations a JOIN expenses e ON e.id = a.expense_id
+				 LEFT JOIN expense_shares s ON s.id = a.share_id AND s.expense_id = e.id AND a.reversed_at IS NULL
 				 WHERE e.household_id = ? AND a.reimbursement_id = ? ORDER BY a.id`,
 			)
 			.bind(householdId, id),
@@ -190,17 +124,33 @@ async function readTransfer(
 	]);
 	const transfer = transfers.results[0] as unknown as TransferRow | undefined;
 	if (!transfer) return null;
-	return {
-		...transfer,
-		unsupportedCurrency: Boolean(transfer.unsupportedCurrency),
-		allocations: (
-			allocations.results as unknown as (Omit<TransferAllocation, "held"> & { held: number })[]
-		).map((allocation) => ({
-			...allocation,
-			held: allocation.releasedAt === null && Boolean(allocation.held),
-		})),
-		proofs: proofs.results as unknown as Transfer["proofs"],
+	type Row = Omit<TransferAllocation, "held"> & {
+		held: number;
+		expenseDate: string;
+		remainingMinor: number | null;
+		reimbursedMinor: number | null;
 	};
+	const shares: TransferDetail["shares"] = {};
+	const applications = (allocations.results as unknown as Row[]).map(
+		({ expenseDate, remainingMinor, reimbursedMinor, held, ...allocation }) => {
+			if (remainingMinor !== null && reimbursedMinor !== null)
+				shares[allocation.shareId] = { expenseDate, remainingMinor, reimbursedMinor };
+			return { ...allocation, held: allocation.releasedAt === null && Boolean(held) };
+		},
+	);
+	return {
+		shares,
+		transfer: {
+			...transfer,
+			unsupportedCurrency: Boolean(transfer.unsupportedCurrency),
+			allocations: applications,
+			proofs: proofs.results as unknown as Transfer["proofs"],
+		},
+	};
+}
+
+async function readTransfer(database: D1Database, householdId: string, id: string) {
+	return (await readTransferSnapshot(database, householdId, id))?.transfer ?? null;
 }
 
 export async function findTransfer(
@@ -261,7 +211,13 @@ export async function previewTransferApplication(
 		return {
 			amountMinor,
 			confirmationToken: lines.length
-				? await createTransferConfirmation({ ...people, lines, transferId: transfer.id })
+				? await createTransferConfirmation({
+						...people,
+						expenseIds: input.expenseIds,
+						lines,
+						transferId: transfer.id,
+						availableMinor: transfer.unappliedMinor,
+					})
 				: null,
 			kind: "preview",
 			lines,
@@ -328,11 +284,21 @@ export async function applyTransfer(
 			[
 				database
 					.prepare(
-						`WITH reviewed (share_id, expense_id, version, owed, amount, remaining) AS (
-						   SELECT json_extract(value, '$.shareId'), json_extract(value, '$.expenseId'),
+						`WITH reviewed (position, share_id, expense_id, version, owed, amount, remaining) AS (
+						   SELECT key, json_extract(value, '$.shareId'), json_extract(value, '$.expenseId'),
 						          json_extract(value, '$.expenseVersion'), json_extract(value, '$.owedMinor'),
 						          json_extract(value, '$.amountMinor'), json_extract(value, '$.remainingMinor')
 						   FROM json_each(?1)
+						 ), eligible AS (
+						   SELECT s.id, s.remaining_minor, e.version, e.id AS expense_id,
+						          (SELECT key FROM json_each(?7) WHERE value = e.id) AS position
+						   FROM reimbursements r JOIN expenses e ON e.household_id = r.household_id
+						   JOIN expense_shares s ON s.expense_id = e.id
+						   WHERE r.id = ?2 AND e.deleted_at IS NULL AND s.remaining_minor > 0
+						     AND s.participant_id = r.debtor_id AND s.paid_to_participant_id = r.creditor_id
+						     AND (?7 IS NULL OR e.id IN (SELECT value FROM json_each(?7)))
+						   ORDER BY position, e.expense_date, e.created_at, e.id
+						   LIMIT ?8
 						 )
 						 INSERT INTO reimbursement_allocations
 						   (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor,
@@ -340,12 +306,9 @@ export async function applyTransfer(
 						 SELECT ?2, expense_id, share_id, amount, remaining, ?3, ?4, ?5 FROM reviewed
 						 WHERE (SELECT unapplied_minor FROM reimbursement_totals WHERE reimbursement_id = ?2) = ?6
 						   AND NOT EXISTS (${UNSUPPORTED_APPLICATION})
-						   AND (SELECT COUNT(*) FROM reviewed) = (
-						     SELECT COUNT(*) FROM reviewed v
-						     JOIN expense_shares s ON s.id = v.share_id AND s.remaining_minor = v.owed
-						     JOIN expenses e ON e.id = s.expense_id AND e.version = v.version
-						       AND e.deleted_at IS NULL
-						   )
+						   AND (SELECT json_group_array(json_array(id, remaining_minor, version)) FROM eligible)
+						     = (SELECT json_group_array(json_array(share_id, owed, version) ORDER BY position) FROM reviewed)
+						 ORDER BY position
 						 RETURNING id`,
 					)
 					.bind(
@@ -355,6 +318,9 @@ export async function applyTransfer(
 						actor.userId,
 						input.confirmationToken,
 						preview.amountMinor + preview.unappliedAfterMinor,
+						input.expenseIds ? JSON.stringify(input.expenseIds) : null,
+						// With money left over the review must still cover every eligible share.
+						preview.unappliedAfterMinor > 0 ? -1 : preview.lines.length,
 					),
 				// A competing duplicate inserts nothing above, so changes() also keeps it from paying.
 				database
@@ -422,7 +388,7 @@ function settleReleasedShares(database: D1Database, transferId: string, at: stri
  */
 export async function releaseAllocation(
 	actor: MemberActor,
-	input: { allocationId: number; transferId: string },
+	input: { allocationId: number; remainingMinor: number; transferId: string },
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<TransferChange, DbError>> {
@@ -439,7 +405,11 @@ export async function releaseAllocation(
 					     WHERE r.id = reimbursement_id AND r.household_id = ? AND r.debtor_id = ?
 					       AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   )
-					   AND EXISTS (SELECT 1 FROM expenses e WHERE e.id = expense_id AND e.deleted_at IS NULL)
+					   AND EXISTS (
+					     SELECT 1 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
+					     WHERE s.id = reimbursement_allocations.share_id AND e.deleted_at IS NULL
+					       AND s.remaining_minor = ?
+					   )
 					 RETURNING id`,
 				)
 				.bind(
@@ -449,6 +419,7 @@ export async function releaseAllocation(
 					input.transferId,
 					actor.householdId,
 					actor.participantId,
+					input.remainingMinor,
 				),
 			...settleReleasedShares(database, input.transferId, at),
 		]);
@@ -469,13 +440,18 @@ export async function releaseAllocation(
  */
 export async function voidTransfer(
 	actor: MemberActor,
-	input: { activeAllocationIds: number[]; transferId: string },
+	input: VoidTransferReview & { transferId: string },
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ): Promise<Result<TransferChange, DbError>> {
 	return safeDbCall(async () => {
 		const at = now.toISOString();
-		const reviewed = JSON.stringify([...new Set(input.activeAllocationIds)]);
+		// Another transfer can stop paying this share without changing any of our allocation IDs.
+		const reviewed = JSON.stringify(
+			input.activeAllocations
+				.toSorted((a, b) => a.id - b.id)
+				.map(({ id, remainingMinor, reimbursedMinor }) => [id, remainingMinor, reimbursedMinor]),
+		);
 		const results = await expenseActorBatch(database, actor.householdId, actor.userId, at, [
 			database
 				.prepare(
@@ -487,12 +463,12 @@ export async function voidTransfer(
 					     WHERE r.id = ?3 AND r.household_id = ?4 AND r.debtor_id = ?5 AND r.voided_at IS NULL
 					       AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   )
-					   AND (SELECT json_group_array(id) FROM (
-					         SELECT a.id FROM reimbursement_allocations a
+					   AND (SELECT json_group_array(json_array(id, remaining_minor, reimbursed_minor)) FROM (
+					         SELECT a.id, s.remaining_minor, s.reimbursed_minor FROM reimbursement_allocations a
 					         JOIN expenses e ON e.id = a.expense_id
+					         JOIN expense_shares s ON s.id = a.share_id
 					         WHERE a.reimbursement_id = ?3 AND a.reversed_at IS NULL
-					           AND e.deleted_at IS NULL ORDER BY a.id))
-					     = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(?6) ORDER BY value))
+					           AND e.deleted_at IS NULL ORDER BY a.id)) = ?6
 					   AND NOT EXISTS (
 					     SELECT 1 FROM reimbursement_allocations a JOIN expenses e ON e.id = a.expense_id
 					     WHERE a.reimbursement_id = ?3 AND a.reversed_at IS NULL AND e.deleted_at IS NOT NULL

@@ -307,6 +307,13 @@ components:
           enum: [reopened, released, expense_edited, voided, null]
         voidedAt: { type: [string, "null"], format: date-time }
         proofAttached: { type: boolean }
+    UnappliedMoney:
+      description: Money already sent to that person that no expense uses. Apply it first.
+      type: [object, "null"]
+      required: [amountMinor, transferIds]
+      properties:
+        amountMinor: { type: integer, minimum: 1 }
+        transferIds: { type: array, items: { type: string } }
     BulkPaymentPreview:
       type: object
       required:
@@ -315,6 +322,7 @@ components:
           expenseCount,
           totalAmountMinor,
           amountDueToMeMinor,
+          unapplied,
           obligations,
           confirmationToken,
         ]
@@ -328,7 +336,8 @@ components:
           description: Amount owed in the other direction. This payment never offsets it.
         confirmationToken:
           type: [string, "null"]
-          description: Identifies these people, shares, amounts, and versions. Null without debt.
+          description: Identifies the people, shares, amounts, versions and unapplied money. Null without debt.
+        unapplied: { $ref: "#/components/schemas/UnappliedMoney" }
         obligations:
           type: array
           items:
@@ -348,6 +357,9 @@ components:
       properties:
         paidToParticipant: { $ref: "#/components/schemas/Participant" }
         paidExpenseCount: { type: integer, minimum: 1 }
+        unsupportedCurrency:
+          type: boolean
+          description: If true, historical amounts include another currency. Do not display them as CLP.
         amountPaidMinor:
           type: integer
           minimum: 1
@@ -444,13 +456,7 @@ components:
               id: { type: string }
               paidOn: { type: [string, "null"], format: date }
               recordedAt: { type: string, format: date-time }
-        unapplied:
-          description: Money already sent to that person that no expense uses. Apply it first.
-          type: [object, "null"]
-          required: [amountMinor, transferIds]
-          properties:
-            amountMinor: { type: integer }
-            transferIds: { type: array, items: { type: string } }
+        unapplied: { $ref: "#/components/schemas/UnappliedMoney" }
     TransferError:
       allOf:
         - $ref: "#/components/schemas/ApiError"
@@ -1483,8 +1489,9 @@ paths:
       summary: Show what an exact or partial transfer would pay, without recording it
       description: >-
         Session-only, like every /transfers operation. The sender is always the signed-in member of
-        the selected household. Without expenseIds the oldest pending expenses are paid first;
-        otherwise they are paid in the order given.
+        the selected household. Without expenseIds the oldest pending expenses are paid first.
+        Otherwise they are paid in the order given. A change to either balance, the allocation,
+        similar transfers or unapplied money requires a new confirmation.
       requestBody:
         required: true
         content:
@@ -1643,10 +1650,23 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/TransferId" }
         - { in: path, name: allocationId, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remainingMinor]
+              properties:
+                remainingMinor:
+                  type: integer
+                  minimum: 0
+                  description: Outstanding share balance shown before releasing this allocation.
       responses:
         "200": { $ref: "#/components/responses/ChangedTransfer" }
         "404": { description: Not a transfer the actor sent }
-        "409": { description: A deleted expense holds the money (TRANSFER_HELD) }
+        "409":
+          description: A deleted expense holds the money (TRANSFER_HELD) or the balance changed (TRANSFER_CHANGED).
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/void:
     post:
@@ -1660,18 +1680,25 @@ paths:
           application/json:
             schema:
               type: object
-              required: [activeAllocationIds]
+              required: [activeAllocations]
               properties:
-                activeAllocationIds:
+                activeAllocations:
                   type: array
+                  maxItems: 10000
                   description: Every active allocation the person reviewed. Empty if there are none.
-                  items: { type: integer }
+                  items:
+                    type: object
+                    required: [id, remainingMinor, reimbursedMinor]
+                    properties:
+                      id: { type: integer, minimum: 1 }
+                      remainingMinor: { type: integer, minimum: 0 }
+                      reimbursedMinor: { type: integer, minimum: 0 }
       responses:
         "200": { $ref: "#/components/responses/ChangedTransfer" }
         "404": { description: Not a transfer the actor sent }
         "409":
           description: >-
-            Nothing was voided. The allocations changed (TRANSFER_CHANGED) or a deleted expense
+            Nothing was voided. The allocations or share balances changed (TRANSFER_CHANGED) or a deleted expense
             holds part of the money (TRANSFER_HELD).
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /transfers/{transferId}/proofs:

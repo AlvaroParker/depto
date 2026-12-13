@@ -2,18 +2,16 @@ import "server-only";
 
 import { Err, Ok, type Result } from "ts-results";
 import type { z } from "zod";
-import { getBindings } from "@/lib/db/bindings";
+import { getBindings, getDatabase } from "@/lib/db/bindings";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
-import { lookupReimbursement } from "@/lib/db/reimbursements";
-import type { DbError } from "@/lib/db/safe-db-call";
+import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
+import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import {
 	attachTransferProof,
 	findSimilarTransfers,
 	findTransferByKey,
 	findTransferDetail,
-	findUnappliedMoney,
 } from "@/lib/db/transfer-history";
-import { recordReviewedTransfer } from "@/lib/db/transfers";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
@@ -21,14 +19,14 @@ import type { MemberActor } from "@/lib/types/actor";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 import type { RecordReimbursementSchema } from "@/lib/types/reimbursement";
 import type { RecordedTransfer, TransferReview } from "@/lib/types/transfer";
+import { allocateTransfer } from "@/lib/util/allocate-transfer";
 import { bytesToBase64Url } from "@/lib/util/encoding";
 import {
-	createBulkPaymentProofObjectKey,
 	createTransferProofObjectKey,
 	validatePaymentProofMetadata,
 } from "@/lib/util/payment-proofs";
 import { validateReceiptSignature } from "@/lib/util/receipts";
-import { planTransfer } from "@/lib/util/transfers";
+import { createTransferConfirmation } from "@/lib/util/transfers";
 
 /**
  * Reviewing and recording transfers for whoever is acting, shared by the web app and, later, MCP.
@@ -50,7 +48,7 @@ export type TransferReviewOutcome =
 	| { availableMinor: number; kind: "insufficient_balance" }
 	/** A chosen expense is no longer owed to that person. */
 	| { kind: "selection_unavailable" }
-	| { kind: "review"; review: TransferReview };
+	| { candidateIds: string[]; kind: "review"; review: TransferReview };
 
 export type TransferRecordOutcome =
 	| InvalidTarget
@@ -93,7 +91,8 @@ export async function reviewActorTransfer(
 	const debt = await previewActorBulkPayment(input.paidToParticipantId, actor);
 	if (debt.err) return debt;
 	if (debt.val.kind !== "preview") return Ok(debt.val);
-	const { amountDueToMeMinor, obligations, paidToParticipant, totalAmountMinor } = debt.val.preview;
+	const { amountDueToMeMinor, obligations, paidToParticipant, totalAmountMinor, unapplied } =
+		debt.val.preview;
 	// The total and the allocation must describe one snapshot, even if another expense arrives.
 	// Reversing the complete (date, creation time, id) order matches the final payment check.
 	let eligible = obligations.toReversed();
@@ -102,35 +101,42 @@ export async function reviewActorTransfer(
 		if (input.expenseIds.some((id) => !owed.has(id))) return Ok({ kind: "selection_unavailable" });
 		eligible = input.expenseIds.map((id) => owed.get(id)!);
 	}
-	const preview = await planTransfer(
-		{
-			creditorId: paidToParticipant.id,
-			debtorId: actor.participantId,
-			householdId: actor.householdId,
-		},
-		eligible,
-		input.amountMinor,
-	);
-	if (!preview) {
+	const lines = allocateTransfer(eligible, input.amountMinor);
+	if (!lines) {
 		return Ok({
 			availableMinor: eligible.reduce((sum, line) => sum + line.remainingMinor, 0),
 			kind: "insufficient_balance",
 		});
 	}
-	const [similar, unapplied] = await Promise.all([
-		findSimilarTransfers(actor, input),
-		findUnappliedMoney(actor),
-	]);
-	if (similar.err || unapplied.err) return Err({ kind: "database_error" });
+	const candidates = await findSimilarTransfers(actor, input);
+	if (candidates.err) return Err({ kind: "database_error" });
+	const { similar, candidateIds } = candidates.val;
+	const confirmationToken = await createTransferConfirmation({
+		amountDueToMeMinor,
+		creditorId: paidToParticipant.id,
+		debtorId: actor.participantId,
+		expenseIds: input.expenseIds,
+		householdId: actor.householdId,
+		lines,
+		paidOn: input.paidOn,
+		similarIds: similar.map(({ id }) => id),
+		totalAmountMinor,
+		transferId: null,
+		unapplied,
+	});
 	return Ok({
+		candidateIds,
 		kind: "review",
 		review: {
-			...preview,
+			amountMinor: input.amountMinor,
+			confirmationToken,
+			kind: "preview",
+			lines,
 			amountDueToMeMinor,
 			paidToParticipant,
 			remainingDebtMinor: totalAmountMinor - input.amountMinor,
-			similar: similar.val,
-			unapplied: unapplied.val[input.paidToParticipantId] ?? null,
+			similar,
+			unapplied,
 		},
 	});
 }
@@ -179,12 +185,13 @@ export async function recordActorTransfer(
 ): Promise<Result<TransferRecordOutcome, TransferServiceError>> {
 	const metadata = file && readProof(file);
 	if (metadata?.err) return metadata;
+	const proofDigest = file && (await contentDigest(file.bytes));
 	const requestHash = await sha256Base64Url(
 		JSON.stringify({
 			target: input.paidToParticipantId,
 			amount: input.amountMinor,
 			expenses: input.expenseIds ?? null,
-			proof: file && (await contentDigest(file.bytes)),
+			proof: proofDigest,
 			paidOn: input.paidOn,
 		}),
 	);
@@ -226,15 +233,23 @@ export async function recordActorTransfer(
 			Ok(invalidTarget(current.val) ? current.val : { current: current.val, kind: "changed" })
 		);
 
+	const id = crypto.randomUUID();
 	const proof = metadata && {
 		...metadata.val,
-		objectKey: createBulkPaymentProofObjectKey(metadata.val.contentType),
+		objectKey: createTransferProofObjectKey(id, proofDigest!, metadata.val.contentType),
 	};
 	if (proof && !(await storeProof(proof, file.bytes))) {
 		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 		return Err({ kind: "storage_error" });
 	}
-	const recorded = await recordReviewedTransfer(actor, input, requestHash, proof);
+	const { candidateIds, review } = current.val;
+	const recorded = await safeDbCall(() =>
+		recordReimbursement(input, actor, requestHash, proof, getDatabase(), {
+			id,
+			candidateIds,
+			review,
+		}),
+	);
 	// After a lost response, the payment can still commit even if no reference is visible yet.
 	// Only a refusal or a replay can leave this attempt's unique upload unused.
 	if (

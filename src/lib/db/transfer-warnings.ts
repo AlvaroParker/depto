@@ -1,5 +1,16 @@
 import { HAS_FOREIGN_ALLOCATION } from "./payment-currency";
 
+/** The same candidate set is checked at write time. ?1 household, ?2 debtor, ?3 creditor.
+ * A payment without a movement date needs the Santiago day of its registration, checked in JS.
+ */
+export function similarCandidatesSql(amount: string, paidOn: string) {
+	return `SELECT id, paid_on AS paidOn, created_at AS recordedAt FROM reimbursements r
+		WHERE household_id = ?1 AND debtor_id = ?2 AND creditor_id = ?3 AND amount_minor = ${amount}
+		  AND (${paidOn} IS NULL OR paid_on IS NULL OR paid_on = ${paidOn})
+		  AND voided_at IS NULL AND NOT ${HAS_FOREIGN_ALLOCATION}
+		ORDER BY created_at DESC, id LIMIT 50`;
+}
+
 /**
  * What `debtor` already sent `creditor` that no expense uses, as the JSON text of `UnappliedMoney`,
  * or NULL when there is none. It matches `findUnappliedMoney`, so a write can compare it with

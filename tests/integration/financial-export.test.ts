@@ -182,9 +182,11 @@ describe("financial export snapshot", () => {
 		if (recorded.kind !== "recorded") throw new Error("Expected payment");
 		const transferId = recorded.payment.id;
 		const allocationId = Number((await read(member, "personal"))!.data.aplicaciones[0].id);
-		expect((await releaseAllocation(member, { transferId, allocationId }, db)).unwrap().kind).toBe(
-			"done",
-		);
+		expect(
+			(
+				await releaseAllocation(member, { transferId, allocationId, remainingMinor: 0 }, db)
+			).unwrap().kind,
+		).toBe("done");
 		const released = (await read(admin, "personal"))!.data;
 		expect(released.transferencias).toMatchObject([
 			{ id: transferId, aplicado_clp: 0, sin_aplicar_clp: 3000 },
@@ -239,12 +241,16 @@ describe("financial export snapshot", () => {
 			},
 		]);
 		expect(new Set(data.aplicaciones.map((row) => row.id)).size).toBe(3);
-		const activeAllocationIds = applied.transfer.allocations
+		const activeAllocations = applied.transfer.allocations
 			.filter((a) => !a.releasedAt)
-			.map((a) => a.id);
-		expect(
-			(await voidTransfer(member, { transferId, activeAllocationIds }, db)).unwrap().kind,
-		).toBe("done");
+			.map((a) => ({
+				id: a.id,
+				remainingMinor: a.expenseId === first.id ? 1000 : 0,
+				reimbursedMinor: a.amountMinor,
+			}));
+		expect((await voidTransfer(member, { transferId, activeAllocations }, db)).unwrap().kind).toBe(
+			"done",
+		);
 		const full = (await read(admin, "household"))!.data;
 		expect(full.transferencias).toMatchObject([
 			{
@@ -310,10 +316,16 @@ describe("financial export snapshot", () => {
 		);
 		if (partial.kind !== "recorded") throw new Error("Expected payment");
 		await setStatus("paid");
-		const activeAllocationIds = [Number((await exported()).aplicaciones[0].id)];
+		const activeAllocations = [
+			{
+				id: Number((await exported()).aplicaciones[0].id),
+				remainingMinor: 0,
+				reimbursedMinor: 3000,
+			},
+		];
 		expect(
 			(
-				await voidTransfer(member, { activeAllocationIds, transferId: partial.payment.id }, db)
+				await voidTransfer(member, { activeAllocations, transferId: partial.payment.id }, db)
 			).unwrap().kind,
 		).toBe("done");
 		expect((await exported()).aplicaciones).toMatchObject([

@@ -296,7 +296,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const transferId = String(id);
 		const transfer = (await findTransfer(TEST_HOUSEHOLD_ID, transferId, database)).unwrap()!;
 		const allocationId = transfer.allocations[0].id;
-		(await releaseAllocation(ALVARO, { allocationId, transferId }, database)).unwrap();
+		(
+			await releaseAllocation(ALVARO, { allocationId, remainingMinor: 0, transferId }, database)
+		).unwrap();
 		await setStatus("share-mixed", "pending", LATER);
 
 		const input = { expenseIds: ["mixed", "owed"], transferId };

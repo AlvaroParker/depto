@@ -149,38 +149,48 @@ describe("transfers on the web", () => {
 		expect(await response.json()).toEqual(UNSUPPORTED_PAYMENT_CURRENCY);
 	};
 
-	function changeCurrencyOnUpload(expenseId: string) {
+	function duringUpload(change: () => unknown) {
 		state.receipts = {
 			delete: bindings.receipts.delete.bind(bindings.receipts),
 			put: async (key: string, value: ArrayBuffer) => {
 				const stored = await bindings.receipts.put(key, value);
-				await database
-					.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
-					.bind(expenseId)
-					.run();
+				await change();
 				return stored;
 			},
 		} as unknown as R2Bucket;
 	}
 
-	const releaseFirst = async (id: string) => {
-		const allocationId = String((await detail(id)).allocations[0].id);
-		const released = await release(
-			json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
-			params({ id, allocationId }),
+	function changeCurrencyOnUpload(expenseId: string) {
+		duringUpload(() =>
+			database.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(expenseId).run(),
 		);
-		expect(released.status).toBe(200);
+	}
+
+	const releaseReviewed = (
+		transfer: Awaited<ReturnType<typeof detail>>,
+		allocation = transfer.allocations[0],
+	) => {
+		const allocationId = String(allocation.id);
+		const { remainingMinor } = transfer.shares[allocation.shareId];
+		return release(
+			json(`/api/transfers/${transfer.id}/allocations/${allocationId}/release`, { remainingMinor }),
+			params({ id: transfer.id, allocationId }),
+		);
+	};
+	const releaseFirst = async (id: string) => {
+		expect((await releaseReviewed(await detail(id))).status).toBe(200);
 	};
 
-	const voidAll = async (id: string) =>
+	const voidReviewed = (transfer: Awaited<ReturnType<typeof detail>>) =>
 		voidRoute(
-			json(`/api/transfers/${id}/void`, {
-				activeAllocationIds: (await detail(id)).allocations
+			json(`/api/transfers/${transfer.id}/void`, {
+				activeAllocations: transfer.allocations
 					.filter(({ releasedAt }) => !releasedAt)
-					.map((allocation) => allocation.id),
+					.map(({ id, shareId }) => ({ id, ...transfer.shares[shareId] })),
 			}),
-			params({ id }),
+			params({ id: transfer.id }),
 		);
+	const voidAll = async (id: string) => voidReviewed(await detail(id));
 
 	it("uses one balance for the total and allocations when an older expense arrives during review", async () => {
 		await owe("Luz", 3_000);
@@ -329,6 +339,68 @@ describe("transfers on the web", () => {
 		},
 	);
 
+	it.each(["release", "void"])(
+		"rejects a stale %s when another transfer stopped paying the same share",
+		async (action) => {
+			await owe("Pan", 3_000);
+			const pay = async (amountMinor: number) => {
+				const { confirmationToken } = await review({ amountMinor });
+				const { body } = await send({
+					amountMinor,
+					confirmationToken,
+					idempotencyKey: String(amountMinor),
+				});
+				return (body.payment as { id: string }).id;
+			};
+			const first = await pay(1_000);
+			const id = await pay(2_000);
+			const initial = await detail(id);
+			const [allocation] = initial.allocations;
+			const correct = action === "void" ? voidReviewed : releaseReviewed;
+			expect(initial.shares[allocation.shareId]).toMatchObject({
+				remainingMinor: 0,
+				reimbursedMinor: 3_000,
+			});
+			await releaseFirst(first);
+			const before = await financialState();
+			expect((await correct(initial)).status).toBe(409);
+			expect(await financialState()).toEqual(before);
+			const next = await detail(id);
+			expect(next.shares[allocation.shareId]).toMatchObject({
+				remainingMinor: 1_000,
+				reimbursedMinor: 2_000,
+			});
+			expect((await correct(next)).status).toBe(200);
+			expect(await (await correct(next)).json()).toMatchObject({ replayed: true });
+		},
+	);
+
+	it("rechecks the oldest obligation at the moment released money is applied", async () => {
+		const selected = await owe("Luz", 1_000, "2026-07-11");
+		await owe("Pan", 2_000, "2026-07-12");
+		const { confirmationToken } = await review({ amountMinor: 1_000, expenseIds: [selected] });
+		const { body } = await send({ amountMinor: 1_000, expenseIds: [selected], confirmationToken });
+		const { id } = body.payment as { id: string };
+		await releaseFirst(id);
+		const path = `/api/transfers/${id}/application`;
+		const response = await previewApplication(json(`${path}/preview`, {}), params({ id }));
+		const application = (await response.json()) as { confirmationToken: string };
+		// No selected row has changed, but a different purchase is now oldest.
+		await database
+			.prepare(
+				`CREATE TRIGGER earlier AFTER INSERT ON expense_history_actor BEGIN
+			UPDATE expenses SET expense_date='2026-07-10' WHERE name='Pan';
+		END`,
+			)
+			.run();
+		const result = await applyMoney(
+			json(path, { confirmationToken: application.confirmationToken }),
+			params({ id }),
+		);
+		expect(result.status).toBe(409);
+		expect((await detail(id)).unappliedMinor).toBe(1_000);
+	});
+
 	it("rechecks the pair in the application transaction and preserves committed retries", async () => {
 		const source = await owe("Luz", 3_000);
 		const { confirmationToken } = await review({ amountMinor: 3_000 });
@@ -418,14 +490,9 @@ describe("transfers on the web", () => {
 				params({ id }),
 			),
 		);
-		const allocation = (await detail(id)).allocations.find(({ expenseId }) => expenseId === first)!;
-		const allocationId = String(allocation.id);
-		await expectUnsupported(
-			await release(
-				json(`/api/transfers/${id}/allocations/${allocationId}/release`, {}),
-				params({ id, allocationId }),
-			),
-		);
+		const mixed = await detail(id);
+		const allocation = mixed.allocations.find(({ expenseId }) => expenseId === first)!;
+		await expectUnsupported(await releaseReviewed(mixed, allocation));
 		await expectUnsupported(await voidAll(id));
 		expect(await financialState()).toEqual(before);
 	});
@@ -453,14 +520,7 @@ describe("transfers on the web", () => {
 
 		// The same change after the file was uploaded, right before the payment is written.
 		const current = await review({ amountMinor: 3_000 });
-		state.receipts = {
-			delete: bindings.receipts.delete.bind(bindings.receipts),
-			put: async (key: string, value: ArrayBuffer) => {
-				const stored = await bindings.receipts.put(key, value);
-				(await rename("Luz corregida")).unwrap();
-				return stored;
-			},
-		} as unknown as R2Bucket;
+		duringUpload(async () => (await rename("Luz corregida")).unwrap());
 		expect(
 			await send({ amountMinor: 3_000, confirmationToken: current.confirmationToken }, png()),
 		).toMatchObject({ body: { code: "TRANSFER_CHANGED" }, status: 409 });
@@ -473,17 +533,12 @@ describe("transfers on the web", () => {
 		const { confirmationToken } = await review({ amountMinor: 2_000 });
 		const transfer = { amountMinor: 2_000, confirmationToken };
 		let finishPayment!: () => Promise<D1Result[]>;
-		state.receipts = {
-			delete: bindings.receipts.delete.bind(bindings.receipts),
-			put: async (key: string, value: ArrayBuffer) => {
-				const stored = await bindings.receipts.put(key, value);
-				state.database = interceptNextBatch(database, async (commit) => {
-					finishPayment = commit;
-					throw new Error("D1 response lost");
-				});
-				return stored;
-			},
-		} as unknown as R2Bucket;
+		duringUpload(() => {
+			state.database = interceptNextBatch(database, async (commit) => {
+				finishPayment = commit;
+				throw new Error("D1 response lost");
+			});
+		});
 		expect((await send(transfer, png())).status).toBe(503);
 		await finishPayment();
 		state.database = database;
@@ -546,6 +601,84 @@ describe("transfers on the web", () => {
 		}
 	});
 
+	it("asks again when another payment introduces a duplicate without changing the reviewed balance", async () => {
+		const selected = await owe("Pan", 1_000);
+		const other = await owe("Té", 1_000);
+		const input = { amountMinor: 1_000, expenseIds: [selected] };
+		const first = await review(input);
+		const second = { amountMinor: 1_000, expenseIds: [other] };
+		const { body } = await send({
+			...second,
+			confirmationToken: (await review(second)).confirmationToken,
+			idempotencyKey: "assistant",
+		});
+		const { id } = body.payment as { id: string };
+		// The selected share and the pair's total are the same as before.
+		await owe("Agua", 1_000);
+		const before = await financialState();
+		const refused = await send({ ...input, confirmationToken: first.confirmationToken }, png());
+		expect(refused).toMatchObject({
+			status: 409,
+			body: { review: { similar: [{ id }], remainingDebtMinor: first.remainingDebtMinor } },
+		});
+		expect(await financialState()).toEqual(before);
+		const corrected = refused.body.review as TransferReview;
+		expect(
+			(await send({ ...input, confirmationToken: corrected.confirmationToken }, png())).status,
+		).toBe(201);
+	});
+
+	it("rechecks the balance after proof upload even when only an unselected debt changed", async () => {
+		const selected = await owe("Luz", 1_000);
+		const input = { amountMinor: 1_000, expenseIds: [selected] };
+		const { confirmationToken } = await review(input);
+		duringUpload(() => owe("Gas", 2_000));
+		expect(await send({ ...input, confirmationToken }, png())).toMatchObject({
+			status: 409,
+			body: { review: { remainingDebtMinor: 2_000, similar: [], unapplied: null } },
+		});
+		expect(await storedFiles()).toBe(0);
+		expect((await listTransfers(alvaro, { filter: "all", page: 1 })).unwrap().total).toBe(0);
+	});
+
+	it("rechecks released money during upload even if the same amount was paid elsewhere", async () => {
+		const selected = await owe("Luz", 1_000);
+		const other = await owe("Agua", 2_000);
+		const previous = { amountMinor: 2_000, expenseIds: [other] };
+		const old = await send({
+			...previous,
+			confirmationToken: (await review(previous)).confirmationToken,
+			idempotencyKey: "earlier",
+		});
+		const { id } = old.body.payment as { id: string };
+		const input = { amountMinor: 1_000, expenseIds: [selected] };
+		const first = await review(input);
+		expect(first.unapplied).toBeNull();
+		duringUpload(async () => {
+			await releaseFirst(id);
+			const payment = await send({
+				...previous,
+				confirmationToken: (await review(previous)).confirmationToken,
+				idempotencyKey: "replacement",
+			});
+			expect(payment.status).toBe(201);
+		});
+		const refused = await send({ ...input, confirmationToken: first.confirmationToken }, png());
+		expect(refused).toMatchObject({
+			status: 409,
+			body: {
+				review: {
+					remainingDebtMinor: first.remainingDebtMinor,
+					similar: [],
+					unapplied: { amountMinor: 2_000, transferIds: [id] },
+				},
+			},
+		});
+		expect(await storedFiles()).toBe(0);
+		const { confirmationToken } = refused.body.review as TransferReview;
+		expect((await send({ ...input, confirmationToken })).status).toBe(201);
+	});
+
 	it("warns about money already sent before recording more", async () => {
 		const id = await owe("Luz", 3_000);
 		await owe("Agua", 5_000);
@@ -558,10 +691,8 @@ describe("transfers on the web", () => {
 		const transferId = (body.payment as { id: string }).id;
 		expect(first).toMatchObject({ similar: [], unapplied: null });
 
-		const [allocation] = (await detail(transferId)).allocations;
-		const path = `/api/transfers/${transferId}/allocations/${allocation.id}/release`;
-		const releasing = () =>
-			release(json(path, {}), params({ allocationId: String(allocation.id), id: transferId }));
+		const transfer = await detail(transferId);
+		const releasing = () => releaseReviewed(transfer);
 		state.userId = "user_camila";
 		expect((await releasing()).status).toBe(404);
 		state.userId = "user_alvaro";
@@ -625,32 +756,38 @@ describe("transfers on the web", () => {
 		});
 	});
 
-	it("adds a proof later, once per file, and never to a voided transfer", async () => {
-		await owe("Luz", 3_000);
-		const { confirmationToken } = await review({ amountMinor: 1_000 });
-		const { body } = await send({ amountMinor: 1_000, confirmationToken });
-		const { id } = body.payment as { id: string };
-		const attach = async (bytes?: Uint8Array) => {
-			const form = new FormData();
-			form.set("proof", png(bytes));
-			return (
-				await addProof(
-					new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
-					params({ id }),
-				)
-			).status;
-		};
-		expect(await Promise.all([attach(), attach()])).toEqual([204, 204]);
-		expect(await attach(OTHER_PNG)).toBe(204);
-		expect((await detail(id)).proofs).toHaveLength(2);
-		expect(await storedFiles()).toBe(2);
-		state.userId = "user_camila";
-		expect(await attach()).toBe(404);
-		state.userId = "user_alvaro";
-		expect((await voidAll(id)).status).toBe(200);
-		expect(await attach(Uint8Array.from([...PNG_BYTES, 1]))).toBe(409);
-		expect((await detail(id)).proofs).toHaveLength(2);
-	});
+	it.each([false, true])(
+		"stores a proof only once, including when supplied at creation (%s)",
+		async (initialProof) => {
+			await owe("Luz", 3_000);
+			const { confirmationToken } = await review({ amountMinor: 1_000 });
+			const { body } = await send(
+				{ amountMinor: 1_000, confirmationToken },
+				initialProof ? png() : undefined,
+			);
+			const { id } = body.payment as { id: string };
+			const attach = async (bytes?: Uint8Array) => {
+				const form = new FormData();
+				form.set("proof", png(bytes));
+				return (
+					await addProof(
+						new Request(`${ORIGIN}/api/transfers/${id}/proofs`, { body: form, method: "POST" }),
+						params({ id }),
+					)
+				).status;
+			};
+			expect(await Promise.all([attach(), attach()])).toEqual([204, 204]);
+			expect(await attach(OTHER_PNG)).toBe(204);
+			expect((await detail(id)).proofs).toHaveLength(2);
+			expect(await storedFiles()).toBe(2);
+			state.userId = "user_camila";
+			expect(await attach()).toBe(404);
+			state.userId = "user_alvaro";
+			expect((await voidAll(id)).status).toBe(200);
+			expect(await attach(Uint8Array.from([...PNG_BYTES, 1]))).toBe(409);
+			expect((await detail(id)).proofs).toHaveLength(2);
+		},
+	);
 
 	it("acts only for the signed-in member of the household the page was showing", async () => {
 		await owe("Luz", 3_000);

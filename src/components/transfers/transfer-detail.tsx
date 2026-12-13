@@ -52,6 +52,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const name = counterparty.member ? counterparty.name : withoutDepartureNote(counterparty.name);
 	const voided = transfer.voidedAt !== null;
 	const active = allocations.filter(({ releasedAt }) => !releasedAt);
+	const missingBalance = active.some(({ shareId }) => !shares[shareId]);
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
 	const { unsupportedCurrency } = transfer;
 	const total = unsupportedCurrency ? "Otra moneda" : formatMoney(transfer.amountMinor);
@@ -62,7 +63,12 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 		voided,
 		unsupportedCurrency,
 		unappliedMinor,
-		active.map(({ id, shareId, held }) => [id, held, shares[shareId]?.remainingMinor]),
+		active.map(({ id, shareId, held }) => [
+			id,
+			held,
+			shares[shareId]?.remainingMinor,
+			shares[shareId]?.reimbursedMinor,
+		]),
 	]);
 	if (correction && correction.review !== review) {
 		setCorrection(null);
@@ -173,6 +179,14 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					<h2 className="font-display text-2xl font-semibold" id="transfer-pays">
 						Qué paga
 					</h2>
+					{missingBalance && !unsupportedCurrency ? (
+						<div className="mt-2 text-sm leading-6" role="alert">
+							No pudimos comprobar todos los saldos. Actualiza antes de corregir la transferencia.
+							<Button disabled={refreshing} onClick={refresh} variant="ghost">
+								Actualizar saldos
+							</Button>
+						</div>
+					) : null}
 					{active.length ? (
 						<ul className="divide-line mt-2 divide-y">
 							{active.map((allocation) => {
@@ -202,9 +216,9 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 												{share ? formatExpenseDate(share.expenseDate) : null}
 												{allocation.held
 													? " · Gasto eliminado"
-													: unsupportedCurrency
+													: unsupportedCurrency || !share
 														? null
-														: share?.remainingMinor
+														: share.remainingMinor
 															? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
 															: " · Pagado por completo"}
 											</p>
@@ -227,7 +241,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 										<p className="text-right text-sm leading-5 font-semibold tabular-nums">
 											{unsupportedCurrency ? null : formatMoney(allocation.amountMinor)}
 										</p>
-										{sent && !unsupportedCurrency && !allocation.held ? (
+										{sent && share && !unsupportedCurrency && !allocation.held ? (
 											<Button
 												aria-label={`Dejar de aplicar a ${allocation.expenseName}, ${formatMoney(allocation.amountMinor)}${reassigned ? ` · ${reassigned}` : ""}`}
 												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
@@ -295,7 +309,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					onAdded={() => finish("Comprobante guardado.")}
 					transfer={transfer}
 				/>
-				{sent && !voided && !unsupportedCurrency ? (
+				{sent && !voided && !unsupportedCurrency && !missingBalance ? (
 					<section aria-labelledby="transfer-void" className="border-line border-t py-6">
 						<h2 className="text-sm font-semibold" id="transfer-void">
 							¿La registraste por error?
@@ -353,7 +367,13 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					onChanged={refresh}
 					onClose={() => setCorrection(null)}
 					onDone={finish}
-					open={correction?.action === "void" && !voided && !heldMinor && !unsupportedCurrency}
+					open={
+						correction?.action === "void" &&
+						!voided &&
+						!heldMinor &&
+						!unsupportedCurrency &&
+						!missingBalance
+					}
 					transfer={transfer}
 				/>
 			</ReviewTaps.Provider>

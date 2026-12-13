@@ -147,9 +147,9 @@ export function ReleaseDialog({
 						error={error}
 						onCancel={close}
 						onConfirm={() =>
-							send(() => releaseAllocation(transfer.id, allocation.id), {
+							send(() => releaseAllocation(transfer.id, allocation.id, share.remainingMinor), {
 								done: `${amount} quedaron sin aplicar. Ya puedes usarlos en otro gasto.`,
-								repeated: `Ya habías dejado de aplicar ${amount} a ese gasto.`,
+								repeated: `Los ${amount} ya no se aplicaban a ese gasto.`,
 							})
 						}
 						pending={pending}
@@ -228,7 +228,10 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 							() =>
 								voidTransfer(
 									transfer.id,
-									active.map(({ id }) => id),
+									active.map(({ id, shareId }) => {
+										const { remainingMinor, reimbursedMinor } = transfer.shares[shareId];
+										return { id, remainingMinor, reimbursedMinor };
+									}),
 								),
 							{
 								done: active.length

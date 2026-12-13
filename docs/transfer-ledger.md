@@ -59,12 +59,13 @@ abrirla ahí. Ser administrador no da acceso.
 
 1. **Registrar otro monto**, en el resumen, abre el formulario para esa persona. Pide el monto y el
    día en que se transfirió. Paga primero los gastos más antiguos, o los que elijas y en tu orden.
-2. La revisión muestra cuánto paga de cada gasto y cuánto sigue pendiente. Si la deuda cambia antes
-   de confirmar, Depto no guarda nada y muestra la revisión nueva.
+2. La revisión muestra cuánto paga de cada gasto y cuánto sigue pendiente. Si cambian los saldos,
+   las transferencias parecidas o el dinero sin aplicar, Depto pide revisar de nuevo antes de guardar.
 3. Si se corta la conexión, vuelve a intentarlo desde el mismo formulario. No se registra dos veces.
-4. Si sales del formulario con Atrás o con un enlace, al volver encuentras lo que escribiste, también
-   después de un corte. Depto pide revisarlo otra vez o te deja empezar de nuevo. Solo queda en la
-   memoria de esa pestaña: se borra al registrar, recargar, cambiar de casa o cerrar sesión.
+4. Si sales del formulario con Atrás o con un enlace, al volver encuentras lo que escribiste.
+   **Reintentar registro** usa los datos y el comprobante originales aunque el saldo actual sea menor
+   o ya no debas nada. Solo se conservan en esa pestaña hasta que se confirma el registro, recargas
+   la página, cambias de casa o cierras sesión.
 5. No se puede registrar más de lo que debes. Si el monto lo supera, Depto muestra por cuánto y pide
    comprobarlo en el banco, sin proponer un monto menor.
 6. Si el pago cubre una compra posterior a la transferencia, la revisión lo señala. La transferencia
@@ -202,7 +203,6 @@ y no acepta tokens. El contrato está en
 
 | Operación                                     | Uso                                                                        |
 | --------------------------------------------- | -------------------------------------------------------------------------- |
-| `previewTransfer`, `recordReviewedTransfer`   | Revisar y registrar un monto exacto.                                       |
 | `findTransfer`, `listUnappliedTransfers`      | Consultar una transferencia o el dinero sin aplicar, en ambos sentidos.    |
 | `previewTransferApplication`, `applyTransfer` | Aplicar dinero liberado a otros gastos.                                    |
 | `releaseAllocation`                           | Dejar de aplicar la transferencia a un gasto.                              |
@@ -217,6 +217,9 @@ y no acepta tokens. El contrato está en
   Sus montos quedan fuera del dinero en pesos que se puede aplicar a otros gastos, también si la
   migración la reconstruyó a partir de un pago completo en dos monedas. Si se reabre su parte en
   CLP y se vuelve a marcar como pagada por el mismo monto, sigue siendo la misma transferencia.
+- Para liberar una asignación, envía el saldo pendiente que se mostró. Para anular la transferencia,
+  envía cada asignación activa con lo pagado y pendiente en esa parte. Si cambió otro pago del mismo
+  gasto, la persona podrá revisar cuánto volverá a deber antes de continuar.
 - `changed` significa que algo cambió desde la revisión y no se escribió nada. Muestra los datos
   nuevos y pide otra confirmación.
 - `held` significa que un gasto eliminado retiene el dinero. Hay que restaurarlo primero.
@@ -225,7 +228,8 @@ y no acepta tokens. El contrato está en
 ### Una herramienta MCP `preview_reimbursement`
 
 - Llama a `reviewActorTransfer` con el actor del token y entrega la revisión completa. El
-  `confirmationToken` identifica esas personas, gastos, versiones y montos.
+  `confirmationToken` identifica a las personas, la fecha, los gastos en su orden, sus versiones y
+  montos, los saldos en ambas direcciones, las posibles coincidencias y el dinero sin aplicar.
 - Registra con `recordActorTransfer` y la misma entrada. Si responde `changed`, muestra
   `current.review` y pide otra confirmación. No vuelvas a confirmar por tu cuenta.
 - Antes de registrar, muestra `similar` y `unapplied`. Si hay dinero sin aplicar, ofrece aplicarlo en

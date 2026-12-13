@@ -24,16 +24,14 @@ import {
 	applyTransfer,
 	findTransfer,
 	listUnappliedTransfers,
-	previewTransfer,
 	previewTransferApplication,
-	recordReviewedTransfer,
 	releaseAllocation,
 	voidTransfer,
 } from "@/lib/db/transfers";
 import { payAllActorDebt, previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachPaymentProofToShare } from "@/lib/services/files";
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
-import { recordActorTransfer } from "@/lib/services/transfers";
+import { recordActorTransfer, reviewActorTransfer } from "@/lib/services/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { PNG_BYTES } from "../fixtures/files";
@@ -209,7 +207,7 @@ describe("transfer ledger", () => {
 		await mark(id, "paid");
 		const { allocations, id: transferId } = await transferOf(id);
 		const releaseAt = when === "tied" ? new Date(allocations[0].releasedAt!) : new Date();
-		const input = { allocationId: allocations[1].id, transferId };
+		const input = { allocationId: allocations[1].id, remainingMinor: 0, transferId };
 		expect((await releaseAllocation(ANA, input, database, releaseAt)).unwrap()).toMatchObject({
 			kind: "done",
 		});
@@ -448,13 +446,14 @@ describe("transfer ledger", () => {
 
 	const reviewed = async (amountMinor: number, idempotencyKey: string, expenseIds?: string[]) => {
 		const input = { amountMinor, expenseIds, idempotencyKey, paidToParticipantId: CREDITOR };
-		const preview = (await previewTransfer(ANA, input)).unwrap();
-		if (preview.kind !== "preview") throw new Error("Expected a preview.");
+		const result = (await reviewActorTransfer(ANA, input)).unwrap();
+		if (result.kind !== "review") throw new Error("Expected a review.");
+		const preview = result.review;
 		const { confirmationToken } = preview;
 		return {
 			preview,
 			record: async () =>
-				(await recordReviewedTransfer(ANA, { ...input, confirmationToken }, "hash", null)).unwrap(),
+				(await recordActorTransfer(ANA, { ...input, confirmationToken }, null)).unwrap(),
 		};
 	};
 
@@ -523,8 +522,8 @@ describe("transfer ledger", () => {
 
 		// The amounts still match after a rename. The reviewed expense version does not.
 		interleave(() => rename(first));
-		expect(await review.record()).toEqual({ kind: "changed" });
-		expect(await review.record()).toEqual({ kind: "changed" });
+		expect(await review.record()).toMatchObject({ kind: "changed" });
+		expect(await review.record()).toMatchObject({ kind: "changed" });
 		expect(await transferTotals()).toEqual([]);
 
 		const current = await reviewed(3_500, "reviewed", [first, second]);
@@ -541,7 +540,13 @@ describe("transfer ledger", () => {
 		expect(await review.record()).toMatchObject({ kind: "recorded", replayed: true });
 
 		const { allocations, id: transferId } = await transferOf(id);
-		(await releaseAllocation(ANA, { allocationId: allocations[0].id, transferId })).unwrap();
+		(
+			await releaseAllocation(ANA, {
+				allocationId: allocations[0].id,
+				remainingMinor: 0,
+				transferId,
+			})
+		).unwrap();
 		const input = { expenseIds: [id], transferId };
 		const preview = (await previewTransferApplication(ANA, input)).unwrap();
 		if (preview.kind !== "preview") throw new Error("Expected a preview.");
@@ -551,28 +556,6 @@ describe("transfer ledger", () => {
 			).unwrap();
 		afterFirstRead(apply);
 		expect(await apply()).toMatchObject({ kind: "done", replayed: true });
-		expect(await transferTotals()).toMatchObject([{ amount: 3_000, applied: 3_000 }]);
-	});
-
-	it("replays a web submission whose twin commits before the debt is reviewed again", async () => {
-		const id = await owe(3_000);
-		const { preview } = await reviewed(3_000, "web", [id]);
-		const submit = async () =>
-			(
-				await recordActorTransfer(
-					ANA,
-					{
-						amountMinor: 3_000,
-						confirmationToken: preview.confirmationToken,
-						expenseIds: [id],
-						idempotencyKey: "web",
-						paidToParticipantId: CREDITOR,
-					},
-					null,
-				)
-			).unwrap();
-		afterFirstRead(submit);
-		expect(await submit()).toMatchObject({ kind: "recorded", replayed: true });
 		expect(await transferTotals()).toMatchObject([{ amount: 3_000, applied: 3_000 }]);
 	});
 
@@ -592,7 +575,11 @@ describe("transfer ledger", () => {
 			return found.payment;
 		};
 		afterFirstRead(() =>
-			releaseAllocation(ANA, { allocationId: allocations[0].id, transferId }, database),
+			releaseAllocation(
+				ANA,
+				{ allocationId: allocations[0].id, remainingMinor: 0, transferId },
+				database,
+			),
 		);
 		expect(await lookup()).toMatchObject({
 			allocations: [{ releasedAt: null }],
@@ -610,9 +597,11 @@ describe("transfer ledger", () => {
 		const { allocations, id: transferId } = await transferOf(wrong);
 		const right = await owe(2_000);
 		const release = () =>
-			releaseAllocation(ANA, { allocationId: allocations[0].id, transferId }).then((result) =>
-				result.unwrap(),
-			);
+			releaseAllocation(ANA, {
+				allocationId: allocations[0].id,
+				remainingMinor: 0,
+				transferId,
+			}).then((result) => result.unwrap());
 		expect(await release()).toMatchObject({ kind: "done", replayed: false });
 		expect(await release()).toMatchObject({ kind: "done", replayed: true });
 		expect(await owed()).toBe(5_000);
@@ -640,11 +629,42 @@ describe("transfer ledger", () => {
 		]);
 	});
 
+	it("asks again when the same application would leave more of the payment unused", async () => {
+		const first = await owe(1_000);
+		const second = await owe(2_000);
+		await pay(3_000, "combined", [first, second]);
+		const { id: transferId, allocations } = await transferOf(first);
+		const release = (index: number) =>
+			releaseAllocation(ANA, {
+				allocationId: allocations[index].id,
+				remainingMinor: 0,
+				transferId,
+			});
+		await release(0);
+		const input = { expenseIds: [first], transferId };
+		const preview = (await previewTransferApplication(ANA, input)).unwrap();
+		if (preview.kind !== "preview") throw new Error("Expected a preview.");
+		expect(preview.unappliedAfterMinor).toBe(0);
+		await release(1);
+		expect(
+			(
+				await applyTransfer(ANA, { ...input, confirmationToken: preview.confirmationToken! })
+			).unwrap(),
+		).toEqual({ kind: "changed" });
+		expect(await owed()).toBe(3_000);
+	});
+
 	it("does not apply released money to an expense that changed after the review", async () => {
 		const source = await owe(3_000);
 		await mark(source, "paid");
 		const { allocations, id: transferId } = await transferOf(source);
-		(await releaseAllocation(ANA, { allocationId: allocations[0].id, transferId })).unwrap();
+		(
+			await releaseAllocation(ANA, {
+				allocationId: allocations[0].id,
+				remainingMinor: 0,
+				transferId,
+			})
+		).unwrap();
 		const input = { expenseIds: [source], transferId };
 		const preview = (await previewTransferApplication(ANA, input)).unwrap();
 		if (preview.kind !== "preview") throw new Error("Expected a preview.");
@@ -662,7 +682,13 @@ describe("transfer ledger", () => {
 		await pay(1_000, "partial");
 		await mark(id, "paid");
 		const { allocations, id: transferId } = await transferOf(id);
-		(await releaseAllocation(ANA, { allocationId: allocations[0].id, transferId })).unwrap();
+		(
+			await releaseAllocation(ANA, {
+				allocationId: allocations[0].id,
+				remainingMinor: 0,
+				transferId,
+			})
+		).unwrap();
 		expect((await detail(id)).share).toMatchObject({
 			reimbursedMinor: 2_000,
 			remainingMinor: 1_000,
@@ -675,16 +701,20 @@ describe("transfer ledger", () => {
 		const second = await owe(2_000);
 		await pay(3_000, "never", [first, second]);
 		const { allocations, id: transferId } = await transferOf(first);
-		const ids = allocations.map(({ id }) => id);
-		const voiding = async (activeAllocationIds: number[], actor = ANA) =>
-			(await voidTransfer(actor, { activeAllocationIds, transferId })).unwrap();
+		const reviewed = allocations.map(({ id, amountMinor }) => ({
+			id,
+			remainingMinor: 0,
+			reimbursedMinor: amountMinor,
+		}));
+		const voiding = async (activeAllocations: typeof reviewed, actor = ANA) =>
+			(await voidTransfer(actor, { activeAllocations, transferId })).unwrap();
 
-		expect(await voiding(ids.slice(0, 1))).toEqual({ kind: "changed" });
-		expect(await voiding(ids, CAMILA)).toEqual({ kind: "not_found" });
+		expect(await voiding(reviewed.slice(0, 1))).toEqual({ kind: "changed" });
+		expect(await voiding(reviewed, CAMILA)).toEqual({ kind: "not_found" });
 		expect(await owed()).toBe(0);
 
-		expect(await voiding(ids)).toMatchObject({ kind: "done", replayed: false });
-		expect(await voiding(ids)).toMatchObject({ kind: "done", replayed: true });
+		expect(await voiding(reviewed)).toMatchObject({ kind: "done", replayed: false });
+		expect(await voiding(reviewed)).toMatchObject({ kind: "done", replayed: true });
 		expect(await owed()).toBe(3_000);
 
 		// A late retry reports what happened to the original instead of paying again.
@@ -706,11 +736,18 @@ describe("transfer ledger", () => {
 		const { allocations, id: transferId } = await transferOf(id);
 		const allocationId = allocations[0].id;
 		(await softDeleteExpense(TEST_HOUSEHOLD_ID, id, "user_camila")).unwrap();
-		expect((await releaseAllocation(ANA, { allocationId, transferId })).unwrap()).toEqual({
+		expect(
+			(await releaseAllocation(ANA, { allocationId, remainingMinor: 0, transferId })).unwrap(),
+		).toEqual({
 			kind: "held",
 		});
 		expect(
-			(await voidTransfer(ANA, { activeAllocationIds: [allocationId], transferId })).unwrap(),
+			(
+				await voidTransfer(ANA, {
+					activeAllocations: [{ id: allocationId, remainingMinor: 0, reimbursedMinor: 3_000 }],
+					transferId,
+				})
+			).unwrap(),
 		).toEqual({ kind: "held" });
 		expect(await transferTotals()).toMatchObject([{ held: 3_000, unapplied: 0 }]);
 	});
@@ -719,7 +756,7 @@ describe("transfer ledger", () => {
 		const id = await owe(3_000);
 		await mark(id, "paid");
 		const { allocations, id: transferId } = await transferOf(id);
-		const input = { allocationId: allocations[0].id, transferId };
+		const input = { allocationId: allocations[0].id, remainingMinor: 0, transferId };
 		expect((await releaseAllocation(CAMILA, input)).unwrap()).toEqual({ kind: "not_found" });
 		expect((await findTransfer("another-household", transferId)).unwrap()).toBeNull();
 		await database
