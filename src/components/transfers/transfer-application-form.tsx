@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
 import { Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
+import { usePurchaseLabels } from "@/components/transfers/purchase-labels";
 import { TransferLines } from "@/components/transfers/transfer-lines";
 import { Button } from "@/components/ui/button";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
@@ -38,6 +39,7 @@ function Application({ expenses, recipientName, transferId, unappliedMinor }: Ap
 	const [error, setError] = useState("");
 	const [unsupported, setUnsupported] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
+	const { labelOf } = usePurchaseLabels(expenses, review?.lines);
 	const [rejected, setRejected] = useState<{ message: string; previous: Review } | null>(null);
 	const [pending, setPending] = useState(false);
 	const request = useRef<symbol | null>(null);
@@ -148,7 +150,9 @@ function Application({ expenses, recipientName, transferId, unappliedMinor }: Ap
 			});
 			if (!current()) return;
 			if (result.ok) {
-				router.replace(`/transfers/${encodeURIComponent(transferId)}?aviso=aplicada`);
+				// The money an earlier attempt applied may have been released or voided since.
+				const notice = result.val.replayed ? "ya-aplicada" : "aplicada";
+				router.replace(`/transfers/${encodeURIComponent(transferId)}?aviso=${notice}`);
 				router.refresh();
 			} else if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
 				setUnsupported(true);
@@ -185,7 +189,11 @@ function Application({ expenses, recipientName, transferId, unappliedMinor }: Ap
 					</Notice>
 				) : null}
 				<div className="min-w-0">
-					<TransferLines lines={review.lines} previous={rejected?.previous.lines ?? null} />
+					<TransferLines
+						labelOf={labelOf}
+						lines={review.lines}
+						previous={rejected?.previous.lines ?? null}
+					/>
 					<p className="mt-3 text-sm leading-6 [overflow-wrap:anywhere]">
 						{review.unappliedAfterMinor ? (
 							<>
@@ -241,6 +249,7 @@ function Application({ expenses, recipientName, transferId, unappliedMinor }: Ap
 				disabled={pending}
 				error={selectionError || undefined}
 				expenses={expenses}
+				labelOf={labelOf}
 				onChange={(next) => {
 					setSelectionError("");
 					setChoice(next);

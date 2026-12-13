@@ -76,9 +76,11 @@ async function TransferTo({ actor, recipientId }: { actor: SessionActor; recipie
 		findBankTransferDetails(actor.householdId, recipientId),
 	]);
 	if (debt.err || bankTransferDetails.err) throw new Error("Could not load debt.");
-	if (debt.val.kind === "unsupported_currency") return <UnsupportedCurrencyNotice />;
-	if (debt.val.kind !== "preview") notFound();
-	const { obligations, paidToParticipant, unapplied } = debt.val.preview;
+	const unsupportedCurrency = debt.val.kind === "unsupported_currency";
+	if (debt.val.kind !== "preview" && !unsupportedCurrency) notFound();
+	// Another currency only leaves room to retry an attempt, which keeps its own recipient name.
+	const preview = debt.val.kind === "preview" ? debt.val.preview : null;
+	const obligations = preview?.obligations ?? [];
 	return (
 		<section
 			className={
@@ -90,10 +92,11 @@ async function TransferTo({ actor, recipientId }: { actor: SessionActor; recipie
 			<TransferForm
 				bankTransferDetails={bankTransferDetails.val}
 				expenses={obligations.toReversed()}
-				key={paidToParticipant.id}
-				recipient={{ id: paidToParticipant.id, name: paidToParticipant.name }}
+				key={recipientId}
+				recipient={{ id: recipientId, name: preview?.paidToParticipant.name ?? "" }}
 				today={santiagoDate()}
-				unapplied={unapplied}
+				unapplied={preview?.unapplied ?? null}
+				unsupportedCurrency={unsupportedCurrency}
 			/>
 		</section>
 	);

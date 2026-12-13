@@ -30,7 +30,7 @@ const RELEASES: Record<NonNullable<TransferAllocation["releaseReason"]>, string>
 };
 
 interface TransferDetailViewProps {
-	initialStatus: string;
+	initialStatus: { message: string; informational?: boolean } | null;
 	/** Whether the person looking made the transfer. The recipient can only read it. */
 	sent: boolean;
 	transfer: TransferDetail;
@@ -40,7 +40,8 @@ interface TransferDetailViewProps {
 export function TransferDetailView({ initialStatus, sent, transfer }: TransferDetailViewProps) {
 	const router = useRouter();
 	// An object, so that doing the same thing twice is announced twice.
-	const [status, setStatus] = useState(initialStatus ? { message: initialStatus } : null);
+	const [status, setStatus] = useState(initialStatus);
+	const StatusIcon = status?.informational ? Info : CheckCircle2;
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const gesture = useConfirmationGesture();
 	const [correction, setCorrection] = useState<{ action: number | "void"; review: string } | null>(
@@ -77,7 +78,10 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	]);
 	if (correction && correction.review !== review) {
 		setCorrection(null);
-		setStatus({ message: "La transferencia cambió. Revisa los saldos antes de confirmar." });
+		setStatus({
+			message: "La transferencia cambió. Revisa los saldos antes de confirmar.",
+			informational: true,
+		});
 	}
 
 	// The message is about what just happened, so opening this address again must not repeat it.
@@ -137,12 +141,17 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 
 			{status ? (
 				<p
-					className="border-positive/20 bg-positive/8 text-positive-strong mt-5 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere] outline-none"
+					className={cn(
+						"mt-5 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm leading-5 [overflow-wrap:anywhere] outline-none",
+						status.informational
+							? "border-line bg-paper text-ink"
+							: "border-positive/20 bg-positive/8 text-positive-strong",
+					)}
 					ref={statusRef}
 					role="status"
 					tabIndex={-1}
 				>
-					<CheckCircle2 aria-hidden className="mt-0.5 shrink-0" size={16} /> {status.message}
+					<StatusIcon aria-hidden className="mt-0.5 shrink-0" size={16} /> {status.message}
 				</p>
 			) : null}
 

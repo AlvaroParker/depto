@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import type { ExpenseChoice } from "@/components/transfers/expense-picker";
+import type { Purchase } from "@/components/transfers/purchase-labels";
 import { householdRequestHeaders } from "@/lib/api/household-header";
 import type { recordTransfer } from "@/lib/api/transfers";
 import type { TransferReview } from "@/lib/types/transfer";
@@ -10,6 +11,8 @@ import type { TransferReview } from "@/lib/types/transfer";
 export interface TransferAttempt {
 	input: Parameters<typeof recordTransfer>[0];
 	file: File | null;
+	/** Everything listed when it was reviewed, so its purchases keep the same numbers. */
+	purchases: Purchase[];
 	review: TransferReview;
 }
 

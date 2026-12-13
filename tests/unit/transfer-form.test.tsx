@@ -24,6 +24,9 @@ vi.mock("@/lib/api/transfers", () => ({
 import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { TransferDraftScope } from "@/components/transfers/transfer-draft";
 import { TransferForm, UnansweredTransfers } from "@/components/transfers/transfer-form";
+import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import type { TransferLine } from "@/lib/types/transfer";
+import { allocateTransfer } from "@/lib/util/allocate-transfer";
 import { formatExpenseDate } from "@/lib/util/format";
 import { PNG_BYTES } from "../fixtures/files";
 
@@ -41,6 +44,16 @@ const expenses = [
 	expense("Agua", 9_101, "2026-07-05"),
 ];
 
+/** Two purchases with the same name and day, oldest first, and one from another day. */
+const almacen = expense("Almacén", 5_000, "2026-07-02");
+const repeated = [
+	almacen,
+	{ ...almacen, expenseId: "second", shareId: "second-share" },
+	{ ...almacen, expenseDate: "2026-07-05", expenseId: "later", shareId: "later-share" },
+];
+const repeatedLabel = (number: number) =>
+	`Almacén, ${formatExpenseDate(almacen.expenseDate)}, compra ${number}`;
+
 const transferForm = (owed = expenses) => (
 	<TransferForm
 		bankTransferDetails={null}
@@ -51,13 +64,24 @@ const transferForm = (owed = expenses) => (
 	/>
 );
 const form = transferForm();
+/** What the page renders once there is a debt in another currency: no expenses and no name. */
+const blockedForm = (
+	<TransferForm
+		bankTransferDetails={null}
+		expenses={[]}
+		recipient={{ id: "camila", name: "" }}
+		today="2026-07-10"
+		unapplied={null}
+		unsupportedCurrency
+	/>
+);
 
-const review = (amountMinor: number) => ({
+const review = (amountMinor: number, lines: TransferLine[] = []) => ({
 	amountDueToMeMinor: 0,
 	amountMinor,
 	confirmationToken: "reviewed",
 	kind: "preview",
-	lines: [],
+	lines,
 	paidToParticipant: { id: "camila", name: "Camila" },
 	remainingDebtMinor: 33_903 - amountMinor,
 	similar: [],
@@ -85,13 +109,21 @@ async function confirmWithKeyboard(
 	await user.keyboard("{Enter}");
 }
 
-async function reviewApplication(user: ReturnType<typeof userEvent.setup>) {
+const allocate = (owed: typeof expenses, amountMinor: number) =>
+	allocateTransfer(owed, amountMinor)!;
+
+async function reviewApplication(user: ReturnType<typeof userEvent.setup>, owed = expenses) {
 	mocks.previewApplication.mockResolvedValueOnce(
-		Ok({ amountMinor: 3_000, confirmationToken: "apply", lines: [], unappliedAfterMinor: 0 }),
+		Ok({
+			amountMinor: 3_000,
+			confirmationToken: "apply",
+			lines: allocate(owed, 3_000),
+			unappliedAfterMinor: 0,
+		}),
 	);
 	const page = render(
 		<TransferApplicationForm
-			expenses={expenses}
+			expenses={owed}
 			recipientName="Camila"
 			transferId="paid"
 			unappliedMinor={3_000}
@@ -140,15 +172,11 @@ describe("transfer form", () => {
 
 	it("keeps repeated purchases identifiable when changing their payment order by keyboard", async () => {
 		const user = userEvent.setup();
-		const first = expense("Almacén", 5000, "2026-07-02");
-		const second = { ...first, expenseId: "second", shareId: "second-share" };
-		const later = {
-			...first,
-			expenseDate: "2026-07-05",
-			expenseId: "later",
-			shareId: "later-share",
-		};
-		render(transferForm([first, second, later]));
+		const [first, second, later] = repeated;
+		mocks.previewTransfer.mockResolvedValueOnce(
+			Ok(review(7_000, allocate([second, first, later], 7_000))),
+		);
+		render(transferForm(repeated));
 		await fill(user, "7000");
 		await user.click(screen.getByRole("button", { name: "Hoy" }));
 		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
@@ -157,7 +185,7 @@ describe("transfer form", () => {
 		await user.click(screen.getByRole("checkbox", { name: /5 jul/ }));
 
 		const order = within(screen.getByRole("list", { name: "Orden en que se pagan" }));
-		const label = `Almacén, ${formatExpenseDate(second.expenseDate)}, compra 2`;
+		const label = repeatedLabel(2);
 		const raise = order.getByRole("button", { name: `Subir ${label}` });
 		raise.focus();
 		await user.keyboard("{Enter}");
@@ -170,6 +198,43 @@ describe("transfer form", () => {
 				expenseIds: [second.expenseId, first.expenseId, later.expenseId],
 			}),
 		);
+		const paid = within(await screen.findByRole("region", { name: /Paga estos gastos/ }));
+		const [line, next] = paid.getAllByRole("listitem");
+		expect(line).toHaveTextContent(/compra 2 .*\$5\.000.*queda al día/);
+		expect(next).toHaveTextContent(/compra 1 .*\$2\.000.*quedan \$3\.000/);
+		expect(
+			paid.getByText(`El monto no alcanza para: Almacén, ${formatExpenseDate(later.expenseDate)}.`),
+		).toBeVisible();
+	});
+
+	it("keeps the number of a repeated purchase when the one before it leaves the review and the list", async () => {
+		const user = userEvent.setup();
+		const left = repeated.slice(1);
+		mocks.previewTransfer.mockResolvedValueOnce(Ok(review(7_000, allocate(repeated, 7_000))));
+		mocks.recordTransfer
+			.mockResolvedValueOnce(Err({ message: "Sin respuesta." }))
+			.mockResolvedValueOnce(
+				Err({ message: "Cambió la deuda.", review: review(7_000, allocate(left, 7_000)) }),
+			);
+		const first = render(transferForm(repeated));
+		await fill(user, "7000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(submit());
+		await confirmWithKeyboard(user, "Registrar $7.000");
+		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+		first.unmount();
+
+		// The page already lists only what is still owed.
+		render(transferForm(left));
+		await user.click(screen.getByRole("button", { name: "Reintentar registro" }));
+		const paid = within(await screen.findByRole("region", { name: /Paga estos gastos/ }));
+		expect(paid.getAllByRole("listitem")[0]).toHaveTextContent(/compra 2 .*Antes \$2\.000/);
+		expect(paid.getByText(`Ya no paga: ${repeatedLabel(1)}.`)).toBeVisible();
+
+		await user.click(screen.getByRole("button", { name: "Volver a editar" }));
+		await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
+		expect(screen.getByRole("checkbox", { name: /compra 2/ })).toBeVisible();
+		expect(screen.queryByRole("checkbox", { name: /compra 1/ })).not.toBeInTheDocument();
 	});
 
 	it("says that an amount above the whole debt cannot be covered, instead of asking for more expenses", async () => {
@@ -277,6 +342,68 @@ describe("transfer form", () => {
 			expect(screen.getByText("No le debes nada a Camila")).toBeVisible();
 		},
 	);
+
+	it.each(["recorded", "not recorded"])(
+		"finds out that an attempt was %s after a debt in another currency appeared",
+		async (outcome) => {
+			const user = userEvent.setup();
+			const first = render(form);
+			await fill(user, "15000");
+			await user.click(screen.getByRole("button", { name: "Hoy" }));
+			await user.click(submit());
+			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+			await confirmWithKeyboard(user);
+			expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+			first.unmount();
+
+			const second = render(blockedForm);
+			expect(screen.getByRole("alert")).toHaveTextContent("Hay gastos en otra moneda");
+			expect(screen.getByRole("status")).toHaveTextContent("Transferiste $15.000 a Camila");
+			// Nothing here can change the request or start another one.
+			expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+			expect(
+				screen.queryByRole("button", { name: "Revisar transferencia" }),
+			).not.toBeInTheDocument();
+
+			const retry = screen.getByRole("button", { name: "Reintentar registro" });
+			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sigue sin respuesta." }));
+			await user.click(retry);
+			expect(await screen.findByText("Sigue sin respuesta.")).toBeVisible();
+			mocks.recordTransfer.mockResolvedValueOnce(
+				outcome === "recorded"
+					? Ok({ payment: { id: "paid" }, replayed: true })
+					: Err(UNSUPPORTED_PAYMENT_CURRENCY),
+			);
+			await user.click(retry);
+			const [[input], ...retries] = mocks.recordTransfer.mock.calls;
+			expect(retries.map(([retried]) => retried)).toEqual([input, input]);
+			if (outcome === "recorded") {
+				expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=ya-registrada");
+				return;
+			}
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"No registramos esta transferencia.",
+			);
+			expect(retry).not.toBeInTheDocument();
+			second.unmount();
+			// Once the other currency is gone, what the person wrote is there to review again.
+			render(form);
+			expect(amountField()).toHaveValue("15000");
+			expect(screen.getByText(/Todavía no está registrado/)).toBeVisible();
+		},
+	);
+
+	it("withdraws an open review when the page finds a debt in another currency", async () => {
+		const user = userEvent.setup();
+		const page = render(form);
+		await fill(user, "15000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(submit());
+		expect(await screen.findByRole("button", { name: "Registrar $15.000" })).toBeVisible();
+		page.rerender(blockedForm);
+		expect(screen.getByRole("alert")).toHaveTextContent("Hay gastos en otra moneda");
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
 
 	it("requires a fresh acknowledgement when only the duplicate and unapplied warnings change", async () => {
 		const user = userEvent.setup();
@@ -387,19 +514,37 @@ describe("transfer form", () => {
 
 	it("lets the person review and confirm a changed application without leaving the form", async () => {
 		const user = userEvent.setup();
-		await reviewApplication(user);
+		await reviewApplication(user, repeated);
 		mocks.applyTransfer.mockResolvedValueOnce(Err({ code: "TRANSFER_CHANGED" }));
 		mocks.previewApplication.mockResolvedValueOnce(
-			Ok({ amountMinor: 2_000, confirmationToken: "new", lines: [], unappliedAfterMinor: 1_000 }),
+			Ok({
+				amountMinor: 2_000,
+				confirmationToken: "new",
+				lines: allocate(repeated.slice(1), 2_000),
+				unappliedAfterMinor: 1_000,
+			}),
 		);
 		await confirmWithKeyboard(user, "Aplicar $3.000");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Cambió el reparto");
+		expect(screen.getByRole("listitem")).toHaveTextContent(/compra 2 /);
+		expect(screen.getByText(`Ya no paga: ${repeatedLabel(1)}.`)).toBeVisible();
 		expect(mocks.router.refresh).not.toHaveBeenCalled();
 		expect(mocks.applyTransfer).toHaveBeenCalledTimes(1);
 		mocks.applyTransfer.mockResolvedValueOnce(Ok({ transfer: { id: "paid" } }));
 		await confirmWithKeyboard(user, "Aplicar $2.000");
 		expect(mocks.applyTransfer).toHaveBeenLastCalledWith("paid", { confirmationToken: "new" });
 		expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=aplicada");
+	});
+
+	it("does not announce a new application when a retry finds an earlier one", async () => {
+		const user = userEvent.setup();
+		await reviewApplication(user);
+		mocks.applyTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+		await confirmWithKeyboard(user, "Aplicar $3.000");
+		expect(await screen.findByText(/Sin respuesta\./)).toBeVisible();
+		mocks.applyTransfer.mockResolvedValueOnce(Ok({ replayed: true, transfer: { id: "paid" } }));
+		await confirmWithKeyboard(user, "Aplicar $3.000");
+		expect(mocks.router.replace.mock.calls).toEqual([["/transfers/paid?aviso=ya-aplicada"]]);
 	});
 
 	it("does not carry entries to another account or household, or past an explicit restart", async () => {

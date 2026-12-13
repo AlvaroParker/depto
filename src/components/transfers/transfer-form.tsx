@@ -11,6 +11,7 @@ import {
 	UnappliedMoneyNotice,
 	UnsupportedCurrencyNotice,
 } from "@/components/transfers/notice";
+import { usePurchaseLabels } from "@/components/transfers/purchase-labels";
 import {
 	forgetTransferDraft,
 	keepTransferDraft,
@@ -57,6 +58,8 @@ interface TransferFormProps {
 	/** The current day in Chile when the page was rendered. */
 	today: string;
 	unapplied: UnappliedMoney | null;
+	/** A debt in another currency allows nothing new, only finding out what an attempt recorded. */
+	unsupportedCurrency?: boolean;
 }
 
 interface FieldErrors {
@@ -76,6 +79,8 @@ const FIELD_IDS: [keyof FieldErrors, string][] = [
 /** The amount or the selection is no longer possible. */
 const isUnpayable = ({ code }: TransferError) =>
 	code === INSUFFICIENT_BALANCE_CODE || code === SELECTION_UNAVAILABLE_CODE;
+
+const isUnsupported = ({ code }: TransferError) => code === UNSUPPORTED_PAYMENT_CURRENCY.code;
 
 const EMPTY_DRAFT: TransferDraft = {
 	amount: "",
@@ -120,6 +125,7 @@ export function TransferForm({
 	recipient,
 	today,
 	unapplied,
+	unsupportedCurrency = false,
 }: TransferFormProps) {
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
@@ -139,10 +145,26 @@ export function TransferForm({
 		null,
 	);
 	const [error, setError] = useState("");
-	const [unsupported, setUnsupported] = useState(false);
+	/** Which request the server refused because of a debt in another currency. */
+	const [unsupported, setUnsupported] = useState<"preview" | "record" | null>(null);
+	const blocked = unsupportedCurrency || unsupported !== null;
 	const [review, setReview] = useState<Reviewed | null>(null);
+	const { labelOf, purchases } = usePurchaseLabels(
+		expenses,
+		review?.lines,
+		initial.unanswered?.purchases,
+	);
 	/** The review that was rejected because the debt changed, and why. */
 	const [rejected, setRejected] = useState<{ lines: TransferLine[]; message: string } | null>(null);
+	const [wasUnsupported, setWasUnsupported] = useState(unsupportedCurrency);
+	if (unsupportedCurrency !== wasUnsupported) {
+		setWasUnsupported(unsupportedCurrency);
+		// A review from before the other currency appeared can no longer be confirmed.
+		if (unsupportedCurrency) {
+			setReview(null);
+			setRejected(null);
+		}
+	}
 	/** The transfer this form had already recorded with other data. */
 	const [conflict, setConflict] = useState<{ message: string; transferId?: string } | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
@@ -277,14 +299,18 @@ export function TransferForm({
 		moveFocus.current = "problem";
 		setReview(null);
 		setRejected(null);
+		setUnsupported(null);
 		setChecked(["amount", "expenses"]);
 		setRefusal({ field, message: failure.message });
 		startRefresh(() => router.refresh());
 	}
 
-	function showFailure(failure: TransferError) {
-		if (failure.code === UNSUPPORTED_PAYMENT_CURRENCY.code) setUnsupported(true);
-		else if (isUnpayable(failure)) backToFields(failure);
+	function showFailure(failure: TransferError, request: "preview" | "record") {
+		if (isUnsupported(failure)) {
+			setUnsupported(request);
+			setReview(null);
+			setRejected(null);
+		} else if (isUnpayable(failure)) backToFields(failure);
 		else setError(failure.message);
 	}
 
@@ -310,7 +336,7 @@ export function TransferForm({
 				moveFocus.current = "heading";
 				if (!recovered?.unanswered) setRecovered(undefined);
 				setReview({ ...result.val, expenseIds: selectedIds });
-			} else showFailure(result.val);
+			} else showFailure(result.val, "preview");
 		});
 	}
 
@@ -341,6 +367,7 @@ export function TransferForm({
 				paidToParticipantId: recipient.id,
 			},
 			file,
+			purchases,
 			review: reviewed,
 		});
 	}
@@ -367,7 +394,12 @@ export function TransferForm({
 			const failure = result.val;
 			gesture.reset();
 			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
-			if (failure.review || isUnpayable(failure) || failure.code === "TRANSFER_PROOF_NOT_SAVED")
+			if (
+				failure.review ||
+				isUnpayable(failure) ||
+				isUnsupported(failure) ||
+				failure.code === "TRANSFER_PROOF_NOT_SAVED"
+			)
 				keepAttempt(null);
 			if (!mounted.current) return;
 			setRecovered(unanswered.current ? saved : undefined);
@@ -382,8 +414,11 @@ export function TransferForm({
 				}
 				setRejected({ lines: attempt.review.lines, message: failure.message });
 				setReview({ ...failure.review, expenseIds });
+				setUnsupported(null);
+				// The other currency is gone, and the fields to go back to need the current expenses.
+				if (unsupportedCurrency) startRefresh(() => router.refresh());
 			} else if (failure.code === TRANSFER_CONFLICT_CODE) setConflict(failure);
-			else showFailure(failure);
+			else showFailure(failure, "record");
 		});
 	}
 
@@ -410,7 +445,6 @@ export function TransferForm({
 		router.refresh();
 	}
 
-	if (unsupported) return <UnsupportedCurrencyNotice />;
 	if (review || conflict) {
 		const paidIds = new Set(review?.lines.map(({ expenseId }) => expenseId));
 		return (
@@ -448,6 +482,7 @@ export function TransferForm({
 					<TransferReviewPanel
 						error={error}
 						file={file}
+						labelOf={labelOf}
 						onBack={editAgain}
 						onConfirm={(event) => {
 							if (gesture.accept(event)) confirm(review);
@@ -474,19 +509,22 @@ export function TransferForm({
 			<p role="status">
 				No supimos si tu último intento quedó registrado. Transferiste{" "}
 				<strong className="tabular-nums">{formatMoney(retry.input.amountMinor)}</strong> a{" "}
-				{recipient.name} el {formatExpenseDate(retry.input.paidOn)}
+				{retry.review.paidToParticipant.name} el {formatExpenseDate(retry.input.paidOn)}
 				{retry.file ? `, con el comprobante «${retry.file.name}»` : ", sin comprobante"}.
 			</p>
 			<p className="mt-2">
 				Si reintentas, usaremos los datos originales. Si ya se registró, verás la transferencia sin
 				duplicarla.
+				{blocked
+					? " Si no se registró, no podrás registrarla mientras haya gastos en otra moneda."
+					: null}
 			</p>
 			<div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
 				<Button disabled={pending || readingProof} onClick={() => record(retry)}>
 					Reintentar registro
 				</Button>
 				<Button disabled={pending || readingProof} onClick={startOver} variant="ghost">
-					{expenses.length ? "Empezar de nuevo" : "Descartar intento"}
+					{expenses.length && !blocked ? "Empezar de nuevo" : "Descartar intento"}
 				</Button>
 			</div>
 			{progress !== null ? (
@@ -501,6 +539,22 @@ export function TransferForm({
 			) : null}
 		</Notice>
 	) : null;
+
+	if (blocked) {
+		return (
+			<div className="grid gap-5">
+				{recovery}
+				{unsupported === "record" ? (
+					<Notice role="alert">
+						<p>No registramos esta transferencia.</p>
+						<p className="mt-2">{UNSUPPORTED_PAYMENT_CURRENCY.message}</p>
+					</Notice>
+				) : (
+					<UnsupportedCurrencyNotice />
+				)}
+			</div>
+		);
+	}
 
 	if (!expenses.length) {
 		return (
@@ -622,6 +676,7 @@ export function TransferForm({
 				disabled={pending}
 				error={errors.expenses}
 				expenses={expenses}
+				labelOf={labelOf}
 				onChange={choose}
 			/>
 			<div className="outline-none" id="transfer-proof-section" tabIndex={-1}>

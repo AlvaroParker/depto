@@ -2,6 +2,11 @@ import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { type MouseEventHandler, useEffect, useRef, useState } from "react";
 import { Notice, UnappliedMoneyNotice } from "@/components/transfers/notice";
+import {
+	joinLabels,
+	type LabelPurchase,
+	type Purchase,
+} from "@/components/transfers/purchase-labels";
 import { TransferLines } from "@/components/transfers/transfer-lines";
 import { Button } from "@/components/ui/button";
 import type { TransferLine, TransferReview } from "@/lib/types/transfer";
@@ -10,6 +15,7 @@ import { formatDateTime, formatExpenseDate, formatMoney } from "@/lib/util/forma
 interface TransferReviewPanelProps {
 	error: string;
 	file: File | null;
+	labelOf: LabelPurchase;
 	onBack: () => void;
 	onConfirm: MouseEventHandler<HTMLButtonElement>;
 	paidOn: string;
@@ -19,7 +25,7 @@ interface TransferReviewPanelProps {
 	rejected: { lines: TransferLine[]; message: string } | null;
 	review: TransferReview;
 	/** Chosen expenses that the amount does not reach. */
-	unreached: { expenseId: string; name: string }[];
+	unreached: Purchase[];
 }
 
 function Balance({ amountMinor, label }: { amountMinor: number; label: string }) {
@@ -35,6 +41,7 @@ function Balance({ amountMinor, label }: { amountMinor: number; label: string })
 export function TransferReviewPanel({
 	error,
 	file,
+	labelOf,
 	onBack,
 	onConfirm,
 	paidOn,
@@ -103,10 +110,15 @@ export function TransferReviewPanel({
 				<h3 className="mb-2 text-sm font-medium" id="transfer-lines-heading">
 					{lines.length === 1 ? "Paga este gasto" : "Paga estos gastos, en este orden"}
 				</h3>
-				<TransferLines lines={lines} paidOn={paidOn} previous={rejected?.lines ?? null} />
+				<TransferLines
+					labelOf={labelOf}
+					lines={lines}
+					paidOn={paidOn}
+					previous={rejected?.lines ?? null}
+				/>
 				{unreached.length ? (
 					<p className="text-pending-strong mt-2 text-sm leading-5 [overflow-wrap:anywhere]">
-						El monto no alcanza para: {unreached.map((expense) => expense.name).join(", ")}.
+						El monto no alcanza para: {joinLabels(unreached, labelOf)}.
 					</p>
 				) : null}
 				{later.length ? (

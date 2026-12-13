@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
+import { joinLabels, type LabelPurchase } from "@/components/transfers/purchase-labels";
 import type { TransferLine } from "@/lib/types/transfer";
-import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { formatMoney } from "@/lib/util/format";
 
 const VISIBLE_LINES = 8;
 
@@ -14,10 +15,13 @@ function changeLabel(line: TransferLine, before: TransferLine | undefined): stri
 
 function Line({
 	change,
+	detail,
 	later,
 	line,
 }: {
 	change: string | null;
+	/** The date, and which purchase of that day it is when there are several. */
+	detail: string;
 	/** The purchase is dated after the transfer. */
 	later: boolean;
 	line: TransferLine;
@@ -27,7 +31,7 @@ function Line({
 			<div className="min-w-0">
 				<p className="text-sm leading-5 font-medium [overflow-wrap:anywhere]">{line.name}</p>
 				<p className="text-ink-muted text-xs leading-5 tabular-nums">
-					{formatExpenseDate(line.expenseDate)} · debes {formatMoney(line.owedMinor)}
+					{detail} · debes {formatMoney(line.owedMinor)}
 				</p>
 				{later ? <p className="text-pending-strong text-xs leading-5">Compra posterior</p> : null}
 				{change ? <p className="text-warning-strong text-xs font-semibold">{change}</p> : null}
@@ -50,10 +54,12 @@ function Line({
 
 /** What a transfer pays, expense by expense, in order. */
 export function TransferLines({
+	labelOf,
 	lines,
 	paidOn,
 	previous = null,
 }: {
+	labelOf: LabelPurchase;
 	lines: TransferLine[];
 	/** The day of the transfer, to point out purchases made after it. */
 	paidOn?: string;
@@ -64,6 +70,7 @@ export function TransferLines({
 	const rows = lines.map((line) => (
 		<Line
 			change={previous && changeLabel(line, before.get(line.expenseId))}
+			detail={labelOf(line).detail}
 			key={line.expenseId}
 			later={paidOn !== undefined && line.expenseDate > paidOn}
 			line={line}
@@ -93,7 +100,7 @@ export function TransferLines({
 			) : null}
 			{removed.length ? (
 				<p className="text-ink-muted mt-2 text-sm leading-5 [overflow-wrap:anywhere]">
-					Ya no paga: {removed.map(({ name }) => name).join(", ")}.
+					Ya no paga: {joinLabels(removed, labelOf)}.
 				</p>
 			) : null}
 		</div>

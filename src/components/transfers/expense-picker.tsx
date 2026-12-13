@@ -2,11 +2,12 @@
 
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
+import type { LabelPurchase } from "@/components/transfers/purchase-labels";
 import { MAX_SELECTED_EXPENSES } from "@/lib/const/transfers";
 import type { PayableExpense } from "@/lib/util/allocate-transfer";
 import { allocateTransfer } from "@/lib/util/allocate-transfer";
 import { cn } from "@/lib/util/cn";
-import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { formatMoney } from "@/lib/util/format";
 
 export interface ExpenseChoice {
 	mode: "chosen" | "oldest";
@@ -22,6 +23,7 @@ interface ExpensePickerProps {
 	error?: string;
 	/** Oldest first. */
 	expenses: PayableExpense[];
+	labelOf: LabelPurchase;
 	onChange: (choice: ExpenseChoice) => void;
 }
 
@@ -38,27 +40,6 @@ const MODES = [
 	},
 ] as const;
 
-/** Number same-day purchases in the original list, independent of the payment order. */
-function purchaseLabels(expenses: PayableExpense[]) {
-	const names = new Map<string, number>();
-	const daily = new Map<string, number>();
-	const purchases = expenses.map(({ name, expenseDate, expenseId }) => {
-		const key = `${expenseDate}:${name}`;
-		const number = (daily.get(key) ?? 0) + 1;
-		daily.set(key, number);
-		names.set(name, (names.get(name) ?? 0) + 1);
-		return { name, expenseDate, expenseId, key, number };
-	});
-	return new Map(
-		purchases.map(({ name, expenseDate, expenseId, key, number }) => {
-			const date = formatExpenseDate(expenseDate);
-			const detail = daily.get(key) === 1 ? date : `${date}, compra ${number}`;
-			const label = names.get(name) === 1 ? name : `${name}, ${detail}`;
-			return [expenseId, { detail, label }];
-		}),
-	);
-}
-
 /** Chooses what a transfer pays: the oldest expenses, or some of them in a given order. */
 export function ExpensePicker({
 	amountMinor,
@@ -66,13 +47,13 @@ export function ExpensePicker({
 	disabled,
 	error,
 	expenses,
+	labelOf,
 	onChange,
 }: ExpensePickerProps) {
 	const [announcement, setAnnouncement] = useState("");
 	const moved = useRef<Element | null>(null);
 	const { mode } = choice;
 	const byId = new Map(expenses.map((expense) => [expense.expenseId, expense]));
-	const labels = purchaseLabels(mode === "chosen" ? expenses : []);
 	const chosen = choice.order.flatMap((id) => byId.get(id) ?? []);
 	/** Without the ones that are no longer owed, which cannot be seen or removed from the list. */
 	const order = chosen.map(({ expenseId }) => expenseId);
@@ -106,7 +87,7 @@ export function ExpensePicker({
 		// A key press has no click count. After a tap, scrolling would move the list under the finger.
 		if (event.detail === 0) moved.current = event.currentTarget.closest("li");
 		onChange({ mode, order: next });
-		const { label } = labels.get(chosen[index].expenseId)!;
+		const { label } = labelOf(chosen[index]);
 		setAnnouncement(`${label}, ahora ${target + 1} de ${chosen.length}.`);
 	}
 
@@ -151,7 +132,8 @@ export function ExpensePicker({
 						className="border-line divide-line max-h-96 divide-y overflow-y-auto overscroll-contain rounded-2xl border"
 						tabIndex={0}
 					>
-						{expenses.map(({ expenseId, name, remainingMinor }) => {
+						{expenses.map((expense) => {
+							const { expenseId, name, remainingMinor } = expense;
 							const position = order.indexOf(expenseId);
 							return (
 								<li key={expenseId}>
@@ -168,7 +150,7 @@ export function ExpensePicker({
 												{name}
 											</span>{" "}
 											<span className="text-ink-muted block text-xs leading-4">
-												{labels.get(expenseId)!.detail}
+												{labelOf(expense).detail}
 											</span>
 										</span>{" "}
 										<span className="text-sm font-semibold tabular-nums">
@@ -200,8 +182,9 @@ export function ExpensePicker({
 						aria-labelledby="transfer-order"
 						className="border-line divide-line divide-y border-y"
 					>
-						{chosen.map(({ expenseId }, index) => {
-							const { label } = labels.get(expenseId)!;
+						{chosen.map((expense, index) => {
+							const { expenseId } = expense;
+							const { label } = labelOf(expense);
 							const line = paid.get(expenseId);
 							return (
 								<li

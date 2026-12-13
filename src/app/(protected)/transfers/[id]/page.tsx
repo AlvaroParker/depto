@@ -11,6 +11,8 @@ export const metadata: Metadata = { title: "Transferencia" };
 const NOTICES: Record<string, string> = {
 	aplicada: "Aplicamos el dinero a los gastos que elegiste.",
 	registrada: "Transferencia registrada.",
+	"ya-aplicada":
+		"Un intento anterior ya había aplicado este dinero. Este intento no cambió nada. Revisa cómo está la transferencia ahora.",
 	"ya-registrada":
 		"Esta transferencia ya estaba registrada. No registramos otra ni cambiamos su comprobante.",
 };
@@ -36,7 +38,11 @@ export default async function TransferPage({
 				← Transferencias
 			</Link>
 			<TransferDetailView
-				initialStatus={(typeof aviso === "string" && NOTICES[aviso]) || ""}
+				initialStatus={
+					typeof aviso === "string" && Object.hasOwn(NOTICES, aviso)
+						? { message: NOTICES[aviso], informational: aviso.startsWith("ya-") }
+						: null
+				}
 				sent={result.val.debtorId === actor.participantId}
 				transfer={result.val}
 			/>
