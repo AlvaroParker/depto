@@ -594,21 +594,25 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
-	it("keeps foreign debts and the transfers behind them out of peso balances", async () => {
+	it("keeps foreign expenses and their transfers out of peso balances and spending reports", async () => {
 		const client = await connect();
 		await call(client, "create_expense", expenseInput());
-		const foreign = z
-			.object({ expense: ExpenseSchema })
-			.parse(
-				(await call(client, "create_expense", { ...expenseInput(), name: "Hotel" }))
-					.structuredContent,
-			).expense.id;
+		const hotel = await call(client, "create_expense", { ...expenseInput(), name: "Hotel" });
+		const foreign = z.object({ expense: ExpenseSchema }).parse(hotel.structuredContent).expense.id;
 		// Paid and reopened, so its transfer has money that no expense uses.
 		for (const status of ["paid", "pending"])
 			await call(client, "set_my_payment_status", { expenseId: foreign, status });
+		const paid = await call(client, "create_expense", {
+			...expenseInput(),
+			name: "Agua",
+			kindId: "kind-water",
+			expenseDate: "2026-08-31",
+			initialPaidParticipantIds: ["participant_alvaro"],
+		});
+		const settled = z.object({ expense: ExpenseSchema }).parse(paid.structuredContent).expense.id;
 		await bindings.database
-			.prepare("UPDATE expenses SET currency='USD' WHERE id=?")
-			.bind(foreign)
+			.prepare("UPDATE expenses SET currency='USD' WHERE id IN (?, ?)")
+			.bind(foreign, settled)
 			.run();
 
 		const breakdown = await call(client, "get_my_debt_breakdown", {
@@ -628,6 +632,57 @@ describe("Authenticated MCP SDK workflows", () => {
 			balance: {
 				amountOwedMinor: 1500,
 				debtsByParticipant: [{ amountOwedMinor: 1500, unsupportedCurrency: true }],
+			},
+		});
+
+		await insertTestUser(bindings.database, { id: "camila", participantId: "participant_camila" });
+		const creditor = await connect(["expenses:read"], "camila");
+		const period = { dateFrom: "2026-09-01", dateTo: "2026-09-30" };
+		const baseline = { dateFrom: "2026-08-01", dateTo: "2026-08-31" };
+		const range = { dateFrom: baseline.dateFrom, dateTo: period.dateTo };
+		for (const reader of [client, creditor]) {
+			const amounts = {
+				expenseCount: 1,
+				allocatedAmountMinor: 1500,
+				paidUpfrontAmountMinor: reader === creditor ? 3000 : 0,
+				pendingToPayAmountMinor: reader === creditor ? 0 : 1500,
+				pendingToReceiveAmountMinor: reader === creditor ? 1500 : 0,
+				reimbursedAmountMinor: 0,
+				receivedReimbursementsAmountMinor: 0,
+			};
+			const personal = await call(reader, "get_my_spending_report", range);
+			expect(personal.structuredContent).toMatchObject({
+				report: { ...amounts, categories: [{ kindId: "kind-other", ...amounts }] },
+			});
+		}
+		const foreignOnly = await call(creditor, "get_my_spending_report", baseline);
+		expect(foreignOnly.structuredContent).toMatchObject({
+			report: {
+				expenseCount: 0,
+				allocatedAmountMinor: 0,
+				paidUpfrontAmountMinor: 0,
+				receivedReimbursementsAmountMinor: 0,
+				categories: [],
+			},
+		});
+		const empty = { totalAmountMinor: 0, expenseCount: 0 };
+		const pesos = { totalAmountMinor: 3000, expenseCount: 1 };
+		const comparison = await call(client, "get_expense_comparison", { period, baseline });
+		expect(comparison.structuredContent).toMatchObject({
+			comparison: {
+				period: pesos,
+				baseline: empty,
+				categories: [{ kindId: "kind-other", periodAmountMinor: 3000, baselineAmountMinor: 0 }],
+			},
+		});
+		const trends = await call(client, "get_expense_trends", range);
+		expect(trends.structuredContent).toMatchObject({
+			trends: {
+				...pesos,
+				months: [
+					{ ...empty, categories: [] },
+					{ ...pesos, categories: [{ kindId: "kind-other", amountMinor: 3000, expenseCount: 1 }] },
+				],
 			},
 		});
 	});

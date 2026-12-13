@@ -36,7 +36,8 @@ function householdQuery(
 			 e.kind_id AS kindId, k.name AS kindName,
 			 SUM(e.amount_minor) AS amountMinor, COUNT(*) AS expenseCount
 			 FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id
-			 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
+			 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'
+			 AND e.expense_date >= ? AND e.expense_date <= ?
 			 AND (? IS NULL OR e.kind_id = ?) AND (? IS NULL OR e.paid_by_participant_id = ?)
 			 GROUP BY ${monthly ? "substr(e.expense_date, 1, 7)," : ""} e.kind_id
 			 ORDER BY ${monthly ? "month," : ""} amountMinor DESC, kindId`,
@@ -183,7 +184,8 @@ export function getMySpendingReport(
 				     SUM(remaining_minor) AS pending
 				   FROM expense_shares WHERE paid_to_participant_id = ? GROUP BY expense_id
 				 ) incoming ON incoming.expense_id = e.id
-				 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.expense_date >= ? AND e.expense_date <= ?
+				 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'
+				 AND e.expense_date >= ? AND e.expense_date <= ?
 				 AND (? IS NULL OR e.kind_id = ?)
 				 AND (e.paid_by_participant_id = ? OR own.id IS NOT NULL)
 				 GROUP BY e.kind_id ORDER BY allocatedAmountMinor DESC, kindId`,

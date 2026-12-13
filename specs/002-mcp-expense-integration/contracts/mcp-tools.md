@@ -258,8 +258,10 @@ Expense edits/deletions and receipt replacement/removal declare destructive beha
 The [spending-insights specification](../../003-mcp-spending-insights/spec.md) adds three
 tools. All three require `expenses:read` and are read-only,
 non-destructive, and idempotent. Inputs use inclusive `YYYY-MM-DD` **expense dates**,
-with ordered ranges spanning at most 60 calendar months. Monetary values are integer CLP;
-soft-deleted expenses are excluded. Unsafe integer aggregates return a business error.
+with ordered ranges spanning at most 60 calendar months. All three include only active CLP
+expenses. Personal reimbursement amounts reflect money currently applied to those expenses.
+Released payments do not count until they are applied again. Unsafe integer aggregates
+return a business error.
 
 Resolve relative dates using the user's timezone. Specify whether a comparison uses complete
 calendar months or month-to-date. Every period reports `dateFrom`, `dateTo`, `dayCount`, and
