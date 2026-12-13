@@ -40,6 +40,8 @@ const PARTIAL_BULK = confirmation(3, 900);
 /** Workers before the peso-only checks could pay expenses in two currencies together. */
 const MIXED_BULK = confirmation(2, 250);
 const PARTIAL_MIXED_BULK = confirmation(2, 75);
+const MIXED_REOPENED = confirmation(2, 3_050);
+const MIXED_AT = "2026-02-03T11:00:00.000Z";
 const ALVARO: MemberActor = {
 	householdId: TEST_HOUSEHOLD_ID,
 	participantId: "participant_alvaro",
@@ -81,6 +83,8 @@ const LEGACY: Record<string, LegacyShare> = {
 	mixed: { paidAt: PAID, partialMinor: 100, shareMinor: 500 },
 	owed: { paidAt: PAID, shareMinor: 500 },
 	reopened: { paidAt: PAID, shareMinor: 400 },
+	"split-clp": { shareMinor: 3_000 },
+	"split-usd": { currency: "USD", shareMinor: 50 },
 };
 
 describe("backfill of payments made before the transfer ledger", () => {
@@ -127,6 +131,29 @@ describe("backfill of payments made before the transfer ledger", () => {
 			});
 		for (const [id, share] of Object.entries(LEGACY)) await insertLegacyShare(id, share);
 		await database.batch([
+			// Only the share history still ties the reopened foreign expense to this bulk payment.
+			database
+				.prepare(
+					`INSERT INTO expense_history_actor (singleton, user_id, occurred_at, participant_id)
+					 VALUES (1, 'user_alvaro', ?, 'participant_alvaro')`,
+				)
+				.bind(MIXED_AT),
+			database
+				.prepare(
+					`UPDATE expense_shares SET status = 'paid', paid_at = ?, updated_at = ?,
+					 marked_by_user_id = 'user_alvaro', bulk_payment_id = ?, bulk_paid_minor = share_amount_minor
+					 WHERE expense_id IN ('split-clp', 'split-usd')`,
+				)
+				.bind(MIXED_AT, MIXED_AT, MIXED_REOPENED),
+			database.prepare("DELETE FROM expense_history_actor WHERE singleton = 1"),
+			database
+				.prepare(
+					`UPDATE expense_shares SET status = 'pending', paid_at = NULL, updated_at = ?,
+					 marked_by_user_id = NULL, bulk_payment_id = NULL, bulk_paid_minor = NULL
+					 WHERE expense_id = 'split-usd'`,
+				)
+				.bind(LATER),
+			database.prepare("UPDATE expenses SET deleted_at = ? WHERE id = 'split-usd'").bind(LATER),
 			// Both corrections left the original manual payment only in expense history.
 			database.prepare("DELETE FROM expense_shares WHERE id = 'share-owed'"),
 			database
@@ -333,6 +360,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			transfer("marked", 1_000, "mark"),
 			// Only what the mark added. The exact transfer had already paid the rest.
 			transfer("mixed", 400, "mark"),
+			transfer("split-clp", 3_000, "bulk", { ...unverified, at: MIXED_AT }),
 		]);
 		expect(await rows("SELECT * FROM expense_share_coverage WHERE uncovered_minor <> 0")).toEqual(
 			[],
@@ -540,6 +568,19 @@ describe("backfill of payments made before the transfer ledger", () => {
 	});
 
 	it("tells what was confirmed apart from what is still known of an older bulk payment", async () => {
+		const mixed = await findRecordedBulkPayment(
+			ALVARO,
+			"participant_camila",
+			MIXED_REOPENED,
+			database,
+		);
+		expect(mixed.unwrap()).toMatchObject({
+			amountPaidMinor: 3_050,
+			unsupportedCurrency: true,
+			recordedMinor: 3_000,
+			appliedMinor: 3_000,
+			unappliedMinor: 0,
+		});
 		const retry = async () =>
 			(
 				await findRecordedBulkPayment(ALVARO, "participant_camila", PARTIAL_BULK, database)
@@ -599,6 +640,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 			monto_original_clp: null,
 		});
 		expect(personal.find((row) => row.id === "exact")).toMatchObject({ monto_original_clp: 100 });
+		expect(personal.find((row) => row.monto_clp === 3_000)).toMatchObject({
+			monto_original_clp: null,
+		});
 
 		await setStatus("share-bulk-left", "pending", LATER);
 		const household = await exported("household");
@@ -637,6 +681,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			["bulk-old", 150, null],
 			["bulk-proof", 700, 1_200],
 			["foreign-left", 50, null],
+			["split-clp", 3_000, null],
 			["marked", 1_000, undefined],
 		] as const) {
 			const summary = byExpense.get(expense)!;
@@ -662,6 +707,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			[150, ["bulk-old"]],
 			[75, []],
 			[50, []],
+			[3_050, []],
 		];
 		for (const [amountMinor, expected] of warnings)
 			expect([amountMinor, (await similarTo(amountMinor, day)).similar]).toEqual([
@@ -669,6 +715,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 				expected.map((expense) => ({ id: id(expense), paidOn: null, recordedAt: PAID })),
 			]);
 		expect((await similarTo(900, "2026-02-04")).similar).toEqual([]);
+		expect((await similarTo(3_000, day)).similar).toEqual([
+			{ id: id("split-clp"), paidOn: null, recordedAt: MIXED_AT },
+		]);
 	});
 
 	it("finds a similar payment behind many newer ones without a date", async () => {

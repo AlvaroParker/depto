@@ -381,7 +381,7 @@ components:
         paidExpenseCount: { type: integer, minimum: 1 }
         unsupportedCurrency:
           type: boolean
-          description: If true, historical amounts include another currency. Do not display them as CLP.
+          description: If true, the confirmation may include another currency. Do not display its amounts as CLP.
         amountPaidMinor:
           type: integer
           minimum: 1

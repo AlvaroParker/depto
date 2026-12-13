@@ -247,7 +247,7 @@ export const PaymentSchema = z.object({
 		.boolean()
 		.optional()
 		.describe(
-			"true si el pago antiguo incluyó gastos en otra moneda. Sus montos mezclan monedas: no los presentes como pesos ni los sumes.",
+			"true si el pago antiguo pudo incluir gastos en otra moneda. No presentes los montos de esta confirmación como pesos ni los sumes.",
 		),
 	voidedAt: z.string().nullable().describe("Fecha en que se anuló el pago, o null."),
 });

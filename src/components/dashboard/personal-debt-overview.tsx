@@ -60,12 +60,12 @@ export function PersonalDebtOverview({
 	const [success, setSuccess] = useState("");
 
 	function showPaid(payment: BulkPaymentResponse) {
-		// Older payments could add up two currencies, so none of their amounts are pesos.
+		// An older confirmation could add up two currencies, even if only pesos remain.
 		const { unsupportedCurrency } = payment;
 		const paidExpenses = expenseCountLabel(payment.paidExpenseCount);
 		const { name } = payment.paidToParticipant;
 		const summary = unsupportedCurrency
-			? `${paidExpenses} a ${name}. Incluye gastos en otra moneda, así que no mostramos un total en pesos.`
+			? `${paidExpenses} a ${name}. Puede incluir gastos en otra moneda. No podemos confirmar el total en pesos.`
 			: `${paidExpenses} por ${formatMoney(payment.amountPaidMinor)} a ${name}.`;
 		const unknown =
 			payment.evidence !== "reconstructed_unverified"

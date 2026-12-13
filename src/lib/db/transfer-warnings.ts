@@ -1,4 +1,4 @@
-import { HAS_FOREIGN_ALLOCATION } from "./payment-currency";
+import { CLP_CONFIRMATION_KEY, HAS_FOREIGN_ALLOCATION } from "./payment-currency";
 
 /**
  * The same candidate set is checked at write time. ?1 household, ?2 debtor, ?3 creditor.
@@ -9,7 +9,7 @@ import { HAS_FOREIGN_ALLOCATION } from "./payment-currency";
  */
 export function similarCandidatesSql(amount: string, paidOn: string) {
 	return `SELECT id, paid_on AS paidOn, created_at AS recordedAt, amount_minor AS amountMinor,
-		       evidence, idempotency_key AS idempotencyKey
+		       evidence, ${CLP_CONFIRMATION_KEY} AS idempotencyKey
 		FROM reimbursements r
 		WHERE household_id = ?1 AND debtor_id = ?2 AND creditor_id = ?3
 		  AND (amount_minor = ${amount} OR evidence = 'reconstructed_unverified')

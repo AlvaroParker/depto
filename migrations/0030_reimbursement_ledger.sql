@@ -18,6 +18,10 @@ ALTER TABLE reimbursements ADD COLUMN source TEXT NOT NULL DEFAULT 'exact'
 ALTER TABLE reimbursements ADD COLUMN evidence TEXT NOT NULL DEFAULT 'recorded'
   CHECK (evidence IN ('recorded', 'reconstructed', 'reconstructed_unverified'));
 
+-- The confirmation may have counted another currency even when only pesos remain documented.
+ALTER TABLE reimbursements ADD COLUMN original_currency_uncertain INTEGER NOT NULL DEFAULT 0
+  CHECK (original_currency_uncertain IN (0, 1));
+
 -- The day the money moved, when someone stated it. created_at is only when it was recorded.
 ALTER TABLE reimbursements ADD COLUMN paid_on TEXT
   CHECK (paid_on IS NULL OR paid_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
@@ -218,6 +222,20 @@ WHERE s.status = 'paid' AND s.bulk_payment_id IS NOT NULL
 GROUP BY s.bulk_payment_id, s.marked_by_user_id, s.participant_id, s.paid_to_participant_id,
          e.household_id
 ON CONFLICT (user_id, idempotency_key) DO NOTHING;
+
+-- Older Workers marked a whole batch with the same actor and timestamp. Reopening a share
+-- erased its bulk ID, but not this event. A matching foreign share rules out displaying the
+-- confirmed sum as pesos. It neither adds to nor invalidates the surviving allocations.
+UPDATE reimbursements SET original_currency_uncertain = 1
+WHERE evidence = 'reconstructed_unverified'
+  AND (household_id, user_id, created_at, debtor_id, creditor_id) IN (
+    SELECT e.household_id, h.actor_user_id, h.occurred_at,
+           json_extract(h.after_json, '$.participantId'),
+           json_extract(h.after_json, '$.paidToParticipantId')
+    FROM expenses e JOIN expense_history h ON h.expense_id = e.id
+    WHERE e.currency <> 'CLP' AND h.action = 'share_updated'
+      AND json_extract(h.after_json, '$.status') = 'paid'
+  );
 
 INSERT INTO reimbursement_allocations
   (reimbursement_id, expense_id, share_id, amount_minor, remaining_minor, by_mark)

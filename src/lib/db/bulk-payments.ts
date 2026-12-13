@@ -145,7 +145,7 @@ export async function findRecordedBulkPayment(
 				        r.idempotency_key = ' bulk:' || ?6 AS proof_attached,
 				        r.amount_minor, r.evidence, r.voided_at,
 				        t.applied_minor, t.held_minor, t.unapplied_minor,
-				        ${HAS_FOREIGN_ALLOCATION} AS unsupported_currency
+				        r.original_currency_uncertain OR ${HAS_FOREIGN_ALLOCATION} AS unsupported_currency
 				 FROM reimbursements r
 				 JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 JOIN participants p ON p.id = r.creditor_id

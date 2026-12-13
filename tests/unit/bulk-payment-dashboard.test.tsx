@@ -210,7 +210,7 @@ describe("bulk payment dashboard", () => {
 		await user.keyboard("{Enter}");
 
 		const status = await screen.findByRole("status");
-		expect(status).toHaveTextContent("2 gastos a Camila. Incluye gastos en otra moneda");
+		expect(status).toHaveTextContent("2 gastos a Camila. Puede incluir gastos en otra moneda");
 		expect(status).not.toHaveTextContent("$");
 	});
 

@@ -61,13 +61,14 @@ export function parseBulkPaymentConfirmation(
 const BULK_TRANSFER_KEY_PATTERN = /^ bulk:(.+?)(?:\.proof)?$/;
 
 /**
- * The total confirmed for a bulk payment, read from its transfer's key. Null when the key predates
- * confirmations with a total, or claims less than the `recordedMinor` that is still known.
+ * The total confirmed for a bulk payment. Null when its currency is uncertain, the key predates
+ * confirmations with a total, or it claims less than the `recordedMinor` that is still known.
  */
 export function confirmedBulkTransferAmount(
-	idempotencyKey: string,
+	idempotencyKey: string | null,
 	recordedMinor: number,
 ): number | null {
+	if (!idempotencyKey) return null;
 	const confirmation = BULK_TRANSFER_KEY_PATTERN.exec(idempotencyKey)?.[1];
 	const confirmed = confirmation ? parseBulkPaymentConfirmation(confirmation) : null;
 	return confirmed &&

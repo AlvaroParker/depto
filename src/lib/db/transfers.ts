@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db/bindings";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import {
+	CLP_CONFIRMATION_KEY,
 	HAS_FOREIGN_ALLOCATION,
 	HAS_FOREIGN_DEBT,
 	hasForeignDebtSql,
@@ -71,7 +72,7 @@ interface TransferRow {
 	evidence: Transfer["evidence"];
 	heldMinor: number;
 	id: string;
-	idempotencyKey: string;
+	idempotencyKey: string | null;
 	paidOn: string | null;
 	recordedAt: string;
 	recordedByUserId: string;
@@ -113,7 +114,7 @@ export async function readTransferSnapshot(
 			.prepare(
 				`SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
 				        r.amount_minor AS amountMinor, r.source, r.evidence, r.paid_on AS paidOn,
-				        r.idempotency_key AS idempotencyKey,
+				        ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 				        r.created_at AS recordedAt, r.user_id AS recordedByUserId,
 				        r.voided_at AS voidedAt, r.voided_by_user_id AS voidedByUserId,
 				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor,

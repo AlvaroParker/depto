@@ -769,7 +769,7 @@ function alreadyRecordedMessage(
 				: ` Se confirmó por ${formatMoney(amountPaidMinor)}, pero solo conservamos el registro de ${formatMoney(recordedMinor)}. No sabemos qué pasó con el resto.`
 			: "";
 	const currency = unsupportedCurrency
-		? " Incluye gastos en otra moneda, así que sus montos no son pesos."
+		? " Puede incluir gastos en otra moneda. No podemos confirmar el total en pesos."
 		: "";
 	const details = `${currency}${unknown}${since}`;
 	return `Este pago ya estaba registrado.${details}${details ? " No registramos uno nuevo." : ""}`;

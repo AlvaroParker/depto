@@ -2,6 +2,7 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
 import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
@@ -158,7 +159,7 @@ const tables = {
 		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
 		t.applied_minor AS aplicado_clp, t.held_minor AS retenido_clp, t.unapplied_minor AS sin_aplicar_clp,
 		r.voided_at AS anulada, voider.id AS anulada_por,
-		CASE WHEN r.evidence = 'reconstructed_unverified' THEN r.idempotency_key END AS confirmationKey
+		${CLP_CONFIRMATION_KEY} AS confirmationKey
 		FROM selected_transfers r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 		LEFT JOIN participants recorder ON recorder.household_id = r.household_id AND recorder.user_id = r.user_id
 		LEFT JOIN participants voider ON voider.household_id = r.household_id AND voider.user_id = r.voided_by_user_id
@@ -285,8 +286,11 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		data.transferencias = data.transferencias.map(({ confirmationKey, ...row }) => ({
 			...row,
 			monto_original_clp:
-				typeof confirmationKey === "string"
-					? confirmedBulkTransferAmount(confirmationKey, Number(row.monto_clp))
+				row.evidencia === "reconstructed_unverified"
+					? confirmedBulkTransferAmount(
+							typeof confirmationKey === "string" ? confirmationKey : null,
+							Number(row.monto_clp),
+						)
 					: row.monto_clp,
 		}));
 		data.comprobantes = history.results;

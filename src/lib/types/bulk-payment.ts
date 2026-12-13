@@ -59,8 +59,8 @@ export interface BulkPaymentResponse {
 	/** The part of `recordedMinor` that no expense uses, after it was reopened or recalculated. */
 	unappliedMinor: number;
 	/**
-	 * True when an older payment also covered expenses in another currency. Its amounts add up
-	 * different currencies, so none of them can be shown as pesos.
+	 * True when an older confirmation may have added up more than one currency. Do not
+	 * interpret its amounts as pesos. The transfer detail shows the documented allocations.
 	 */
 	unsupportedCurrency?: boolean;
 	/** When the payment was voided because the transfer never happened. */

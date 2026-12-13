@@ -10,7 +10,7 @@ import {
 	type ParticipantRoster,
 	readParticipantNames,
 } from "@/lib/db/participants";
-import { HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
+import { CLP_CONFIRMATION_KEY, HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import { similarCandidatesSql } from "@/lib/db/transfer-warnings";
 import { listUnappliedTransfers, originalAmount, readTransferSnapshot } from "@/lib/db/transfers";
@@ -63,7 +63,7 @@ type SummaryRow = Omit<
 	evidence: Transfer["evidence"];
 	expenseNames: string;
 	hasProof: number;
-	idempotencyKey: string;
+	idempotencyKey: string | null;
 	sent: number;
 	unsupportedCurrency: number;
 };
@@ -83,12 +83,13 @@ export async function listTransfers(
 				.prepare(
 					`WITH listed AS (
 					   SELECT r.*, t.held_minor, t.unapplied_minor,
+					          ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 					          ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency ${LISTED_TRANSFERS}
 					   ORDER BY r.created_at DESC, r.id LIMIT ?4 OFFSET ?5
 					 )
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
 					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
-					        l.evidence, l.idempotency_key AS idempotencyKey,
+					        l.evidence, l.idempotencyKey,
 					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
 					        l.debtor_id = ?2 AS sent,
 					        CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END AS counterpartyId,
@@ -275,7 +276,7 @@ export async function findSimilarTransfers(
 				SimilarTransfer & {
 					amountMinor: number;
 					evidence: Transfer["evidence"];
-					idempotencyKey: string;
+					idempotencyKey: string | null;
 				}
 			>();
 		const from = input.paidOn ?? addDays(santiagoDate(), -SIMILAR_WITHIN_DAYS);
