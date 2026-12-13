@@ -2,7 +2,7 @@
 
 import { LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ExpenseChoice, ExpensePicker } from "@/components/transfers/expense-picker";
 import { Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { TransferLines } from "@/components/transfers/transfer-lines";
@@ -15,21 +15,22 @@ import type { TransferApplicationPreview } from "@/lib/types/transfer";
 import type { PayableExpense } from "@/lib/util/allocate-transfer";
 import { formatMoney } from "@/lib/util/format";
 
-type Review = TransferApplicationPreview & { confirmationToken: string };
+type Review = TransferApplicationPreview & { confirmationToken: string; expenseIds?: string[] };
 
-/** Uses money that was already transferred to pay expenses that are pending now. */
-export function TransferApplicationForm({
-	expenses,
-	recipientName,
-	transferId,
-	unappliedMinor,
-}: {
+interface ApplicationProps {
 	/** What is owed to the recipient, oldest first. */
 	expenses: PayableExpense[];
 	recipientName: string;
 	transferId: string;
 	unappliedMinor: number;
-}) {
+}
+
+/** Only a different transfer starts over. A refreshed balance keeps the person's review. */
+export function TransferApplicationForm(props: ApplicationProps) {
+	return <Application key={props.transferId} {...props} />;
+}
+
+function Application({ expenses, recipientName, transferId, unappliedMinor }: ApplicationProps) {
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
 	const [choice, setChoice] = useState<ExpenseChoice>({ mode: "oldest", order: [] });
@@ -38,8 +39,8 @@ export function TransferApplicationForm({
 	const [unsupported, setUnsupported] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
 	const [rejected, setRejected] = useState<{ message: string; previous: Review } | null>(null);
-	const [pending, startTransition] = useTransition();
-	const busy = useRef(false);
+	const [pending, setPending] = useState(false);
+	const request = useRef<symbol | null>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const notice = useRef<HTMLDivElement>(null);
 	const stepChanged = useRef(false);
@@ -59,17 +60,29 @@ export function TransferApplicationForm({
 		if (rejected) notice.current?.focus();
 	}, [rejected]);
 
-	function run(action: () => Promise<void>) {
-		if (busy.current) return;
-		busy.current = true;
+	// Back can leave either the application or its follow-up preview in flight.
+	useLayoutEffect(
+		() => () => {
+			request.current = null;
+		},
+		[],
+	);
+
+	async function run(action: (current: () => boolean) => Promise<void>) {
+		if (request.current) return;
+		const id = Symbol();
+		const url = window.location.href;
+		request.current = id;
+		setPending(true);
 		setError("");
-		startTransition(async () => {
-			try {
-				await action();
-			} finally {
-				busy.current = false;
+		try {
+			await action(() => request.current === id && window.location.href === url);
+		} finally {
+			if (request.current === id) {
+				request.current = null;
+				setPending(false);
 			}
-		});
+		}
 	}
 
 	function showFields(message = "") {
@@ -81,26 +94,40 @@ export function TransferApplicationForm({
 	}
 
 	/** Loads what the money would pay now. After a rejection, `previous` shows what is different. */
-	async function load(previous: { message: string; review: Review } | null) {
-		const result = await previewApplication(transferId, selectedIds);
+	async function load(current: () => boolean, previous: Review | null) {
+		const expenseIds = previous ? previous.expenseIds : selectedIds;
+		const result = await previewApplication(transferId, expenseIds);
+		if (!current()) return;
 		if (result.err) {
 			if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) setUnsupported(true);
 			else setError(result.val.message);
 			return;
 		}
-		const { confirmationToken } = result.val;
+		const { amountMinor, confirmationToken, unappliedAfterMinor } = result.val;
+		const available = amountMinor + unappliedAfterMinor;
 		if (confirmationToken === null) {
 			showFields(
-				selectedIds
-					? "Uno de los gastos que elegiste ya no está pendiente. Revisa la selección."
-					: "No hay gastos pendientes que pagar con este dinero.",
+				!available
+					? "Esta transferencia ya no tiene dinero disponible para aplicar."
+					: expenseIds
+						? "Uno de los gastos que elegiste ya no está pendiente. Revisa la selección."
+						: "No hay gastos pendientes que pagar con este dinero.",
 			);
 			router.refresh();
 			return;
 		}
-		setRejected(previous && { message: previous.message, previous: previous.review });
+		if (available !== unappliedMinor) router.refresh();
+		setRejected(
+			previous && {
+				message:
+					available === previous.amountMinor + previous.unappliedAfterMinor
+						? "Cambió el reparto entre los gastos. No aplicamos el dinero."
+						: "Cambió el saldo disponible de la transferencia. No aplicamos el dinero.",
+				previous,
+			},
+		);
 		if (!previous) stepChanged.current = true;
-		setReview({ ...result.val, confirmationToken });
+		setReview({ ...result.val, confirmationToken, expenseIds });
 	}
 
 	function submitFields(event: FormEvent) {
@@ -110,22 +137,23 @@ export function TransferApplicationForm({
 			return;
 		}
 		setSelectionError("");
-		run(() => load(null));
+		void run((current) => load(current, null));
 	}
 
 	function apply(reviewed: Review) {
-		run(async () => {
+		void run(async (current) => {
 			const result = await applyTransfer(transferId, {
 				confirmationToken: reviewed.confirmationToken,
-				expenseIds: selectedIds,
+				expenseIds: reviewed.expenseIds,
 			});
+			if (!current()) return;
 			if (result.ok) {
 				router.replace(`/transfers/${encodeURIComponent(transferId)}?aviso=aplicada`);
 				router.refresh();
 			} else if (result.val.code === UNSUPPORTED_PAYMENT_CURRENCY.code) {
 				setUnsupported(true);
 			} else if (result.val.code === TRANSFER_CHANGED_CODE) {
-				await load({ message: result.val.message, review: reviewed });
+				await load(current, reviewed);
 			} else setError(`${result.val.message} Reintentar no aplicará el dinero dos veces.`);
 		});
 	}

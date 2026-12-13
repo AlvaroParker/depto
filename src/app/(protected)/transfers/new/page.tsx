@@ -3,12 +3,11 @@ import { CheckCircle2, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
-import { TransferForm } from "@/components/transfers/transfer-form";
+import { TransferForm, UnansweredTransfers } from "@/components/transfers/transfer-form";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { findBankTransferDetails } from "@/lib/db/bank-accounts";
 import { getDashboardSummary } from "@/lib/db/dashboard";
-import { findUnappliedMoney } from "@/lib/db/transfer-history";
 import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import type { SessionActor } from "@/lib/types/actor";
 import { santiagoDate } from "@/lib/util/calendar";
@@ -72,41 +71,29 @@ async function RecipientChoice({ actor }: { actor: SessionActor }) {
 }
 
 async function TransferTo({ actor, recipientId }: { actor: SessionActor; recipientId: string }) {
-	const [debt, bankTransferDetails, unapplied] = await Promise.all([
+	const [debt, bankTransferDetails] = await Promise.all([
 		previewActorBulkPayment(recipientId, actor),
 		findBankTransferDetails(actor.householdId, recipientId),
-		findUnappliedMoney(actor),
 	]);
-	if (debt.err || bankTransferDetails.err || unapplied.err) throw new Error("Could not load debt.");
+	if (debt.err || bankTransferDetails.err) throw new Error("Could not load debt.");
 	if (debt.val.kind === "unsupported_currency") return <UnsupportedCurrencyNotice />;
 	if (debt.val.kind !== "preview") notFound();
-	const { obligations, paidToParticipant } = debt.val.preview;
-	if (!obligations.length) {
-		return (
-			<EmptyState
-				action={
-					<Link
-						className="border-line-strong bg-paper inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-semibold"
-						href="/transfers"
-					>
-						Ver transferencias
-					</Link>
-				}
-				description="Si ya registraste lo que transferiste, lo encuentras en tus transferencias."
-				icon={CheckCircle2}
-				title={`No le debes nada a ${paidToParticipant.name}`}
-			/>
-		);
-	}
+	const { obligations, paidToParticipant, unapplied } = debt.val.preview;
 	return (
-		<section className="border-line bg-paper shadow-card min-w-0 rounded-[1.75rem] border p-5 sm:p-8">
+		<section
+			className={
+				obligations.length
+					? "border-line bg-paper shadow-card min-w-0 rounded-[1.75rem] border p-5 sm:p-8"
+					: undefined
+			}
+		>
 			<TransferForm
 				bankTransferDetails={bankTransferDetails.val}
 				expenses={obligations.toReversed()}
 				key={paidToParticipant.id}
 				recipient={{ id: paidToParticipant.id, name: paidToParticipant.name }}
 				today={santiagoDate()}
-				unapplied={unapplied.val[paidToParticipant.id] ?? null}
+				unapplied={unapplied}
 			/>
 		</section>
 	);
@@ -140,7 +127,10 @@ export default async function NewTransferPage({
 			{recipientId ? (
 				<TransferTo actor={actor} recipientId={recipientId} />
 			) : (
-				<RecipientChoice actor={actor} />
+				<>
+					<UnansweredTransfers />
+					<RecipientChoice actor={actor} />
+				</>
 			)}
 		</main>
 	);

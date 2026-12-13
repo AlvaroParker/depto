@@ -44,7 +44,9 @@ export function TransferReviewPanel({
 	review,
 	unreached,
 }: TransferReviewPanelProps) {
-	const [confirmed, setConfirmed] = useState(false);
+	// Acknowledgement belongs only to the review the person actually saw.
+	const [acknowledged, setAcknowledged] = useState<TransferReview | null>(null);
+	const confirmed = acknowledged === review;
 	const notice = useRef<HTMLDivElement>(null);
 	const { amountMinor, lines, paidToParticipant, similar, unapplied } = review;
 	const { name } = paidToParticipant;
@@ -138,7 +140,7 @@ export function TransferReviewPanel({
 							checked={confirmed}
 							className="accent-accent size-5 outline-none"
 							disabled={pending}
-							onChange={(event) => setConfirmed(event.target.checked)}
+							onChange={(event) => setAcknowledged(event.target.checked ? review : null)}
 							type="checkbox"
 						/>
 						<span>

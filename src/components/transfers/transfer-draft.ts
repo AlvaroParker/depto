@@ -3,6 +3,15 @@
 import { useEffect } from "react";
 import type { ExpenseChoice } from "@/components/transfers/expense-picker";
 import { householdRequestHeaders } from "@/lib/api/household-header";
+import type { recordTransfer } from "@/lib/api/transfers";
+import type { TransferReview } from "@/lib/types/transfer";
+
+/** Keep the confirmed request separate from fields that can still be edited or filtered. */
+export interface TransferAttempt {
+	input: Parameters<typeof recordTransfer>[0];
+	file: File | null;
+	review: TransferReview;
+}
 
 /** A transfer that is not recorded yet, as far as this tab knows. */
 export interface TransferDraft {
@@ -13,7 +22,7 @@ export interface TransferDraft {
 	idempotencyKey: string | null;
 	paidOn: string;
 	/** An attempt got no answer, so it may already be recorded. */
-	unanswered: boolean;
+	unanswered: TransferAttempt | null;
 }
 
 /**
@@ -30,6 +39,13 @@ const draftKey = (recipientId: string) => JSON.stringify([householdRequestHeader
 
 export function readTransferDraft(recipientId: string): TransferDraft | undefined {
 	return drafts.get(draftKey(recipientId));
+}
+
+/** A settled recipient may no longer appear among the people owed money. */
+export function unansweredTransfers(): TransferAttempt[] {
+	return Array.from(drafts).flatMap(([key, { unanswered }]) =>
+		unanswered && key === draftKey(unanswered.input.paidToParticipantId) ? [unanswered] : [],
+	);
 }
 
 export function keepTransferDraft(recipientId: string, draft: TransferDraft): void {

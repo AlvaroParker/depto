@@ -161,12 +161,17 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	await expect(page.getByRole("main").getByRole("alert")).toContainText(
 		"No pudimos confirmar el registro",
 	);
-	await record.click();
+	// The current debt is only $6.000. The original $7.000 and its file must still be
+	// recoverable, even though that amount would be refused for a new payment.
+	await page.goBack();
+	await expect(page).toHaveURL("/");
+	await page.goForward();
+	await page.getByRole("button", { name: "Reintentar registro" }).click();
 
-	await expect(page.getByRole("status")).toContainText("ya estaba registrada");
 	await expect(page.getByRole("heading", { name: /Transferiste a Trinidad/ })).toContainText(
 		"$7.000",
 	);
+	await expect(page.getByRole("status")).toContainText("ya estaba registrada");
 	const detailUrl = page.url();
 	const proofUrl = await page
 		.getByRole("link", { name: /Ver comprobante transferencia\.png/ })

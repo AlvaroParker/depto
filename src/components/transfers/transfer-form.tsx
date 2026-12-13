@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle } from "lucide-react";
+import { CheckCircle2, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
@@ -15,11 +15,14 @@ import {
 	forgetTransferDraft,
 	keepTransferDraft,
 	readTransferDraft,
+	type TransferAttempt,
 	type TransferDraft,
+	unansweredTransfers,
 } from "@/components/transfers/transfer-draft";
 import { TransferReviewPanel } from "@/components/transfers/transfer-review-panel";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import { Field } from "@/components/ui/field";
 import { previewTransfer, recordTransfer } from "@/lib/api/transfers";
@@ -42,7 +45,9 @@ import type { PayableExpense } from "@/lib/util/allocate-transfer";
 import { paymentProofFileError } from "@/lib/util/attachment-file";
 import { addDays, santiagoDate } from "@/lib/util/calendar";
 import { parseClpAmount } from "@/lib/util/clp-input";
-import { expenseCountLabel, formatMoney } from "@/lib/util/format";
+import { expenseCountLabel, formatExpenseDate, formatMoney } from "@/lib/util/format";
+
+type Reviewed = TransferReview & { expenseIds?: string[] };
 
 interface TransferFormProps {
 	bankTransferDetails: BankTransferDetails | null;
@@ -78,11 +83,35 @@ const EMPTY_DRAFT: TransferDraft = {
 	file: null,
 	idempotencyKey: null,
 	paidOn: "",
-	unanswered: false,
+	unanswered: null,
 };
 
 const total = (expenses: PayableExpense[]) =>
 	expenses.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
+
+/** Keep a way back to a pending registration even after it settled the last expense. */
+export function UnansweredTransfers() {
+	const [attempts] = useState(unansweredTransfers);
+	if (!attempts.length) return null;
+	return (
+		<Notice className="mb-5">
+			<p>Hay registros sin confirmar. Revisa cada transferencia antes de volver a ingresarla.</p>
+			<ul>
+				{attempts.map(({ input, review }) => (
+					<li key={input.paidToParticipantId}>
+						<Link
+							className="text-warning-strong inline-flex min-h-11 items-center font-semibold tabular-nums underline underline-offset-4"
+							href={`/transfers/new?to=${encodeURIComponent(input.paidToParticipantId)}`}
+						>
+							Revisar {formatMoney(input.amountMinor)} a {review.paidToParticipant.name} del{" "}
+							{formatExpenseDate(input.paidOn)}
+						</Link>
+					</li>
+				))}
+			</ul>
+		</Notice>
+	);
+}
 
 /** Records a transfer that already happened: first what it was, then a review of what it pays. */
 export function TransferForm({
@@ -95,7 +124,7 @@ export function TransferForm({
 	const router = useRouter();
 	const gesture = useConfirmationGesture();
 	const [draft] = useState(() => readTransferDraft(recipient.id));
-	/** What the form opened with, until the person discards it. */
+	/** A draft or unanswered attempt the person can still recover. */
 	const [recovered, setRecovered] = useState(draft);
 	const initial = draft ?? EMPTY_DRAFT;
 	const [amount, setAmount] = useState(initial.amount);
@@ -111,7 +140,7 @@ export function TransferForm({
 	);
 	const [error, setError] = useState("");
 	const [unsupported, setUnsupported] = useState(false);
-	const [review, setReview] = useState<TransferReview | null>(null);
+	const [review, setReview] = useState<Reviewed | null>(null);
 	/** The review that was rejected because the debt changed, and why. */
 	const [rejected, setRejected] = useState<{ lines: TransferLine[]; message: string } | null>(null);
 	/** The transfer this form had already recorded with other data. */
@@ -276,68 +305,83 @@ export function TransferForm({
 				paidOn,
 				paidToParticipantId: recipient.id,
 			});
+			if (!mounted.current) return;
 			if (result.ok) {
 				moveFocus.current = "heading";
-				setRecovered(undefined);
-				setReview(result.val);
+				if (!recovered?.unanswered) setRecovered(undefined);
+				setReview({ ...result.val, expenseIds: selectedIds });
 			} else showFailure(result.val);
 		});
 	}
 
 	/** Leaving while the request runs must not lose the key that keeps it from being repeated. */
-	function keepAttempt(noAnswerYet: boolean) {
-		unanswered.current = noAnswerYet;
-		const attempt = {
+	function keepAttempt(attempt: TransferAttempt | null) {
+		unanswered.current = attempt;
+		const saved = {
 			amount,
 			choice,
 			file,
 			idempotencyKey: idempotencyKey.current,
 			paidOn,
-			unanswered: noAnswerYet,
+			unanswered: attempt,
 		};
-		keepTransferDraft(recipient.id, attempt);
-		return attempt;
+		keepTransferDraft(recipient.id, saved);
+		return saved;
 	}
 
-	function record(reviewed: TransferReview) {
+	function confirm(reviewed: Reviewed) {
+		idempotencyKey.current ??= crypto.randomUUID();
+		record({
+			input: {
+				amountMinor: reviewed.amountMinor,
+				confirmationToken: reviewed.confirmationToken,
+				expenseIds: reviewed.expenseIds,
+				idempotencyKey: idempotencyKey.current,
+				paidOn,
+				paidToParticipantId: recipient.id,
+			},
+			file,
+			review: reviewed,
+		});
+	}
+
+	function record(attempt: TransferAttempt) {
 		run(async () => {
-			idempotencyKey.current ??= crypto.randomUUID();
-			const attempt = keepAttempt(true);
-			const result = await recordTransfer(
-				{
-					amountMinor: reviewed.amountMinor,
-					confirmationToken: reviewed.confirmationToken,
-					expenseIds: selectedIds,
-					idempotencyKey: idempotencyKey.current,
-					paidOn,
-					paidToParticipantId: recipient.id,
-				},
-				file,
-				setProgress,
-			);
+			const saved = keepAttempt(attempt);
+			const result = await recordTransfer(attempt.input, attempt.file, setProgress);
 			setProgress(null);
 			// Back can reopen this recipient with the same payment key. Only the form
 			// that still owns the saved fields may replace or clear them.
-			if (readTransferDraft(recipient.id) !== attempt) return;
+			if (readTransferDraft(recipient.id) !== saved) return;
 			if (result.ok) {
 				const { payment, replayed } = result.val;
 				forgetTransferDraft(recipient.id);
 				// Whoever went back while it was being saved is already somewhere else.
-				if (mounted.current)
-					router.replace(
-						`/transfers/${encodeURIComponent(payment.id)}?aviso=${replayed ? "ya-registrada" : "registrada"}`,
-					);
+				if (!mounted.current) return;
+				router.replace(
+					`/transfers/${encodeURIComponent(payment.id)}?aviso=${replayed ? "ya-registrada" : "registrada"}`,
+				);
 				router.refresh();
 				return;
 			}
 			const failure = result.val;
 			gesture.reset();
 			// The server looks for an earlier attempt first, so these mean that nothing was recorded.
-			if (failure.review || isUnpayable(failure)) keepAttempt(false);
+			if (failure.review || isUnpayable(failure) || failure.code === "TRANSFER_PROOF_NOT_SAVED")
+				keepAttempt(null);
 			if (!mounted.current) return;
+			setRecovered(unanswered.current ? saved : undefined);
 			if (failure.review) {
-				setRejected({ lines: reviewed.lines, message: failure.message });
-				setReview(failure.review);
+				const { expenseIds, amountMinor, paidOn } = attempt.input;
+				// The person may have edited the fields before retrying the original request.
+				if (!review) {
+					setAmount(String(amountMinor));
+					setChoice(expenseIds ? { mode: "chosen", order: expenseIds } : EMPTY_DRAFT.choice);
+					setPaidOn(paidOn);
+					setFile(attempt.file);
+				}
+				setRejected({ lines: attempt.review.lines, message: failure.message });
+				setReview({ ...failure.review, expenseIds });
 			} else if (failure.code === TRANSFER_CONFLICT_CODE) setConflict(failure);
 			else showFailure(failure);
 		});
@@ -353,7 +397,7 @@ export function TransferForm({
 
 	function startOver() {
 		idempotencyKey.current = null;
-		unanswered.current = false;
+		unanswered.current = null;
 		forgetTransferDraft(recipient.id);
 		setRecovered(undefined);
 		setAmount("");
@@ -367,8 +411,8 @@ export function TransferForm({
 	}
 
 	if (unsupported) return <UnsupportedCurrencyNotice />;
-	if (review) {
-		const paidIds = new Set(review.lines.map(({ expenseId }) => expenseId));
+	if (review || conflict) {
+		const paidIds = new Set(review?.lines.map(({ expenseId }) => expenseId));
 		return (
 			<section aria-labelledby="transfer-step">
 				<h2
@@ -400,15 +444,13 @@ export function TransferForm({
 							</button>
 						</div>
 					</Notice>
-				) : (
+				) : review ? (
 					<TransferReviewPanel
 						error={error}
 						file={file}
-						// A changed review asks again for every confirmation.
-						key={review.confirmationToken}
 						onBack={editAgain}
 						onConfirm={(event) => {
-							if (gesture.accept(event)) record(review);
+							if (gesture.accept(event)) confirm(review);
 						}}
 						paidOn={paidOn}
 						pending={pending}
@@ -421,8 +463,65 @@ export function TransferForm({
 								: []
 						}
 					/>
-				)}
+				) : null}
 			</section>
+		);
+	}
+
+	const retry = recovered?.unanswered;
+	const recovery = retry ? (
+		<Notice>
+			<p role="status">
+				No supimos si tu último intento quedó registrado. Transferiste{" "}
+				<strong className="tabular-nums">{formatMoney(retry.input.amountMinor)}</strong> a{" "}
+				{recipient.name} el {formatExpenseDate(retry.input.paidOn)}
+				{retry.file ? `, con el comprobante «${retry.file.name}»` : ", sin comprobante"}.
+			</p>
+			<p className="mt-2">
+				Si reintentas, usaremos los datos originales. Si ya se registró, verás la transferencia sin
+				duplicarla.
+			</p>
+			<div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+				<Button disabled={pending || readingProof} onClick={() => record(retry)}>
+					Reintentar registro
+				</Button>
+				<Button disabled={pending || readingProof} onClick={startOver} variant="ghost">
+					{expenses.length ? "Empezar de nuevo" : "Descartar intento"}
+				</Button>
+			</div>
+			{progress !== null ? (
+				<p className="mt-2 tabular-nums" role="status">
+					{progress < 100 ? `Subiendo comprobante ${progress}%` : "Guardando el registro…"}
+				</p>
+			) : null}
+			{error ? (
+				<p className="text-danger mt-2" role="alert">
+					{error}
+				</p>
+			) : null}
+		</Notice>
+	) : null;
+
+	if (!expenses.length) {
+		return (
+			recovery ?? (
+				<EmptyState
+					action={
+						<Link
+							className="border-line-strong bg-paper inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-semibold"
+							href="/transfers"
+						>
+							Ver transferencias
+						</Link>
+					}
+					description={
+						refusal?.message ??
+						"Si ya registraste lo que transferiste, lo encuentras en tus transferencias."
+					}
+					icon={CheckCircle2}
+					title={`No le debes nada a ${recipient.name}`}
+				/>
+			)
 		);
 	}
 
@@ -441,23 +540,20 @@ export function TransferForm({
 					Le debes {formatMoney(totalOwed)} en {expenseCountLabel(expenses.length)}.
 				</p>
 			</div>
-			{recovered ? (
-				<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-5 sm:flex-row sm:items-center sm:justify-between">
-					<p role="status">
-						{recovered.unanswered
-							? "Recuperamos lo que escribiste. No supimos si tu último intento quedó registrado: repítelo con los mismos datos y no se registrará dos veces."
-							: "Recuperamos lo que habías escrito. Todavía no está registrado."}
-					</p>
-					<Button
-						className="shrink-0"
-						disabled={pending || readingProof}
-						onClick={startOver}
-						variant="secondary"
-					>
-						Empezar de nuevo
-					</Button>
-				</div>
-			) : null}
+			{recovery ??
+				(recovered ? (
+					<div className="border-accent/20 bg-accent/5 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 text-sm leading-5 sm:flex-row sm:items-center sm:justify-between">
+						<p role="status">Recuperamos lo que habías escrito. Todavía no está registrado.</p>
+						<Button
+							className="shrink-0"
+							disabled={pending || readingProof}
+							onClick={startOver}
+							variant="secondary"
+						>
+							Empezar de nuevo
+						</Button>
+					</div>
+				) : null)}
 			{unapplied ? <UnappliedMoneyNotice money={unapplied} /> : null}
 			<BankAccountCopyAction details={bankTransferDetails} disabled={pending} />
 			<div className="grid gap-x-5 gap-y-6 sm:grid-cols-2">
@@ -547,14 +643,16 @@ export function TransferForm({
 				) : null}
 			</div>
 			<div className="border-line grid gap-3 border-t pt-5">
-				{error ? (
+				{error && !retry ? (
 					<p className="text-danger text-sm" role="alert">
 						{error}
 					</p>
 				) : null}
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<p className="text-ink-muted text-sm leading-5">
-						Todavía no se registra nada. Primero verás qué paga.
+						{retry
+							? "Si cambiaste los datos, revisa qué pagaría la transferencia."
+							: "Todavía no se registra nada. Primero verás qué paga."}
 					</p>
 					<Button
 						className="sm:shrink-0"

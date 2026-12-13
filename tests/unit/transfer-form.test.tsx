@@ -6,6 +6,8 @@ import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	applyTransfer: vi.fn(),
+	previewApplication: vi.fn(),
 	previewTransfer: vi.fn(),
 	recordTransfer: vi.fn(),
 	router: { refresh: vi.fn(), replace: vi.fn() },
@@ -13,12 +15,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 vi.mock("@/lib/api/transfers", () => ({
+	applyTransfer: mocks.applyTransfer,
+	previewApplication: mocks.previewApplication,
 	previewTransfer: mocks.previewTransfer,
 	recordTransfer: mocks.recordTransfer,
 }));
 
+import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { TransferDraftScope } from "@/components/transfers/transfer-draft";
-import { TransferForm } from "@/components/transfers/transfer-form";
+import { TransferForm, UnansweredTransfers } from "@/components/transfers/transfer-form";
+import { PNG_BYTES } from "../fixtures/files";
 
 const expense = (name: string, remainingMinor: number, expenseDate: string) => ({
 	expenseDate,
@@ -34,15 +40,28 @@ const expenses = [
 	expense("Agua", 9_101, "2026-07-05"),
 ];
 
-const form = (
+const transferForm = (owed = expenses) => (
 	<TransferForm
 		bankTransferDetails={null}
-		expenses={expenses}
+		expenses={owed}
 		recipient={{ id: "camila", name: "Camila" }}
 		today="2026-07-10"
 		unapplied={null}
 	/>
 );
+const form = transferForm();
+
+const review = (amountMinor: number) => ({
+	amountDueToMeMinor: 0,
+	amountMinor,
+	confirmationToken: "reviewed",
+	kind: "preview",
+	lines: [],
+	paidToParticipant: { id: "camila", name: "Camila" },
+	remainingDebtMinor: 33_903 - amountMinor,
+	similar: [],
+	unapplied: null,
+});
 
 /** What identifies the session, as the signed-in layout writes it. */
 function signedInAs(account: string, household: string) {
@@ -57,29 +76,41 @@ async function fill(user: ReturnType<typeof userEvent.setup>, amount: string) {
 	await user.type(amountField(), amount);
 }
 
-async function confirmWithKeyboard(user: ReturnType<typeof userEvent.setup>) {
-	(await screen.findByRole("button", { name: "Registrar $15.000" })).focus();
+async function confirmWithKeyboard(
+	user: ReturnType<typeof userEvent.setup>,
+	name = "Registrar $15.000",
+) {
+	(await screen.findByRole("button", { name })).focus();
 	await user.keyboard("{Enter}");
+}
+
+async function reviewApplication(user: ReturnType<typeof userEvent.setup>) {
+	mocks.previewApplication.mockResolvedValueOnce(
+		Ok({ amountMinor: 3_000, confirmationToken: "apply", lines: [], unappliedAfterMinor: 0 }),
+	);
+	const page = render(
+		<TransferApplicationForm
+			expenses={expenses}
+			recipientName="Camila"
+			transferId="paid"
+			unappliedMinor={3_000}
+		/>,
+	);
+	await user.click(screen.getByRole("button", { name: "Revisar" }));
+	return page;
 }
 
 describe("transfer form", () => {
 	beforeEach(() => {
 		signedInAs("alvaro", "casa");
 		Element.prototype.scrollIntoView = vi.fn();
-		mocks.previewTransfer.mockReset().mockImplementation(async ({ amountMinor }) =>
-			Ok({
-				amountDueToMeMinor: 0,
-				amountMinor,
-				confirmationToken: "reviewed",
-				kind: "preview",
-				lines: [],
-				paidToParticipant: { id: "camila", name: "Camila" },
-				remainingDebtMinor: 33_903 - amountMinor,
-				similar: [],
-				unapplied: null,
-			}),
-		);
+		mocks.previewTransfer
+			.mockReset()
+			.mockImplementation(async ({ amountMinor }) => Ok(review(amountMinor)));
 		mocks.recordTransfer.mockReset();
+		mocks.previewApplication.mockReset();
+		mocks.applyTransfer.mockReset();
+		mocks.router.refresh.mockReset();
 		mocks.router.replace.mockReset();
 	});
 	afterEach(() => {
@@ -158,6 +189,93 @@ describe("transfer form", () => {
 		expect(amountField()).toHaveValue("");
 	});
 
+	it.each([6_000, 0])(
+		"can retry the exact confirmed request when only %i remains",
+		async (remaining) => {
+			const user = userEvent.setup();
+			const proof = new File([PNG_BYTES], "pago.png", { type: "image/png" });
+			const gas = expense("Gas", 5_000, "2026-06-25");
+			const water = expense("Agua", remaining + 2_000, "2026-07-05");
+			const first = render(transferForm([water, gas]));
+			await fill(user, "7.000");
+			await user.type(screen.getByLabelText("Fecha de la transferencia"), "2026-07-10");
+			await user.click(screen.getByRole("radio", { name: /Elegir los gastos/ }));
+			for (const name of [/Gas/, /Agua/]) await user.click(screen.getByRole("checkbox", { name }));
+			await user.upload(screen.getByLabelText("Comprobante (opcional)"), proof);
+			await user.click(submit());
+			mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+			await confirmWithKeyboard(user, "Registrar $7.000");
+			expect(await screen.findByText("Sin respuesta.")).toBeVisible();
+			first.unmount();
+
+			const picker = render(<UnansweredTransfers />);
+			expect(screen.getByRole("link", { name: /Revisar \$7.000 a Camila/ })).toHaveAttribute(
+				"href",
+				"/transfers/new?to=camila",
+			);
+			picker.unmount();
+			const second = render(
+				transferForm(remaining ? [{ ...water, remainingMinor: remaining }] : []),
+			);
+			if (remaining) {
+				await fill(user, "5000");
+				await user.click(screen.getByRole("button", { name: "Quitar archivo seleccionado" }));
+			}
+			expect(mocks.recordTransfer).toHaveBeenCalledTimes(1);
+			mocks.recordTransfer.mockResolvedValueOnce(Ok({ payment: { id: "paid" }, replayed: true }));
+			await user.click(screen.getByRole("button", { name: "Reintentar registro" }));
+			const [[input], [retried, file]] = mocks.recordTransfer.mock.calls;
+			expect(input).toEqual({
+				amountMinor: 7_000,
+				confirmationToken: "reviewed",
+				expenseIds: ["expense-Gas", "expense-Agua"],
+				idempotencyKey: expect.any(String),
+				paidOn: "2026-07-10",
+				paidToParticipantId: "camila",
+			});
+			expect(retried).toEqual(input);
+			expect(file).toBe(proof);
+			expect(mocks.previewTransfer).toHaveBeenCalledTimes(1);
+			expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=ya-registrada");
+			second.unmount();
+			render(transferForm([]));
+			expect(screen.getByText("No le debes nada a Camila")).toBeVisible();
+		},
+	);
+
+	it("requires a fresh acknowledgement when only the duplicate and unapplied warnings change", async () => {
+		const user = userEvent.setup();
+		const duplicate = { id: "before", paidOn: "2026-06-15" };
+		mocks.previewTransfer.mockResolvedValueOnce(Ok({ ...review(15_000), similar: [duplicate] }));
+		mocks.recordTransfer.mockResolvedValueOnce(
+			Err({
+				message: "Revisa los cambios.",
+				review: {
+					...review(15_000),
+					similar: [{ ...duplicate, id: "after" }],
+					unapplied: { amountMinor: 5_000, transferIds: ["credit"] },
+				},
+			}),
+		);
+		render(form);
+		await fill(user, "15000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(submit());
+		await user.click(await screen.findByRole("checkbox", { name: /Es otra transferencia/ }));
+		await confirmWithKeyboard(user);
+		expect(await screen.findByRole("alert")).toHaveFocus();
+		expect(screen.getByRole("link", { name: /Ver la del/ })).toHaveAttribute(
+			"href",
+			"/transfers/after",
+		);
+		expect(screen.getByRole("link", { name: "Aplicar ese dinero" })).toHaveAttribute(
+			"href",
+			"/transfers/credit/apply",
+		);
+		expect(screen.getByRole("checkbox", { name: /Es otra transferencia/ })).not.toBeChecked();
+		expect(screen.getByRole("button", { name: "Registrar $15.000" })).toBeDisabled();
+	});
+
 	it.each(["recorded", "rejected"])(
 		"protects a newer form when a previous attempt is %s after leaving",
 		async (answer) => {
@@ -204,10 +322,60 @@ describe("transfer form", () => {
 		expect(await screen.findByText(/\.png/)).toBeVisible();
 	});
 
+	it.each(["application", "changed preview"])("ignores a late %s after Back", async (stage) => {
+		const user = userEvent.setup();
+		const reply = Promise.withResolvers<unknown>();
+		const page = await reviewApplication(user);
+		if (stage === "application") mocks.applyTransfer.mockReturnValueOnce(reply.promise);
+		else {
+			mocks.applyTransfer.mockResolvedValueOnce(Err({ code: "TRANSFER_CHANGED" }));
+			mocks.previewApplication.mockReturnValueOnce(reply.promise);
+		}
+		await confirmWithKeyboard(user, "Aplicar $3.000");
+		expect(mocks.previewApplication).toHaveBeenCalledTimes(stage === "application" ? 1 : 2);
+		page.unmount();
+		render(form);
+		await fill(user, "4000");
+		await act(async () =>
+			reply.resolve(
+				Ok(
+					stage === "application"
+						? { transfer: { id: "paid" } }
+						: { amountMinor: 0, confirmationToken: null, lines: [], unappliedAfterMinor: 3_000 },
+				),
+			),
+		);
+		expect(amountField()).toHaveValue("4000");
+		expect(mocks.router.replace).not.toHaveBeenCalled();
+		expect(mocks.router.refresh).not.toHaveBeenCalled();
+	});
+
+	it("lets the person review and confirm a changed application without leaving the form", async () => {
+		const user = userEvent.setup();
+		await reviewApplication(user);
+		mocks.applyTransfer.mockResolvedValueOnce(Err({ code: "TRANSFER_CHANGED" }));
+		mocks.previewApplication.mockResolvedValueOnce(
+			Ok({ amountMinor: 2_000, confirmationToken: "new", lines: [], unappliedAfterMinor: 1_000 }),
+		);
+		await confirmWithKeyboard(user, "Aplicar $3.000");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Cambió el reparto");
+		expect(mocks.router.refresh).not.toHaveBeenCalled();
+		expect(mocks.applyTransfer).toHaveBeenCalledTimes(1);
+		mocks.applyTransfer.mockResolvedValueOnce(Ok({ transfer: { id: "paid" } }));
+		await confirmWithKeyboard(user, "Aplicar $2.000");
+		expect(mocks.applyTransfer).toHaveBeenLastCalledWith("paid", { confirmationToken: "new" });
+		expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=aplicada");
+	});
+
 	it("does not carry entries to another account or household, or past an explicit restart", async () => {
 		const user = userEvent.setup();
 		const written = render(form);
 		await fill(user, "15000");
+		await user.click(screen.getByRole("button", { name: "Hoy" }));
+		await user.click(submit());
+		mocks.recordTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
+		await confirmWithKeyboard(user);
+		expect(await screen.findByText("Sin respuesta.")).toBeVisible();
 		written.unmount();
 
 		for (const [account, household] of [
@@ -215,6 +383,9 @@ describe("transfer form", () => {
 			["camila", "casa"],
 		]) {
 			signedInAs(account, household);
+			const picker = render(<UnansweredTransfers />);
+			expect(screen.queryByRole("link", { name: /Camila/ })).not.toBeInTheDocument();
+			picker.unmount();
 			const other = render(form);
 			expect(amountField()).toHaveValue("");
 			other.unmount();
@@ -222,6 +393,7 @@ describe("transfer form", () => {
 		signedInAs("alvaro", "casa");
 		const back = render(form);
 		expect(amountField()).toHaveValue("15000");
+		expect(screen.getByRole("button", { name: "Reintentar registro" })).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Empezar de nuevo" }));
 		expect(amountField()).toHaveValue("");
 		await fill(user, "9000");
