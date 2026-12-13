@@ -656,12 +656,18 @@ export async function readExpenseFileTool(
 		return mcpBusinessError("Selecciona el ID del reembolso.", "VALIDATION_ERROR");
 	const file =
 		input.kind === "reimbursement_proof"
-			? await findReimbursementProof(actor.householdId, input.expenseId, input.reimbursementId!)
+			? await findReimbursementProof(actor, input.expenseId, input.reimbursementId!)
 			: input.kind === "receipt"
 				? await findExpenseReceipt(actor.householdId, input.expenseId)
 				: await findSharePaymentProof(actor.householdId, input.shareId!);
 	if (file.err) return mcpBusinessError("No pudimos cargar el archivo.");
-	if (!file.val) return mcpBusinessError("Este gasto o parte no tiene archivo.", "NOT_FOUND");
+	if (!file.val)
+		return mcpBusinessError(
+			input.kind === "reimbursement_proof"
+				? "El comprobante no está disponible. Solo quien envió o recibió la transferencia puede verlo."
+				: "Este gasto o parte no tiene archivo.",
+			"NOT_FOUND",
+		);
 	try {
 		const object = await getBindings().RECEIPTS.get(file.val.objectKey);
 		if (!object) return mcpBusinessError("El archivo no está disponible.", "NOT_FOUND");

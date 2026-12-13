@@ -387,7 +387,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"read_expense_file",
 		"expenses:read",
-		"Lee el contenido privado de un recibo o comprobante de pago. Usa shareId de get_expense para payment_proof. Devuelve imágenes o un recurso PDF incorporado; no genera enlaces públicos.",
+		"Lee una boleta o un comprobante. Para payment_proof usa el shareId de get_expense. Para reimbursement_proof usa reimbursementId. Solo quien envió o recibió la transferencia puede ver su comprobante. Devuelve la imagen o el PDF sin enlaces públicos.",
 		{
 			expenseId,
 			kind: z.enum(["receipt", "payment_proof", "reimbursement_proof"]),
