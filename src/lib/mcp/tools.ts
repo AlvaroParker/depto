@@ -923,6 +923,8 @@ export async function payAllMyDebtTool(
 		actor,
 		input.confirmedSeparateTransfer,
 	);
+	if (result.err && result.val.kind === "forbidden")
+		return mcpBusinessError("Ya no tienes acceso a esta casa.", "FORBIDDEN");
 	if (result.err)
 		return result.val.kind === "invalid_proof"
 			? mcpBusinessError("No pudimos leer el comprobante de pago.", "INVALID_FILE")

@@ -166,6 +166,8 @@ El Worker anterior reconoce los reintentos de pagos exactos por MCP aunque se ha
 con fecha. No conoce `paidOn` ni `confirmedUnappliedMinor`, así que no los comprueba y los pagos
 que registra no tienen fecha de movimiento. El Worker nuevo compara la fecha por separado.
 Si una clave ya se usó con otra fecha o sin ella, revisa el registro antes de intentar otro pago.
+Al reintentar una transferencia anulada, el Worker anterior devuelve el pago original sin indicar
+la anulación. No vuelve a aplicarlo. Para ver su estado actual, usa la versión nueva.
 
 Aplica la migración antes de publicar el Worker nuevo:
 

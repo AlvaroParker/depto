@@ -3,6 +3,7 @@ import { authenticateRequestActor } from "@/lib/auth/actor";
 import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
+	forbiddenResponse,
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import {
@@ -116,6 +117,7 @@ export async function POST(
 		request.headers.get(SEPARATE_TRANSFER_HEADER) === "true",
 	);
 	if (result.err) {
+		if (result.val.kind === "forbidden") return forbiddenResponse();
 		if (result.val.kind === "database_error") return databaseErrorResponse();
 		if (result.val.kind === "invalid_proof") {
 			return NextResponse.json(

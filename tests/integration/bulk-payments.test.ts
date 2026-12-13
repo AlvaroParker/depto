@@ -749,7 +749,7 @@ describe("bulk payments", () => {
 			},
 			ALVARO_ACTOR,
 		);
-		expect(removed.err && removed.val.kind).toBe("database_error");
+		expect(removed.err && removed.val.kind).toBe("forbidden");
 		expect(await paidShareCount()).toBe(0);
 		expect(await storedObjectKeys()).toEqual([]);
 

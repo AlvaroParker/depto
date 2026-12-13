@@ -28,7 +28,7 @@ interface DatabaseError {
 }
 
 export type BulkPaymentServiceError =
-	DatabaseError | { kind: "invalid_proof" } | { kind: "storage_error" };
+	DatabaseError | { kind: "forbidden" } | { kind: "invalid_proof" } | { kind: "storage_error" };
 
 type InvalidTarget =
 	{ kind: "not_found" } | { kind: "self_target" } | { kind: "unsupported_currency" };
@@ -131,8 +131,10 @@ export async function payAllActorDebt(
 
 	// Either the debt changed first, an identical confirmation won, or the database answer was lost.
 	// A lost answer can precede the commit. Only a confirmed refusal rules out a later reference.
-	if (proof && (paid.ok || isExpenseActorForbidden(paid.val.cause)))
+	const forbidden = paid.err && isExpenseActorForbidden(paid.val.cause);
+	if (proof && (paid.ok || forbidden))
 		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
+	if (forbidden) return Err({ kind: "forbidden" });
 	const settled = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (settled.err) return settled;
 	if (settled.val.kind === "paid") return Ok(settled.val);

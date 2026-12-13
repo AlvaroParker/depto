@@ -10,6 +10,7 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { PAYMENT_CHANGED, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
 
@@ -47,7 +48,10 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 		parsed.data.expectedRemainingMinor,
 		request.headers.get(PAYMENT_REVIEW_HEADER) ?? undefined,
 	);
-	if (result.err) return databaseErrorResponse();
+	if (result.err)
+		return isExpenseActorForbidden(result.val.cause)
+			? forbiddenResponse()
+			: databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "not_found") return shareNotFoundResponse();
 	if (result.val.kind === "payer_immutable")
