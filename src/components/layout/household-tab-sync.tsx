@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Activity, type ReactNode, useEffect, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 
 const CHANNEL_NAME = "depto-household";
 
@@ -18,6 +18,27 @@ export function announceSessionChange(session: "signed-in" | "signed-out") {
 	const channel = openChannel();
 	channel?.postMessage({ session });
 	channel?.close();
+}
+
+/** Cover even an open dialog without interrupting its requests, review or selected files. */
+function SessionCheck() {
+	const ref = useRef<HTMLDialogElement>(null);
+	useLayoutEffect(() => {
+		const dialog = ref.current!;
+		dialog.showModal();
+		return () => dialog.close();
+	}, []);
+
+	return (
+		<dialog
+			aria-label="Comprobando la sesión"
+			className="bg-paper text-ink backdrop:bg-paper fixed inset-0 m-auto p-6"
+			onCancel={(event) => event.preventDefault()}
+			ref={ref}
+		>
+			Comprobando la sesión…
+		</dialog>
+	);
 }
 
 /** Household selection and sign-in are shared by all tabs in this browser. */
@@ -92,12 +113,8 @@ export function HouseholdTabSync({
 		</main>
 	) : (
 		<>
-			{checking ? (
-				<p role="status" className="p-6">
-					Comprobando la sesión…
-				</p>
-			) : null}
-			<Activity mode={checking ? "hidden" : "visible"}>{children}</Activity>
+			{children}
+			{checking ? <SessionCheck /> : null}
 		</>
 	);
 }

@@ -440,7 +440,32 @@ test("reuses released money instead of paying twice, and voids with its conseque
 		.click();
 
 	await expect(page.getByRole("heading", { name: "Aplicar $3.000" })).toBeVisible();
+	// A session refresh during the preview must neither restart it nor leave the form disabled.
+	const requested = Promise.withResolvers<void>();
+	const releasePreview = Promise.withResolvers<void>();
+	await page.route(
+		"**/api/transfers/*/application/preview",
+		async (route) => {
+			const response = await route.fetch();
+			requested.resolve();
+			await releasePreview.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 },
+	);
 	await page.getByRole("button", { name: "Revisar" }).click();
+	await requested.promise;
+	const renewal = await page.context().newPage();
+	try {
+		await page.context().clearCookies();
+		await signIn(renewal, "alvaro");
+		await expect(renewal.getByText(/@alvaro/)).toBeAttached();
+		await expect(page.getByRole("heading", { name: "Aplicar $3.000" })).toBeVisible();
+	} finally {
+		releasePreview.resolve();
+		await renewal.close();
+	}
+	await expect(page.getByRole("button", { name: "Aplicar $3.000" })).toBeEnabled();
 	await page.getByRole("button", { name: "Aplicar $3.000" }).press("Enter");
 	await expect(page.getByRole("status")).toContainText("Aplicamos el dinero");
 	expect(page.url()).toBe(detailUrl);

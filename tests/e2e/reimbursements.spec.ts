@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { saveNewExpense, selectExpenseParticipants, signIn, uniqueName } from "./helpers";
 import { PNG_BYTES } from "../fixtures/files";
 
@@ -33,16 +33,16 @@ test("pays every pending expense owed to one person from the dashboard", async (
 }) => {
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	await signIn(page, "alvaro");
-	const expenseUrls: string[] = [];
-	for (const amount of [6000, 12000]) {
-		await page.goto("/expenses/new");
-		await page.getByLabel("Nombre del gasto").fill(uniqueName("Pago agrupado"));
-		await page.getByLabel("Monto (CLP)").fill(String(amount));
-		await selectExpenseParticipants(page, ["Alvaro", "Camila"]);
-		await page.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
-		await saveNewExpense(page);
-		expenseUrls.push(page.url());
+	async function addExpense(tab: Page, amount: number) {
+		await tab.goto("/expenses/new");
+		await tab.getByLabel("Nombre del gasto").fill(uniqueName("Pago agrupado"));
+		await tab.getByLabel("Monto (CLP)").fill(String(amount));
+		await selectExpenseParticipants(tab, ["Alvaro", "Camila"]);
+		await tab.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
+		await saveNewExpense(tab);
+		return tab.url();
 	}
+	const expenseUrls = [await addExpense(page, 6000), await addExpense(page, 12000)];
 
 	await page.goto("/");
 	await page.getByRole("button", { name: /^Registrar pago total a Camila:/ }).click();
@@ -73,11 +73,21 @@ test("pays every pending expense owed to one person from the dashboard", async (
 	const pay = dialog.getByRole("button", { name: /^Registrar \$.* con comprobante$/ });
 	await pay.click();
 	await expect(dialog.getByRole("alert")).toContainText("No pudimos confirmar");
+	// Renewing the session must not turn a retry with this proof into a new payment.
+	const renewed = await page.context().newPage();
+	await addExpense(renewed, 3000);
+	await page.context().clearCookies();
+	await signIn(renewed, "alvaro");
+	const newDebt = "Registrar pago total a Camila: $1.500";
+	await expect(renewed.getByRole("button", { name: newDebt })).toBeVisible();
+	await expect(page.getByRole("button", { name: newDebt, includeHidden: true })).toBeAttached();
+	await renewed.close();
 	await pay.press("Enter");
 	await expect(dialog).not.toBeVisible();
 	await expect(page.getByRole("status")).toContainText(
 		"Este pago ya estaba registrado con comprobante",
 	);
+	await expect(page.getByRole("button", { name: newDebt })).toBeVisible();
 
 	for (const url of expenseUrls) {
 		await page.goto(url);
