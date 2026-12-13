@@ -46,8 +46,10 @@ describe("receipt lines being written", () => {
 	});
 
 	it("keeps an unfinished price and discount as they were typed", () => {
-		const noPrice = withLineAmounts(line("Café", null), null, 500);
-		expect([linePrice(noPrice), noPrice.lineDiscountMinor]).toEqual([null, 500]);
+		for (const discount of [0, 500]) {
+			const noPrice = withLineAmounts(line("Café", null), null, discount);
+			expect([linePrice(noPrice), noPrice.lineDiscountMinor]).toEqual([null, discount]);
+		}
 		const tooMuch = withLineAmounts(line("Café", null), 400, 500);
 		expect([linePrice(tooMuch), tooMuch.lineDiscountMinor]).toEqual([400, 500]);
 		expect(itemizationProblem({ discountMinor: null, items: [tooMuch] })).toMatch(

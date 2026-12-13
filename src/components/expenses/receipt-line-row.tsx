@@ -95,21 +95,18 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	const discount = item.lineDiscountMinor ?? null;
 	// Calculate each preview from the amounts before typing. Erasing the preview
 	// must keep missing answers missing, even when no net was supplied.
-	const beforeEdit = useRef<Pick<
-		DraftItem,
-		"originalAmountMinor" | "lineDiscountMinor" | "netAmountMinor"
-	> | null>(null);
+	const beforeEdit = useRef<{ field: "price" | "discount"; item: DraftItem } | null>(null);
 	function leaveAmount() {
 		beforeEdit.current = null;
 		onAmountLeft(id);
 	}
 	function changeAmount(field: "price" | "discount", next: number | null, text?: string) {
-		const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = item;
-		beforeEdit.current ??= { originalAmountMinor, lineDiscountMinor, netAmountMinor };
-		const start = beforeEdit.current;
+		// Focus can move in a background tab without a second blur on the old field.
+		if (beforeEdit.current?.field !== field) beforeEdit.current = { field, item };
+		const { originalAmountMinor, lineDiscountMinor, netAmountMinor } = beforeEdit.current.item;
 		onUnreadable(amountFieldId(id, field), text);
 		onEdit(id, (line) => {
-			const source = { ...line, ...start };
+			const source = { ...line, originalAmountMinor, lineDiscountMinor, netAmountMinor };
 			return field === "price"
 				? withLineAmounts(source, next, source.lineDiscountMinor ?? null)
 				: withLineAmounts(source, linePrice(source), next);

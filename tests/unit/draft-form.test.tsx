@@ -824,6 +824,27 @@ describe("editing a stored draft", () => {
 			},
 		);
 
+		it("uses the latest printed price when the discount changes without another blur", async () => {
+			const corrected = {
+				...bread,
+				originalAmountMinor: 6_500,
+				lineDiscountMinor: 500,
+				netAmountMinor: 6_000,
+			};
+			const saves = serve(draftWith(2, receipt([corrected])));
+			const user = edit(draftWith(1, receipt([bread])));
+			const price = screen.getByLabelText("Precio del producto 1");
+			await user.clear(price);
+			await user.type(price, "6500");
+			// A background tab can lose focus before another input receives the next edit.
+			fireEvent.blur(price);
+			fireEvent.change(screen.getByLabelText("Descuento del producto 1"), {
+				target: { value: "500" },
+			});
+			await user.click(save());
+			expect(saves[0].content.itemization?.items[0]).toMatchObject(corrected);
+		});
+
 		it("keeps the reported net and payment warning when a matching preview is abandoned after switching tabs", async () => {
 			const item = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
 			const user = edit(draftWith(1, { ...receipt([item]), initialPaidParticipantIds: [CAMILA] }));

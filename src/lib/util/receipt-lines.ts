@@ -150,7 +150,8 @@ export function withLineAmounts(
 	const reportedNet = item.netAmountMinor !== null && unfinishedDiscount(item);
 	if (missingDiscount || (reportedNet && (price === null || discount === null || price < discount)))
 		return { ...item, originalAmountMinor: price, lineDiscountMinor: discount };
-	if (!discount)
+	// A known zero is redundant only once there is a price to store as the net.
+	if (discount === null || (discount === 0 && price !== null))
 		return {
 			...item,
 			lineDiscountMinor: undefined,

@@ -8,6 +8,7 @@ import {
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import { formatMoney } from "@/lib/util/format";
+import { isCharge } from "@/lib/util/receipt-lines";
 
 /** Where the editor shows each problem. Anything else opens the editor at the top. */
 const editorAnchors: Record<string, string> = {
@@ -125,6 +126,7 @@ function ReceiptLines({
 								{item.label || "Línea sin nombre"}
 							</span>
 							<span className="text-ink-muted block text-xs leading-5 [overflow-wrap:anywhere]">
+								{isCharge(item) ? "Cargo · " : null}
 								{(item.participantIds ?? draft.content.participantIds)
 									.map((id) => names.get(id) ?? "Persona no disponible")
 									.join(", ") || "Nadie asignado"}

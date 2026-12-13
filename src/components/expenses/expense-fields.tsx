@@ -452,17 +452,16 @@ export function useExpenseFields(
 		const { amountMinor: paid, participantId: id, payerId: to } = mark;
 		const name = nameOf(id);
 		if (!name || id === payerId || initialPaidParticipantIds.includes(id)) return [];
+		const current = participantIds.includes(id) || linePeople.includes(id) ? paymentAmount(id) : 0;
 		if (paid === 0 || paid === null) {
-			const amount = paymentAmount(id);
-			if (amount === 0) return [];
+			if (current === 0) return [];
 			const message =
-				amount === null
+				current === null
 					? `Quitamos la marca de pago de ${name}. Completa la división y confirma si ya pagó su parte.`
 					: `Marcaste a ${name} cuando su parte aún no tenía monto. Confirma si ya la pagó.`;
 			return [{ id, message }];
 		}
 		const before = `${name} había pagado ${formatMoney(paid)}`;
-		const current = participantIds.includes(id) || linePeople.includes(id) ? paymentAmount(id) : 0;
 		if (current === null)
 			return [
 				{ id, message: `${before}. Completa la división para saber cuánto le corresponde ahora.` },
