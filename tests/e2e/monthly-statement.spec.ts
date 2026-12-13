@@ -50,7 +50,7 @@ test("a member can trace an undated payment without counting it as monthly cash"
 	await page.getByText("Ver detalle por gasto").press("Enter");
 	await expect(page.getByRole("link", { name }).first()).toBeVisible();
 	await expect(
-		page.getByRole("link", { name: "Pago sin fecha por $12.000.000" }).first(),
+		page.getByRole("link", { name: `Pago sin fecha · $12.000.000 aplicados a ${name}` }).first(),
 	).toHaveAttribute("href", /^\/transfers\/./);
 	await page.getByText("Ver saldo por persona").press("Enter");
 	await expect(page.getByText("Pendiente hoy").locator("..")).toContainText("$0");
@@ -70,6 +70,9 @@ test("a member can trace an undated payment without counting it as monthly cash"
 	await expect(register).toHaveCount(0);
 	await current.press("Enter");
 	await register.press("Enter");
+	await expect(
+		page.getByRole("link", { name: "Pago sin fecha por $12.000.000" }).first(),
+	).toBeVisible();
 	const purchase = page.getByRole("link", { name });
 	await purchase.press("Enter");
 	await expect(page).toHaveURL("/expenses/" + id);

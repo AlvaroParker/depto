@@ -8,6 +8,7 @@ import { safeDbCall } from "@/lib/db/safe-db-call";
 import { originalAmount } from "@/lib/db/transfers";
 import type { MemberActor } from "@/lib/types/actor";
 import { ExpenseDateSchema } from "@/lib/types/expense";
+import { santiagoDate } from "@/lib/util/calendar";
 import {
 	calculateMonthlyStatement,
 	type ExpenseChange,
@@ -45,10 +46,13 @@ const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id A
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY a.id`;
 
-// The UTC day after month end can still be in this month in Santiago. Filter the
-// exact local dates in the domain. Ignore the initial split and payment-only edits.
+// The first subsequent split change for this person tells us whether they were
+// involved at the time. The expense header precedes the split in a correction,
+// so include people added in that same edit too. Without another change the
+// current share is also the historical one, even for pre-tracking purchases.
 const CHANGES = `WITH events AS (
 	SELECT h.id AS eventId, e.id AS expenseId, e.name, e.currency, h.action, h.occurred_at AS at,
+		h.actor_user_id AS actor,
 		coalesce(h.before_json ->> 'shareAmountMinor', h.before_json ->> 'amountMinor') AS beforeMinor,
 		coalesce(h.after_json ->> 'shareAmountMinor', h.after_json ->> 'amountMinor') AS afterMinor,
 		h.before_json ->> 'expenseDate' AS beforeDate, h.after_json ->> 'expenseDate' AS afterDate,
@@ -66,7 +70,23 @@ SELECT eventId, expenseId, name, currency, action, at, beforeMinor, afterMinor, 
 FROM events
 WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR beforeDate IS NOT afterDate OR oldPayer IS NOT newPayer)
   AND (?2 IN (participantId, creditor, oldPayer, newPayer) OR
-       (participantId IS NULL AND EXISTS (SELECT 1 FROM expense_shares s WHERE s.expense_id = events.expenseId AND s.participant_id = ?2)))
+       (participantId IS NULL AND COALESCE((
+           SELECT n.action = 'participant_removed' OR (
+             events.action = 'expense_updated' AND n.occurred_at = events.at
+             AND n.actor_user_id IS events.actor AND NOT EXISTS (
+               SELECT 1 FROM expense_history h WHERE h.expense_id = events.expenseId
+               AND h.id > events.eventId AND h.id < n.id
+               AND h.action IN ('expense_updated', 'deleted', 'restored')
+             )
+           )
+           FROM expense_history n
+           WHERE n.expense_id = events.expenseId AND n.id > events.eventId
+             AND n.action IN ('participant_removed','participant_added')
+             AND COALESCE(n.before_json ->> 'participantId', n.after_json ->> 'participantId') = ?2
+           ORDER BY n.id LIMIT 1
+       ), EXISTS (
+           SELECT 1 FROM expense_shares s WHERE s.expense_id = events.expenseId AND s.participant_id = ?2
+       ))))
 ORDER BY at DESC, eventId DESC`;
 
 type AllocationRow = StatementPayment["allocations"][number] & { transferId: string };
@@ -131,6 +151,11 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 				allocations: byTransfer.get(row.id) ?? [],
 			};
 		});
+		// The query includes an extra UTC day to cover month end in Santiago.
+		// Check the currency only after excluding the neighboring month's events.
+		const localChanges = (changes.results as ExpenseChange[]).filter((change) =>
+			santiagoDate(change.at).startsWith(month),
+		);
 		return calculateMonthlyStatement({
 			month,
 			householdId,
@@ -138,7 +163,7 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			people,
 			payments,
 			shares: clpRows<StatementShare>(shares.results),
-			changes: clpRows<ExpenseChange>(changes.results),
+			changes: clpRows<ExpenseChange>(localChanges),
 		});
 	});
 }

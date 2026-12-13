@@ -46,10 +46,12 @@ function ExpenseLink({ id, name }: { id: string; name: string }) {
 /** Everyone who reads a payment here sent or received it, so they can also open its transfer. */
 function PaymentLink({
 	amountMinor,
+	appliedTo,
 	id,
 	paidOn,
 }: {
 	amountMinor: number;
+	appliedTo?: string;
 	id: string;
 	paidOn: string | null;
 }) {
@@ -62,16 +64,33 @@ function PaymentLink({
 			) : (
 				"Pago sin fecha"
 			)}
-			<span className="sr-only"> por {money(amountMinor)}</span>
+			<span className="sr-only">
+				{appliedTo
+					? ` · ${money(amountMinor)} aplicados a ${appliedTo}`
+					: ` por ${money(amountMinor)}`}
+			</span>
 		</Link>
 	);
 }
 
-function AppliedPayment({ application: a }: { application: Application }) {
+function AppliedPayment({
+	application: a,
+	expense,
+}: {
+	application: Application;
+	expense: string;
+}) {
 	return (
 		<>
-			<PaymentLink amountMinor={a.amountMinor} id={a.transferId} paidOn={a.paidOn} />
-			{a.effectiveOn && a.effectiveOn !== a.paidOn && " · Aplicado el " + date(a.effectiveOn)}
+			<PaymentLink
+				amountMinor={a.amountMinor}
+				appliedTo={expense}
+				id={a.transferId}
+				paidOn={a.paidOn}
+			/>
+			{a.effectiveOn &&
+				a.effectiveOn !== a.paidOn &&
+				" · Rebaja la deuda desde el " + date(a.effectiveOn)}
 		</>
 	);
 }
@@ -187,13 +206,12 @@ function BalanceTable({ statement }: Props) {
 function UndatedSources({ line }: { line: Line }) {
 	return (
 		<>
-			{line.applications
-				.filter(({ effectiveOn }) => !effectiveOn)
-				.map((a) => (
-					<span className="block" key={a.allocationId}>
-						<AppliedPayment application={a} />
-					</span>
-				))}
+			{line.uncertain.map((a) => (
+				<span className="block" key={a.allocationId}>
+					<AppliedPayment application={a} expense={line.share.name} />
+					{line.uncertain.length > 1 && " · " + money(a.amountMinor)}
+				</span>
+			))}
 			{line.uncoveredMinor > 0 && (
 				<span className="block">
 					{money(line.uncoveredMinor)} pagados sin una transferencia registrada
@@ -213,7 +231,7 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 		{ label: moved + " y aplicado este mes", value: paid.thisMonthMinor },
 		{ label: "Pagado antes, aplicado este mes", value: paid.earlierMinor },
 		{ label: "Con fecha de pago posterior al mes", value: paid.laterMinor },
-		{ label: "Sin fecha, reaplicado este mes", value: paid.undatedMinor },
+		{ label: "Sin fecha de pago, ya consta al cierre", value: paid.undatedMinor },
 	].filter(({ value }) => value);
 	const elsewhere = [
 		{ label: "Aplicado en otro mes", value: cashElsewhere.otherMonthsMinor },
@@ -223,6 +241,12 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 	return (
 		<section className="min-w-0">
 			<h2 className="font-semibold">{owed ? "Lo que debes" : "Lo que te deben"}</h2>
+			{statement[direction].opening.undatedMinor > 0 && paid.undatedMinor > 0 && (
+				<p className={hint}>
+					Partimos del saldo inicial más alto. Descontamos los abonos que ya constan al cierre,
+					aunque podrían haberse pagado antes de este mes.
+				</p>
+			)}
 			<dl>
 				{appliedMinor > 0 && (
 					<>
@@ -298,7 +322,7 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 								>
 									<ExpenseLink id={a.share.expenseId} name={a.share.name} />
 									<span className="text-ink-muted block">
-										<AppliedPayment application={a} />
+										<AppliedPayment application={a} expense={a.share.name} />
 									</span>
 								</Amount>
 							))}
@@ -328,10 +352,10 @@ function ExpenseBalance({ line, statement }: Props & { line: Line }) {
 							{share.payerId === statement.participantId ? "Adelantaste" : "Te adelantaron"}
 						</Labeled>
 						{applications
-							.filter((a) => a.effectiveOn && !later.includes(a))
+							.filter((a) => !line.uncertain.includes(a) && !later.includes(a))
 							.map((a) => (
 								<span key={a.allocationId + ":" + a.effectiveOn}>
-									<AppliedPayment application={a} />{" "}
+									<AppliedPayment application={a} expense={share.name} />{" "}
 									<span className="whitespace-nowrap">−{money(a.amountMinor)}</span>
 								</span>
 							))}
@@ -344,7 +368,7 @@ function ExpenseBalance({ line, statement }: Props & { line: Line }) {
 				</div>
 				{later.map((a) => (
 					<Amount key={a.allocationId + ":" + a.effectiveOn} value={"−" + money(a.amountMinor)}>
-						Después del cierre · <AppliedPayment application={a} />
+						Después del cierre · <AppliedPayment application={a} expense={share.name} />
 					</Amount>
 				))}
 				{!settled && <Amount value={money(share.remainingMinor)}>Pendiente hoy</Amount>}
@@ -414,7 +438,7 @@ export function StatementBalances({ statement }: Props) {
 
 const sources = {
 	exact: "Monto exacto",
-	bulk: "Pago de varios gastos",
+	bulk: "Pago total de lo que se debía",
 	mark: "Marcado como pagado",
 	initial: "Pagado al crear el gasto",
 };

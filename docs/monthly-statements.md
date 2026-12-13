@@ -18,6 +18,7 @@ No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
 - **Saldos** separa lo que debes de lo que te deben, por persona y en total. En cada sentido, al
   saldo inicial se le suman las partes nuevas y se le restan los abonos aplicados del mes. Un abono
   cuenta desde el día del pago o, si se reasignó, desde la reasignación. Nunca antes del gasto.
+  Si no se conoce el día del pago, el registro confirma que ya se había hecho a esa fecha.
   El saldo final de un mes abre el siguiente si los datos no cambian.
 
 Por ejemplo, si te correspondían $10.001 de una compra de noviembre y transferiste $7.000 el 1 de
@@ -31,6 +32,8 @@ coinciden con las transferencias del mes o falta una fecha:
 
 - Los abonos se dividen según cuándo se movió el dinero: este mes, antes, después o sin fecha. Un pago
   sin fecha que se volvió a aplicar cuenta desde ese día, porque ese cambio sí tiene fecha.
+  Si se corrige la fecha del gasto y queda después del abono, la deuda se rebaja desde la
+  nueva fecha del gasto. La fecha en el historial de cambios se conserva.
 - Lo transferido este mes que no rebajó deuda este mes se aplicó en otro mes, quedó sin aplicar o está
   retenido por un gasto eliminado.
 - El monto sin fecha conocida es la diferencia entre el mínimo y el máximo del saldo final. El detalle
@@ -47,7 +50,8 @@ Las correcciones de monto, fecha o reparto modifican el mes del gasto. Eliminarl
 retiene los abonos. Restaurarlo vuelve a incluirlo. Liberar un pago deja el dinero sin aplicar hasta
 que se reasigne. Ninguna de esas operaciones crea otra transferencia. Anular un pago lo excluye de
 los movimientos de dinero. Los ajustes y reversas se consultan por mes de registro y ya están
-reflejados en los datos vigentes. No se suman de nuevo.
+reflejados en los datos vigentes. No se suman de nuevo. Las correcciones figuran para quienes
+participaban en el gasto antes o después de esa edición, aunque el reparto vuelva a cambiar.
 
 Los pagos sin fecha aparecen aparte, en el mes en que se registraron según la hora de Santiago.
 Los totales suman los montos documentados. Si un pago se liberó antes de que Depto guardara el
@@ -59,10 +63,12 @@ los $500 cuentan para el reparto. No hay constancia del destino de los otros $40
 pudo incluir otra moneda, se omite el total original en pesos. Cuando hay aplicaciones de otra
 moneda en el registro, el informe no suma esos importes con los pesos y detiene el cálculo.
 
-Si falta la fecha de aplicación, el saldo afectado es incierto.
-El mínimo descuenta todos esos abonos y el máximo ninguno.
-La parte del gasto muestra lo pendiente hoy. Las partes pagadas sin respaldo en el registro
-también generan incertidumbre. Un pago reconstruido sin verificar puede haber sido mayor que la
+Cuando no hay fecha de pago, quedan inciertos los cierres entre el gasto y el registro del pago.
+El mínimo descuenta todos esos abonos y el máximo ninguno. En el mes del registro se parte del
+saldo inicial máximo y se descuenta el abono una vez. Si el gasto y el registro son del mismo
+mes, ya se sabe al cierre que esa parte está pagada. Estas reglas no asignan una fecha al dinero
+transferido. La parte del gasto muestra lo pendiente hoy. Las partes pagadas sin respaldo en el
+registro siguen generando incertidumbre. Un pago reconstruido sin verificar puede haber sido mayor que la
 porción conservada. El [registro de transferencias](transfer-ledger.md) no permite recuperar
 marcas reabiertas antes del registro ni reconstruir cambios anteriores al historial.
 

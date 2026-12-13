@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { paymentReview } from "@/lib/const/payment-proofs";
+import { expenseActorBatch } from "@/lib/db/expense-history";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
@@ -113,6 +114,36 @@ describe("monthly statements", () => {
 		});
 	});
 
+	it("bounds an undated payment by when it was reported without putting it in cash flow", async () => {
+		(
+			await createExpense(
+				home,
+				{ ...fields, initialPaidParticipantIds: [member.participantId] },
+				payer.userId,
+				db,
+				new Date("2025-12-01T03:00:00Z"),
+			)
+		).unwrap();
+		const november = await statement("2025-11");
+		const december = await statement("2025-12");
+		const january = await statement("2026-01");
+		expect(november.owed.closing).toMatchObject({
+			amountMinor: null,
+			minimumMinor: 0,
+			beforeUndatedMinor: 10_001,
+		});
+		expect(december.owed.opening).toEqual(november.owed.closing);
+		expect(december).toMatchObject({
+			owed: { appliedMinor: 10_001, closing: { amountMinor: 0 } },
+			explanation: { owed: { paid: { undatedMinor: 10_001 }, undated: [] } },
+			undated: [{ amountMinor: 10_001, paidOn: null }],
+		});
+		expect((await statement("2025-12", payer)).due).toEqual(december.owed);
+		expect(january.owed.opening).toEqual(december.owed.closing);
+		expect(january.counterparties).toEqual([]);
+		expect([november, december, january].flatMap((s) => s.cash)).toEqual([]);
+	});
+
 	it("explains applied, transferred and undated amounts exactly, and what changed after the close", async () => {
 		const gas = await buy();
 		const owe = async (name: string, expenseDate: string, amountMinor: number) => {
@@ -197,16 +228,15 @@ describe("monthly statements", () => {
 				due: { applied: [], cashElsewhere: { otherMonthsMinor: 0 }, undated: [] },
 				owed: {
 					cashElsewhere: { heldMinor: 0, otherMonthsMinor: 1200, unappliedMinor: 800 },
-					paid: { earlierMinor: 3000, laterMinor: 0, thisMonthMinor: 7000, undatedMinor: 13750 },
+					paid: { earlierMinor: 3000, laterMinor: 0, thisMonthMinor: 7000, undatedMinor: 18750 },
 					undated: [
 						{ closing: { undatedMinor: 900 }, share: { name: "Agua" }, uncoveredMinor: 900 },
-						{ closing: { undatedMinor: 5000 }, share: { name: "Feria" }, uncoveredMinor: 0 },
 					],
 				},
 			},
 			owed: {
-				appliedMinor: 23750,
-				closing: { amountMinor: null, minimumMinor: 9001, beforeUndatedMinor: 14901 },
+				appliedMinor: 28750,
+				closing: { amountMinor: null, minimumMinor: 9001, beforeUndatedMinor: 9901 },
 				opening: { amountMinor: 10001 },
 			},
 			sent: { datedMinor: 9000 },
@@ -216,6 +246,7 @@ describe("monthly statements", () => {
 		).toEqual([
 			["Estufa", "2025-11-20", "2025-12-09"],
 			["Aseo", null, "2025-12-12"],
+			["Feria", null, null],
 			["Gas", "2025-12-01", "2025-12-01"],
 		]);
 		const { due, owed } = (await statement("2025-12", payer)).explanation;
@@ -318,6 +349,63 @@ describe("monthly statements", () => {
 		expect(december.owed.opening.amountMinor).toBe(12500);
 		expect(december.owed.closing).toEqual(december.owed.opening);
 		expect((await statement("2026-01")).changes).toEqual([]);
+	});
+
+	it("keeps past changes with the participants on both sides of each correction", async () => {
+		const bill = await buy();
+		const next = { householdId: home, userId: "trinidad", participantId: "participant_trinidad" };
+		const last = { householdId: home, userId: "ines", participantId: "participant_ines" };
+		for (const { userId, participantId } of [next, last])
+			await insertTestUser(db, { id: userId, participantId });
+
+		const change = async (person: typeof member, amountMinor: number, month: string) => {
+			const result = await updateExpense(
+				home,
+				bill.id,
+				{
+					...fields,
+					amountMinor,
+					participantIds: [person.participantId, payer.participantId],
+					resetPaidReimbursements: false,
+				},
+				{ householdRole: "member", source: "session", userId: payer.userId },
+				db,
+				new Date(month + "-10T13:00Z"),
+			);
+			expect(result.unwrap().kind).toBe("updated");
+		};
+		await change(member, 21_000, "2025-12");
+		await change(next, 22_000, "2026-01");
+		await change(last, 23_000, "2026-02");
+
+		const participants = [member, next, last, payer];
+		const sawCorrection = (month: string) =>
+			Promise.all(
+				participants.map(async (person) =>
+					(await statement(month, person)).changes.some((c) => c.action === "expense_updated"),
+				),
+			);
+		expect(await sawCorrection("2025-12")).toEqual([true, false, false, true]);
+		expect(await sawCorrection("2026-01")).toEqual([true, true, false, true]);
+		expect(await sawCorrection("2026-02")).toEqual([false, true, true, true]);
+		expect((await statement("2025-11", last)).consumptionMinor).toBe(11_500);
+	});
+
+	it("checks a legacy foreign deletion in its Santiago month, not the previous month", async () => {
+		await buy();
+		const foreign = await buy();
+		await db.prepare("UPDATE expenses SET currency = 'USD' WHERE id = ?").bind(foreign.id).run();
+		const before = await getMonthlyStatement(member, "2025-11", db);
+		expect(before.err && before.val.cause).toBeInstanceOf(UnsupportedStatementCurrency);
+
+		// An older Worker could remove a non-CLP expense. Midnight on December 1 in Santiago.
+		const at = "2025-12-01T03:00:00.000Z";
+		await expenseActorBatch(db, home, payer.userId, at, [
+			db.prepare("UPDATE expenses SET deleted_at = ? WHERE id = ?").bind(at, foreign.id),
+		]);
+		expect((await statement("2025-11")).consumptionMinor).toBe(10_001);
+		const december = await getMonthlyStatement(member, "2025-12", db);
+		expect(december.err && december.val.cause).toBeInstanceOf(UnsupportedStatementCurrency);
 	});
 
 	it("refuses to report legacy amounts in pesos, including payments held on deleted expenses", async () => {

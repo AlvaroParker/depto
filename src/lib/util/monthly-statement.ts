@@ -1,17 +1,9 @@
 import { z } from "zod";
 import type { Transfer, TransferAllocation } from "@/lib/types/transfer";
+import { santiagoDate } from "@/lib/util/calendar";
 
 export const StatementMonth = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[012])$/);
-const santiago = new Intl.DateTimeFormat("en-CA", {
-	timeZone: "America/Santiago",
-	year: "numeric",
-	month: "2-digit",
-	day: "2-digit",
-});
-
-export function santiagoDay(instant: string | Date) {
-	return santiago.format(new Date(instant));
-}
+export const santiagoDay = santiagoDate;
 
 export interface StatementShare {
 	expenseId: string;
@@ -112,32 +104,49 @@ interface Application {
 	allocationId: number;
 	amountMinor: number;
 	paidOn: string | null;
+	/** Exact date of the credit, when known. */
 	effectiveOn: string | null;
+	/** The debt was reduced by this day at the latest. Never a substitute for paidOn. */
+	knownBy: string;
 }
 
 function shareBalance(share: StatementShare, applications: Application[], month: string) {
 	const opening = share.expenseDate.slice(0, 7) < month;
 	let before = opening ? share.shareMinor : 0;
 	let appliedMinor = 0;
-	let undated = 0;
+	let uncertainAtOpen = 0;
+	let uncertainAtClose = 0;
+	const uncertain: Application[] = [];
 	let uncoveredMinor = add(share.shareMinor, -share.remainingMinor);
 	for (const application of applications) {
-		const { amountMinor, effectiveOn } = application;
+		const { amountMinor, effectiveOn, knownBy } = application;
 		uncoveredMinor = add(uncoveredMinor, -amountMinor);
-		if (!effectiveOn) undated = add(undated, amountMinor);
-		else if (effectiveOn.slice(0, 7) < month) before = add(before, -amountMinor);
-		else if (effectiveOn.startsWith(month)) appliedMinor = add(appliedMinor, amountMinor);
+		const byMonth = knownBy.slice(0, 7);
+		if (byMonth < month) before = add(before, -amountMinor);
+		else if (byMonth === month) appliedMinor = add(appliedMinor, amountMinor);
+		// A recorded payment already happened. Only closes before the record
+		// can be uncertain, including the opening of the month it was recorded.
+		if (!effectiveOn && byMonth >= month) {
+			uncertainAtOpen = add(uncertainAtOpen, amountMinor);
+			if (byMonth > month) {
+				uncertainAtClose = add(uncertainAtClose, amountMinor);
+				uncertain.push(application);
+			}
+		}
 	}
 	if (uncoveredMinor < 0) throw new Error("Allocations exceed share coverage");
-	undated = add(undated, uncoveredMinor);
 	const incurredMinor = opening ? 0 : share.shareMinor;
 	return {
-		opening: balance(before, opening ? undated : 0),
+		opening: balance(before, opening ? add(uncertainAtOpen, uncoveredMinor) : 0),
 		incurredMinor,
 		appliedMinor,
-		closing: balance(add(before, incurredMinor) - appliedMinor, undated),
+		closing: balance(
+			add(before, incurredMinor) - appliedMinor,
+			add(uncertainAtClose, uncoveredMinor),
+		),
 		uncoveredMinor,
 		applications,
+		uncertain,
 		/** Took effect after the month closed, so they explain today's debt and not the closing one. */
 		later: applications.filter(
 			({ effectiveOn }) => effectiveOn !== null && effectiveOn.slice(0, 7) > month,
@@ -154,7 +163,7 @@ function explainDirection(lines: Line[], cash: StatementPayment[], month: string
 	const paid = { thisMonthMinor: 0, earlierMinor: 0, laterMinor: 0, undatedMinor: 0 };
 	const applied = lines.flatMap(({ applications, share }) =>
 		applications
-			.filter(({ effectiveOn }) => effectiveOn?.startsWith(month))
+			.filter(({ knownBy }) => knownBy.startsWith(month))
 			.map((application) => ({ ...application, share })),
 	);
 	for (const { amountMinor, paidOn } of applied) {
@@ -209,6 +218,7 @@ export function calculateMonthlyStatement(input: {
 	people: StatementPerson[];
 	shares: StatementShare[];
 	payments: StatementPayment[];
+	/** Changes recorded in this Santiago month, filtered before currency validation. */
 	changes: ExpenseChange[];
 }) {
 	const { month, householdId, participantId, people } = input;
@@ -249,6 +259,7 @@ export function calculateMonthlyStatement(input: {
 			// A prepayment cannot extinguish an obligation before it exists. Reapplying
 			// released money changes the debt on that day without a second cash movement.
 			const day = a.appliedAt ? santiagoDay(a.appliedAt) : payment.paidOn;
+			const latest = day ?? santiagoDay(payment.recordedAt);
 			const list = applications.get(a.shareId) ?? [];
 			list.push({
 				transferId: payment.id,
@@ -256,6 +267,7 @@ export function calculateMonthlyStatement(input: {
 				amountMinor: a.amountMinor,
 				paidOn: payment.paidOn,
 				effectiveOn: day && day < a.expenseDate ? a.expenseDate : day,
+				knownBy: latest < a.expenseDate ? a.expenseDate : latest,
 			});
 			applications.set(a.shareId, list);
 		}
@@ -344,7 +356,7 @@ export function calculateMonthlyStatement(input: {
 		undated,
 		adjustments,
 		reserved,
-		changes: input.changes.filter((change) => during(change.at)),
+		changes: input.changes,
 	};
 }
 

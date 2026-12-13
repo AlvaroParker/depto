@@ -585,11 +585,14 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const february = await read("2026-02");
 		const march = await read("2026-03");
 		expect(february.cash).toEqual([]);
-		expect(february.owed.closing.amountMinor).toBeNull();
+		// Even the last undated mark (02:30 UTC on March 1) was made before the Santiago close.
+		// Only the corrected share of 900 and the reopened share of 400 are still due.
+		expect(february.owed.closing.amountMinor).toBe(1_300);
 		expect(
 			february.counterparties.flatMap((p) => p.lines).every((line) => line.uncoveredMinor === 0),
 		).toBe(true);
 		expect(march.owed.opening).toEqual(february.owed.closing);
+		expect(march.counterparties.flatMap((p) => p.lines)).toHaveLength(2);
 		expect(march.undated).toEqual([]);
 		expect(march.sent).toMatchObject({ datedMinor: 0, undatedMinor: 0, unappliedMinor: 500 });
 		const records = (expense: string) =>
