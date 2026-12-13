@@ -145,7 +145,7 @@ it("makes unavailable people explicit and blocks their reuse", async () => {
 	expect((await readPresetCatalog(admin, db)).unwrap().people).toContainEqual({
 		id: member.participantId,
 		name: "Camila",
-		slug: member.participantId,
+		slug: "camila",
 		sortOrder: 2,
 		active: false,
 	});
