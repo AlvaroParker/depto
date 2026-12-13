@@ -1431,7 +1431,10 @@ paths:
           {
             description: "Share not found (SHARE_NOT_FOUND), or replaced when its expense was edited",
           }
-        "409": { description: The share owes a different amount (SHARE_CHANGED) }
+        "409":
+          description: >-
+            The reviewed balance or payment changed. Paying returns SHARE_CHANGED and
+            reopening returns PAYMENT_CHANGED. Read the share again before confirming.
         "422": { $ref: "#/components/responses/UnsupportedPaymentCurrency" }
   /reimbursements/pay-all/{paidToParticipantId}:
     get:

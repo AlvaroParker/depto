@@ -755,7 +755,7 @@ function alreadyRecordedMessage(
 	const since = payment.voidedAt
 		? " Después se anuló."
 		: payment.unappliedMinor > 0
-			? " Después se liberó una parte, que ya no cubre ningún gasto."
+			? " Hay dinero de ese pago sin aplicar."
 			: "";
 	const unknown =
 		evidence === "reconstructed_unverified"

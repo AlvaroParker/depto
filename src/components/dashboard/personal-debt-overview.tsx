@@ -77,12 +77,12 @@ export function PersonalDebtOverview({
 			? " Después se anuló."
 			: payment.unappliedMinor
 				? unsupportedCurrency
-					? " Después se reabrieron gastos, y una parte de ese pago ya no cubre ninguno."
-					: ` Después se reabrieron gastos, y ${formatMoney(payment.unappliedMinor)} de ese pago ya no cubren ninguno.`
+					? " Hay dinero de ese pago sin aplicar."
+					: ` Quedan ${formatMoney(payment.unappliedMinor)} de ese pago sin aplicar.`
 				: "";
 		setSuccess(
 			payment.replayed
-				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since} El reintento no modificó los comprobantes. Puedes revisarlos o cambiarlos en cada gasto.`
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since} El reintento no modificó los comprobantes. Revisa el pago en Transferencias.`
 				: `Pago registrado: ${summary}`,
 		);
 		setSelectedDebt(null);
