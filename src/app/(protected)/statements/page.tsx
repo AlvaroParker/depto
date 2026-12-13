@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { StatementBalances, StatementMovements } from "@/components/statements/monthly-statement";
+import { StatementContents } from "@/components/statements/statement-position";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { santiagoDay, StatementMonth } from "@/lib/util/monthly-statement";
@@ -87,13 +88,13 @@ export default async function StatementsPage({
 				<MonthNavigation month={month} />
 			</header>
 			{statement ? (
-				<div key={month}>
+				<StatementContents key={month}>
 					<p className="text-ink-muted mt-4">
 						Usamos los datos de hoy. Las correcciones cambian los meses anteriores.
 					</p>
 					<StatementBalances statement={statement} />
 					<StatementMovements statement={statement} />
-				</div>
+				</StatementContents>
 			) : (
 				<p className="text-ink-muted mt-4" role="alert">
 					Hay gastos en otra moneda. Para no sumarlos como pesos chilenos, no mostramos este estado

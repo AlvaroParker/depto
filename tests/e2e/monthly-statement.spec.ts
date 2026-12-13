@@ -70,6 +70,11 @@ test("a member can trace an undated payment without counting it as monthly cash"
 	await expect(register).toHaveCount(0);
 	await current.press("Enter");
 	await register.press("Enter");
-	await page.getByRole("link", { name }).click();
+	const purchase = page.getByRole("link", { name });
+	await purchase.press("Enter");
 	await expect(page).toHaveURL("/expenses/" + id);
+	await page.goBack();
+	await expect(purchase).toBeFocused();
+	await expect(purchase).toBeInViewport();
+	await expect(page.getByText("Pagos sin fecha registrados este mes")).toBeVisible();
 });

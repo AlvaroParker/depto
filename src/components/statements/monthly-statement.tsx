@@ -21,8 +21,9 @@ const heading = "font-display text-2xl font-semibold leading-tight";
 const personHeading = "pt-3 font-semibold leading-5";
 const hint = "text-ink-muted leading-5";
 const disclosure =
-	"text-accent-strong cursor-pointer py-3 font-semibold hover:underline focus-visible:outline-accent";
-const link = "decoration-line-strong hover:decoration-accent underline underline-offset-4";
+	"text-accent-strong scroll-mt-6 cursor-pointer py-3 font-semibold hover:underline focus-visible:outline-accent";
+const link =
+	"decoration-line-strong hover:decoration-accent scroll-mt-24 underline underline-offset-4";
 
 function person(statement: MonthlyStatement, id: string) {
 	if (id === statement.participantId) return "Tú";
@@ -54,7 +55,13 @@ function PaymentLink({
 }) {
 	return (
 		<Link className={link} href={"/transfers/" + encodeURIComponent(id)} prefetch={false}>
-			{paidOn ? "Pago del " + date(paidOn) : "Pago sin fecha"}
+			{paidOn ? (
+				<>
+					Pago del <span className="whitespace-nowrap">{date(paidOn)}</span>
+				</>
+			) : (
+				"Pago sin fecha"
+			)}
 			<span className="sr-only"> por {money(amountMinor)}</span>
 		</Link>
 	);
@@ -251,7 +258,10 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 					</p>
 				</div>
 			)}
-			<details className={cn(!applied.length && !undated.length && "hidden")}>
+			<details
+				className={cn(!applied.length && !undated.length && "hidden")}
+				data-statement={direction}
+			>
 				<summary className={disclosure}>
 					Ver detalle por gasto
 					<span className="sr-only"> de {owed ? "lo que debes" : "lo que te deben"}</span> (
@@ -373,7 +383,7 @@ export function StatementBalances({ statement }: Props) {
 				</div>
 			)}
 			{counterparties.length > 0 && (
-				<details className="border-line mt-1 border-t">
+				<details className="border-line mt-1 border-t" data-statement="people">
 					<summary className={disclosure}>Ver saldo por persona</summary>
 					<p className={cn(hint, "mb-3 max-w-prose")}>
 						Lo que debes y lo que te deben se mantienen por separado.
@@ -621,7 +631,7 @@ export function StatementMovements({ statement: s }: Props) {
 					{!s.purchases.length ? (
 						<p className="text-ink-muted mt-3">No participaste en gastos este mes.</p>
 					) : (
-						<details className="border-line mt-2 border-t">
+						<details className="border-line mt-2 border-t" data-statement="expenses">
 							<summary className={disclosure}>Ver gastos ({s.purchases.length})</summary>
 							{[...purchases].map(([payerId, paid]) => (
 								<div key={payerId}>
@@ -663,7 +673,7 @@ export function StatementMovements({ statement: s }: Props) {
 					{!s.cash.length ? (
 						<p className="text-ink-muted mt-3">No hay transferencias con fecha de este mes.</p>
 					) : (
-						<details className="border-line mt-2 border-t">
+						<details className="border-line mt-2 border-t" data-statement="cash">
 							<summary className={disclosure}>Ver transferencias ({s.cash.length})</summary>
 							<PaymentsByPerson payments={s.cash} statement={s}>
 								{(payment) => <Payment payment={payment} statement={s} />}
@@ -681,7 +691,7 @@ export function StatementMovements({ statement: s }: Props) {
 				{!s.adjustments.length && !s.changes.length ? (
 					<p className="mt-2">Sin ajustes registrados este mes.</p>
 				) : (
-					<details>
+					<details data-statement="changes">
 						<summary className={disclosure}>Ver cambios registrados este mes</summary>
 						<ul className="divide-line divide-y">
 							{s.changes.map((c) => (
@@ -694,7 +704,7 @@ export function StatementMovements({ statement: s }: Props) {
 					</details>
 				)}
 				{s.undated.length > 0 && (
-					<details className="border-line mt-3 border-t">
+					<details className="border-line mt-3 border-t" data-statement="undated">
 						<summary className={disclosure}>
 							Pagos sin fecha registrados este mes ({s.undated.length})
 						</summary>
@@ -717,7 +727,7 @@ export function StatementMovements({ statement: s }: Props) {
 					</details>
 				)}
 				{s.reserved.length > 0 && (
-					<details className="border-line border-t">
+					<details className="border-line border-t" data-statement="reserved">
 						<summary className={disclosure}>
 							Dinero sin aplicar o retenido hoy ({s.reserved.length})
 						</summary>
