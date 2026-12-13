@@ -43,8 +43,9 @@ import {
 } from "./draft-schemas";
 import * as drafts from "./draft-tools";
 import * as handlers from "./tools";
+import { requireScope } from "./context";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
-import { mcpBusinessError } from "./results";
+import { mcpBusinessError, unsupportedPaymentReview } from "./results";
 import {
 	BalanceSchema,
 	BulkPaymentPreviewSchema,
@@ -61,6 +62,22 @@ import {
 	ShareSchema,
 	expenseInputShape,
 } from "./schemas";
+
+// A client can cache tools/list across a deployment. Permit additional ledger fields only
+// on the affected result objects. The Worker still validates its own complete response.
+const paymentResults = new Set<z.core.$ZodType>([
+	ShareSchema,
+	ExpenseSchema,
+	ExpenseSchema.shape.reimbursements.element,
+	ExpenseUpdatePreviewSchema.shape.changes.element,
+	BalanceSchema.shape.debtsByParticipant.element,
+	DebtSchema,
+	DebtSchema.shape.expenses.element,
+	BulkPaymentPreviewSchema,
+	PaymentSchema,
+	ReimbursementResultSchema,
+	ReimbursementResultSchema.shape.allocations.element,
+]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const server = new McpServer({ name: "gastos-compartidos", version: "2.2.0" });
@@ -96,6 +113,24 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			...(options.fileParams ? { "openai/fileParams": options.fileParams } : {}),
 		};
 		const inputSchema = z.object(input);
+		// Keep newer fields out of tools/list. Preserve them at call time so a rollback
+		// cannot silently discard a payment review or substitute a different proof.
+		const sharePayment =
+			name === "set_my_payment_status" || name === "mark_my_payment_paid_with_proof";
+		const optional = z.unknown().optional();
+		function compatibleInput() {
+			if (sharePayment)
+				return inputSchema.extend({
+					shareId: optional,
+					expectedRemainingMinor: optional,
+					paymentReview: optional,
+				});
+			if (name === "record_reimbursement")
+				return inputSchema.extend({ paidOn: optional, confirmedUnappliedMinor: optional });
+			if (name === "read_expense_file") return inputSchema.extend({ proofId: optional });
+			return inputSchema;
+		}
+		const callSchema = compatibleInput();
 		const outputSchema = z.object(output);
 		const wireOutputSchema = z.union([
 			outputSchema,
@@ -106,11 +141,16 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 				...options.errorDetails,
 			}),
 		]);
-		server.registerTool<typeof outputSchema, typeof inputSchema>(
+		server.registerTool<typeof outputSchema, typeof callSchema>(
 			name,
-			{ description, inputSchema, outputSchema, annotations, _meta },
-			async (args) => {
+			{ description, inputSchema: callSchema, outputSchema, annotations, _meta },
+			async (args: z.output<typeof callSchema>) => {
 				const fields = args as Record<string, unknown>;
+				if (
+					sharePayment &&
+					("shareId" in fields || "expectedRemainingMinor" in fields || "paymentReview" in fields)
+				)
+					return requireScope(actor, "reimbursements:write") ?? unsupportedPaymentReview();
 				for (const field of options.fileParams ?? []) {
 					if (fields[field] !== undefined && fields[`${field}Inline`] !== undefined)
 						return mcpBusinessError(`Envía solo ${field} o ${field}Inline.`, "VALIDATION_ERROR");
@@ -134,7 +174,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			_meta,
 			securitySchemes,
 			inputSchema: z.toJSONSchema(inputSchema, { io: "input" }) as Tool["inputSchema"],
-			outputSchema: { ...z.toJSONSchema(wireOutputSchema), type: "object" } as Tool["outputSchema"],
+			outputSchema: {
+				...z.toJSONSchema(wireOutputSchema, {
+					override({ zodSchema, jsonSchema }) {
+						if (paymentResults.has(zodSchema)) delete jsonSchema.additionalProperties;
+					},
+				}),
+				type: "object",
+			} as Tool["outputSchema"],
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
@@ -297,7 +344,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"set_my_payment_status",
 		"reimbursements:write",
-		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Volver a pendiente elimina su comprobante de pago.",
+		"Marca exclusivamente la parte del usuario conectado como pagada o pendiente. Al volver a pendiente, el comprobante deja de mostrarse en esa parte, pero puede conservarse en el historial del hogar.",
 		{ expenseId, status: z.enum(["paid", "pending"]) },
 		{ share: ShareSchema },
 		(input) => handlers.setMyPaymentStatusTool(input.expenseId, input.status, actor),
@@ -306,7 +353,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"mark_my_payment_paid_with_proof",
 		"reimbursements:write",
-		"Marca la parte del usuario conectado como pagada y reemplaza su comprobante. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
+		"Marca tu parte como pagada y adjunta un comprobante visible para todo el hogar. Si reemplazas el anterior, puede quedar en el historial del hogar. Envía proof (archivo de ChatGPT) o proofInline (base64), en JPG, PNG o WebP, hasta 10 MB.",
 		{ expenseId, ...proofInput },
 		{ share: ShareSchema },
 		(input) =>
@@ -421,7 +468,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"pay_all_my_debt",
 		"reimbursements:write",
-		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante de imagen es opcional. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
+		"Marca como pagados exactamente los gastos que el usuario revisó en preview_pay_all_my_debt. No transfiere dinero. Si devuelve BULK_PAYMENT_CHANGED, muestra la revisión actualizada y pide confirmar otra vez antes de usar su confirmationToken. Obtener la revisión requiere expenses:read. El comprobante es opcional, visible para todo el hogar y puede quedar en el historial de pagos. Reintentar con el mismo token no duplica el pago ni cambia el comprobante original.",
 		{
 			paidToParticipantId,
 			confirmationToken: z

@@ -7,6 +7,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
+import { PAYMENT_REVIEW_UNAVAILABLE, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { deletePaymentProofObjectIfUnreferenced } from "@/lib/services/files";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
@@ -30,6 +31,12 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			{ status: 400 },
 		);
 	}
+	// A newer tab may have reviewed reusing money. This Worker cannot check that decision.
+	if (
+		request.headers.has(PAYMENT_REVIEW_HEADER) ||
+		(typeof body === "object" && body !== null && "expectedRemainingMinor" in body)
+	)
+		return NextResponse.json(PAYMENT_REVIEW_UNAVAILABLE, { status: 409 });
 	const parsed = ShareStatusInputSchema.safeParse(body);
 	if (!parsed.success) return validationErrorResponse(parsed.error);
 	const result = await updateShareStatus(

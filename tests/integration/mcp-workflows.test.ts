@@ -629,6 +629,45 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("refuses a newer payment review without losing an exact payment retry", async () => {
+		const client = await connect();
+		const created = await call(client, "create_expense", expenseInput());
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(created.structuredContent);
+		const share = expense.shares.find((s) => s.participant.id === "participant_alvaro")!;
+		const review = {
+			expenseId: expense.id,
+			shareId: share.id,
+			expectedRemainingMinor: share.remainingMinor,
+			paymentReview: "reviewed-reuse",
+		};
+		const exact = {
+			paidToParticipantId: "participant_camila",
+			amountMinor: 500,
+			idempotencyKey: "payment-across-versions",
+			proofInline,
+		};
+		const dated = { ...exact, paidOn: "2026-09-30" };
+		for (const [name, args] of [
+			["set_my_payment_status", { ...review, status: "paid" }],
+			["mark_my_payment_paid_with_proof", { ...review, proofInline }],
+			["record_reimbursement", dated],
+			["record_reimbursement", { ...exact, confirmedUnappliedMinor: 0 }],
+		] as const) {
+			expect(await client.callTool({ name, arguments: args })).toMatchObject({
+				isError: true,
+				structuredContent: { code: "PAYMENT_REVIEW_UNSUPPORTED" },
+			});
+		}
+		expect((await bindings.receipts.list()).objects).toEqual([]);
+		expect((await previewPayAll(client)).totalAmountMinor).toBe(1500);
+		const saved = await call(client, "record_reimbursement", exact);
+		const retry = await call(client, "record_reimbursement", dated);
+		const { payment } = z
+			.object({ payment: z.record(z.string(), z.unknown()) })
+			.parse(saved.structuredContent);
+		expect(retry.structuredContent).toEqual({ payment, replayed: true });
+	});
+
 	it("records exact transfers atomically, replays retries, and exposes residual debt through all reports", async () => {
 		const client = await connect();
 		async function create(day: string) {
@@ -1051,6 +1090,16 @@ describe("Authenticated MCP SDK workflows", () => {
 			data: PNG_BASE64,
 			mimeType: "image/png",
 		});
+		// A client may retain both identifiers across rollback. The current image is
+		// never an acceptable substitute for the requested historical proof.
+		const previous = await client.callTool({
+			name: "read_expense_file",
+			arguments: { expenseId, kind: "payment_proof", shareId, proofId: 7 },
+		});
+		expect(previous).toMatchObject({
+			isError: true,
+			structuredContent: { code: "PROOF_HISTORY_UNAVAILABLE" },
+		});
 		await call(client, "set_my_payment_status", { expenseId, status: "pending" });
 		await call(client, "update_expense", {
 			...input,
@@ -1265,6 +1314,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			["attach_expense_receipt", { expenseId: "missing", receiptInline: proofInline }],
 			["remove_expense_receipt", { expenseId: "missing" }],
 			["set_my_payment_status", { expenseId: "missing", status: "paid" }],
+			["set_my_payment_status", { expenseId: "missing", status: "paid", paymentReview: "newer" }],
 			["mark_my_payment_paid_with_proof", { expenseId: "missing", proofInline }],
 			["update_my_open_share_amount", { expenseId: "missing", amountMinor: 10 }],
 			[

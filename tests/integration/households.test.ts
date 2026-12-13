@@ -223,6 +223,15 @@ describe("households, memberships, and roles", () => {
 		expect(anaShare).toMatchObject({ remainingMinor: 4500, status: "pending" });
 
 		signIn("ana");
+		// A newer tab may have promised to reuse a transfer rather than record another one.
+		const reviewed = request(`/api/expense-shares/${anaShare.id}/status`, HOME, {
+			body: JSON.stringify({ status: "paid", expectedRemainingMinor: 4500 }),
+			method: "PATCH",
+		});
+		reviewed.headers.set("x-payment-review", "reviewed-reuse");
+		const refused = await setShareStatusRoute(reviewed, params({ id: anaShare.id }));
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({ code: "PAYMENT_CHANGED" });
 		const settled = await setShareStatusRoute(
 			request(`/api/expense-shares/${anaShare.id}/status`, HOME, {
 				body: JSON.stringify({ status: "paid" }),

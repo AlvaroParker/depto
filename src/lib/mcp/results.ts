@@ -20,6 +20,13 @@ export function mcpBusinessError(
 	};
 }
 
+export function unsupportedPaymentReview() {
+	return mcpBusinessError(
+		"Esta versión no puede comprobar los datos del pago. No quites campos ni cambies la clave. Revisa el pago en Depto y espera a que se actualice el servicio.",
+		"PAYMENT_REVIEW_UNSUPPORTED",
+	);
+}
+
 export function mcpValidationError(error: ZodError): CallToolResult {
 	return mcpBusinessError(
 		"Revisa los campos indicados y vuelve a intentarlo.",

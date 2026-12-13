@@ -25,6 +25,7 @@ import {
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
 	PAYMENT_PROOF_UNCONFIRMED,
+	SHARED_PAYMENT_PROOF_HINT,
 	paymentReview,
 } from "@/lib/const/payment-proofs";
 import { apiRequest } from "@/lib/api/client";
@@ -246,7 +247,7 @@ export function ReimbursementList({
 						División y reembolsos
 					</h2>
 					<p className="text-ink-muted mt-1 text-xs">
-						Los comprobantes son privados para el hogar.
+						El hogar puede ver los comprobantes que adjuntes aquí.
 					</p>
 				</div>
 				<span className="text-ink-muted text-xs">
@@ -446,7 +447,7 @@ export function ReimbursementList({
 						accept={PAYMENT_PROOF_CONTENT_TYPES}
 						disabled={pending}
 						file={file}
-						hint="JPG, PNG o WebP · máximo 10 MB"
+						hint={SHARED_PAYMENT_PROOF_HINT}
 						id="payment-proof"
 						onReadingChange={setReadingProof}
 						label={
@@ -494,7 +495,7 @@ export function ReimbursementList({
 			</Dialog>
 
 			<Dialog
-				description="El archivo se eliminará de forma permanente y este monto volverá a aparecer como deuda pendiente."
+				description="Esta parte volverá a quedar pendiente. El comprobante dejará de mostrarse aquí, pero puede conservarse en el historial del hogar."
 				onClose={() => !pending && setDialog(null)}
 				open={Boolean(revertShare)}
 				title="Quitar comprobante"

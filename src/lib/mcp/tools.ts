@@ -53,7 +53,12 @@ import {
 import { setActorPaymentStatus, updateActorOpenShareAmount } from "@/lib/services/reimbursements";
 import type { OAuthActor } from "@/lib/types/actor";
 import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
-import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
+import {
+	mcpBusinessError,
+	mcpSuccess,
+	mcpValidationError,
+	unsupportedPaymentReview,
+} from "./results";
 import {
 	acquireFile,
 	connectedHousehold,
@@ -641,6 +646,11 @@ export async function readExpenseFileTool(
 ) {
 	const denied = requireScope(actor, "expenses:read");
 	if (denied) return denied;
+	if (input.kind === "payment_proof" && "proofId" in input)
+		return mcpBusinessError(
+			"Esta versión no puede leer comprobantes anteriores. Espera a que termine la actualización y vuelve a solicitar el mismo proofId.",
+			"PROOF_HISTORY_UNAVAILABLE",
+		);
 	const expense = await getExpenseForActor(input.expenseId, actor);
 	if (expense.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!expense.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
@@ -729,6 +739,14 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 		return existing.kind === "conflict"
 			? conflict()
 			: mcpSuccess("Pago ya registrado.", { payment: existing.payment, replayed: true });
+	// An interrupted request can recover its original reply, but a new payment must keep
+	// its date and the amount of unused money the person confirmed.
+	if (
+		typeof input === "object" &&
+		input !== null &&
+		("paidOn" in input || "confirmedUnappliedMinor" in input)
+	)
+		return unsupportedPaymentReview();
 	const target = await findHouseholdParticipant(actor.householdId, data.paidToParticipantId);
 	if (target.err) return mcpBusinessError("No pudimos validar a la persona.");
 	if (!target.val) return mcpBusinessError("Selecciona a otra persona.", "INVALID_TARGET");

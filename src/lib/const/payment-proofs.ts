@@ -1,10 +1,17 @@
 import type { ExpenseShare } from "@/lib/types/expense";
 
 export const MAX_PAYMENT_PROOF_SIZE_BYTES = 10 * 1024 * 1024;
+export const SHARED_PAYMENT_PROOF_HINT =
+	"JPG, PNG o WebP · máximo 10 MB. Todo el hogar podrá ver el archivo. Puede quedar en el historial de pagos.";
 export const PAYMENT_CHANGED = {
 	code: "PAYMENT_CHANGED",
 	message:
 		"El pago o su comprobante cambió. Revisa el monto, a quién le debes y el archivo actual antes de volver a intentarlo.",
+};
+export const PAYMENT_REVIEW_UNAVAILABLE = {
+	code: PAYMENT_CHANGED.code,
+	message:
+		"Esta versión no puede verificar el pago. Este intento no guardó cambios. Espera a que termine la actualización y revisa el pago antes de volver a intentarlo.",
 };
 export const PAYMENT_REVIEW_HEADER = "x-payment-review";
 
