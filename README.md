@@ -120,6 +120,10 @@ a quien registró el gasto. Después, solo quien debe una parte puede marcarla c
 su comprobante o volver a dejarla pendiente. Ser administrador no permite actuar en nombre de otra
 persona.
 
+El [estado de cuenta mensual](docs/monthly-statements.md) separa los gastos del mes de los
+pagos enviados y recibidos. Puedes seguir cada saldo hasta los gastos, pagos y correcciones
+que lo explican.
+
 Si falta algún dato, guarda el gasto como borrador y termínalo después en **Gastos → Borradores**.
 Un borrador no cambia saldos, pagos ni historial hasta que lo publicas. Al principio solo lo ve quien
 lo creó. Si lo comparte, cualquier integrante de la casa puede verlo, editarlo y publicarlo.

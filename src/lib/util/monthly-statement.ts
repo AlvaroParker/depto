@@ -41,6 +41,8 @@ export interface ExpenseChange {
 	at: string;
 	beforeMinor: number | null;
 	afterMinor: number | null;
+	/** A reduction in paid money that no transfer release explains. Informational only. */
+	revertedMinor: number;
 	beforeDate: string | null;
 	afterDate: string | null;
 	oldPayer: string | null;

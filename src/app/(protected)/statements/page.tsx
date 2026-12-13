@@ -5,7 +5,11 @@ import { redirect } from "next/navigation";
 import { StatementBalances, StatementMovements } from "@/components/statements/monthly-statement";
 import { StatementContents } from "@/components/statements/statement-position";
 import { requireHouseholdPage } from "@/lib/auth/page";
-import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
+import {
+	getMonthlyStatement,
+	InconsistentStatementCreditor,
+	UnsupportedStatementCurrency,
+} from "@/lib/db/monthly-statement";
 import { santiagoDay, StatementMonth } from "@/lib/util/monthly-statement";
 
 export const metadata: Metadata = { title: "Estado de cuenta" };
@@ -60,7 +64,8 @@ export default async function StatementsPage({
 	if (!parsed.success) redirect("/statements");
 	const month = parsed.data;
 	const result = await getMonthlyStatement(actor, month);
-	if (result.err && !(result.val.cause instanceof UnsupportedStatementCurrency))
+	const mismatch = result.err && result.val.cause instanceof InconsistentStatementCreditor;
+	if (result.err && !mismatch && !(result.val.cause instanceof UnsupportedStatementCurrency))
 		throw new Error("Could not load monthly statement.");
 	if (result.ok && !result.val) redirect("/households");
 	const statement = result.ok ? result.val : null;
@@ -97,8 +102,10 @@ export default async function StatementsPage({
 				</StatementContents>
 			) : (
 				<p className="text-ink-muted mt-4" role="alert">
-					Hay gastos en otra moneda. Para no sumarlos como pesos chilenos, no mostramos este estado
-					de cuenta. Pide a quien administra la casa que revise los registros originales.
+					{mismatch
+						? "Una parte indica que se le debe a otra persona distinta de quien pagó el gasto. No podemos calcular el saldo con certeza."
+						: "Hay gastos en otra moneda. Para no sumarlos como pesos chilenos, no mostramos este estado de cuenta."}{" "}
+					Revisa los registros originales con quien administra la casa.
 				</p>
 			)}
 		</main>

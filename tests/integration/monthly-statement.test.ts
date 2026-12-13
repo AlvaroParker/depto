@@ -3,7 +3,11 @@ import { paymentReview } from "@/lib/const/payment-proofs";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
-import { getMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
+import {
+	getMonthlyStatement,
+	InconsistentStatementCreditor,
+	UnsupportedStatementCurrency,
+} from "@/lib/db/monthly-statement";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { restoreExpense } from "@/lib/db/restore-expense";
 import {
@@ -343,9 +347,15 @@ describe("monthly statements", () => {
 		).unwrap();
 		expect((await statement("2025-11")).consumptionMinor).toBe(12500);
 		const december = await statement("2025-12");
-		expect(december.changes).toContainEqual(
-			expect.objectContaining({ action: "expense_updated", beforeMinor: 20002, afterMinor: 25000 }),
-		);
+		expect(december.changes).toMatchObject([
+			{
+				action: "share_updated",
+				participantId: member.participantId,
+				beforeMinor: 10_001,
+				afterMinor: 12_500,
+			},
+			{ action: "expense_updated", beforeMinor: 20002, afterMinor: 25000 },
+		]);
 		expect(december.owed.opening.amountMinor).toBe(12500);
 		expect(december.owed.closing).toEqual(december.owed.opening);
 		expect((await statement("2026-01")).changes).toEqual([]);
@@ -389,6 +399,22 @@ describe("monthly statements", () => {
 		expect(await sawCorrection("2026-01")).toEqual([true, true, false, true]);
 		expect(await sawCorrection("2026-02")).toEqual([false, true, true, true]);
 		expect((await statement("2025-11", last)).consumptionMinor).toBe(11_500);
+	});
+
+	it("refuses to assign a legacy share to a different creditor from the one recorded", async () => {
+		const other = { householdId: home, participantId: "participant_ines", userId: "ines" };
+		await insertTestUser(db, { id: other.userId, participantId: other.participantId });
+		const bill = await buy();
+		await db
+			.prepare(
+				"UPDATE expense_shares SET paid_to_participant_id = ? WHERE expense_id = ? AND participant_id = ?",
+			)
+			.bind(other.participantId, bill.id, member.participantId)
+			.run();
+		for (const person of [member, payer, other]) {
+			const result = await getMonthlyStatement(person, "2025-11", db);
+			expect(result.err && result.val.cause).toBeInstanceOf(InconsistentStatementCreditor);
+		}
 	});
 
 	it("checks a legacy foreign deletion in its Santiago month, not the previous month", async () => {

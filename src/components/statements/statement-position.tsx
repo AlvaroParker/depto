@@ -15,7 +15,7 @@ interface Position {
 	sections: string[];
 	section: string;
 	href: string;
-	index: number;
+	line?: string;
 }
 
 const ReadingPosition = createContext<RefObject<Position | null> | null>(null);
@@ -51,7 +51,7 @@ export function StatementContents({ children }: { children: ReactNode }) {
 			sections: Array.from(open, (element) => element.dataset.statement!),
 			section: section.dataset.statement!,
 			href: link.href,
-			index: Array.from(section.querySelectorAll("a")).indexOf(link),
+			line: link.dataset.statementLine,
 		};
 		history.replaceState({ ...history.state, statementEntry: entry }, "");
 	}
@@ -65,16 +65,16 @@ export function StatementContents({ children }: { children: ReactNode }) {
 			const key = section.dataset.statement!;
 			if (saved.sections.includes(key)) section.open = true;
 			if (saved.section !== key) continue;
-			// One transfer can appear under several purchases. Prefer the original line.
-			const links = Array.from(section.querySelectorAll("a"));
-			const link =
-				links[saved.index]?.href === saved.href
-					? links[saved.index]
-					: links.find((a) => a.href === saved.href);
+			// A transfer may appear under several purchases. The original allocation
+			// can move or disappear after a correction, even if another URL matches.
+			const link = Array.from(section.querySelectorAll("a")).find(
+				(a) => a.href === saved.href && a.dataset.statementLine === saved.line,
+			);
 			// A correction can remove this entry while the user is away.
 			target = link ?? section.querySelector("summary");
 		}
-		if (!target) return;
+		// The entire explanation may have disappeared. Return to the statement.
+		if (!target) target = root.current!;
 		target.focus({ preventScroll: true });
 		// Back restores a pixel offset after mounting. A resize or a change in the
 		// list can put this line outside the viewport at that offset.
@@ -86,7 +86,7 @@ export function StatementContents({ children }: { children: ReactNode }) {
 	}, [positionRef]);
 
 	return (
-		<div onClickCapture={remember} ref={root}>
+		<div onClickCapture={remember} ref={root} tabIndex={-1}>
 			{children}
 		</div>
 	);

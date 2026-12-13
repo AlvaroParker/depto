@@ -31,10 +31,11 @@ function person(statement: MonthlyStatement, id: string) {
 	return member?.name ?? "Exintegrante";
 }
 
-function ExpenseLink({ id, name }: { id: string; name: string }) {
+function ExpenseLink({ id, name, line }: { id: string; name: string; line?: string }) {
 	return (
 		<Link
 			className={cn(link, "font-semibold")}
+			data-statement-line={line}
 			href={"/expenses/" + encodeURIComponent(id)}
 			prefetch={false}
 		>
@@ -45,18 +46,25 @@ function ExpenseLink({ id, name }: { id: string; name: string }) {
 
 /** Everyone who reads a payment here sent or received it, so they can also open its transfer. */
 function PaymentLink({
+	allocationId,
 	amountMinor,
 	appliedTo,
 	id,
 	paidOn,
 }: {
+	allocationId?: number;
 	amountMinor: number;
 	appliedTo?: string;
 	id: string;
 	paidOn: string | null;
 }) {
 	return (
-		<Link className={link} href={"/transfers/" + encodeURIComponent(id)} prefetch={false}>
+		<Link
+			className={link}
+			data-statement-line={allocationId}
+			href={"/transfers/" + encodeURIComponent(id)}
+			prefetch={false}
+		>
 			{paidOn ? (
 				<>
 					Pago del <span className="whitespace-nowrap">{date(paidOn)}</span>
@@ -83,6 +91,7 @@ function AppliedPayment({
 	return (
 		<>
 			<PaymentLink
+				allocationId={a.allocationId}
 				amountMinor={a.amountMinor}
 				appliedTo={expense}
 				id={a.transferId}
@@ -301,7 +310,11 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 									key={line.share.shareId}
 									value={money(line.closing.undatedMinor)}
 								>
-									<ExpenseLink id={line.share.expenseId} name={line.share.name} />
+									<ExpenseLink
+										id={line.share.expenseId}
+										name={line.share.name}
+										line={line.share.shareId}
+									/>
 									<span className="text-ink-muted block">
 										<UndatedSources line={line} />
 									</span>
@@ -320,7 +333,11 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 									key={a.allocationId + ":" + a.effectiveOn}
 									value={"−" + money(a.amountMinor)}
 								>
-									<ExpenseLink id={a.share.expenseId} name={a.share.name} />
+									<ExpenseLink
+										id={a.share.expenseId}
+										name={a.share.name}
+										line={String(a.allocationId)}
+									/>
 									<span className="text-ink-muted block">
 										<AppliedPayment application={a} expense={a.share.name} />
 									</span>
@@ -340,7 +357,8 @@ function ExpenseBalance({ line, statement }: Props & { line: Line }) {
 	const settled = closing.amountMinor === share.remainingMinor && !later.length;
 	return (
 		<li className="py-3">
-			<ExpenseLink id={share.expenseId} name={share.name} /> · {date(share.expenseDate)}
+			<ExpenseLink id={share.expenseId} name={share.name} line={share.shareId} /> ·{" "}
+			{date(share.expenseDate)}
 			<dl>
 				<Amount value={<BalanceValue value={closing} />}>
 					{settled ? "Al cierre y hoy" : "Al cierre"}
@@ -531,7 +549,7 @@ function Payment({
 							"Retenido por " + a.expenseName + " (eliminado)"
 						) : (
 							<>
-								Aplicado a <ExpenseLink id={a.expenseId} name={a.expenseName} />
+								Aplicado a <ExpenseLink id={a.expenseId} name={a.expenseName} line={String(a.id)} />
 							</>
 						)}
 						{a.amountMinor !== payment.amountMinor && <> · {money(a.amountMinor)}</>}
@@ -610,27 +628,50 @@ const actions = {
 };
 
 function Change({ statement, change: c }: Props & { change: ExpenseChange }) {
+	const reversal =
+		c.action === "share_updated" && c.revertedMinor > 0 && c.beforeMinor === c.afterMinor;
+	const changed = (before: string, after: string) => (
+		<>
+			Antes {before} · Después {after}
+		</>
+	);
 	return (
 		<li className="py-3">
 			<strong>
-				{actions[c.action]} · {c.name}
+				{reversal ? "Pago revertido" : actions[c.action]} ·{" "}
+				<Link
+					className={link}
+					data-statement-line={c.eventId}
+					href={"/expenses/" + encodeURIComponent(c.expenseId) + "/history"}
+					prefetch={false}
+				>
+					<span className="sr-only">Historial de </span>
+					{c.name}
+				</Link>
 			</strong>{" "}
 			· {date(santiagoDay(c.at))}
 			<p>
 				{c.participantId && person(statement, c.participantId) + " · "}
-				{c.beforeMinor !== null && c.beforeMinor !== c.afterMinor && c.afterMinor !== null
-					? money(c.beforeMinor) + " → "
-					: ""}
-				{money(c.afterMinor ?? c.beforeMinor!)}
-				{c.beforeDate &&
-					c.afterDate &&
-					c.beforeDate !== c.afterDate &&
-					" · " + date(c.beforeDate) + " → " + date(c.afterDate)}
-				{c.oldPayer &&
-					c.newPayer &&
-					c.oldPayer !== c.newPayer &&
-					" · Pagó " + person(statement, c.oldPayer) + " → " + person(statement, c.newPayer)}
+				{reversal
+					? money(c.revertedMinor)
+					: c.beforeMinor !== null && c.beforeMinor !== c.afterMinor && c.afterMinor !== null
+						? changed(money(c.beforeMinor), money(c.afterMinor))
+						: money(c.afterMinor ?? c.beforeMinor!)}
+				{c.beforeDate && c.afterDate && c.beforeDate !== c.afterDate && (
+					<span className="block">Fecha · {changed(date(c.beforeDate), date(c.afterDate))}</span>
+				)}
+				{c.oldPayer && c.newPayer && c.oldPayer !== c.newPayer && (
+					<span className="block">
+						Quién pagó · {changed(person(statement, c.oldPayer), person(statement, c.newPayer))}
+					</span>
+				)}
 			</p>
+			{c.revertedMinor > 0 && (
+				<p className={hint}>
+					{!reversal && "Pago revertido por " + money(c.revertedMinor) + ". "}
+					El historial muestra que se deshizo la marca de pago. No consta una devolución de dinero.
+				</p>
+			)}
 		</li>
 	);
 }

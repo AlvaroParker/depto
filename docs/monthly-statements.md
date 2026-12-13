@@ -52,6 +52,8 @@ que se reasigne. Ninguna de esas operaciones crea otra transferencia. Anular un 
 los movimientos de dinero. Los ajustes y reversas se consultan por mes de registro y ya están
 reflejados en los datos vigentes. No se suman de nuevo. Las correcciones figuran para quienes
 participaban en el gasto antes o después de esa edición, aunque el reparto vuelva a cambiar.
+Si una corrección reemplazó una parte, se muestran juntos el valor anterior y el nuevo.
+El nombre del gasto abre su historial incluso si el gasto se eliminó.
 
 Los pagos sin fecha aparecen aparte, en el mes en que se registraron según la hora de Santiago.
 Los totales suman los montos documentados. Si un pago se liberó antes de que Depto guardara el
@@ -69,8 +71,13 @@ saldo inicial máximo y se descuenta el abono una vez. Si el gasto y el registro
 mes, ya se sabe al cierre que esa parte está pagada. Estas reglas no asignan una fecha al dinero
 transferido. La parte del gasto muestra lo pendiente hoy. Las partes pagadas sin respaldo en el
 registro siguen generando incertidumbre. Un pago reconstruido sin verificar puede haber sido mayor que la
-porción conservada. El [registro de transferencias](transfer-ledger.md) no permite recuperar
-marcas reabiertas antes del registro ni reconstruir cambios anteriores al historial.
+porción conservada. Si el historial conserva una marca de pago que se deshizo antes del
+[registro de transferencias](transfer-ledger.md), el estado indica el monto revertido que no
+está ya explicado por las transferencias. No se infiere una devolución ni dinero disponible.
+No se pueden reconstruir cambios anteriores al historial.
+
+Si una parte indica un acreedor distinto de quien adelantó el dinero, se suspende el cálculo
+para las personas afectadas. Hay que revisar los datos de origen antes de atribuir esa deuda.
 
 ## Contrato de lectura
 

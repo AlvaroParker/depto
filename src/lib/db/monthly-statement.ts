@@ -22,10 +22,11 @@ import {
 const SHARES = `SELECT e.id AS expenseId, e.expense_date AS expenseDate, e.name, e.currency,
 	e.amount_minor AS totalMinor, e.paid_by_participant_id AS payerId,
 	s.id AS shareId, s.participant_id AS participantId, s.share_amount_minor AS shareMinor,
-	s.remaining_minor AS remainingMinor
+	s.remaining_minor AS remainingMinor, s.paid_to_participant_id AS creditorId
 	FROM expenses e JOIN expense_shares s ON s.expense_id = e.id
 	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND e.expense_date <= ?3 || '-31'
-	  AND ?2 IN (s.participant_id, e.paid_by_participant_id)
+	  AND (?2 IN (s.participant_id, e.paid_by_participant_id)
+	    OR (s.share_amount_minor > 0 AND ?2 = s.paid_to_participant_id))
 	ORDER BY e.expense_date DESC, e.id, s.id`;
 
 const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
@@ -53,6 +54,18 @@ const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id A
 const CHANGES = `WITH events AS (
 	SELECT h.id AS eventId, e.id AS expenseId, e.name, e.currency, h.action, h.occurred_at AS at,
 		h.actor_user_id AS actor,
+		-- A legacy mark could disappear on reopening or correction without a transfer.
+		-- Subtract any allocations already reported by that same operation.
+		CASE WHEN h.action IN ('participant_removed','share_updated')
+			AND (h.before_json ->> 'reimbursedMinor') > coalesce(h.after_json ->> 'reimbursedMinor', 0)
+		THEN max(0, (h.before_json ->> 'reimbursedMinor') - coalesce(h.after_json ->> 'reimbursedMinor', 0)
+			- coalesce((
+				SELECT sum(r.before_json ->> 'amountMinor') FROM expense_history r
+				WHERE r.expense_id = h.expense_id AND r.action = 'reimbursement_reversed'
+					AND r.occurred_at = h.occurred_at AND r.actor_user_id IS h.actor_user_id
+					AND r.before_json ->> 'shareId' = h.before_json ->> 'shareId'
+			), 0))
+		ELSE 0 END AS revertedMinor,
 		coalesce(h.before_json ->> 'shareAmountMinor', h.before_json ->> 'amountMinor') AS beforeMinor,
 		coalesce(h.after_json ->> 'shareAmountMinor', h.after_json ->> 'amountMinor') AS afterMinor,
 		h.before_json ->> 'expenseDate' AS beforeDate, h.after_json ->> 'expenseDate' AS afterDate,
@@ -66,9 +79,11 @@ const CHANGES = `WITH events AS (
 	  AND h.action IN ('expense_updated','deleted','restored','participant_added','participant_removed','share_updated')
 	  AND (h.action <> 'participant_added' OR h.occurred_at <> e.created_at)
 )
-SELECT eventId, expenseId, name, currency, action, at, beforeMinor, afterMinor, beforeDate, afterDate, participantId, oldPayer, newPayer
+SELECT eventId, expenseId, name, currency, action, at, beforeMinor, afterMinor, beforeDate, afterDate,
+	participantId, oldPayer, newPayer, revertedMinor, actor
 FROM events
-WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR beforeDate IS NOT afterDate OR oldPayer IS NOT newPayer)
+WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR beforeDate IS NOT afterDate
+	OR oldPayer IS NOT newPayer OR revertedMinor > 0)
   AND (?2 IN (participantId, creditor, oldPayer, newPayer) OR
        (participantId IS NULL AND COALESCE((
            SELECT n.action = 'participant_removed' OR (
@@ -89,6 +104,36 @@ WHERE (action IN ('deleted','restored') OR beforeMinor IS NOT afterMinor OR befo
        ))))
 ORDER BY at DESC, eventId DESC`;
 
+type HistoryRow = ExpenseChange & { actor: string | null };
+
+// A split correction deletes and reinserts each changed share. In newest-first
+// order its addition arrives first. Pair only the two sides visible to this member.
+function personalChanges(rows: HistoryRow[]) {
+	const added = new Map<string, ExpenseChange>();
+	const changes: ExpenseChange[] = [];
+	for (const { actor, ...change } of rows) {
+		const key = JSON.stringify([change.expenseId, change.at, actor, change.participantId]);
+		if (change.action === "participant_added") added.set(key, change);
+		if (change.action === "participant_removed") {
+			const replacement = added.get(key);
+			if (replacement) {
+				added.delete(key);
+				replacement.action = "share_updated";
+				replacement.beforeMinor = change.beforeMinor;
+				replacement.revertedMinor = change.revertedMinor;
+				continue;
+			}
+		}
+		changes.push(change);
+	}
+	return changes.filter(
+		(change) =>
+			change.action !== "share_updated" ||
+			change.beforeMinor !== change.afterMinor ||
+			change.revertedMinor > 0,
+	);
+}
+
 type AllocationRow = StatementPayment["allocations"][number] & { transferId: string };
 type PaymentRow = Omit<
 	StatementPayment,
@@ -99,6 +144,7 @@ type PaymentRow = Omit<
 };
 
 export class UnsupportedStatementCurrency extends Error {}
+export class InconsistentStatementCreditor extends Error {}
 
 // An allocation or a historical entry can still reference a deleted purchase.
 // Check each input from the same snapshot before combining it with peso balances.
@@ -162,8 +208,16 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			participantId,
 			people,
 			payments,
-			shares: clpRows<StatementShare>(shares.results),
-			changes: clpRows<ExpenseChange>(localChanges),
+			shares: clpRows<StatementShare & { creditorId: string | null }>(shares.results).map(
+				({ creditorId, ...share }) => {
+					// Current writes keep these identities aligned. An older import may not.
+					const expected = share.participantId === share.payerId ? null : share.payerId;
+					if (share.shareMinor && creditorId !== expected)
+						throw new InconsistentStatementCreditor();
+					return share;
+				},
+			),
+			changes: personalChanges(clpRows<HistoryRow>(localChanges)),
 		});
 	});
 }

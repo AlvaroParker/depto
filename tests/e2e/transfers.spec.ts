@@ -413,6 +413,13 @@ test("reuses released money instead of paying twice, and voids with its conseque
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	const detailUrl = page.url();
 
+	// Both share links lead to this same transfer. Follow the February allocation.
+	await page.goto("/statements?month=2026-02");
+	const balances = page.getByText("Ver saldo por persona");
+	await balances.press("Enter");
+	const allocation = (name: string) =>
+		page.getByRole("link", { name: new RegExp("aplicados a " + name + "$") });
+	await allocation(names[1]).press("Enter");
 	const release = `Dejar de aplicar a ${names[1]}, 10 feb 2026, $3.000`;
 	await page.getByRole("button", { name: release, exact: true }).click();
 	await page
@@ -421,6 +428,12 @@ test("reuses released money instead of paying twice, and voids with its conseque
 		.click();
 	await expect(page.getByRole("status")).toBeFocused();
 	await expect(page.getByRole("status")).toContainText("$3.000 quedaron sin aplicar");
+
+	// The original link no longer exists. Back must not focus the January allocation.
+	await page.goBack();
+	await expect(balances).toBeFocused();
+	await expect(allocation(names[1])).toHaveCount(0);
+	await expect(allocation(names[0]).first()).toBeVisible();
 
 	// Every other way to pay warns first.
 	await page.goto("/");

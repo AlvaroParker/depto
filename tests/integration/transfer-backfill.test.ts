@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bindingsModule from "@/lib/db/bindings";
 import { findRecordedBulkPayment, previewBulkPayment } from "@/lib/db/bulk-payments";
 import { findDebtBreakdown } from "@/lib/db/debt-breakdown";
+import { expenseActorBatch } from "@/lib/db/expense-history";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
 import { findExpenseById, updateExpense } from "@/lib/db/expenses";
@@ -95,7 +96,11 @@ describe("backfill of payments made before the transfer ledger", () => {
 
 	const rows = async (sql: string) => (await database.prepare(sql).all()).results;
 
-	async function upgrade({ foreignAllocations = true, repeatedPayment = false } = {}) {
+	async function upgrade({
+		foreignAllocations = true,
+		repeatedPayment = false,
+		reopenMixed = false,
+	} = {}) {
 		bindings = await createUnmigratedTestBindings();
 		database = bindings.database;
 		vi.spyOn(bindingsModule, "getDatabase").mockReturnValue(database);
@@ -219,6 +224,18 @@ describe("backfill of payments made before the transfer ledger", () => {
 					 VALUES ('first', 'again', 'share-again', 500, 0, ?, 'user_alvaro')`,
 					)
 					.bind(LATER),
+			]);
+		}
+		if (reopenMixed) {
+			// On 0029 the first 100 was an exact transfer. Only the 400 mark was undone.
+			const at = "2026-03-01T03:00:00.000Z";
+			await expenseActorBatch(database, TEST_HOUSEHOLD_ID, ALVARO.userId, at, [
+				database
+					.prepare(
+						`UPDATE expense_shares SET status = 'pending', paid_at = NULL, marked_by_user_id = NULL,
+					 updated_at = ? WHERE id = 'share-mixed'`,
+					)
+					.bind(at),
 			]);
 		}
 		before = await visibleState();
@@ -623,6 +640,40 @@ describe("backfill of payments made before the transfer ledger", () => {
 		);
 	});
 
+	it("reports a pre-ledger reopening only to its parties, without turning it into money", async () => {
+		await upgrade({ foreignAllocations: false, reopenMixed: true });
+		const read = async (slug: string) =>
+			(
+				await getMonthlyStatement(
+					{
+						householdId: TEST_HOUSEHOLD_ID,
+						participantId: "participant_" + slug,
+						userId: "user_" + slug,
+					},
+					"2026-03",
+					database,
+				)
+			).unwrap()!;
+		for (const slug of ["alvaro", "camila"]) {
+			const march = await read(slug);
+			expect(march.changes).toMatchObject([
+				{ expenseId: "mixed", participantId: ALVARO.participantId, revertedMinor: 400 },
+			]);
+			expect(march.adjustments).toEqual([]);
+			expect(march.cash).toEqual([]);
+			expect(march.undated).toEqual([]);
+			expect(march.reserved.some((p) => p.allocations.some((a) => a.expenseId === "mixed"))).toBe(
+				false,
+			);
+			expect(
+				march.counterparties.flatMap((p) => p.lines).find((l) => l.share.expenseId === "mixed")
+					?.closing.amountMinor,
+			).toBe(400);
+		}
+		await insertTestUser(database, { id: "user_sofia", participantId: "participant_sofia" });
+		expect((await read("sofia")).changes).toEqual([]);
+	});
+
 	it("dates a new application of reconstructed money without inventing a cash movement", async () => {
 		await upgrade({ foreignAllocations: false });
 		const share = "share-bulk-left";
@@ -630,6 +681,9 @@ describe("backfill of payments made before the transfer ledger", () => {
 		const reapplied = "2026-04-04T12:00:00.000Z";
 		expect((await setStatus(share, "pending", reopened)).kind).toBe("updated");
 		expect((await setStatus(share, "paid", reapplied)).kind).toBe("updated");
+		const march = (await getMonthlyStatement(ALVARO, "2026-03", database)).unwrap()!;
+		expect(march.changes).toEqual([]);
+		expect(march.adjustments).toHaveLength(1);
 		const april = (await getMonthlyStatement(ALVARO, "2026-04", database)).unwrap()!;
 		expect(april).toMatchObject({
 			cash: [],
