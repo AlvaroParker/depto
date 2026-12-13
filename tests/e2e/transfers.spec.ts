@@ -356,7 +356,8 @@ test("reuses released money instead of paying twice, and voids with its conseque
 	await expect(page.getByRole("status")).toContainText("Transferencia registrada");
 	const detailUrl = page.url();
 
-	await page.getByRole("button", { name: `Dejar de aplicar a ${names[1]}` }).click();
+	const release = `Dejar de aplicar a ${names[1]}, $3.000`;
+	await page.getByRole("button", { name: release, exact: true }).click();
 	await page
 		.getByRole("dialog", { name: "Dejar de aplicar a este gasto" })
 		.getByRole("button", { name: "Dejar de aplicar" })
@@ -386,6 +387,7 @@ test("reuses released money instead of paying twice, and voids with its conseque
 	await page.getByRole("button", { name: "Aplicar $3.000" }).press("Enter");
 	await expect(page.getByRole("status")).toContainText("Aplicamos el dinero");
 	expect(page.url()).toBe(detailUrl);
+	await expect(page.getByRole("button", { name: `${release} · Reasignado el` })).toBeVisible();
 
 	await page.getByRole("button", { name: "Anular transferencia" }).click();
 	const voiding = page.getByRole("dialog", { name: "Anular transferencia" });

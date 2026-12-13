@@ -15,7 +15,7 @@ import type {
 	TransferDetail,
 	TransferError,
 } from "@/lib/types/transfer";
-import { formatMoney } from "@/lib/util/format";
+import { formatDateTime, formatMoney } from "@/lib/util/format";
 
 interface CorrectionProps {
 	/** The transfer changed meanwhile, so the dialog needs current data. */
@@ -118,7 +118,11 @@ export function ReleaseDialog({
 	const amount = formatMoney(allocation?.amountMinor ?? 0);
 	return (
 		<Dialog
-			description={allocation?.expenseName}
+			description={
+				allocation?.appliedAt
+					? `${allocation.expenseName} · Reasignado el ${formatDateTime(allocation.appliedAt)}`
+					: allocation?.expenseName
+			}
 			onClose={close}
 			open={allocation !== null}
 			title="Dejar de aplicar a este gasto"

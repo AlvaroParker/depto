@@ -177,6 +177,9 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						<ul className="divide-line mt-2 divide-y">
 							{active.map((allocation) => {
 								const share = shares[allocation.shareId];
+								const reassigned = allocation.appliedAt
+									? `Reasignado el ${formatDateTime(allocation.appliedAt)}`
+									: null;
 								return (
 									<li
 										className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 py-3"
@@ -205,6 +208,11 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 															? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
 															: " · Pagado por completo"}
 											</p>
+											{reassigned ? (
+												<p className="text-ink-muted text-xs leading-5 tabular-nums">
+													{reassigned}
+												</p>
+											) : null}
 											{share &&
 											!allocation.held &&
 											!allocation.appliedAt &&
@@ -221,7 +229,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 										</p>
 										{sent && !unsupportedCurrency && !allocation.held ? (
 											<Button
-												aria-label={`Dejar de aplicar a ${allocation.expenseName}`}
+												aria-label={`Dejar de aplicar a ${allocation.expenseName}, ${formatMoney(allocation.amountMinor)}${reassigned ? ` · ${reassigned}` : ""}`}
 												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
 												disabled={refreshing}
 												onClick={(event) => {
