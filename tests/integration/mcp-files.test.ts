@@ -23,6 +23,7 @@ import { createExpense } from "@/lib/db/expenses";
 import { findExpenseReceipt } from "@/lib/db/receipts";
 import { findShareByExpenseAndParticipant } from "@/lib/db/expense-shares";
 import * as context from "@/lib/mcp/context";
+import * as reimbursements from "@/lib/services/reimbursements";
 import { acquireMcpFile } from "@/lib/mcp/files";
 import { previewActorBulkPayment } from "@/lib/services/bulk-payments";
 import { attachMcpReceipt, attachPaymentProofToShare } from "@/lib/services/files";
@@ -134,7 +135,9 @@ describe("MCP private file services", () => {
 		expect(await attachMcpReceipt(actor, expenseId, { ...file, filename: "new.png" })).toBe(
 			"failed",
 		);
-		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toEqual({ kind: "failed" });
+		expect(await attachPaymentProofToShare((await myShare()).id, file, actor)).toEqual({
+			kind: "failed",
+		});
 		expect(
 			(await findExpenseReceipt(actor.householdId, expenseId, bindings.database)).unwrap(),
 		).toEqual(original);
@@ -153,6 +156,23 @@ describe("MCP private file services", () => {
 				bindings.database,
 			)
 		).unwrap()!;
+
+	it("keeps a newer proof on the same payment if it changes while checking the reviewed share", async () => {
+		await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		const resolve = reimbursements.resolveReviewedShare;
+		vi.spyOn(reimbursements, "resolveReviewedShare").mockImplementationOnce(async (...args) => {
+			const reviewed = await resolve(...args);
+			await markMyPaymentPaidWithProofTool(
+				expenseId,
+				{ ...proofFile, filename: "final.png" },
+				actor,
+			);
+			return reviewed;
+		});
+		const attempt = await markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
+		expect(attempt.structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
+		expect((await myShare()).paymentProof?.filename).toBe("final.png");
+	});
 
 	it("refuses a proof when a correction replaces the debt during file acquisition", async () => {
 		const previous = await myShare();

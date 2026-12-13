@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Ok, type Result } from "ts-results";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import {
 	findShareByExpenseAndParticipant,
 	hadOtherCreditor,
@@ -66,6 +67,7 @@ export async function setActorPaymentStatus(
 		undefined,
 		undefined,
 		expectedRemainingMinor,
+		paymentReview(reviewed.val.share),
 	);
 	if (result.err || result.val.kind !== "not_found") return result;
 	// The reviewed share is gone. Unless the whole debt is, a correction has just replaced it.

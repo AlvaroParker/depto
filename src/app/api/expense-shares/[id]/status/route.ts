@@ -10,6 +10,7 @@ import {
 	validationErrorResponse,
 } from "@/lib/api/server";
 import { updateShareStatus } from "@/lib/db/expense-shares";
+import { PAYMENT_CHANGED, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
 import { ShareStatusInputSchema } from "@/lib/types/expense";
 
 interface ShareRouteContext {
@@ -44,6 +45,7 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 		undefined,
 		undefined,
 		parsed.data.expectedRemainingMinor,
+		request.headers.get(PAYMENT_REVIEW_HEADER) ?? undefined,
 	);
 	if (result.err) return databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
@@ -59,6 +61,9 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			{ status: 400 },
 		);
 	if (result.val.kind === "forbidden") return forbiddenResponse();
-	if (result.val.kind === "changed") return shareChangedResponse();
+	if (result.val.kind === "changed")
+		return parsed.data.status === "pending"
+			? NextResponse.json(PAYMENT_CHANGED, { status: 409 })
+			: shareChangedResponse();
 	return NextResponse.json(result.val.share);
 }

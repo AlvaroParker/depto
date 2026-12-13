@@ -315,7 +315,10 @@ export async function attachPaymentProofToShare(
 		if (access.err || access.val.kind !== "allowed") return { kind: "failed" };
 		reviewed = access.val.target;
 	}
-	if (expectedRemainingMinor !== undefined && expectedRemainingMinor !== reviewed.share.remainingMinor)
+	if (
+		expectedRemainingMinor !== undefined &&
+		expectedRemainingMinor !== reviewed.share.remainingMinor
+	)
 		return { kind: "changed" };
 	const bindings = getBindings();
 	const metadata = validatePaymentProofMetadata({ ...file, sizeBytes: file.bytes.byteLength });

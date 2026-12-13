@@ -77,7 +77,7 @@ describe("reimbursement actions", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Cambió el pago");
 	});
 
-	it("does not let a removal confirmation carry over to a replacement proof with the same name", async () => {
+	it("does not let a reopening confirmation carry over to a replacement proof with the same name", async () => {
 		const user = userEvent.setup();
 		const payment = (uploadedAt: string) =>
 			reimbursement({
@@ -95,7 +95,8 @@ describe("reimbursement actions", () => {
 		await user.click(screen.getByRole("button", { name: "Marcar pendiente: Camila" }));
 		const dialog = screen.getByRole("dialog", { name: "Marcar como pendiente" });
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("offline"));
-		await user.click(within(dialog).getByRole("button", { name: "Dejar pendiente" }));
+		within(dialog).getByRole("button", { name: "Dejar pendiente" }).focus();
+		await user.keyboard("{Enter}");
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Revisa tu conexión");
 		rerender(payment("2026-12-01T10:03:00Z"));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

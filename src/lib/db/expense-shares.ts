@@ -4,6 +4,7 @@ import { expenseActorBatch } from "./expense-history";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { paymentReview } from "@/lib/const/payment-proofs";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
@@ -188,6 +189,31 @@ const OWN_LIVE_SHARE = `id = ? AND participant_id = ? AND share_amount_minor > 0
 	    AND e.currency = 'CLP'
 	)`;
 
+// Both a status change and a proof upload must still refer to the same obligation.
+const REVIEWED_SHARE = `${OWN_LIVE_SHARE} AND paid_to_participant_id = ?
+	AND status = ? AND status != 'settled'
+	AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
+	AND (SELECT object_key FROM expense_share_payment_proofs
+	     WHERE share_id = expense_shares.id) IS ?`;
+
+function reviewedShareParams(
+	householdId: string,
+	actor: ShareMutationActor,
+	{ share, payerId, proofKey }: PaymentProofTarget,
+) {
+	return [
+		share.id,
+		actor.participantId,
+		householdId,
+		payerId,
+		share.status,
+		share.shareAmountMinor,
+		share.remainingMinor,
+		share.paidAt,
+		proofKey,
+	];
+}
+
 export async function authorizeSharePaymentProofUpload(
 	householdId: string,
 	reference: string | { expenseId: string },
@@ -292,6 +318,7 @@ export async function updateShareStatus(
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 	expectedRemainingMinor?: number,
+	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
 	return safeDbCall(async () => {
 		const existing = await readShare(database, householdId, id);
@@ -299,8 +326,11 @@ export async function updateShareStatus(
 		if (access.kind !== "allowed") return access;
 		if (!existing) throw new Error("Allowed share access requires an existing share.");
 		if (existing.status === status) return { kind: "updated", share: mapShare(existing) };
-		// A paid share owes nothing, so someone who reviewed a debt never saw this payment.
-		if (status === "pending" && expectedRemainingMinor) return { kind: "changed" };
+		const { share } = access.target;
+		if (expectedRemainingMinor !== undefined && share.remainingMinor !== expectedRemainingMinor)
+			return { kind: "changed" };
+		if (review !== undefined && paymentReview(share) !== review) return { kind: "changed" };
+		const reviewed = reviewedShareParams(householdId, actor, access.target);
 		const timestamp = now.toISOString();
 		const ownShare = [id, actor.participantId, householdId];
 		const statements =
@@ -311,17 +341,21 @@ export async function updateShareStatus(
 								`UPDATE expense_shares
 								 SET status = 'paid', paid_at = ?, marked_by_user_id = ?, updated_at = ?,
 								     bulk_payment_id = NULL
-								 WHERE ${OWN_LIVE_SHARE} AND status = 'pending' AND remaining_minor = ?`,
+								 WHERE ${REVIEWED_SHARE}`,
 							)
-							.bind(
-								timestamp,
-								actor.id,
-								timestamp,
-								...ownShare,
-								expectedRemainingMinor ?? access.target.share.remainingMinor,
-							),
+							.bind(timestamp, actor.id, timestamp, ...reviewed),
 					]
 				: [
+						// Reopening releases allocations and detaches the proof before it can change
+						// status. Abort the entire batch on a stale review using the expense version
+						// constraint, as for an expense correction. A match updates no expense.
+						database
+							.prepare(
+								`UPDATE expenses SET version = 0
+								 WHERE id = ? AND household_id = ? AND deleted_at IS NULL
+								   AND NOT EXISTS (SELECT 1 FROM expense_shares WHERE ${REVIEWED_SHARE})`,
+							)
+							.bind(existing.expense_id, householdId, ...reviewed),
 						// Reopening a share undoes whatever completed it. When recorded transfers alone
 						// paid it, release them. When a manual or bulk mark completed a partial balance,
 						// keep the transfers that had paid part of it and only reopen the rest.
@@ -354,8 +388,15 @@ export async function updateShareStatus(
 							)
 							.bind(timestamp, ...ownShare),
 					];
-		await expenseActorBatch(database, householdId, actor.id, timestamp, statements);
-		const updated = await readShare(database, householdId, id);
+		const result = await expenseActorBatch<ShareRow>(database, householdId, actor.id, timestamp, [
+			...statements,
+			database.prepare(`${SHARE_SELECT} WHERE s.id = ?`).bind(householdId, id),
+		]).catch((cause: unknown) => {
+			if (String(cause).includes("valid_expense_version")) return null;
+			throw cause;
+		});
+		if (!result) return { kind: "changed" };
+		const updated = result.at(-1)?.results[0];
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		if (updated.status !== status) return { kind: "changed" };
@@ -483,7 +524,7 @@ export async function attachSharePaymentProof(
 				? accessFor(await readShare(database, householdId, reviewed), actor)
 				: { kind: "allowed" as const, target: reviewed };
 		if (access.kind !== "allowed") return access;
-		const { share, payerId, proofKey: previousObjectKey } = access.target;
+		const { share } = access.target;
 		const { id } = share;
 		if (expectedRemainingMinor !== undefined && expectedRemainingMinor !== share.remainingMinor)
 			return { kind: "changed" };
@@ -504,26 +545,14 @@ export async function attachSharePaymentProof(
 					     marked_by_user_id = CASE WHEN status = 'paid' THEN marked_by_user_id ELSE ? END,
 					     bulk_payment_id = CASE WHEN status = 'paid' THEN bulk_payment_id ELSE NULL END,
 					     updated_at = ?
-					 WHERE ${OWN_LIVE_SHARE} AND paid_to_participant_id = ?
-					   AND status = ? AND status != 'settled'
-					   AND share_amount_minor = ? AND remaining_minor = ? AND paid_at IS ?
-					   AND (SELECT object_key FROM expense_share_payment_proofs
-					        WHERE share_id = expense_shares.id) IS ?
+					 WHERE ${REVIEWED_SHARE}
 					 RETURNING id`,
 					)
 					.bind(
 						timestamp,
 						actor.id,
 						timestamp,
-						id,
-						actor.participantId,
-						householdId,
-						payerId,
-						share.status,
-						share.shareAmountMinor,
-						share.remainingMinor,
-						share.paidAt,
-						previousObjectKey,
+						...reviewedShareParams(householdId, actor, access.target),
 					),
 				database
 					.prepare(

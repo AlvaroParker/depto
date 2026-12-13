@@ -352,6 +352,27 @@ describe("transfer ledger", () => {
 		expect(await owed()).toBe(3_000);
 	});
 
+	it("keeps a transfer applied when its proof arrives during reopening", async () => {
+		const id = await owe(3_000);
+		await pay(3_000, "reviewed-payment");
+		const { share } = await detail(id);
+		interleave(async () => {
+			const uploaded = await attachPaymentProofToShare(
+				share.id,
+				{ bytes: PNG_BYTES, contentType: "image/png", filename: "pago.png" },
+				ANA,
+				0,
+			);
+			expect(uploaded.kind).toBe("attached");
+		});
+		expect(await mark(id, "pending", 0, share.id)).toEqual({ kind: "changed" });
+		expect((await detail(id)).share).toMatchObject({
+			status: "paid",
+			paymentProof: { filename: "pago.png" },
+		});
+		expect(await transferTotals()).toMatchObject([{ applied: 3_000, unapplied: 0 }]);
+	});
+
 	it("holds a deleted expense's payment until the expense is restored", async () => {
 		const id = await owe(3_000);
 		await mark(id, "paid");

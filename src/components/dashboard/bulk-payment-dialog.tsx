@@ -294,7 +294,11 @@ export function BulkPaymentDialog({
 						<Button
 							className="min-w-0 py-1 max-sm:px-3"
 							disabled={
-								pending || readingProof || !preview || (rejected !== null && !changesReviewed) || (unapplied !== null && !separateTransfer)
+								pending ||
+								readingProof ||
+								!preview ||
+								(rejected !== null && !changesReviewed) ||
+								(unapplied !== null && !separateTransfer)
 							}
 							onPointerDown={gesture.onPointerDown}
 							onClick={(event) => {

@@ -174,7 +174,8 @@ describe("bulk payment dashboard", () => {
 		render(<PersonalDebtOverview debts={[debt]} />);
 
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
-		await user.click(await screen.findByRole("button", { name: "Registrar pago de $100.000" }));
+		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
+		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
 			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto.",

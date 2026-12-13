@@ -28,7 +28,7 @@ import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import { findSharePaymentProof, authorizeSharePaymentProofUpload } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
-import { PAYMENT_CHANGED } from "@/lib/const/payment-proofs";
+import { PAYMENT_CHANGED, paymentReview } from "@/lib/const/payment-proofs";
 import {
 	UNSUPPORTED_PAYMENT_CURRENCY,
 	UNSUPPORTED_RESTORATION_CURRENCY,
@@ -415,6 +415,8 @@ export async function markMyPaymentPaidWithProofTool(
 	});
 	if (access.err) return mcpBusinessError("No pudimos validar tu reembolso.");
 	if (access.val.kind !== "allowed") return reimbursementError(access.val.kind);
+	if (paymentReview(access.val.target.share) !== paymentReview(reviewed.val.share))
+		return mcpBusinessError(PAYMENT_CHANGED.message, PAYMENT_CHANGED.code);
 	try {
 		const file = await acquireFile(parsed.data, proofTypes);
 		const attached = await attachPaymentProofToShare(

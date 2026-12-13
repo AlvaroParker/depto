@@ -22,7 +22,9 @@ export async function uploadPaymentProof(
 		onProgress,
 		{
 			[PAYMENT_REVIEW_HEADER]: paymentReview(share),
-			[EXPECTED_REMAINING_HEADER]: String(share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0)),
+			[EXPECTED_REMAINING_HEADER]: String(
+				share.remainingMinor ?? (share.status === "pending" ? share.shareAmountMinor : 0),
+			),
 		},
 	);
 	if (

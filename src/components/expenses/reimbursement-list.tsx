@@ -29,6 +29,7 @@ import {
 	PAYMENT_CHANGED,
 	PAYMENT_PROOF_CONTENT_TYPES,
 	PAYMENT_PROOF_UNCONFIRMED,
+	PAYMENT_REVIEW_HEADER,
 	paymentReview,
 	SHARE_CHANGED_CODE,
 	SHARE_CHANGED_MESSAGE,
@@ -224,6 +225,7 @@ export function ReimbursementList({
 			const result = file
 				? await uploadPaymentProof(paymentShare, file, setProgress)
 				: await apiRequest<ExpenseShare>(`/api/expense-shares/${paymentShare.id}/status`, {
+						headers: { [PAYMENT_REVIEW_HEADER]: paymentReview(paymentShare) },
 						body: JSON.stringify({
 							expectedRemainingMinor: remainingMinor(paymentShare),
 							status: "paid",
@@ -234,7 +236,10 @@ export function ReimbursementList({
 			if (result.err) {
 				const changed =
 					result.val.code === SHARE_CHANGED_CODE || result.val.code === SHARE_NOT_FOUND_CODE;
-				if (result.val.code === PAYMENT_CHANGED.code || result.val.code === PAYMENT_PROOF_UNCONFIRMED.code) {
+				if (
+					result.val.code === PAYMENT_CHANGED.code ||
+					result.val.code === PAYMENT_PROOF_UNCONFIRMED.code
+				) {
 					setError(result.val.message);
 					setFile(null);
 					setDialog(null);
@@ -265,6 +270,7 @@ export function ReimbursementList({
 		setError("");
 		startTransition(async () => {
 			const result = await apiRequest<ExpenseShare>(`/api/expense-shares/${share.id}/status`, {
+				headers: { [PAYMENT_REVIEW_HEADER]: paymentReview(share) },
 				body: JSON.stringify({
 					expectedRemainingMinor: remainingMinor(share),
 					status: "pending",
@@ -273,6 +279,10 @@ export function ReimbursementList({
 			});
 			if (result.err) {
 				setError(result.val.message);
+				if (result.val.code === PAYMENT_CHANGED.code || result.val.code === SHARE_NOT_FOUND_CODE) {
+					setDialog(null);
+					router.refresh();
+				}
 				return;
 			}
 			finishUpdate(result.val);

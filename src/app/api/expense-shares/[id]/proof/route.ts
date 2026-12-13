@@ -78,7 +78,8 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		remaining === null ? access.val.target.share.remainingMinor : Number(remaining),
 	);
 	if (!expectedRemaining.success) return validationErrorResponse(expectedRemaining.error);
-	if (expectedRemaining.data !== access.val.target.share.remainingMinor) return shareChangedResponse();
+	if (expectedRemaining.data !== access.val.target.share.remainingMinor)
+		return shareChangedResponse();
 
 	let metadata;
 	try {
@@ -112,7 +113,9 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		expectedRemaining.data,
 	);
 	if (attached.kind === "changed")
-		return reviewed === null ? shareChangedResponse() : NextResponse.json(PAYMENT_CHANGED, { status: 409 });
+		return reviewed === null
+			? shareChangedResponse()
+			: NextResponse.json(PAYMENT_CHANGED, { status: 409 });
 	if (attached.kind === "unconfirmed")
 		return NextResponse.json(PAYMENT_PROOF_UNCONFIRMED, { status: 503 });
 	if (attached.kind === "failed") {

@@ -77,7 +77,7 @@ test("uploads, views, and replaces proof, and keeps earlier files after reopenin
 	await stale.getByRole("button", { name: "Marcar pagado y subir comprobante" }).click();
 	await expect(stale.getByText(/El pago o su comprobante cambió/)).toBeVisible();
 	await expect(stale.getByText("transferencia.png")).toBeVisible();
-	await stale.close();
+	await stale.getByRole("button", { name: "Marcar pendiente: Camila" }).click();
 
 	const anonymous = await page.context().browser()!.newContext();
 	expect((await anonymous.request.get(new URL(href!, page.url()).toString())).status()).toBe(401);
@@ -98,6 +98,12 @@ test("uploads, views, and replaces proof, and keeps earlier files after reopenin
 	await page.getByRole("button", { exact: true, name: "Reemplazar comprobante" }).click();
 	await expect(page.getByRole("button", { name: "Reemplazar comprobante: Camila" })).toBeFocused();
 	await expect(page.getByText("transferencia-final.png")).toBeVisible();
+
+	// The other tab reviewed the first proof. Its confirmation must leave the replacement intact.
+	await stale.getByRole("button", { name: "Dejar pendiente" }).click();
+	await expect(stale.getByText(/El pago o su comprobante cambió/)).toBeVisible();
+	await expect(stale.getByText("transferencia-final.png")).toBeVisible();
+	await stale.close();
 
 	await page.getByRole("button", { name: "Marcar pendiente: Camila" }).click();
 	await page.getByRole("button", { name: "Dejar pendiente" }).click();
