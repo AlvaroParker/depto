@@ -276,6 +276,9 @@ export async function attachActorTransferProof(
 	if (!(await storeProof(proof, file.bytes))) return Err({ kind: "storage_error" });
 	const attached = await attachTransferProof(actor, transferId, proof);
 	if (attached.err) return Err(databaseError(attached.val));
-	// Even a refusal here cannot rule out a concurrent attachment using this same content key.
+	// Expense currencies cannot be corrected in place. Once a foreign allocation is
+	// present, no later attempt can attach this key. Keep any earlier reference.
+	if (attached.val === "unsupported_currency")
+		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	return Ok({ kind: attached.val });
 }

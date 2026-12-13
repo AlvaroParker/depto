@@ -208,6 +208,11 @@ describe("MCP private file services", () => {
 			const attach = () => markMyPaymentPaidWithProofTool(expenseId, proofFile, actor);
 			const replacing = change === "replacement proof";
 			if (replacing) await attach();
+			const currentProof = () =>
+				db
+					.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id IS NOT NULL")
+					.first<string>("object_key");
+			const original = await currentProof();
 			// Intervene after storage and the last preflight. A same-name replacement
 			// changes only the upload identity, not the amount or the payment status.
 			let winner: string | null = null;
@@ -217,9 +222,7 @@ describe("MCP private file services", () => {
 					state.database = db;
 					if (replacing) {
 						await attach();
-						winner = await db
-							.prepare("SELECT object_key FROM expense_share_payment_proofs")
-							.first<string>("object_key");
+						winner = await currentProof();
 					} else {
 						await recordReimbursementTool(
 							{
@@ -236,9 +239,22 @@ describe("MCP private file services", () => {
 			} as unknown as D1Database;
 			expect((await attach()).structuredContent).toMatchObject({ code: "PAYMENT_CHANGED" });
 			expect((await myShare()).remainingMinor).toBe(replacing ? 0 : 1_000);
-			if (replacing) expect(winner).toBeTruthy();
-			expect((await bindings.receipts.list()).objects.map(({ key }) => key)).toEqual(
-				replacing ? [winner] : [],
+			if (replacing) {
+				expect(original).toBeTruthy();
+				expect(winner).toBeTruthy();
+				expect(winner).not.toBe(original);
+				expect(await currentProof()).toBe(winner);
+			}
+			// The ledger keeps the previous proof as evidence. Only the losing upload is removed.
+			const expected = replacing ? [original, winner].sort() : [];
+			expect(
+				await db
+					.prepare("SELECT object_key FROM reimbursement_proofs ORDER BY object_key")
+					.all<{ object_key: string }>()
+					.then(({ results }) => results.map(({ object_key }) => object_key)),
+			).toEqual(expected);
+			expect((await bindings.receipts.list()).objects.map(({ key }) => key).sort()).toEqual(
+				expected,
 			);
 		},
 	);
