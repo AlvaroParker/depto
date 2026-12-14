@@ -13,7 +13,7 @@ import type { SessionActor } from "@/lib/types/actor";
 import { santiagoDate } from "@/lib/util/calendar";
 import { expenseCountLabel, formatMoney } from "@/lib/util/format";
 
-export const metadata: Metadata = { title: "Registrar transferencia" };
+export const metadata: Metadata = { title: "Registrar pago" };
 
 async function RecipientChoice({ actor }: { actor: SessionActor }) {
 	const summary = await getDashboardSummary({
@@ -116,12 +116,10 @@ export default async function NewTransferPage({
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
 				href={recipientId ? "/" : "/transfers"}
 			>
-				{recipientId ? "← Volver al resumen" : "← Transferencias"}
+				{recipientId ? "← Volver al resumen" : "← Pagos"}
 			</Link>
 			<header className="mt-4 mb-7">
-				<h1 className="font-display text-4xl font-semibold tracking-[-0.03em]">
-					Registrar transferencia
-				</h1>
+				<h1 className="font-display text-4xl font-semibold tracking-[-0.03em]">Registrar pago</h1>
 				<p className="text-ink-muted mt-3 max-w-xl text-sm leading-6">
 					Anota dinero que ya transferiste. Puede ser cualquier monto, aunque no cubra toda la
 					deuda. Depto no mueve dinero.

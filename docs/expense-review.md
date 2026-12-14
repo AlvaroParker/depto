@@ -68,10 +68,10 @@ the `input` to save. The client sends that `input` to `PATCH /api/expenses/:id` 
   correction is refused, the answer is `409 VERSION_CONFLICT` with the stored expense in `before`.
   The dialog links to it and offers to load it. Without `openedVersion` the original refusal is
   returned.
-- **Same engine.** `previewExpenseUpdate` computes the shares and the amount released from each
-  payment. It is the plan `updateExpense` executes and the one MCP previews. The confirmation shows
-  the total being released. The money becomes unapplied, and the ledger retains each transfer and
-  its proofs. Recording the same payment again would double-count the money.
+- **Same engine.** `previewExpenseUpdate` computes the shares and balances for the web and MCP.
+  `updateExpense` keeps each payment up to the revised amount between the same people.
+  A surplus becomes credit. Only new debt can use existing credit. The web review sends
+  `expectedCredits` so a purchase made during review cannot silently change the result.
 - **Net balance.** What a person is owed minus what they owe, over every active expense of the
   household. Former members are included.
 - **When it asks.** The form opens the review when shares, balances, payments, the total, the payer, or
@@ -129,9 +129,11 @@ here, because a payment recorded during the upload would stop it for no reason.
 ## Deletions
 
 `{ action: "delete" }` returns the version and the affected people. `DELETE /api/expenses/:id?version=`
-deletes only that version. Repeating it after it went through answers `204` again. Without `version`
-any version is deleted. Payments, receipts, and history stay stored, and payments stop counting. Money on the deleted expense
-is held there until restoration. It cannot cover another purchase while the expense is deleted.
+deletes only that version. Repeating the same request after it went through answers `204` again.
+An expense with payments requires the reviewed version and either `payments=credit` or
+`payments=cancel`. Both preserve receipts and history. The first saves the paid portion for
+future debt to the same person. The second excludes it from credit even after restoration.
+An expense without payments can still be deleted without a version.
 
 Expenses in another currency are read-only. `softDeleteExpense` refuses them for REST, with or
 without `version`, and for MCP, with `UNSUPPORTED_CURRENCY`. They can still be read.

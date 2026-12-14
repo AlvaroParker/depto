@@ -228,10 +228,9 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	const notice = dialog.getByRole("alert");
 	await expect(notice).toBeFocused();
 	await expect(notice).toContainText(/Pagado por Camila.*\$3\.000/);
-	await expect(person(dialog, "Camila")).toContainText("Se liberan $3.000 de su pago.");
-	await expect(dialog.getByText(/Las transferencias siguen registradas/)).toBeVisible();
+	await expect(person(dialog, "Camila")).not.toContainText("Le quedan $3.000 a favor");
 	await checkDialog(page, "refreshed correction review");
-	await dialog.getByRole("button", { name: "Guardar y liberar $3.000" }).click();
+	await dialog.getByRole("button", { name: /Guardar (mi versión|cambios)/ }).click();
 	await page.waitForURL(expenseUrl);
 	await expect(page.getByText("$4.000").first()).toBeVisible();
 
@@ -268,6 +267,8 @@ test("reviews who a correction and a deletion affect, again if the expense chang
 	await page.keyboard.press("Enter");
 	await expect(impact).toBeFocused();
 	await checkDialog(page, "deletion review");
+	await expect(deletion.getByRole("button", { name: "Eliminar gasto" })).toBeDisabled();
+	await deletion.getByRole("radio", { name: /Anular el monto/ }).check();
 	await deletion.getByRole("button", { name: "Eliminar gasto" }).click();
 	await expect(page).toHaveURL(/\/expenses$/);
 });

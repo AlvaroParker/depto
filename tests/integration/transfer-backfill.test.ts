@@ -239,7 +239,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			]);
 		}
 		before = await visibleState();
-		await applyMigrations(database, [LEDGER]);
+		await applyMigrations(database, [LEDGER, "0031_payment_decisions.sql"]);
 	}
 
 	afterEach(() => {

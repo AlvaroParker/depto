@@ -69,6 +69,7 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 	const shares = new Map<string, { after: Snapshot; before: Snapshot }>();
 	const reversedByShare = new Map<string, number>();
 	const payments: HistoryChange[] = [];
+	const correctedPayments = new Map<string, number>();
 	const proofs: HistoryChange[] = [];
 
 	for (const event of events) {
@@ -94,7 +95,8 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 			}
 			case "reimbursement_recorded":
 			case "reimbursement_reversed": {
-				const transfer = names.transfers.get(text(latest, "reimbursementId") ?? "");
+				const paymentId = text(latest, "reimbursementId") ?? "";
+				const transfer = names.transfers.get(paymentId);
 				const paid = money(amount(latest, "amountMinor"));
 				const reversed = event.action === "reimbursement_reversed";
 				if (reversed) {
@@ -104,12 +106,28 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 						(reversedByShare.get(shareId) ?? 0) + amount(latest, "amountMinor"),
 					);
 				}
+				// Replacing the share can reverse and restore the same money in one
+				// edit. Only the difference is a change to the payment.
+				if (kind === "corrected") {
+					correctedPayments.set(
+						paymentId,
+						(correctedPayments.get(paymentId) ?? 0) +
+							(reversed ? -1 : 1) * amount(latest, "amountMinor"),
+					);
+					break;
+				}
 				payments.push({
 					after: !reversed
 						? paid
-						: text(latest, "releaseReason") === "voided"
-							? "Transferencia anulada"
-							: "Dinero liberado",
+						: text(latest, "decision") === "archive"
+							? "Pago archivado"
+							: text(latest, "decision") === "cancel"
+								? "Monto anulado"
+								: text(latest, "decision") === "credit"
+									? "Saldo a favor"
+									: text(latest, "releaseReason") === "voided"
+										? "Transferencia anulada"
+										: "Dinero liberado",
 					before: reversed ? paid : null,
 					label: `Pago de ${person(transfer?.debtorId ?? null)} a ${person(transfer?.creditorId ?? null)}`,
 				});
@@ -153,6 +171,15 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 			...(reverted > 0 ? { note: `Se revirtieron ${money(reverted)} ya pagados.` } : {}),
 		});
 	}
+	for (const [id, delta] of correctedPayments) {
+		if (!delta) continue;
+		const transfer = names.transfers.get(id);
+		payments.push({
+			label: `Pago de ${person(transfer?.debtorId ?? null)} a ${person(transfer?.creditorId ?? null)}`,
+			before: delta < 0 ? money(-delta) : null,
+			after: delta < 0 ? "Saldo a favor" : money(delta),
+		});
+	}
 	entry.changes.push(...payments, ...proofs);
 	return entry;
 }
@@ -168,6 +195,8 @@ function describeOperation(events: Event[]): { kind: HistoryEntryKind; title: st
 		return { kind: "corrected", title: "Gasto corregido" };
 	if (has("reimbursement_recorded")) return { kind: "payment", title: "Pago aplicado" };
 	if (has("reimbursement_reversed")) {
+		if (events.some((event) => text(event.after, "decision") === "archive"))
+			return { kind: "reversal", title: "Pago archivado" };
 		const voided = events.some((event) => text(event.after, "releaseReason") === "voided");
 		return { kind: "reversal", title: voided ? "Transferencia anulada" : "Dinero liberado" };
 	}

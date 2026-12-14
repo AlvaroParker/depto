@@ -577,7 +577,7 @@ export async function updateExpenseTool(
 		);
 	if (result.val.kind === "paid_reset_required")
 		return mcpBusinessError(
-			"Confirma con el usuario el reinicio de reembolsos antes de enviar resetPaidReimbursements=true.",
+			"Confirma cómo cambian los pagos antes de enviar resetPaidReimbursements=true.",
 			"PAID_RESET_REQUIRED",
 		);
 	if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
@@ -616,11 +616,31 @@ export async function restoreExpenseTool(
 	return mcpSuccess(messages[result.val.status as keyof typeof messages] + inactive, result.val);
 }
 
-export async function deleteExpenseTool(expenseId: string, actor: OAuthActor) {
+export async function deleteExpenseTool(
+	expenseId: string,
+	actor: OAuthActor,
+	version?: number,
+	payments?: "credit" | "cancel",
+) {
 	const denied = requireScope(actor, "expenses:write");
 	if (denied) return denied;
-	const result = await softDeleteExpense(actor.householdId, expenseId, actor.userId);
+	const result = await softDeleteExpense(
+		actor.householdId,
+		expenseId,
+		actor.userId,
+		undefined,
+		undefined,
+		version,
+		payments,
+	);
 	if (result.err) return writeError(result.val.cause, "se eliminó el gasto");
+	if (result.val.kind === "payment_choice_required")
+		return mcpBusinessError(
+			"Consulta la versión actual del gasto y confirma si se conserva el saldo a favor o se anula.",
+			"PAYMENT_CHOICE_REQUIRED",
+		);
+	if (result.val.kind === "version_conflict")
+		return mcpBusinessError("El gasto cambió. Vuelve a revisar sus pagos.", "VERSION_CONFLICT");
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind !== "deleted")
 		return mcpBusinessError("No encontramos ese gasto activo.", "NOT_FOUND");
@@ -764,11 +784,7 @@ function alreadyRecordedMessage(
 	const since = payment.voidedAt
 		? " Después se anuló."
 		: payment.unappliedMinor > 0
-			? " Hay dinero de ese pago sin aplicar."
-			: "";
-	const held =
-		payment.heldMinor > 0
-			? " Hay dinero reservado para gastos eliminados por si se restauran."
+			? " Este pago ya no cubre los mismos gastos."
 			: "";
 	const unknown =
 		evidence === "reconstructed_unverified"
@@ -779,7 +795,7 @@ function alreadyRecordedMessage(
 	const currency = unsupportedCurrency
 		? " Puede incluir gastos en otra moneda. No podemos confirmar el total en pesos."
 		: "";
-	const details = `${currency}${unknown}${since}${held}`;
+	const details = `${currency}${unknown}${since}`;
 	return `Este pago ya estaba registrado.${details}${details ? " No registramos uno nuevo." : ""}`;
 }
 
@@ -883,7 +899,7 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 /** Recording this payment would leave that money unused, so it may be the same transfer. */
 function unappliedMoneyWarning({ paidToParticipant, unapplied }: BulkPaymentPreview) {
 	return unapplied
-		? ` Ya hay ${formatMoney(unapplied.amountMinor)} transferidos a ${paidToParticipant.name} que no pagan ningún gasto, y este pago no los usa. Antes de aplicarlos, revisa si el mismo pago se registró otra vez. Confirma con el usuario que se trata de otra transferencia.`
+		? ` Ya hay ${formatMoney(unapplied.amountMinor)} transferidos a ${paidToParticipant.name}. Confirma con el usuario que se trata de otra transferencia.`
 		: "";
 }
 
@@ -945,7 +961,7 @@ export async function payAllMyDebtTool(
 				);
 	if (result.val.kind === "confirmation_required")
 		return mcpBusinessError(
-			"Revisa el dinero sin aplicar en preview_pay_all_my_debt. Si el usuario confirma que es otra transferencia, repite con confirmedSeparateTransfer en true.",
+			"Revisa los pagos anteriores en preview_pay_all_my_debt. Si el usuario confirma que es otra transferencia, repite con confirmedSeparateTransfer en true.",
 			"CONFIRMATION_REQUIRED",
 		);
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);

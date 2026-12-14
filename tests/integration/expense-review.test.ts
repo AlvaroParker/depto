@@ -509,7 +509,7 @@ describe("expense reviews", () => {
 					expect(predicted.get(CAMILA)).toMatchObject({
 						name: "Camila",
 						isViewer: true,
-						paymentMinor: 1000,
+						paymentMinor: 0,
 					});
 					expect(predicted.get(TRINIDAD)).toMatchObject({
 						name: "Camila (ya no está en la casa)",
@@ -550,7 +550,7 @@ describe("expense reviews", () => {
 
 			const { body: fresh } = await reviewCorrection(expense, { amountMinor: 12_000 });
 			expect(fresh.people.find(({ id }) => id === TRINIDAD)).toMatchObject({
-				paymentMinor: 3000,
+				paymentMinor: 0,
 				shareAfterMinor: 4000,
 				shareBeforeMinor: 3000,
 			});
@@ -1027,8 +1027,12 @@ describe("expense reviews", () => {
 			return (await response.json()) as ExpenseDeletionReview;
 		};
 		const remove = async (version: number) =>
-			(await deleteExpense(call("DELETE", undefined, `?version=${version}`), at(expense.id)))
-				.status;
+			(
+				await deleteExpense(
+					call("DELETE", undefined, `?version=${version}&payments=credit`),
+					at(expense.id),
+				)
+			).status;
 
 		const stale = await ask();
 		expect(stale.people).toMatchObject([

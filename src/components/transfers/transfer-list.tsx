@@ -27,8 +27,16 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 	return (
 		<ul className="border-line divide-line bg-paper divide-y overflow-hidden rounded-3xl border">
 			{transfers.map((transfer) => {
-				const { amountMinor, counterparty, direction, heldMinor, id, paidOn, recordedAt } =
-					transfer;
+				const {
+					amountMinor,
+					counterparty,
+					direction,
+					creditMinor,
+					retiredMinor,
+					id,
+					paidOn,
+					recordedAt,
+				} = transfer;
 				const sent = direction === "sent";
 				const voided = transfer.voidedAt !== null;
 				const Icon = sent ? ArrowUpRight : ArrowDownLeft;
@@ -91,19 +99,21 @@ export function TransferList({ transfers }: { transfers: TransferSummary[] }) {
 									</>
 								) : null}
 							</span>
-							{voided || transfer.unappliedMinor || heldMinor || !counterparty.member ? (
+							{voided || creditMinor || retiredMinor || !counterparty.member ? (
 								<span className="col-span-2 mt-1 flex flex-wrap gap-1.5 pl-6">
 									{voided ? <Badge>Anulada</Badge> : null}
-									{transfer.unsupportedCurrency &&
-									!voided &&
-									(transfer.unappliedMinor || heldMinor) ? (
-										<Badge tone="pending">Revisa la moneda del pago</Badge>
+									{!voided && creditMinor ? (
+										<Badge>
+											{formatMoney(creditMinor)}{" "}
+											{sent ? "a tu favor" : `a favor de ${counterparty.name}`}
+										</Badge>
 									) : null}
-									{!transfer.unsupportedCurrency && !voided && transfer.unappliedMinor ? (
-										<Badge tone="pending">{formatMoney(transfer.unappliedMinor)} sin aplicar</Badge>
-									) : null}
-									{!transfer.unsupportedCurrency && heldMinor ? (
-										<Badge tone="pending">{formatMoney(heldMinor)} en un gasto eliminado</Badge>
+									{!voided && retiredMinor ? (
+										<Badge>
+											{retiredMinor === amountMinor
+												? "Archivado"
+												: `${formatMoney(retiredMinor)} anulados`}
+										</Badge>
 									) : null}
 									{counterparty.member ? null : <Badge>Ya no está en el hogar</Badge>}
 								</span>

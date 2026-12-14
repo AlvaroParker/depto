@@ -23,6 +23,7 @@ import {
 } from "@/lib/db/expenses";
 import { lookupReimbursement, recordReimbursement } from "@/lib/db/reimbursements";
 import { restoreExpense } from "@/lib/db/restore-expense";
+import { paymentCredits } from "@/lib/db/transfer-history";
 import {
 	applyTransfer,
 	findTransfer,
@@ -415,7 +416,7 @@ describe("transfer ledger", () => {
 		]);
 	});
 
-	it("releases a payment when its expense is corrected, without paying the new amount", async () => {
+	it("keeps the paid part on a corrected expense without changing its sibling", async () => {
 		const id = await owe(3_000);
 		const other = await owe(1_000);
 		await pay(4_000, "both");
@@ -423,16 +424,50 @@ describe("transfer ledger", () => {
 		const update = { ...fields(10_000), resetPaidReimbursements: true };
 		(await updateExpense(TEST_HOUSEHOLD_ID, id, update, actor)).unwrap();
 
-		expect(await owed()).toBe(5_000);
+		expect(await owed()).toBe(2_000);
 		expect(await transferTotals()).toEqual([
-			{ amount: 4_000, applied: 1_000, held: 0, source: "exact", unapplied: 3_000 },
+			{ amount: 4_000, applied: 4_000, held: 0, source: "exact", unapplied: 0 },
 		]);
-		expect((await detail(id)).transfers).toMatchObject([{ releaseReason: "expense_edited" }]);
+		expect((await detail(id)).transfers).toMatchObject([
+			{ releaseReason: "expense_edited" },
+			{ reversedAt: null, amountMinor: 3000 },
+		]);
 		expect((await detail(other)).transfers).toMatchObject([{ reversedAt: null }]);
 		// The creditor is unchanged, but an expense-only retry could pay the replacement share.
 		expect((await setActorPaymentStatus(id, "paid", ANA)).unwrap()).toEqual({ kind: "changed" });
 		const corrected = (await detail(id)).share;
-		expect(await mark(id, "paid", 5_000, corrected.id)).toMatchObject({ kind: "updated" });
+		expect(await mark(id, "paid", 2_000, corrected.id)).toMatchObject({ kind: "updated" });
+	});
+
+	it("uses the surplus from a smaller share only for new debt to the same person", async () => {
+		const id = await owe(3000, true);
+		const other = await owe(1000);
+		const actor = { householdRole: "member", source: "session", userId: CAMILA.userId } as const;
+		const edit = async (expense: string, amount: number) =>
+			(
+				await updateExpense(
+					TEST_HOUSEHOLD_ID,
+					expense,
+					{ ...fields(amount * 2), resetPaidReimbursements: true },
+					actor,
+				)
+			).unwrap();
+		await edit(id, 1500);
+		expect(await paymentCredits(ANA)).toMatchObject([{ id: CREDITOR, amountMinor: 1500 }]);
+		const opposite = (
+			await createExpense(
+				TEST_HOUSEHOLD_ID,
+				{ ...fields(3000), paidByParticipantId: ANA.participantId },
+				ANA.userId,
+			)
+		).unwrap();
+		expect(opposite.shares.find((s) => s.participant.id === CREDITOR)?.remainingMinor).toBe(1500);
+		await edit(other, 1500);
+		expect((await detail(other)).share.remainingMinor).toBe(1000);
+		await edit(id, 3000);
+		expect((await detail(id)).share.remainingMinor).toBe(500);
+		expect(await paymentCredits(ANA)).toEqual([]);
+		expect(await transferTotals()).toMatchObject([{ amount: 3000, applied: 3000, unapplied: 0 }]);
 	});
 
 	it.each(["detail", "list"])(
@@ -535,12 +570,152 @@ describe("transfer ledger", () => {
 		expect(await transferTotals()).toMatchObject([{ applied: 3_000, unapplied: 0 }]);
 	});
 
+	it.each(["credit", "cancel"] as const)(
+		"retires only the deleted portion of a combined payment (%s)",
+		async (payments) => {
+			const id = await owe(3000);
+			const other = await owe(1000);
+			await pay(4000, "combined", [id, other]);
+			const unchanged = await detail(other);
+			const version = (await detail(id)).expense.version!;
+			const remove = (choice?: "credit" | "cancel") =>
+				softDeleteExpense(
+					TEST_HOUSEHOLD_ID,
+					id,
+					CAMILA.userId,
+					database,
+					undefined,
+					version,
+					choice,
+				).then((r) => r.unwrap().kind);
+			expect(await remove()).toBe("payment_choice_required");
+			expect(await remove(payments)).toBe("deleted");
+			expect(await remove(payments)).toBe("deleted");
+			expect(await transferTotals()).toMatchObject([
+				{ amount: 4000, applied: 1000, held: 0, unapplied: payments === "credit" ? 3000 : 0 },
+			]);
+			expect(await detail(other)).toEqual(unchanged);
+			const deletedVersion = await database
+				.prepare("SELECT version FROM expenses WHERE id=?")
+				.bind(id)
+				.first<number>("version");
+			const credits = (amount: number) =>
+				payments === "credit" ? [[ANA.participantId, amount] as [string, number]] : [];
+			expect(await paymentCredits(ANA)).toMatchObject(
+				payments === "credit" ? [{ id: CREDITOR, amountMinor: 3000 }] : [],
+			);
+			expect(await paymentCredits(CAMILA)).toEqual([]);
+			const later = await owe(1200);
+			expect((await detail(later)).share.remainingMinor).toBe(payments === "credit" ? 0 : 1200);
+			const restore = (amount = 1800) =>
+				restoreExpense(
+					TEST_HOUSEHOLD_ID,
+					id,
+					CAMILA.userId,
+					false,
+					database,
+					deletedVersion!,
+					[],
+					credits(amount),
+				).then((r) => r.unwrap());
+			if (payments === "credit") {
+				expect(await restore(3000)).toMatchObject({ status: "membership_conflict" });
+				expect(await paymentCredits(ANA)).toMatchObject([{ id: CREDITOR, amountMinor: 1800 }]);
+			}
+			expect(await restore()).toMatchObject({ status: "restored" });
+			expect(await restore()).toMatchObject({ status: "already_active" });
+			expect(await paymentCredits(ANA)).toEqual([]);
+			expect((await detail(id)).share.remainingMinor).toBe(payments === "credit" ? 1200 : 3000);
+			expect(await detail(other)).toEqual(unchanged);
+			expect(await transferTotals()).toHaveLength(1);
+		},
+	);
+
+	it("spends two partial payments only once when two new expenses arrive together", async () => {
+		const id = await owe(3_000);
+		await pay(800, "first", [id]);
+		await pay(1_200, "second", [id]);
+		const { expense } = await detail(id);
+		const removed = await softDeleteExpense(
+			TEST_HOUSEHOLD_ID,
+			id,
+			CAMILA.userId,
+			database,
+			undefined,
+			expense.version,
+			"credit",
+		);
+		expect(removed.unwrap().kind).toBe("deleted");
+		expect(await paymentCredits(ANA)).toMatchObject([{ id: CREDITOR, amountMinor: 2_000 }]);
+
+		const purchases = await Promise.all([owe(1_500), owe(1_500)]);
+		const remaining = await Promise.all(
+			purchases.map(async (p) => (await detail(p)).share.remainingMinor),
+		);
+		expect(remaining.sort()).toEqual([0, 1_000]);
+		expect(await paymentCredits(ANA)).toEqual([]);
+		(await restoreExpense(TEST_HOUSEHOLD_ID, id, CAMILA.userId, false)).unwrap();
+		expect((await detail(id)).share.remainingMinor).toBe(3_000);
+		expect(await owed()).toBe(4_000);
+		expect(await transferTotals()).toMatchObject([
+			{ amount: 800, applied: 800, unapplied: 0 },
+			{ amount: 1_200, applied: 1_200, unapplied: 0 },
+		]);
+	});
+
+	it("archives a historical payment without losing its proof or restoring it as credit", async () => {
+		const id = await owe(3000, true);
+		const { share } = await detail(id);
+		await database
+			.prepare(
+				`INSERT INTO expense_share_payment_proofs
+			(share_id, object_key, filename, content_type, size_bytes, uploaded_by_user_id, uploaded_at)
+			VALUES (?, 'old-proof','proof.png','image/png',120,?,datetime('now'))`,
+			)
+			.bind(share.id, ANA.userId)
+			.run();
+		await database
+			.prepare("UPDATE expenses SET deleted_at=datetime('now') WHERE id=?")
+			.bind(id)
+			.run();
+		await database
+			.prepare(
+				`INSERT INTO payment_decisions (allocation_id,decision,decided_at)
+			SELECT id,'archive',datetime('now') FROM reimbursement_allocations WHERE expense_id=?`,
+			)
+			.bind(id)
+			.run();
+		expect(await transferTotals()).toMatchObject([
+			{ amount: 3000, applied: 0, held: 0, unapplied: 0 },
+		]);
+		expect(
+			await database
+				.prepare("SELECT object_key FROM reimbursement_proofs WHERE share_id=?")
+				.bind(share.id)
+				.first("object_key"),
+		).toBe("old-proof");
+		expect(
+			await database
+				.prepare(
+					"SELECT json_extract(after_json,'$.decision') AS decision FROM expense_history WHERE expense_id=? AND action='reimbursement_reversed'",
+				)
+				.bind(id)
+				.first("decision"),
+		).toBe("archive");
+		expect(await owed()).toBe(0);
+		(await restoreExpense(TEST_HOUSEHOLD_ID, id, CAMILA.userId, false)).unwrap();
+		expect(await owed()).toBe(3000);
+	});
+
 	it("separates held money from applied money on exact payment retries until restoration", async () => {
 		const id = await owe(3_000);
 		const other = await owe(1_000);
 		const submit = () => pay(4_000, "held", [id, other]);
 		expect(await submit()).toMatchObject({ kind: "recorded", replayed: false });
-		(await softDeleteExpense(TEST_HOUSEHOLD_ID, id, "user_camila")).unwrap();
+		await database
+			.prepare("UPDATE expenses SET deleted_at=datetime('now') WHERE id=?")
+			.bind(id)
+			.run();
 		expect(await submit()).toMatchObject({
 			replayed: true,
 			payment: { appliedMinor: 1_000, heldMinor: 3_000, unappliedMinor: 0 },
@@ -977,7 +1152,10 @@ describe("transfer ledger", () => {
 		await mark(id, "paid");
 		const { allocations, id: transferId } = await transferOf(id);
 		const allocationId = allocations[0].id;
-		(await softDeleteExpense(TEST_HOUSEHOLD_ID, id, "user_camila")).unwrap();
+		await database
+			.prepare("UPDATE expenses SET deleted_at=datetime('now') WHERE id=?")
+			.bind(id)
+			.run();
 		expect(
 			(await releaseAllocation(ANA, { allocationId, remainingMinor: 0, transferId })).unwrap(),
 		).toEqual({

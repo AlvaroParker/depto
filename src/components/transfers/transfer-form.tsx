@@ -657,13 +657,10 @@ export function TransferForm({
 							className="border-line-strong bg-paper inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-semibold"
 							href="/transfers"
 						>
-							Ver transferencias
+							Ver pagos
 						</Link>
 					}
-					description={
-						refusal?.message ??
-						"Si ya registraste lo que transferiste, lo encuentras en tus transferencias."
-					}
+					description={refusal?.message ?? "Si ya lo registraste, lo encuentras en Pagos."}
 					icon={CheckCircle2}
 					title={`No le debes nada a ${recipient.name}`}
 				/>

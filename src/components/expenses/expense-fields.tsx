@@ -1351,7 +1351,7 @@ export function ExpenseFields({
 								<BadgeCheck aria-hidden className="text-positive mt-0.5 shrink-0" size={16} />
 								{itemization && sharesUnknown
 									? "Completa los precios, descuentos y participantes y revisa el total antes de marcar pagos. Puedes quitar una marca guardada."
-									: `Al ${draft ? "publicar" : "guardar"} el gasto, cada marca registra una transferencia nueva. Si ya la anotaste, deja la parte pendiente y aplica el pago desde Transferencias.${splitMode === "open" && !itemization ? " En una cuenta abierta se guarda el monto indicado arriba." : ""}`}
+									: `Al ${draft ? "publicar" : "guardar"} el gasto, cada marca registra un pago nuevo. Deja sin marcar los pagos ya registrados. El saldo a favor se descuenta automáticamente.${splitMode === "open" && !itemization ? " En una cuenta abierta se guarda el monto indicado arriba." : ""}`}
 							</p>
 							<div className="grid min-w-0 gap-2 sm:grid-cols-2">
 								{eligibleInitialPaidParticipants.map((participant) => {

@@ -3,6 +3,7 @@ import "server-only";
 import { expenseActorBatch } from "./expense-history";
 import { activeParticipantIdSql } from "./membership-sql";
 import { paymentEffect, paymentStateSql } from "./payment-review";
+import { applyPaymentCredit } from "./payment-credit";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
@@ -478,7 +479,7 @@ export async function updateOpenShareAmount(
 		const timestamp = now.toISOString();
 		// An admin edit can replace the shares between reads and this batch. Each changes()
 		// depends on the preceding update, so a stale debtor edit cannot touch the former payer.
-		await expenseActorBatch(database, householdId, actor.id, timestamp, [
+		const writes = await expenseActorBatch(database, householdId, actor.id, timestamp, [
 			database
 				.prepare(
 					`UPDATE expense_shares
@@ -519,13 +520,18 @@ export async function updateOpenShareAmount(
 			database
 				.prepare("UPDATE expenses SET updated_at = ? WHERE id = ? AND changes() = 1")
 				.bind(timestamp, existing.expense_id),
+			...applyPaymentCredit(database, existing.expense_id, timestamp, actor.id, {
+				kind: "open",
+				shareId: id,
+				increase: Math.max(0, shareAmountMinor - existing.share_amount_minor),
+			}),
 		]);
 
 		const updated = await readShare(database, householdId, id);
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		if (updated.expense_split_mode !== "open") return { kind: "not_open" };
-		if (updated.reimbursed_minor > 0) return { kind: "paid_locked" };
+		if (!writes[0].meta.changes && updated.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (updated.share_amount_minor !== shareAmountMinor) return { kind: "amount_exceeds_total" };
 		return {
 			kind: "updated",

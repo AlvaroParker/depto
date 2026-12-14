@@ -53,6 +53,12 @@ export function saveCorrection(
 	});
 }
 
-export function deleteExpenseVersion(id: string, version: number): Promise<ApiResult<null>> {
-	return apiRequest(expenseUrl(id, `?version=${version}`), { method: "DELETE" });
+export function deleteExpenseVersion(
+	id: string,
+	version: number,
+	payments?: "credit" | "cancel",
+): Promise<ApiResult<null>> {
+	const query = new URLSearchParams({ version: String(version) });
+	if (payments) query.set("payments", payments);
+	return apiRequest(expenseUrl(id, `?${query}`), { method: "DELETE" });
 }

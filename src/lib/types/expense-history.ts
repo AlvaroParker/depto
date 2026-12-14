@@ -46,6 +46,7 @@ export interface RestorationDebt {
 }
 
 export interface RestorationReview {
+	credits?: [string, number][];
 	debts: RestorationDebt[];
 	expenseTotalMinor: number;
 	inactiveParticipants: DebtPerson[];
@@ -55,6 +56,7 @@ export interface RestorationReview {
 }
 
 export const RestoreExpenseInputSchema = z.object({
+	expectedCredits: z.array(z.tuple([z.string(), z.number().int().positive()])).optional(),
 	expectedVersion: z.number().int().positive(),
 	expectedInactiveParticipantIds: z.array(z.string().min(1)).default([]),
 });

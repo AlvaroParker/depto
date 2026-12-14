@@ -6,7 +6,7 @@ export function PersonalSummaryCards({ summary }: { summary: PersonalDashboardSu
 	const items = [
 		{
 			description:
-				"Lo que pagaste por los gastos vigentes, más los reembolsos enviados y menos los recibidos. Si dejas de aplicar un pago, ese monto deja de contar aquí.",
+				"Lo que pagaste por los gastos vigentes, más los reembolsos enviados y menos los recibidos. El saldo a favor cuenta cuando cubre un gasto.",
 			icon: WalletCards,
 			label: "Gastado hasta hoy",
 			value: formatMoney(summary.spentSoFarMinor),

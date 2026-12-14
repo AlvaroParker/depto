@@ -181,7 +181,7 @@ describe("bulk payment dashboard", () => {
 		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("status")).toHaveTextContent(
-			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto. Hay $20.000 reservados para gastos eliminados.",
+			"6 gastos por $100.000 a Camila. Solo conservamos el registro de $60.000. No sabemos qué pasó con el resto.",
 		);
 	});
 
@@ -240,7 +240,7 @@ describe("bulk payment dashboard", () => {
 		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("pasó de $3.000 a $5.000");
-		expect(screen.getByRole("link", { name: "Ver esas transferencias" })).toBeVisible();
+		expect(screen.getByText(/Ya registraste/)).toHaveTextContent("$5.000");
 		const separate = screen.getByRole("checkbox", { name: /distinta de los \$5\.000/ });
 		expect(separate).not.toBeChecked();
 		await user.click(screen.getByRole("checkbox", { name: /Revisé los cambios/ }));
@@ -266,10 +266,10 @@ describe("bulk payment dashboard", () => {
 		await user.click(screen.getByRole("button", { name: /Registrar pago total/ }));
 		(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).focus();
 		await user.keyboard("{Enter}");
-		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		expect(await screen.findByRole("alert")).toHaveTextContent(/pagos anteriores/);
 		mocks.fetchBulkPaymentPreview.mockResolvedValueOnce(Ok(previousVersion));
 		await user.click(screen.getByRole("button", { name: "Reintentar" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent(/dinero sin aplicar/);
+		expect(await screen.findByRole("alert")).toHaveTextContent(/pagos anteriores/);
 		expect(screen.getByRole("button", { name: "Registrar pago" })).toBeDisabled();
 		await user.click(screen.getByRole("button", { name: "Reintentar" }));
 		expect(await screen.findByRole("button", { name: "Registrar pago de $100.000" })).toBeEnabled();

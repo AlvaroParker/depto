@@ -245,8 +245,10 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 	].filter(({ value }) => value);
 	const elsewhere = [
 		{ label: "Aplicado en otro mes", value: cashElsewhere.otherMonthsMinor },
-		{ label: "Sin aplicar", value: cashElsewhere.unappliedMinor },
-		{ label: "Retenido por un gasto eliminado", value: cashElsewhere.heldMinor },
+		{
+			label: "Pagos sin gasto vigente",
+			value: cashElsewhere.unappliedMinor + cashElsewhere.heldMinor + cashElsewhere.retiredMinor,
+		},
 	].filter(({ value }) => value);
 	return (
 		<section className="min-w-0">
@@ -492,13 +494,15 @@ function describeEvent(event: PaymentEvent) {
 	if (event.kind === "voided") return "Se anuló el pago";
 	const { expenseName, releaseReason } = event.allocation;
 	if (event.kind === "applied") return "Se registró para " + expenseName;
-	if (event.kind === "reapplied") return "Se volvió a aplicar a " + expenseName;
+	if (event.kind === "reapplied") return "Se descontó de " + expenseName;
+	if (event.allocation.decision === "archive") return "Se archivó el pago de " + expenseName;
+	if (event.allocation.decision === "cancel") return "Se anuló el monto de " + expenseName;
+	if (event.allocation.decision === "credit")
+		return "Quedó saldo a favor al eliminar " + expenseName;
 	if (releaseReason === "reopened") return expenseName + " volvió a quedar pendiente";
-	if (releaseReason === "voided") return "Se anuló la aplicación a " + expenseName;
-	if (!releaseReason) return "Se dejó de aplicar a " + expenseName + " (motivo desconocido)";
-	if (releaseReason === "expense_edited")
-		return "Se corrigió " + expenseName + " y se dejó de aplicar";
-	return "Se dejó de aplicar a " + expenseName;
+	if (releaseReason === "voided") return "Se anuló el pago de " + expenseName;
+	if (releaseReason === "expense_edited") return "Se corrigió " + expenseName;
+	return "Cambió el pago de " + expenseName;
 }
 
 function History({ events, payment }: { events: PaymentEvent[]; payment: StatementPayment }) {
@@ -565,19 +569,17 @@ function Payment({
 				.map((a) => (
 					<p key={a.id}>
 						{a.deletedAt ? (
-							"Retenido por " + a.expenseName + " (eliminado)"
+							a.expenseName + " (gasto eliminado)"
 						) : (
 							<>
 								Aplicado a <ExpenseLink id={a.expenseId} name={a.expenseName} line={String(a.id)} />
 							</>
 						)}
 						{a.amountMinor !== payment.amountMinor && <> · {money(a.amountMinor)}</>}
-						{a.appliedAt && " · Se volvió a aplicar el " + date(santiagoDay(a.appliedAt))}
+						{a.appliedAt && " · Descontado el " + date(santiagoDay(a.appliedAt))}
 					</p>
 				))}
-			{payment.unappliedMinor > 0 && (
-				<p className="text-pending-strong">Sin aplicar · {money(payment.unappliedMinor)}</p>
-			)}
+			{payment.creditMinor ? <p>Saldo a favor · {money(payment.creditMinor)}</p> : null}
 			<p className={hint}>
 				{sources[payment.source]} · Registrado el {date(santiagoDay(payment.recordedAt))}
 			</p>
@@ -603,33 +605,6 @@ function Payment({
 						<History events={events} payment={payment} />
 					</details>
 				))}
-		</>
-	);
-}
-
-/** Only the money that lowers no debt. The payment itself is described elsewhere. */
-function ReservedMoney({ payment }: { payment: StatementPayment }) {
-	const held = payment.allocations.filter((a) => a.deletedAt && !a.releasedAt);
-	const warning = payment.unappliedMinor > 0 && priorReleaseWarning(payment.allocations);
-	return (
-		<>
-			<PaymentLink
-				description={paymentDescription(payment)}
-				id={payment.id}
-				paidOn={payment.paidOn}
-			/>
-			<PaymentEvidence payment={payment} />
-			{warning && <p className="text-pending-strong">{warning}</p>}
-			<dl>
-				{payment.unappliedMinor > 0 && (
-					<Amount value={money(payment.unappliedMinor)}>Sin aplicar</Amount>
-				)}
-				{held.map((a) => (
-					<Amount key={a.id} value={money(a.amountMinor)}>
-						Retenido por {a.expenseName} (eliminado)
-					</Amount>
-				))}
-			</dl>
 		</>
 	);
 }
@@ -736,7 +711,7 @@ export function StatementMovements({ statement: s }: Props) {
 					)}
 				</section>
 				<section className="min-w-0">
-					<h2 className={heading}>Transferencias del mes</h2>
+					<h2 className={heading}>Pagos del mes</h2>
 					<p className={hint}>Según la fecha de pago informada.</p>
 					<dl className="mt-3">
 						<Amount value={atLeast(s.sent.datedMinor, s.sent.datedAmountIncomplete)}>
@@ -752,10 +727,10 @@ export function StatementMovements({ statement: s }: Props) {
 						<p className="text-pending-strong py-1">Se excluyen los pagos sin fecha.</p>
 					)}
 					{!s.cash.length ? (
-						<p className="text-ink-muted mt-3">No hay transferencias con fecha de este mes.</p>
+						<p className="text-ink-muted mt-3">No hay pagos con fecha de este mes.</p>
 					) : (
 						<details className="border-line mt-2 border-t" data-statement="cash">
-							<summary className={disclosure}>Ver transferencias ({s.cash.length})</summary>
+							<summary className={disclosure}>Ver pagos ({s.cash.length})</summary>
 							<PaymentsByPerson payments={s.cash} statement={s}>
 								{(payment) => <Payment payment={payment} statement={s} />}
 							</PaymentsByPerson>
@@ -766,8 +741,7 @@ export function StatementMovements({ statement: s }: Props) {
 			<section className="border-line mt-7 border-t pt-6">
 				<h2 className={heading}>Ajustes y reversas</h2>
 				<p className="text-ink-muted mt-1 max-w-prose">
-					Dejar de aplicar un pago o volver a aplicarlo cambia la deuda, pero no mueve dinero otra
-					vez.
+					Corregir un gasto o usar saldo a favor cambia la deuda sin mover dinero otra vez.
 				</p>
 				{!s.adjustments.length && !s.changes.length ? (
 					<p className="mt-2">Sin ajustes registrados este mes.</p>
@@ -804,20 +778,6 @@ export function StatementMovements({ statement: s }: Props) {
 						)}
 						<PaymentsByPerson payments={s.undated} statement={s}>
 							{(payment) => <Payment payment={payment} statement={s} />}
-						</PaymentsByPerson>
-					</details>
-				)}
-				{s.reserved.length > 0 && (
-					<details className="border-line border-t" data-statement="reserved">
-						<summary className={disclosure}>
-							Dinero sin aplicar o retenido hoy ({s.reserved.length})
-						</summary>
-						<p className={hint}>
-							El dinero sin aplicar no descuenta deudas. Un gasto eliminado retiene sus abonos hasta
-							que se restaure. Aquí se incluyen todos los meses.
-						</p>
-						<PaymentsByPerson payments={s.reserved} statement={s}>
-							{(payment) => <ReservedMoney payment={payment} />}
 						</PaymentsByPerson>
 					</details>
 				)}

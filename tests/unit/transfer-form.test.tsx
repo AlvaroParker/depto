@@ -7,8 +7,6 @@ import { Err, Ok } from "ts-results";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-	applyTransfer: vi.fn(),
-	previewApplication: vi.fn(),
 	previewTransfer: vi.fn(),
 	recordTransfer: vi.fn(),
 	router: { refresh: vi.fn(), replace: vi.fn() },
@@ -16,13 +14,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 vi.mock("@/lib/api/transfers", () => ({
-	applyTransfer: mocks.applyTransfer,
-	previewApplication: mocks.previewApplication,
 	previewTransfer: mocks.previewTransfer,
 	recordTransfer: mocks.recordTransfer,
 }));
 
-import { TransferApplicationForm } from "@/components/transfers/transfer-application-form";
 import { TransferDraftScope } from "@/components/transfers/transfer-draft";
 import { TransferForm, UnansweredTransfers } from "@/components/transfers/transfer-form";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
@@ -134,27 +129,6 @@ async function confirmWithKeyboard(
 const allocate = (owed: typeof expenses, amountMinor: number) =>
 	allocateTransfer(owed, amountMinor)!;
 
-async function reviewApplication(user: ReturnType<typeof userEvent.setup>, owed = expenses) {
-	mocks.previewApplication.mockResolvedValueOnce(
-		Ok({
-			amountMinor: 3_000,
-			confirmationToken: "apply",
-			lines: allocate(owed, 3_000),
-			unappliedAfterMinor: 0,
-		}),
-	);
-	const page = render(
-		<TransferApplicationForm
-			expenses={owed}
-			recipientName="Camila"
-			transferId="paid"
-			unappliedMinor={3_000}
-		/>,
-	);
-	await user.click(screen.getByRole("button", { name: "Revisar" }));
-	return page;
-}
-
 describe("transfer form", () => {
 	beforeEach(() => {
 		Element.prototype.scrollIntoView = vi.fn();
@@ -162,8 +136,6 @@ describe("transfer form", () => {
 			.mockReset()
 			.mockImplementation(async ({ amountMinor }) => Ok(review(amountMinor)));
 		mocks.recordTransfer.mockReset();
-		mocks.previewApplication.mockReset();
-		mocks.applyTransfer.mockReset();
 		mocks.router.refresh.mockReset();
 		mocks.router.replace.mockReset();
 	});
@@ -470,10 +442,7 @@ describe("transfer form", () => {
 			"href",
 			"/transfers/after",
 		);
-		expect(screen.getByRole("link", { name: "Aplicar ese dinero" })).toHaveAttribute(
-			"href",
-			"/transfers/credit/apply",
-		);
+		expect(screen.getByText(/Ya registraste/)).toHaveTextContent("$5.000");
 		expect(screen.getByRole("checkbox", { name: /Es otra transferencia/ })).not.toBeChecked();
 		expect(screen.getByRole("button", { name: "Registrar $15.000" })).toBeDisabled();
 	});
@@ -519,69 +488,6 @@ describe("transfer form", () => {
 		await act(async () => image.resolve(new Blob(["image"], { type: "image/png" })));
 		await user.click(submit());
 		expect(await screen.findByText(/\.png/)).toBeVisible();
-	});
-
-	it.each(["application", "changed preview"])("ignores a late %s after Back", async (stage) => {
-		const user = userEvent.setup();
-		const reply = Promise.withResolvers<unknown>();
-		const page = await reviewApplication(user);
-		if (stage === "application") mocks.applyTransfer.mockReturnValueOnce(reply.promise);
-		else {
-			mocks.applyTransfer.mockResolvedValueOnce(Err({ code: "TRANSFER_CHANGED" }));
-			mocks.previewApplication.mockReturnValueOnce(reply.promise);
-		}
-		await confirmWithKeyboard(user, "Aplicar $3.000");
-		expect(mocks.previewApplication).toHaveBeenCalledTimes(stage === "application" ? 1 : 2);
-		page.unmount();
-		renderPage(form);
-		await fill(user, "4000");
-		await act(async () =>
-			reply.resolve(
-				Ok(
-					stage === "application"
-						? { transfer: { id: "paid" } }
-						: { amountMinor: 0, confirmationToken: null, lines: [], unappliedAfterMinor: 3_000 },
-				),
-			),
-		);
-		expect(amountField()).toHaveValue("4000");
-		expect(mocks.router.replace).not.toHaveBeenCalled();
-		expect(mocks.router.refresh).not.toHaveBeenCalled();
-	});
-
-	it("lets the person review and confirm a changed application without leaving the form", async () => {
-		const user = userEvent.setup();
-		await reviewApplication(user, repeated);
-		mocks.applyTransfer.mockResolvedValueOnce(Err({ code: "TRANSFER_CHANGED" }));
-		mocks.previewApplication.mockResolvedValueOnce(
-			Ok({
-				amountMinor: 2_000,
-				confirmationToken: "new",
-				lines: allocate(repeated.slice(1), 2_000),
-				unappliedAfterMinor: 1_000,
-			}),
-		);
-		await confirmWithKeyboard(user, "Aplicar $3.000");
-		expect(await screen.findByRole("alert")).toHaveTextContent("Cambió el reparto");
-		expect(screen.getByRole("listitem")).toHaveTextContent(/compra 2 /);
-		expect(screen.getByText(`Ya no paga: ${repeatedLabel(1)}.`)).toBeVisible();
-		expect(mocks.router.refresh).not.toHaveBeenCalled();
-		expect(mocks.applyTransfer).toHaveBeenCalledTimes(1);
-		mocks.applyTransfer.mockResolvedValueOnce(Ok({ transfer: { id: "paid" } }));
-		await confirmWithKeyboard(user, "Aplicar $2.000");
-		expect(mocks.applyTransfer).toHaveBeenLastCalledWith("paid", { confirmationToken: "new" });
-		expect(mocks.router.replace).toHaveBeenCalledWith("/transfers/paid?aviso=aplicada");
-	});
-
-	it("does not announce a new application when a retry finds an earlier one", async () => {
-		const user = userEvent.setup();
-		await reviewApplication(user);
-		mocks.applyTransfer.mockResolvedValueOnce(Err({ message: "Sin respuesta." }));
-		await confirmWithKeyboard(user, "Aplicar $3.000");
-		expect(await screen.findByText(/Sin respuesta\./)).toBeVisible();
-		mocks.applyTransfer.mockResolvedValueOnce(Ok({ replayed: true, transfer: { id: "paid" } }));
-		await confirmWithKeyboard(user, "Aplicar $3.000");
-		expect(mocks.router.replace.mock.calls).toEqual([["/transfers/paid?aviso=ya-aplicada"]]);
 	});
 
 	it("replaces a pending attempt with a link when registration finishes on the recipient picker", async () => {

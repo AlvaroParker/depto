@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
+import { availableCreditSql } from "./payment-credit";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import {
@@ -65,6 +66,7 @@ async function eligibleLines(
 }
 
 interface TransferRow {
+	creditMinor: number;
 	amountMinor: number;
 	appliedMinor: number;
 	creditorId: string;
@@ -117,7 +119,7 @@ export async function readTransferSnapshot(
 				        ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 				        r.created_at AS recordedAt, r.user_id AS recordedByUserId,
 				        r.voided_at AS voidedAt, r.voided_by_user_id AS voidedByUserId,
-				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor,
+				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, ${availableCreditSql} AS creditMinor,
 				        t.unapplied_minor AS unappliedMinor, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency
 				 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 WHERE r.household_id = ? AND r.id = ?`,
@@ -128,10 +130,11 @@ export async function readTransferSnapshot(
 				`SELECT a.id, a.expense_id AS expenseId, a.share_id AS shareId, e.name AS expenseName,
 				        a.amount_minor AS amountMinor, a.applied_at AS appliedAt,
 				        a.reversed_at AS releasedAt, a.reversed_by_user_id AS releasedByUserId,
-				        a.release_reason AS releaseReason, e.deleted_at IS NOT NULL AS held,
+				        a.release_reason AS releaseReason, d.decision, e.deleted_at IS NOT NULL AS held,
 				        e.expense_date AS expenseDate, s.reimbursed_minor AS reimbursedMinor,
 				        s.remaining_minor AS remainingMinor
 				 FROM reimbursement_allocations a JOIN expenses e ON e.id = a.expense_id
+				 LEFT JOIN payment_decisions d ON d.allocation_id=a.id
 				 LEFT JOIN expense_shares s ON s.id = a.share_id AND s.expense_id = e.id AND a.reversed_at IS NULL
 				 WHERE e.household_id = ? AND a.reimbursement_id = ? ORDER BY a.id`,
 			)

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
+import { availableCreditSql } from "./payment-credit";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { participantRoster } from "@/lib/db/participants";
 import { CLP_CONFIRMATION_KEY, HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
@@ -33,7 +34,8 @@ const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS credito
 	r.amount_minor AS amountMinor, r.paid_on AS paidOn, r.created_at AS recordedAt,
 	r.source, r.evidence, r.voided_at AS voidedAt,
 	${CLP_CONFIRMATION_KEY} AS idempotencyKey, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
-	t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, t.unapplied_minor AS unappliedMinor
+	t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, t.unapplied_minor AS unappliedMinor,
+	${availableCreditSql} AS creditMinor
 	FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY r.paid_on DESC, r.created_at DESC, r.id`;
@@ -41,8 +43,9 @@ const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS credito
 const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id AS shareId, e.currency,
 	e.id AS expenseId, e.name AS expenseName, e.expense_date AS expenseDate, e.deleted_at AS deletedAt,
 	a.amount_minor AS amountMinor, a.applied_at AS appliedAt, a.reversed_at AS releasedAt,
-	a.release_reason AS releaseReason
+	a.release_reason AS releaseReason, d.decision
 	FROM reimbursements r JOIN reimbursement_allocations a ON a.reimbursement_id = r.id
+	LEFT JOIN payment_decisions d ON d.allocation_id=a.id
 	JOIN expenses e ON e.id = a.expense_id AND e.household_id = r.household_id
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY a.id`;

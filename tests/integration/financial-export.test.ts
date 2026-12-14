@@ -635,7 +635,11 @@ describe("financial export snapshot", () => {
 			{ comprobante_id: json.comprobantes[1].id, ruta: "adjuntos/2.png" },
 		]);
 		expect(contents.get("comprobantes.csv")).toContain('"anterior.png"');
-		(await softDeleteExpense(householdId, expense.id, admin.userId, db)).unwrap();
+		// Keep coverage for historical exports from a pre-0031 deletion.
+		await db
+			.prepare("UPDATE expenses SET deleted_at=datetime('now') WHERE id=?")
+			.bind(expense.id)
+			.run();
 		const deleted = (await read(member, "personal"))!;
 		expect(deleted.files).toEqual([]);
 		expect(deleted.data.comprobantes).toHaveLength(3);

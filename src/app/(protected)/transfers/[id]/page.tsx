@@ -5,14 +5,11 @@ import { TransferDetailView } from "@/components/transfers/transfer-detail";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { findTransferDetail } from "@/lib/db/transfer-history";
 
-export const metadata: Metadata = { title: "Transferencia" };
+export const metadata: Metadata = { title: "Pago" };
 
 /** What just happened, when the person arrives here after recording or applying. */
 const NOTICES: Record<string, string> = {
-	aplicada: "Aplicamos el dinero a los gastos que elegiste.",
 	registrada: "Transferencia registrada.",
-	"ya-aplicada":
-		"Un intento anterior ya había aplicado este dinero. Este intento no cambió nada. Revisa cómo está la transferencia ahora.",
 	"ya-registrada":
 		"Esta transferencia ya estaba registrada. No registramos otra ni cambiamos su comprobante.",
 };
@@ -35,7 +32,7 @@ export default async function TransferPage({
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center text-sm"
 				href="/transfers"
 			>
-				← Transferencias
+				← Pagos
 			</Link>
 			<TransferDetailView
 				initialStatus={

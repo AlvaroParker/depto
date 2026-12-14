@@ -720,11 +720,11 @@ describe("transfers on the web", () => {
 			unapplied: { amountMinor: 3_000, transferIds: [transferId] },
 		});
 		expect((await review({ amountMinor: 3_000, paidOn: "2026-07-12" })).similar).toEqual([]);
-		const open = async (participantId: string) =>
-			(await listTransfers({ ...alvaro, participantId }, { filter: "open", page: 1 })).unwrap()
+		const sent = async (participantId: string) =>
+			(await listTransfers({ ...alvaro, participantId }, { filter: "sent", page: 1 })).unwrap()
 				.total;
-		expect(await open(ALVARO)).toBe(1);
-		expect(await open(CAMILA)).toBe(0);
+		expect(await sent(ALVARO)).toBe(1);
+		expect(await sent(CAMILA)).toBe(0);
 
 		const stale = await applyMoney(
 			json(`/api/transfers/${transferId}/application`, { confirmationToken: "t1.other" }),
@@ -755,22 +755,38 @@ describe("transfers on the web", () => {
 		expect((await findTransferDetail({ ...alvaro, householdId: "other" }, id)).unwrap()).toBe(null);
 
 		// The file outlives the expense, and the recipient keeps their name after leaving.
-		(await softDeleteExpense(TEST_HOUSEHOLD_ID, expense, "user_camila", database)).unwrap();
+		const version = await database
+			.prepare("SELECT version FROM expenses WHERE id=?")
+			.bind(expense)
+			.first<number>("version");
+		expect(
+			(
+				await softDeleteExpense(
+					TEST_HOUSEHOLD_ID,
+					expense,
+					"user_camila",
+					database,
+					undefined,
+					version!,
+					"credit",
+				)
+			).unwrap().kind,
+		).toBe("deleted");
 		expect(await read("user_camila")).toBe(200);
 		await database.prepare("UPDATE participants SET active = 0 WHERE id = ?").bind(CAMILA).run();
 		expect(await read("user_camila")).toBe(403);
 		// Membership could also have ended between route authorization and the file lookup.
 		const former = { householdId: TEST_HOUSEHOLD_ID, participantId: CAMILA, userId: "user_camila" };
 		expect((await findTransferProof(former, id, Number(proofId), database)).unwrap()).toBeNull();
-		expect((await listTransfers(alvaro, { filter: "open", page: 1 })).unwrap()).toMatchObject({
+		expect((await listTransfers(alvaro, { filter: "sent", page: 1 })).unwrap()).toMatchObject({
 			total: 1,
 			transfers: [
 				{
 					counterparty: { member: false, name: "Camila (ya no está en la casa)" },
 					direction: "sent",
-					expenseNames: ["Luz"],
+					expenseNames: [],
 					hasProof: true,
-					heldMinor: 3_000,
+					unappliedMinor: 3_000,
 				},
 			],
 		});

@@ -6,6 +6,7 @@ import {
 	prepareItemDetailHistory,
 } from "./expense-history";
 import { paymentEffect, paymentStateSql } from "./payment-review";
+import { applyPaymentCredit, previewIncreaseCredits } from "./payment-credit";
 
 import type { Result } from "ts-results";
 import { DEFAULT_CURRENCY } from "@/lib/const/currencies";
@@ -568,6 +569,7 @@ async function prepareExpenseCreation(
 				 )`,
 			)
 			.bind(expenseId),
+		...applyPaymentCredit(database, expenseId, timestamp, createdByUserId, { kind: "create" }),
 		...(extras.statements?.(expenseId) ?? []),
 	);
 	return { expenseId, statements };
@@ -899,6 +901,21 @@ async function prepareExpenseUpdate(
 			requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 	);
 	const affectedIds = new Set(affected.map((s) => s.id));
+	const increases = new Map<string, number>();
+	for (const [person, amount] of requestedAmountByParticipant) {
+		if (person === input.paidByParticipantId) continue;
+		const prior =
+			existing.payer.id === input.paidByParticipantId
+				? (before.get(person)?.shareAmountMinor ?? 0)
+				: 0;
+		if (amount > prior) increases.set(person, amount - prior);
+	}
+	const credits = await previewIncreaseCredits(
+		database,
+		householdId,
+		input.paidByParticipantId,
+		increases,
+	);
 	// Only active applications become available again. Old paid marks can have
 	// incomplete transfer records, so never infer released money from the status.
 	const applied = new Map<string, number>();
@@ -912,24 +929,26 @@ async function prepareExpenseUpdate(
 			const share = before.get(participantId);
 			const beforeAmountMinor = share?.shareAmountMinor ?? null;
 			const afterAmountMinor = requestedAmountByParticipant.get(participantId) ?? null;
+			const paid = share && affectedIds.has(share.id) ? (applied.get(participantId) ?? 0) : 0;
+			const kept =
+				input.paidByParticipantId === existing.payer.id ? Math.min(paid, afterAmountMinor ?? 0) : 0;
 			return {
 				participantId,
 				beforeAmountMinor,
 				afterAmountMinor,
 				deltaMinor: (afterAmountMinor ?? 0) - (beforeAmountMinor ?? 0),
 				remainingBeforeMinor: share?.remainingMinor ?? 0,
-				releasedMinor: share && affectedIds.has(share.id) ? (applied.get(participantId) ?? 0) : 0,
+				releasedMinor: paid - kept,
 				paymentReset: Boolean(
 					share && affectedIds.has(share.id) && (share.reimbursedMinor ?? 0) > 0,
 				),
 				proofRemoved: Boolean(share && affectedIds.has(share.id) && share.paymentProof),
-				// A changed share starts over, so whatever was paid on it is owed again.
 				remainingAfterMinor:
 					share && !affectedIds.has(share.id)
 						? (share.remainingMinor ?? 0)
 						: participantId === input.paidByParticipantId
 							? 0
-							: (afterAmountMinor ?? 0),
+							: (afterAmountMinor ?? 0) - kept - (credits.get(participantId) ?? 0),
 			};
 		});
 	return {
@@ -942,6 +961,8 @@ async function prepareExpenseUpdate(
 		itemization,
 		serializedItemization,
 		affected,
+		increases,
+		credits: [...credits],
 		changes,
 	} as const;
 }
@@ -968,6 +989,7 @@ export async function previewExpenseUpdate(
 			beforePayerId: existing.payer.id,
 			afterPayerId: input.paidByParticipantId,
 			changes: plan.changes,
+			credits: plan.credits,
 			itemizationChanged:
 				plan.serializedItemization !==
 				(existing.itemization ? JSON.stringify(existing.itemization) : null),
@@ -999,6 +1021,11 @@ export async function updateExpense(
 		const plan = await prepareExpenseUpdate(database, householdId, existing, input);
 		if (plan.kind !== "ready") return plan;
 		const requireAdmin = plan.financialChange && existing.splitMode === "open";
+		if (
+			input.expectedCredits &&
+			JSON.stringify(plan.credits) !== JSON.stringify(input.expectedCredits)
+		)
+			return { kind: "version_conflict" };
 		if (requireAdmin && !canChangeOpenSplitFinancials(actor)) return { kind: "forbidden" };
 		if (plan.changes.some((change) => change.paymentReset) && !input.resetPaidReimbursements)
 			return { kind: "paid_reset_required" };
@@ -1078,6 +1105,33 @@ export async function updateExpense(
 					),
 			);
 		});
+		if (affectedIds.size && existing.payer.id === input.paidByParticipantId)
+			statements.push(
+				...applyPaymentCredit(database, id, timestamp, actor.userId, {
+					kind: "edit",
+					replacedIds: [...affectedIds],
+				}),
+			);
+		if (plan.increases.size) {
+			// Credit can be consumed on another purchase without bumping this expense's
+			// version. Abort the batch if the resulting amounts differ from the review.
+			const reviewed = plan.changes
+				.filter((change) => plan.increases.has(change.participantId))
+				.map((change) => [change.participantId, change.remainingAfterMinor]);
+			statements.push(
+				...applyPaymentCredit(database, id, timestamp, actor.userId, {
+					kind: "increase",
+					increases: plan.increases,
+				}),
+				database
+					.prepare(
+						`UPDATE expenses SET version=0 WHERE id=?1 AND EXISTS (
+					SELECT 1 FROM expense_shares s JOIN json_each(?2) j ON s.participant_id=j.value->>0
+					WHERE s.expense_id=?1 AND s.remaining_minor<>j.value->>1)`,
+					)
+					.bind(id, JSON.stringify(reviewed)),
+			);
+		}
 		// As on creation, someone removed while this edit was being prepared cannot be newly added as
 		// a participant or payer; the invalid amount aborts the batch. Existing participants stay.
 		const existingParticipants = new Set(existing.shares.map((share) => share.participant.id));
@@ -1121,7 +1175,12 @@ export async function updateExpense(
 }
 
 export type ExpenseDeletion = {
-	kind: "deleted" | "not_found" | "unsupported_currency" | "version_conflict";
+	kind:
+		| "deleted"
+		| "not_found"
+		| "unsupported_currency"
+		| "version_conflict"
+		| "payment_choice_required";
 };
 
 /**
@@ -1136,34 +1195,65 @@ export async function softDeleteExpense(
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 	expectedVersion?: number,
+	payments?: "credit" | "cancel",
 ): Promise<Result<ExpenseDeletion, DbError>> {
 	return safeDbCall(async () => {
 		const timestamp = now.toISOString();
 		const [result] = await expenseActorBatch(database, householdId, actorUserId, timestamp, [
 			database
 				.prepare(
-					`UPDATE expenses SET deleted_at = ?, updated_at = ?
-					 WHERE household_id = ? AND id = ? AND currency = ? AND version = COALESCE(?, version)
-					   AND deleted_at IS NULL`,
+					`UPDATE expenses SET deleted_at = ?1, updated_at = ?1
+					 WHERE household_id = ?2 AND id = ?3 AND currency = ?4 AND version = COALESCE(?5, version)
+					   AND deleted_at IS NULL AND NOT EXISTS (
+					     SELECT 1 FROM expense_shares s JOIN expense_share_coverage c ON c.share_id = s.id
+					     WHERE s.expense_id = ?3 AND (c.uncovered_minor <> 0 OR
+					       (s.reimbursed_minor > 0 AND (?6 IS NULL OR ?5 IS NULL)))
+					   )`,
 				)
-				.bind(timestamp, timestamp, householdId, id, DEFAULT_CURRENCY, expectedVersion ?? null),
+				.bind(
+					timestamp,
+					householdId,
+					id,
+					DEFAULT_CURRENCY,
+					expectedVersion ?? null,
+					payments ?? null,
+				),
+			// changes() is the conditional deletion above, never a prior attempt.
+			database
+				.prepare(
+					`INSERT INTO payment_decisions
+				(allocation_id, decision, decided_at, actor_user_id, reviewed_version)
+				SELECT id, ?, ?, ?, ? FROM reimbursement_allocations
+				WHERE changes() = 1 AND expense_id = ? AND reversed_at IS NULL`,
+				)
+				.bind(payments ?? null, timestamp, actorUserId, expectedVersion ?? null, id),
 		]);
 		if (result.meta.changes > 0) return { kind: "deleted" };
 		const current = await database
 			.prepare(
-				"SELECT currency, deleted_at, version FROM expenses WHERE household_id = ? AND id = ?",
+				`SELECT currency, deleted_at, version,
+				   EXISTS (SELECT 1 FROM payment_decisions d JOIN reimbursement_allocations a
+				     ON a.id = d.allocation_id WHERE a.expense_id = expenses.id
+				     AND d.reviewed_version = ? AND d.decision = ? AND d.decided_at = expenses.deleted_at) AS repeated
+				 FROM expenses WHERE household_id = ? AND id = ?`,
 			)
-			.bind(householdId, id)
-			.first<{ currency: string; deleted_at: string | null; version: number }>();
+			.bind(expectedVersion ?? null, payments ?? null, householdId, id)
+			.first<{ currency: string; deleted_at: string | null; version: number; repeated: number }>();
 		if (!current) return { kind: "not_found" };
-		// Deleting moves the reviewed version to the next one, and nothing edits a deleted expense.
+		// Detaching a paid share and its proof also advance the expense version.
 		if (current.deleted_at)
 			return {
 				kind:
-					expectedVersion !== undefined && current.version === expectedVersion + 1
+					current.repeated ||
+					(expectedVersion !== undefined && current.version === expectedVersion + 1)
 						? "deleted"
 						: "not_found",
 			};
+		if (
+			current.currency === DEFAULT_CURRENCY &&
+			(expectedVersion === undefined || (current.version === expectedVersion && !payments))
+		)
+			return { kind: "payment_choice_required" };
 		return {
 			kind: current.currency === DEFAULT_CURRENCY ? "version_conflict" : "unsupported_currency",
 		};

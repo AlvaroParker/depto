@@ -4,13 +4,8 @@ import { CheckCircle2, ChevronDown, Info } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import {
-	HeldMoneyNotice,
-	Notice,
-	priorReleaseWarning,
-	UnsupportedCurrencyNotice,
-} from "@/components/transfers/notice";
-import { ReleaseDialog, VoidDialog } from "@/components/transfers/transfer-corrections";
+import { Notice, UnsupportedCurrencyNotice } from "@/components/transfers/notice";
+import { VoidDialog } from "@/components/transfers/transfer-corrections";
 import { TransferProofs } from "@/components/transfers/transfer-proofs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,7 +24,7 @@ const ORIGINS: Record<TransferDetail["source"], string> = {
 
 const RELEASES: Record<NonNullable<TransferAllocation["releaseReason"]>, string> = {
 	expense_edited: "Se editó el gasto",
-	released: "Se dejó de aplicar a este gasto",
+	released: "Se corrigió el pago",
 	reopened: "Se marcó como pendiente",
 	voided: "Se anuló la transferencia",
 };
@@ -49,14 +44,17 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const StatusIcon = status?.informational ? Info : CheckCircle2;
 	const statusRef = useRef<HTMLParagraphElement>(null);
 	const gesture = useConfirmationGesture();
-	const [correction, setCorrection] = useState<{ action: number | "void"; review: string } | null>(
-		null,
-	);
+	const [correction, setCorrection] = useState<string | null>(null);
 	const [refreshing, startRefresh] = useTransition();
 	const { allocations, creditor, debtor, heldMinor, shares, unappliedMinor, userNames } = transfer;
 	const counterparty = sent ? creditor : debtor;
 	const name = counterparty.member ? counterparty.name : withoutDepartureNote(counterparty.name);
 	const voided = transfer.voidedAt !== null;
+	const retired =
+		allocations.some((a) => a.decision === "archive" || a.decision === "cancel") &&
+		!transfer.appliedMinor &&
+		!unappliedMinor &&
+		!heldMinor;
 	const active = allocations.filter(({ releasedAt }) => !releasedAt);
 	const missingBalance = active.some(({ shareId }) => !shares[shareId]);
 	const released = allocations.filter(({ releasedAt }) => releasedAt);
@@ -81,7 +79,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 			shares[shareId]?.reimbursedMinor,
 		]),
 	]);
-	if (correction && correction.review !== review) {
+	if (correction && correction !== review) {
 		setCorrection(null);
 		setStatus({
 			message: "La transferencia cambió. Revisa los saldos antes de confirmar.",
@@ -172,33 +170,19 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						</p>
 					</Notice>
 				) : null}
-				{!unsupportedCurrency && !voided && unappliedMinor ? (
-					<Notice>
-						<p>
-							<strong className="tabular-nums">{formatMoney(unappliedMinor)}</strong> de esta
-							transferencia no {unappliedMinor === 1 ? "paga" : "pagan"} ningún gasto, así que no
-							rebajan la deuda.{" "}
-							{sent
-								? (priorReleaseWarning(released) ??
-									"Puedes aplicarlos a otros gastos con esta persona.")
-								: `Solo ${debtor.name} puede aplicarlos.`}
-						</p>
-						{sent ? (
-							<Link
-								className="bg-ink text-paper hover:bg-ink/85 focus-visible:outline-ink mt-3 inline-flex min-h-11 items-center rounded-full px-5 font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2"
-								href={`/transfers/${encodeURIComponent(transfer.id)}/apply`}
-							>
-								Aplicar a gastos
-							</Link>
-						) : null}
-					</Notice>
+				{!unsupportedCurrency && !voided && transfer.creditMinor ? (
+					<p className="text-positive-strong text-sm">
+						<strong>
+							{formatMoney(transfer.creditMinor)}{" "}
+							{sent ? "a tu favor" : `a favor de ${debtor.name}`}.
+						</strong>{" "}
+						Se descontarán automáticamente de próximos gastos entre ustedes.
+					</p>
 				) : null}
-				{!unsupportedCurrency && heldMinor ? (
-					<HeldMoneyNotice
-						amountMinor={heldMinor}
-						expenseNames={active.filter(({ held }) => held).map(({ expenseName }) => expenseName)}
-						sent={sent}
-					/>
+				{!voided && retired ? (
+					<p className="text-ink-muted text-sm">
+						Pago archivado. Se conservan el historial y los comprobantes.
+					</p>
 				) : null}
 			</div>
 
@@ -219,9 +203,6 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 						<ul className="divide-line mt-2 divide-y">
 							{active.map((allocation) => {
 								const share = shares[allocation.shareId];
-								const reassigned = allocation.appliedAt
-									? `Reasignado el ${formatDateTime(allocation.appliedAt)}`
-									: null;
 								return (
 									<li
 										className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 py-3"
@@ -250,11 +231,6 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 															? ` · Quedan ${formatMoney(share.remainingMinor)} por pagar`
 															: " · Pagado por completo"}
 											</p>
-											{reassigned ? (
-												<p className="text-ink-muted text-xs leading-5 tabular-nums">
-													{reassigned}
-												</p>
-											) : null}
 											{share &&
 											!allocation.held &&
 											!allocation.appliedAt &&
@@ -269,22 +245,6 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 										<p className="text-right text-sm leading-5 font-semibold tabular-nums">
 											{unsupportedCurrency ? null : formatMoney(allocation.amountMinor)}
 										</p>
-										{sent && share && !unsupportedCurrency && !allocation.held ? (
-											<Button
-												aria-label={`Dejar de aplicar a ${allocation.expenseName}, ${formatExpenseDate(share.expenseDate)}, ${formatMoney(allocation.amountMinor)}${reassigned ? ` · ${reassigned}` : ""}`}
-												className="col-span-2 -mb-1 -ml-3 justify-self-start px-3"
-												disabled={refreshing}
-												onClick={(event) => {
-													gesture.remember(event);
-													setCorrection({ action: allocation.id, review });
-												}}
-												variant="ghost"
-											>
-												<span className="decoration-line-strong text-sm underline underline-offset-4">
-													Dejar de aplicar
-												</span>
-											</Button>
-										) : null}
 									</li>
 								);
 							})}
@@ -313,9 +273,15 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 												{allocation.expenseName}
 											</p>
 											<p className="text-ink-muted text-xs leading-5 [overflow-wrap:anywhere]">
-												{allocation.releaseReason
-													? RELEASES[allocation.releaseReason]
-													: "No quedó registrado el motivo"}
+												{allocation.decision === "archive"
+													? "Pago archivado"
+													: allocation.decision === "cancel"
+														? "Monto anulado"
+														: allocation.decision === "credit"
+															? "Saldo a favor al eliminar el gasto"
+															: allocation.releaseReason
+																? RELEASES[allocation.releaseReason]
+																: "No quedó registrado el motivo"}
 												{" · "}
 												{formatDateTime(allocation.releasedAt!)}
 												{userNames[allocation.releasedByUserId ?? ""]
@@ -333,33 +299,29 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					) : null}
 				</section>
 				<TransferProofs
-					canAdd={sent && !voided && !unsupportedCurrency}
+					canAdd={sent && !voided && !retired && !unsupportedCurrency}
 					onAdded={() => finish("Comprobante guardado.")}
 					transfer={transfer}
 				/>
-				{sent && !voided && !unsupportedCurrency && !missingBalance ? (
+				{sent && !voided && !retired && !heldMinor && !unsupportedCurrency && !missingBalance ? (
 					<section aria-labelledby="transfer-void" className="border-line border-t py-6">
 						<h2 className="text-sm font-semibold" id="transfer-void">
 							¿La registraste por error?
 						</h2>
 						<p className="text-ink-muted mt-1 text-sm leading-6">
-							{heldMinor
-								? "No puedes anularla mientras un gasto eliminado retenga parte del dinero. Primero hay que restaurar ese gasto."
-								: "Anúlala si el dinero nunca se movió. Verás qué vuelves a deber antes de confirmar."}
+							Anúlala si el dinero nunca se movió. Verás qué vuelves a deber antes de confirmar.
 						</p>
-						{heldMinor ? null : (
-							<Button
-								className="text-danger-strong mt-3"
-								disabled={refreshing}
-								onClick={(event) => {
-									gesture.remember(event);
-									setCorrection({ action: "void", review });
-								}}
-								variant="secondary"
-							>
-								Anular transferencia
-							</Button>
-						)}
+						<Button
+							className="text-danger-strong mt-3"
+							disabled={refreshing}
+							onClick={(event) => {
+								gesture.remember(event);
+								setCorrection(review);
+							}}
+							variant="secondary"
+						>
+							Anular transferencia
+						</Button>
 					</section>
 				) : null}
 			</div>
@@ -378,29 +340,13 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 			</p>
 
 			<ReviewTaps.Provider value={gesture.lastTap}>
-				<ReleaseDialog
-					allocation={
-						unsupportedCurrency
-							? null
-							: (active.find(({ id }) => id === correction?.action) ?? null)
-					}
-					key={correction?.action ?? "closed"}
-					onChanged={refresh}
-					onClose={() => setCorrection(null)}
-					onDone={finish}
-					transfer={transfer}
-				/>
 				<VoidDialog
-					key={correction?.action === "void" ? "voiding" : "idle"}
+					key={correction ? "voiding" : "idle"}
 					onChanged={refresh}
 					onClose={() => setCorrection(null)}
 					onDone={finish}
 					open={
-						correction?.action === "void" &&
-						!voided &&
-						!heldMinor &&
-						!unsupportedCurrency &&
-						!missingBalance
+						correction !== null && !voided && !heldMinor && !unsupportedCurrency && !missingBalance
 					}
 					transfer={transfer}
 				/>

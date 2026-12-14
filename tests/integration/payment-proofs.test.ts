@@ -384,14 +384,24 @@ describe("share payment proofs", () => {
 		);
 		if (retained.err || retained.val.kind !== "updated") throw new Error("fixture failed");
 		expect(
-			(await softDeleteExpense(HOUSEHOLD, expenseId, OWNER.id, bindings.database, NOW)).val,
+			(
+				await softDeleteExpense(
+					HOUSEHOLD,
+					expenseId,
+					OWNER.id,
+					bindings.database,
+					NOW,
+					(await findExpenseById(HOUSEHOLD, expenseId, bindings.database)).unwrap()!.version,
+					"cancel",
+				)
+			).val,
 		).toEqual({ kind: "deleted" });
 		expect(
 			(await findSharePaymentProof(reader, newCamilaShare.id, bindings.database)).val,
 		).toBeNull();
 		expect(
 			await bindings.database
-				.prepare("SELECT object_key FROM expense_share_payment_proofs WHERE share_id = ?")
+				.prepare("SELECT object_key FROM reimbursement_proofs WHERE share_id = ?")
 				.bind(newCamilaShare.id)
 				.first<{ object_key: string }>(),
 		).toEqual({ object_key: "payment-proofs/audit.webp" });

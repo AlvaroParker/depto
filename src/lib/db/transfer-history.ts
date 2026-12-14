@@ -3,6 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { TRANSFERS_PAGE_SIZE } from "@/lib/const/transfers";
 import { getDatabase } from "@/lib/db/bindings";
+import { availableCreditSql } from "./payment-credit";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import {
 	participantNamesStatement,
@@ -45,8 +46,6 @@ const LISTED_TRANSFERS = `FROM reimbursements r
 	WHERE r.household_id = ?1 AND CASE ?3
 	  WHEN 'sent' THEN r.debtor_id = ?2
 	  WHEN 'received' THEN r.creditor_id = ?2
-	  WHEN 'open' THEN r.debtor_id = ?2 AND t.unapplied_minor + t.held_minor > 0
-	    AND r.voided_at IS NULL
 	  ELSE ?2 IN (r.debtor_id, r.creditor_id)
 	END`;
 
@@ -82,14 +81,15 @@ export async function listTransfers(
 			database
 				.prepare(
 					`WITH listed AS (
-					   SELECT r.*, t.held_minor, t.unapplied_minor,
+					   SELECT r.*, t.held_minor, t.unapplied_minor, ${availableCreditSql} AS creditMinor,
+					          r.amount_minor-t.applied_minor-t.held_minor-t.unapplied_minor AS retiredMinor,
 					          ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 					          ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency ${LISTED_TRANSFERS}
 					   ORDER BY r.created_at DESC, r.id LIMIT ?4 OFFSET ?5
 					 )
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
 					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
-					        l.evidence, l.idempotencyKey,
+					        l.evidence, l.idempotencyKey, l.creditMinor,l.retiredMinor,
 					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
 					        l.debtor_id = ?2 AS sent,
 					        CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END AS counterpartyId,
@@ -229,6 +229,29 @@ export async function attachTransferProof(
 		if (row.saved) return "attached";
 		return row.unsupported ? "unsupported_currency" : "voided";
 	});
+}
+
+/** Credit stays visible even when there is no debt row for that person. */
+export async function paymentCredits(
+	{ householdId, participantId }: Pick<MemberActor, "householdId" | "participantId">,
+	db = getDatabase(),
+) {
+	const [credits, people] = await db.batch([
+		db
+			.prepare(
+				`SELECT r.creditor_id AS id, SUM(${availableCreditSql}) AS amountMinor
+			FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id=r.id
+			WHERE r.household_id=? AND r.debtor_id=? AND t.unapplied_minor>0
+			GROUP BY r.creditor_id HAVING amountMinor>0 ORDER BY amountMinor DESC,r.creditor_id`,
+			)
+			.bind(householdId, participantId),
+		participantNamesStatement(db, householdId),
+	]);
+	const { participants } = participantRoster(people);
+	return (credits.results as { id: string; amountMinor: number }[]).map((row) => ({
+		...row,
+		name: participants.get(row.id)!,
+	}));
 }
 
 /** What a person already sent that no expense uses, by recipient. */

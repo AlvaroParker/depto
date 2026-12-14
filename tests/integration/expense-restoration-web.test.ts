@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { auth } from "@/auth";
 import { POST as restoreRoute } from "@/app/api/expenses/[id]/restore/route";
 import * as audit from "@/lib/db/expense-audit";
-import { getExpenseHistory } from "@/lib/db/expense-history";
+import { expenseActorBatch, getExpenseHistory } from "@/lib/db/expense-history";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import {
 	createExpense,
@@ -106,7 +106,11 @@ describe("web expense history and restoration", () => {
 	}
 
 	async function remove(id: string) {
-		expect((await softDeleteExpense(HOME, id, "camila", database)).unwrap().kind).toBe("deleted");
+		// A pre-0031 deletion left paid shares and their proofs in place.
+		const now = new Date().toISOString();
+		await expenseActorBatch(database, HOME, "camila", now, [
+			database.prepare("UPDATE expenses SET deleted_at=? WHERE id=?").bind(now, id),
+		]);
 	}
 
 	async function view(id: string, before?: number) {
@@ -424,7 +428,7 @@ describe("web expense history and restoration", () => {
 		});
 	});
 
-	it("shows each correction whole and reports the released payment only once", async () => {
+	it("shows each correction whole without reporting the same payment again", async () => {
 		const expense = await create();
 		const share = expense.shares.find(
 			({ participant }) => participant.id === CAMILA.participantId,
@@ -474,16 +478,15 @@ describe("web expense history and restoration", () => {
 		}
 		const firstCorrection = entries[corrections - 1];
 		expect(firstCorrection.changes[2]).toEqual({
-			after: "$3.100, por pagar a Alvaro",
+			after: "$3.100, quedan $100 por pagar a Alvaro",
 			before: "$3.000, reembolsada a Alvaro",
 			label: "Parte de Camila",
 		});
-		expect(firstCorrection.changes.slice(4)).toEqual([
-			{ after: "Dinero liberado", before: "$3.000", label: "Pago de Camila a Alvaro" },
-		]);
-		for (const later of entries.slice(0, corrections - 1)) expect(later.changes).toHaveLength(4);
+		for (const edit of entries.slice(0, corrections)) expect(edit.changes).toHaveLength(4);
 		await remove(expense.id);
-		expect((await view(expense.id)).restoration?.payments).toEqual([]);
+		expect((await view(expense.id)).restoration?.payments).toMatchObject([
+			{ amountMinor: 3000, fullyPaid: false },
+		]);
 	});
 
 	it("distinguishes two payers with the same name outside the split, even after one leaves", async () => {

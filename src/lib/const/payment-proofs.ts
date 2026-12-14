@@ -8,7 +8,7 @@ export const PAYMENT_CHANGED = {
 };
 export const PAYMENT_REVIEW_HEADER = "x-payment-review";
 export const SHARE_AMOUNT_LOCKED_MESSAGE =
-	"Hay pagos aplicados a esta parte. En Transferencias, abre cada pago y elige Dejar de aplicar antes de cambiar el monto. Anula una transferencia solo si nunca se hizo.";
+	"Esta parte ya tiene pagos. Pide a quien administra la casa que corrija el monto del gasto.";
 
 /** Public values from the displayed share. Only the server knows the underlying object key. */
 export function paymentReview({ paymentEffect, ...share }: ExpenseShare) {

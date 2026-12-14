@@ -422,7 +422,10 @@ function factsAfter(
 						{
 							id,
 							name,
-							paidMinor: (recorded.get(id)?.paidMinor ?? 0) - change.paymentMinor,
+							paidMinor:
+								id === input.paidByParticipantId
+									? 0
+									: change.shareAfterMinor - change.remainingAfterMinor,
 							proof: change.proofRemoved ? null : recorded.get(id)?.proof,
 							shareMinor: change.shareAfterMinor,
 						},
@@ -554,14 +557,11 @@ async function planCorrection(
 	const preview = previewed.val;
 	if (preview.kind !== "preview") return { kind: preview.kind };
 
-	const paid = new Map(
-		expense.shares.map((share) => [share.participant.id, share.reimbursedMinor ?? 0]),
-	);
 	const changes = new Map(
 		preview.changes.map((change): [string, PersonChange] => [
 			change.participantId,
 			{
-				paymentMinor: change.paymentReset ? (paid.get(change.participantId) ?? 0) : 0,
+				paymentMinor: change.releasedMinor,
 				proofRemoved: change.proofRemoved,
 				remainingAfterMinor: change.remainingAfterMinor,
 				shareAfterMinor: change.afterAmountMinor,
@@ -590,7 +590,11 @@ async function planCorrection(
 			after: factsAfter(before, input, changes, kind?.val?.name ?? expense.kind.name, household),
 			attachment: before.attachment,
 			before,
-			input: { ...input, resetPaidReimbursements: preview.requiresPaidReset },
+			input: {
+				...input,
+				expectedCredits: [...preview.credits],
+				resetPaidReimbursements: preview.requiresPaidReset,
+			},
 			people: describeImpact(
 				expense,
 				input.paidByParticipantId,

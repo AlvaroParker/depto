@@ -48,7 +48,7 @@ export async function POST(request: Request, { params }: RestoreExpenseRouteCont
 					code: "VERSION_CONFLICT",
 					message:
 						result.kind === "membership_conflict"
-							? "Cambió quién participa en la casa. No se restauró el gasto."
+							? "Cambió quién participa en la casa o el saldo a favor. No se restauró el gasto."
 							: "El gasto cambió mientras lo revisabas. No se restauró el gasto.",
 				},
 				{ status: 409 },

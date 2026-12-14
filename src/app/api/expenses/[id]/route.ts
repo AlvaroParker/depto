@@ -90,7 +90,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		return NextResponse.json(
 			{
 				code: "PAID_RESET_REQUIRED",
-				message: "Confirma que deseas recalcular y reiniciar los reembolsos pagados.",
+				message: "Revisa cómo cambian los pagos antes de guardar.",
 			},
 			{ status: 409 },
 		);
@@ -105,7 +105,11 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 	});
 	if (authenticated.kind !== "authenticated")
 		return actorAuthenticationErrorResponse(authenticated, request);
-	const requestedVersion = new URL(request.url).searchParams.get("version");
+	const query = new URL(request.url).searchParams;
+	const payments = query.get("payments");
+	if (payments !== null && payments !== "credit" && payments !== "cancel")
+		return NextResponse.json({ message: "Elige qué hacer con los pagos." }, { status: 400 });
+	const requestedVersion = query.get("version");
 	const version = requestedVersion === null ? undefined : Number(requestedVersion);
 	if (version !== undefined && (!Number.isSafeInteger(version) || version < 1))
 		return NextResponse.json(
@@ -119,12 +123,22 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 		undefined,
 		undefined,
 		version,
+		payments ?? undefined,
 	);
 	if (result.err)
 		return isExpenseActorForbidden(result.val.cause)
 			? forbiddenResponse()
 			: databaseErrorResponse();
 	switch (result.val.kind) {
+		case "payment_choice_required":
+			return NextResponse.json(
+				{
+					code: "PAYMENT_CHOICE_REQUIRED",
+					message:
+						"Revisa el gasto y elige si deseas conservar los pagos como saldo a favor o anularlos.",
+				},
+				{ status: 409 },
+			);
 		case "deleted":
 			return new Response(null, { status: 204 });
 		case "not_found":

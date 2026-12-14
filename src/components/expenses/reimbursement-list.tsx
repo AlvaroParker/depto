@@ -161,9 +161,7 @@ export function ReimbursementList({
 			selected &&
 			selected.paymentEffect?.unappliedMinor !== dialog.share.paymentEffect?.unappliedMinor
 		)
-			setError(
-				"Cambió el dinero sin aplicar. Revisa si puedes usarlo antes de registrar otro pago.",
-			);
+			setError("Cambiaron los pagos anteriores. Revísalos antes de registrar otro pago.");
 		else setError("Cambió la división. Revisa los montos antes de continuar.");
 	}
 
@@ -622,7 +620,7 @@ export function ReimbursementList({
 			<Dialog
 				description={
 					revertShare
-						? `Volverás a deber ${formatMoney(revertShare.paymentEffect?.amountMinor ?? revertShare.shareAmountMinor, currency)} a ${payeeName}. Ese monto quedará sin aplicar. El pago y sus comprobantes se conservan en el historial.`
+						? `Volverás a deber ${formatMoney(revertShare.paymentEffect?.amountMinor ?? revertShare.shareAmountMinor, currency)} a ${payeeName}. El pago y sus comprobantes se conservan en el historial.`
 						: undefined
 				}
 				onClose={() => !pending && setDialog(null)}

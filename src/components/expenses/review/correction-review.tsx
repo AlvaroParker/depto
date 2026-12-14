@@ -232,7 +232,7 @@ export function useCorrectionReview(
 }
 
 function confirmLabel(released: number, competing: boolean, replaces: boolean): string {
-	if (released > 0) return `Guardar y liberar ${formatMoney(released)}`;
+	if (released > 0) return `Guardar con ${formatMoney(released)} a favor`;
 	if (competing) return "Guardar mi versión";
 	return replaces ? "Guardar y reemplazar archivo" : "Guardar cambios";
 }
@@ -337,7 +337,7 @@ function ReviewedCorrection({
 				variant={released > 0 || replaces ? "danger" : "primary"}
 			>
 				{released > 0
-					? "El dinero liberado queda sin aplicar. Las transferencias siguen registradas. No vuelvas a ingresarlas."
+					? "El saldo a favor se descontará automáticamente de próximos gastos entre las mismas personas."
 					: null}
 			</ReviewActions>
 		</>

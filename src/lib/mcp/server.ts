@@ -409,7 +409,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"preview_expense_update",
 		"expenses:read",
-		"Previsualiza una edición parcial. Explica cuánto se debe antes y después del cambio, cuánto dinero quedará sin aplicar (releasedMinor) y qué comprobantes pasarán al historial. Usa la versión de esta revisión para aplicar el cambio.",
+		"Previsualiza una edición parcial. Explica cuánto se debe antes y después del cambio, cuánto quedará a favor de quien pagó (releasedMinor) y qué comprobantes pasarán al historial. Usa la versión de esta revisión para aplicar el cambio.",
 		{ expenseId, ...SparseExpensePatchSchema.shape },
 		{ preview: ExpenseUpdatePreviewSchema },
 		(input) => handlers.updateExpenseTool(input.expenseId, input, actor, true),
@@ -417,7 +417,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"update_expense",
 		"expenses:write",
-		"Modifica solo los campos enviados. Corrige una línea con itemEdits y su ID; participantIds=null vuelve a los predeterminados. Envía expectedVersion de la previsualización y confirma antes de reiniciar pagos.",
+		"Modifica solo los campos enviados. Corrige una línea con itemEdits y su ID. participantIds=null vuelve a los predeterminados. Envía expectedVersion de la previsualización y confirma cómo cambian los pagos.",
 		{ expenseId, ...SparseExpensePatchSchema.shape },
 		{ expense: ExpenseSchema },
 		(input) => handlers.updateExpenseTool(input.expenseId, input, actor),
@@ -439,10 +439,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"delete_expense",
 		"expenses:write",
-		"Elimina un gasto de los saldos y listados activos, conservando su historial. Confirma con el usuario antes de eliminarlo.",
-		{ expenseId },
+		"Confirma antes de eliminar. Si hay pagos, consulta get_expense y envía expectedVersion y la decisión del usuario. credit guarda el monto a favor para futuras deudas entre las mismas personas. cancel lo anula sin devolver dinero. Ambas conservan el historial y los comprobantes.",
+		{
+			expenseId,
+			expectedVersion: z.number().int().positive().optional(),
+			payments: z.enum(["credit", "cancel"]).optional(),
+		},
 		{ expenseId: z.string(), deleted: z.boolean() },
-		(input) => handlers.deleteExpenseTool(input.expenseId, actor),
+		(input) =>
+			handlers.deleteExpenseTool(input.expenseId, actor, input.expectedVersion, input.payments),
 		destructive,
 	);
 	register(

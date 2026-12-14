@@ -12,7 +12,7 @@ No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
 - **Gastos** usa la fecha del gasto. Tu consumo suma tus partes. Lo que pagaste suma una vez cada
   compra que pagaste, incluso si no participaste en el reparto. Lo que adelantaste por otras
   personas suma solo las partes de ellas. No se conoce otra fecha para el cargo del comercio.
-- **Transferencias** usa solo la fecha de pago informada (`paid_on`). Cada transferencia cuenta una
+- **Pagos del mes** usa solo la fecha de pago informada (`paid_on`). Cada transferencia cuenta una
   vez, aunque cubra varios gastos. El registro (`created_at`) y los cambios se muestran en horario
   de Santiago. Nunca se usan para adivinar la fecha de pago.
 - **Saldos** separa lo que debes de lo que te deben, por persona y en total. En cada sentido, al
@@ -34,8 +34,8 @@ coinciden con las transferencias del mes o falta una fecha:
   sin fecha que se volvió a aplicar cuenta desde ese día, porque ese cambio sí tiene fecha.
   Si se corrige la fecha del gasto y queda después del abono, la deuda se rebaja desde la
   nueva fecha del gasto. La fecha en el historial de cambios se conserva.
-- Lo transferido este mes que no rebajó deuda este mes se aplicó en otro mes, quedó sin aplicar o está
-  retenido por un gasto eliminado.
+- Un pago puede cubrir compras de otros meses. Los montos que hoy no cubren gastos incluyen
+  el saldo a favor y las partes anuladas o archivadas.
 - El monto sin fecha conocida es la diferencia entre el mínimo y el máximo del saldo final. El detalle
   indica los gastos y, si existe, la transferencia que respalda cada uno.
 
@@ -47,8 +47,8 @@ pasó antes o después.
 ## Correcciones y datos incompletos
 
 Las correcciones de monto, fecha o reparto modifican el mes del gasto. Eliminarlo lo excluye y
-retiene los abonos. Restaurarlo vuelve a incluirlo. Liberar un pago deja el dinero sin aplicar hasta
-que se reasigne. Ninguna de esas operaciones crea otra transferencia. Anular un pago lo excluye de
+permite conservar los abonos como saldo a favor o anular esos montos. Restaurarlo vuelve a incluirlo
+con el saldo que aún quede. Ninguna de esas operaciones crea otra transferencia. Anular un pago completo lo excluye de
 los movimientos de dinero. Los ajustes y reversas se consultan por mes de registro y ya están
 reflejados en los datos vigentes. No se suman de nuevo. Las correcciones figuran para quienes
 participaban en el gasto antes o después de esa edición, aunque el reparto vuelva a cambiar.
