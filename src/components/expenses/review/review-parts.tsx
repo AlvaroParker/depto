@@ -112,16 +112,15 @@ function PaymentConsequence({
 }) {
 	if (person.paymentMinor === 0 && !person.proofRemoved) return null;
 	const amount = formatMoney(person.paymentMinor, currency);
-	const whose = person.isViewer ? "tu" : "su";
 	const proof = person.proofFilename ? ` «${person.proofFilename}»` : "";
 	return (
 		<p className="text-warning-strong mt-2 flex gap-2 text-sm leading-5">
 			<Undo2 aria-hidden className="mt-0.5 shrink-0" size={16} />
 			<span className="min-w-0 [overflow-wrap:anywhere]">
 				{action === "delete"
-					? `${person.isViewer ? "Tu" : "Su"} pago de ${amount} queda reservado para este gasto. Vuelve a contar si lo restauras.`
+					? `${person.isViewer ? "Ya pagaste" : "Ya pagó"} ${amount} por este gasto.`
 					: person.paymentMinor > 0
-						? `Se liberan ${amount} de ${whose} pago.`
+						? `${person.isViewer ? "Te quedan" : "Le quedan"} ${amount} a favor.`
 						: null}
 				{person.proofRemoved ? ` El comprobante${proof} se conserva en el historial.` : null}
 			</span>

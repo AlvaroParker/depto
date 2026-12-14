@@ -221,7 +221,7 @@ export function DraftSummary({
 						>
 							quita la marca
 						</Link>{" "}
-						y aplícalo después desde Transferencias.
+						para evitar duplicarlo. El saldo a favor se descuenta automáticamente.
 					</p>
 				) : null}
 			</section>

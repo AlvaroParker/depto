@@ -91,6 +91,7 @@ export function RestoreExpense({
 				{
 					body: JSON.stringify({
 						expectedVersion: confirmedVersion,
+						expectedCredits: review.credits,
 						expectedInactiveParticipantIds: review.inactiveParticipants.map(({ id }) => id),
 					}),
 					method: "POST",
@@ -232,8 +233,8 @@ export function RestoreExpense({
 							</dl>
 							<p className="text-ink-muted leading-5">
 								Si un monto no coincide o alguien ya salió de la casa, revísenlo antes de restaurar.
-								Después, quien pagó puede abrir el pago en Transferencias y elegir Dejar de aplicar,
-								incluso si pagó solo una parte. Anulen la transferencia solo si nunca se hizo.
+								Solo se descuentan los pagos vigentes y el saldo a favor que aún queda de este
+								gasto.
 							</p>
 						</div>
 					) : null}

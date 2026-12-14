@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { deleteExpenseVersion, reviewDeletion } from "@/lib/api/expense-review";
+import { formatMoney } from "@/lib/util/format";
 import type { ApiError } from "@/lib/types/api";
 import type { ExpenseDeletionReview, ExpenseFacts } from "@/lib/types/expense-review";
 import {
@@ -71,6 +72,7 @@ export function DeleteExpenseButton({
 	/** Nothing is gained by asking again, for example because someone else already deleted it. */
 	const [final, setFinal] = useState(false);
 	const [loading, setLoading] = useState(false);
+	const [decision, setDecision] = useState<"credit" | "cancel">();
 	const [pending, startTransition] = useTransition();
 
 	// Retrying only asks for the figures. A second Enter must not accept them.
@@ -88,6 +90,7 @@ export function DeleteExpenseButton({
 	/** Every opening asks again, because balances move with any payment in the household. */
 	async function load(previous = opened) {
 		const current = ++request.current;
+		setDecision(undefined);
 		setLoading(true);
 		setError("");
 		setFinal(false);
@@ -121,7 +124,7 @@ export function DeleteExpenseButton({
 	function remove(reviewed: ExpenseDeletionReview) {
 		setError("");
 		startTransition(async () => {
-			const result = await deleteExpenseVersion(expenseId, reviewed.version);
+			const result = await deleteExpenseVersion(expenseId, reviewed.version, decision);
 			if (result.err) {
 				if (result.val.code === "VERSION_CONFLICT") await load(reviewed);
 				else fail(result.val);
@@ -133,7 +136,7 @@ export function DeleteExpenseButton({
 	}
 
 	const current = review?.before ?? opened.before;
-	const payments = current.people.some((person) => person.paidMinor > 0);
+	const payments = current.people.reduce((sum, person) => sum + person.paidMinor, 0);
 	return (
 		<ReviewTaps value={trigger.lastTap}>
 			<Button
@@ -180,10 +183,49 @@ export function DeleteExpenseButton({
 					) : loading ? (
 						<ImpactSkeleton people={opened.before.people} />
 					) : null}
+					{review && payments > 0 ? (
+						<fieldset disabled={pending} className="grid min-w-0 gap-2">
+							<legend className="mb-2 font-semibold">
+								¿Qué hacemos con los {formatMoney(payments)} ya pagados?
+							</legend>
+							{(
+								[
+									[
+										"credit",
+										"Guardar como saldo a favor",
+										"Cada persona usará su saldo automáticamente en próximos gastos con quien recibió el pago. Si restauras este gasto, solo se descontará el saldo que quede.",
+									],
+									[
+										"cancel",
+										"Anular el monto",
+										"No quedará saldo a favor. Si restauras el gasto, ese monto volverá a estar pendiente.",
+									],
+								] as const
+							).map(([value, title, description]) => (
+								<label
+									key={value}
+									className="border-line has-checked:border-accent has-checked:bg-accent/5 flex cursor-pointer items-start gap-3 rounded-2xl border p-3 text-sm leading-5"
+								>
+									<input
+										type="radio"
+										name="payments"
+										value={value}
+										checked={decision === value}
+										onChange={() => setDecision(value)}
+										className="accent-accent mt-0.5 size-4 shrink-0"
+									/>
+									<span>
+										<strong className="block">{title}</strong>
+										<span className="text-ink-muted">{description}</span>
+									</span>
+								</label>
+							))}
+						</fieldset>
+					) : null}
 					<ReviewActions
 						cancelLabel={final ? "Cerrar" : "Cancelar"}
 						confirmLabel={final ? null : review || loading ? "Eliminar gasto" : "Reintentar"}
-						disabled={loading}
+						disabled={loading || Boolean(review && payments > 0 && !decision)}
 						error={error}
 						onCancel={() => setOpen(false)}
 						onConfirm={() => {
@@ -201,11 +243,9 @@ export function DeleteExpenseButton({
 					>
 						{final
 							? null
-							: `El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su historial.${
-									payments
-										? " Eliminar el gasto no devuelve dinero ni lo libera para otros gastos. Para corregir un pago, primero restaura el gasto."
-										: ""
-								}`}
+							: payments > 0
+								? "Solo se elimina este gasto. Los demás pagos no cambian. Se conservan el historial y los comprobantes. Depto no devuelve dinero."
+								: "El gasto dejará de contar en las listas y los saldos. Conservaremos su comprobante y su historial."}
 					</ReviewActions>
 				</div>
 			</Dialog>

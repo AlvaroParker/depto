@@ -15,7 +15,7 @@ export default function TransferNotFound() {
 					className="bg-accent text-accent-foreground mt-6 inline-flex min-h-11 items-center rounded-full px-5 text-sm font-semibold"
 					href="/transfers"
 				>
-					Ver mis transferencias
+					Ver mis pagos
 				</Link>
 			</div>
 		</main>

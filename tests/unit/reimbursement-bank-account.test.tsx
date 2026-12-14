@@ -82,7 +82,7 @@ describe("reimbursement actions", () => {
 		expect(screen.getByRole("dialog")).toBeVisible();
 		rerender(reimbursement(share, 3_000));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(screen.getByRole("alert")).toHaveTextContent("dinero sin aplicar");
+		expect(screen.getByRole("alert")).toHaveTextContent("pagos anteriores");
 	});
 
 	it("keeps the proof dialog only while it still refers to the same payment", async () => {

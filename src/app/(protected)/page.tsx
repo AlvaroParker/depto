@@ -13,7 +13,8 @@ import { getDashboardSummary } from "@/lib/db/dashboard";
 import { canManageHousehold } from "@/lib/const/roles";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { findBankTransferDetailsByParticipantIds } from "@/lib/db/bank-accounts";
-import { findUnappliedMoney, listTransfers } from "@/lib/db/transfer-history";
+import { findUnappliedMoney, paymentCredits } from "@/lib/db/transfer-history";
+import { formatMoney } from "@/lib/util/format";
 import type { ExpenseSummary } from "@/lib/types/expense";
 
 function RecentExpenses({
@@ -60,7 +61,7 @@ export default async function DashboardPage() {
 	});
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
-	const [bankTransferDetails, unapplied, openTransfers, firstMembers] = await Promise.all([
+	const [bankTransferDetails, unapplied, credits, firstMembers] = await Promise.all([
 		findBankTransferDetailsByParticipantIds(
 			actor.householdId,
 			dashboard.debtsByParticipant
@@ -70,13 +71,13 @@ export default async function DashboardPage() {
 				.map(({ participant }) => participant.id),
 		),
 		findUnappliedMoney(actor),
-		listTransfers(actor, { filter: "open", page: 1 }),
+		paymentCredits(actor),
 		!dashboard.recentExpenses.length && canManageHousehold(actor.householdRole)
 			? findActiveParticipants(actor.householdId)
 			: null,
 	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
-	if (unapplied.err || openTransfers.err) throw new Error("Could not load transfers.");
+	if (unapplied.err) throw new Error("Could not load payments.");
 	return (
 		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
 			<div className="mx-auto max-w-6xl">
@@ -113,10 +114,32 @@ export default async function DashboardPage() {
 					</div>
 				) : null}
 				<PersonalObligations summary={dashboard} />
+				{credits.length > 0 && (
+					<section
+						className="border-positive/20 bg-positive/5 mt-4 rounded-3xl border px-5 py-4 sm:px-6"
+						aria-labelledby="credit-title"
+					>
+						<h2 id="credit-title" className="font-display text-2xl font-semibold">
+							Saldo a favor
+						</h2>
+						<dl className="divide-positive/15 mt-1 divide-y">
+							{credits.map(({ id, name, amountMinor }) => (
+								<div key={id} className="flex flex-wrap justify-between gap-x-4 py-2">
+									<dt className="min-w-0 [overflow-wrap:anywhere]">Con {name}</dt>
+									<dd className="text-positive-strong font-semibold tabular-nums">
+										{formatMoney(amountMinor)}
+									</dd>
+								</div>
+							))}
+						</dl>
+						<p className="text-ink-muted text-sm">
+							Se descontará automáticamente de tus próximos gastos con cada persona.
+						</p>
+					</section>
+				)}
 				<PersonalDebtOverview
 					bankTransferDetailsByParticipantId={bankTransferDetails.val}
 					debts={dashboard.debtsByParticipant}
-					openTransferCount={openTransfers.val.total}
 					unappliedByParticipantId={unapplied.val}
 				/>
 				<PersonalSummaryCards summary={dashboard} />

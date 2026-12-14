@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { BulkPaymentDialog } from "@/components/dashboard/bulk-payment-dialog";
-import { UnappliedMoneyNotice } from "@/components/transfers/notice";
 import { Button } from "@/components/ui/button";
 import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
 import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
@@ -42,8 +41,6 @@ function DebtAmounts({ debt }: { debt: PersonalDebtByParticipant }) {
 interface PersonalDebtOverviewProps {
 	bankTransferDetailsByParticipantId?: Record<string, BankTransferDetails>;
 	debts: PersonalDebtByParticipant[];
-	/** Transfers the person made whose money is not paying an existing expense. */
-	openTransferCount?: number;
 	/** Money already sent that pays nothing, by recipient. */
 	unappliedByParticipantId?: Record<string, UnappliedMoney>;
 }
@@ -51,7 +48,6 @@ interface PersonalDebtOverviewProps {
 export function PersonalDebtOverview({
 	bankTransferDetailsByParticipantId = {},
 	debts,
-	openTransferCount = 0,
 	unappliedByParticipantId = {},
 }: PersonalDebtOverviewProps) {
 	const router = useRouter();
@@ -73,21 +69,10 @@ export function PersonalDebtOverview({
 				: unsupportedCurrency
 					? " Solo conservamos el registro de una parte. No sabemos qué pasó con el resto."
 					: ` Solo conservamos el registro de ${formatMoney(payment.recordedMinor)}. No sabemos qué pasó con el resto.`;
-		const since = payment.voidedAt
-			? " Después se anuló."
-			: payment.unappliedMinor
-				? unsupportedCurrency
-					? " Hay dinero de ese pago sin aplicar."
-					: ` Quedan ${formatMoney(payment.unappliedMinor)} de ese pago sin aplicar.`
-				: "";
-		const held = payment.heldMinor
-			? unsupportedCurrency
-				? " Hay dinero reservado para gastos eliminados."
-				: ` Hay ${formatMoney(payment.heldMinor)} reservados para gastos eliminados.`
-			: "";
+		const since = payment.voidedAt ? " Después se anuló." : "";
 		setSuccess(
 			payment.replayed
-				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since}${held} El reintento no modificó los comprobantes. Revisa el pago en Transferencias.`
+				? `Este pago ya estaba registrado ${payment.proofAttached ? "con" : "sin"} comprobante: ${summary}${unknown}${since} El reintento no modificó los comprobantes. Revisa el pago en Pagos.`
 				: `Pago registrado: ${summary}`,
 		);
 		setSelectedDebt(null);
@@ -103,11 +88,9 @@ export function PersonalDebtOverview({
 				</div>
 				<Link
 					className="text-accent-strong inline-flex min-h-11 items-center text-sm font-semibold"
-					href={openTransferCount ? "/transfers?filter=open" : "/transfers"}
+					href="/transfers"
 				>
-					{openTransferCount
-						? `Transferencias (${openTransferCount} por resolver)`
-						: "Ver transferencias"}
+					Ver pagos
 				</Link>
 			</header>
 			{success ? (
@@ -150,14 +133,6 @@ export function PersonalDebtOverview({
 									<DebtAmounts debt={debt} />
 								)}
 							</div>
-							{!debt.unsupportedCurrency &&
-							debt.amountOwedMinor &&
-							unappliedByParticipantId[debt.participant.id] ? (
-								<UnappliedMoneyNotice
-									money={unappliedByParticipantId[debt.participant.id]}
-									recipientName={debt.participant.name}
-								/>
-							) : null}
 							{!debt.unsupportedCurrency && debt.amountOwedMinor ? (
 								<div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
 									<Link

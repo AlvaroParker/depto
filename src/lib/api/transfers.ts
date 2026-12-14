@@ -6,7 +6,6 @@ import type {
 	ChangedTransfer,
 	RecordedTransfer,
 	RecordTransferSchema,
-	TransferApplicationPreview,
 	TransferError,
 	TransferPreviewInputSchema,
 	TransferReview,
@@ -25,7 +24,7 @@ function post<T>(url: string, body: object): TransferResult<T> {
 
 const invalidPreview = { message: "No pudimos comprobar el reparto. Vuelve a revisarlo." };
 
-function validLines(preview: TransferReview | TransferApplicationPreview) {
+function validLines(preview: TransferReview) {
 	return (
 		preview?.kind === "preview" &&
 		Array.isArray(preview.lines) &&
@@ -98,24 +97,6 @@ export async function recordTransfer(
 	});
 }
 
-export async function previewApplication(
-	transferId: string,
-	expenseIds?: string[],
-): TransferResult<TransferApplicationPreview> {
-	const result = await post<TransferApplicationPreview>(path(transferId, "application/preview"), {
-		expenseIds,
-	});
-	if (result.err) return result;
-	const preview = result.val;
-	return validLines(preview) &&
-		Number.isSafeInteger(preview.unappliedAfterMinor) &&
-		(preview.lines.length
-			? typeof preview.confirmationToken === "string" && preview.confirmationToken
-			: preview.confirmationToken === null)
-		? result
-		: Err(invalidPreview);
-}
-
 async function changeTransfer(
 	transferId: string,
 	action: string,
@@ -133,21 +114,6 @@ async function changeTransfer(
 		message:
 			"No pudimos confirmar el cambio. Revisa la transferencia antes de intentarlo de nuevo.",
 	});
-}
-
-export function applyTransfer(
-	transferId: string,
-	input: { confirmationToken: string; expenseIds?: string[] },
-): TransferResult<ChangedTransfer> {
-	return changeTransfer(transferId, "application", input);
-}
-
-export function releaseAllocation(
-	transferId: string,
-	allocationId: number,
-	remainingMinor: number,
-): TransferResult<ChangedTransfer> {
-	return changeTransfer(transferId, `allocations/${allocationId}/release`, { remainingMinor });
 }
 
 export function voidTransfer(

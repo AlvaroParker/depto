@@ -40,7 +40,7 @@ interface RejectedReview {
 }
 
 const missingBalance =
-	"No pudimos verificar si hay dinero sin aplicar. Espera a que termine la actualización y vuelve a revisar el pago.";
+	"No pudimos verificar los pagos anteriores. Espera a que termine la actualización y vuelve a revisar el pago.";
 
 function validateFile(candidate: File): string | null {
 	if (!PAYMENT_PROOF_CONTENT_TYPES.includes(candidate.type as never)) {
@@ -202,8 +202,8 @@ export function BulkPaymentDialog({
 									</p>
 									{unusedBefore !== unusedNow ? (
 										<p className="mt-1 tabular-nums">
-											El dinero ya transferido que no paga ningún gasto pasó de{" "}
-											{formatMoney(unusedBefore)} a {formatMoney(unusedNow)}.
+											El monto de los pagos anteriores pasó de {formatMoney(unusedBefore)} a{" "}
+											{formatMoney(unusedNow)}.
 										</p>
 									) : null}
 									{amountChanged ? (

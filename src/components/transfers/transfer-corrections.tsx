@@ -6,16 +6,11 @@ import type { Result } from "ts-results";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
-import { releaseAllocation, voidTransfer } from "@/lib/api/transfers";
+import { voidTransfer } from "@/lib/api/transfers";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
 import { TRANSFER_CHANGED_CODE, TRANSFER_HELD_CODE } from "@/lib/const/transfers";
-import type {
-	ChangedTransfer,
-	TransferAllocation,
-	TransferDetail,
-	TransferError,
-} from "@/lib/types/transfer";
-import { formatDateTime, formatMoney } from "@/lib/util/format";
+import type { ChangedTransfer, TransferDetail, TransferError } from "@/lib/types/transfer";
+import { formatMoney } from "@/lib/util/format";
 
 interface CorrectionProps {
 	/** The transfer changed meanwhile, so the dialog needs current data. */
@@ -108,61 +103,6 @@ function DialogActions({
 	);
 }
 
-export function ReleaseDialog({
-	allocation,
-	transfer,
-	...callbacks
-}: CorrectionProps & { allocation: TransferAllocation | null }) {
-	const { close, error, pending, send } = useCorrection(callbacks);
-	const share = allocation && transfer.shares[allocation.shareId];
-	const amount = formatMoney(allocation?.amountMinor ?? 0);
-	return (
-		<Dialog
-			description={
-				allocation?.appliedAt
-					? `${allocation.expenseName} · Reasignado el ${formatDateTime(allocation.appliedAt)}`
-					: allocation?.expenseName
-			}
-			onClose={close}
-			open={allocation !== null}
-			title="Dejar de aplicar a este gasto"
-		>
-			{allocation && share ? (
-				<div className="grid gap-5">
-					<ul className="grid list-disc gap-2 pl-5 text-sm leading-6 [overflow-wrap:anywhere]">
-						<li>
-							Volverás a deber{" "}
-							<strong className="tabular-nums">
-								{formatMoney(share.remainingMinor + allocation.amountMinor)}
-							</strong>{" "}
-							por este gasto.
-						</li>
-						<li>
-							Los {amount} siguen registrados como transferidos a {transfer.creditor.name}, pero
-							quedan sin aplicar hasta que los uses en otro gasto.
-						</li>
-						{share.remainingMinor === 0 ? (
-							<li>Si la parte tenía un comprobante, se conserva en el historial del gasto.</li>
-						) : null}
-					</ul>
-					<DialogActions
-						confirmLabel="Dejar de aplicar"
-						error={error}
-						onCancel={close}
-						onConfirm={() =>
-							send(() => releaseAllocation(transfer.id, allocation.id, share.remainingMinor), {
-								done: `${amount} quedaron sin aplicar. Ya puedes usarlos en otro gasto.`,
-								repeated: `Los ${amount} ya no se aplicaban a ese gasto.`,
-							})
-						}
-						pending={pending}
-					/>
-				</div>
-			) : null}
-		</Dialog>
-	);
-}
-
 export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & { open: boolean }) {
 	const { close, error, pending, send } = useCorrection(callbacks);
 	const active = transfer.allocations.filter(({ releasedAt }) => !releasedAt);
@@ -223,11 +163,10 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 					</div>
 				) : null}
 				<p className="text-ink-muted text-sm leading-6">
-					{transfer.unappliedMinor
-						? `También dejarán de estar disponibles ${formatMoney(transfer.unappliedMinor)} sin aplicar. `
+					{transfer.creditMinor
+						? `También perderás ${formatMoney(transfer.creditMinor)} de saldo a favor. `
 						: ""}
-					Hazlo solo si el dinero nunca se movió. Si solo paga el gasto equivocado, usa «Dejar de
-					aplicar».
+					Hazlo solo si el dinero nunca se movió.
 					{transfer.proofs.some((proof) => !proof.expenseId)
 						? " Se conservan los comprobantes de la transferencia."
 						: ""}

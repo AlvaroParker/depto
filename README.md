@@ -148,16 +148,16 @@ por qué. Puedes registrarlo igual si la compra se repitió a propósito.
 Cada gasto tiene un **Historial** con quién lo cambió, cuándo y los valores anteriores y nuevos. En
 **Gastos eliminados**, cualquier integrante puede revisar qué deudas y pagos volverían a contar al
 restaurar un gasto en pesos. Si alguien que figura en el gasto sale de la casa o vuelve a entrar
-antes de confirmar, Depto pide otra revisión. Los pagos revertidos siguen anulados.
+antes de confirmar, Depto pide otra revisión.
 
-Los demás pagos vuelven a contar tal como se registraron. Si un monto no coincide, hubo una
-devolución o alguien ya salió de la casa, revísenlo antes de restaurar el gasto. Después, quien
-pagó y sigue en la casa puede abrir el pago en **Transferencias** y elegir **Dejar de aplicar**,
-incluso si pagó solo una parte. Anula una transferencia solo si nunca se hizo.
+Al eliminar un gasto con pagos, elige si quieres guardar lo pagado como **saldo a favor** o
+anular ese monto. El saldo aparece en el resumen y se descuenta automáticamente de próximas
+deudas con quien recibió el pago. Si restauras el gasto, solo vuelve a contar lo que quede
+de ese saldo. Un monto anulado vuelve a estar pendiente. Los demás gastos no cambian.
 
 Si transferiste un monto que no cubre toda la deuda, usa **Registrar otro monto** en el resumen.
 Indica cuánto y qué día transferiste, y Depto te muestra qué gastos paga antes de guardar. En
-**Transferencias** ves lo que enviaste y recibiste, y puedes corregir lo que registraste.
+**Pagos** ves **Todos**, **Enviados** y **Recibidos**. Anula un pago completo solo si nunca se hizo.
 
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
@@ -183,9 +183,9 @@ aparecen en el historial y quedan fuera de los saldos. El resumen ya considera l
 que sumarles las transferencias por separado duplicaría esos montos. Si hay gastos históricos en
 otra moneda, la descarga se detiene para evitar que sus montos se sumen como pesos chilenos.
 
-En `transferencias.csv` puedes distinguir el dinero aplicado, el retenido por gastos eliminados
-y el que queda sin aplicar. Allí también aparecen las anulaciones. En `aplicaciones.csv` puedes
-seguir cada monto cuando se libera o se vuelve a aplicar. [Registro de transferencias](docs/transfer-ledger.md)
+En `transferencias.csv` puedes consultar los pagos y sus anulaciones. En `aplicaciones.csv` puedes
+seguir cada monto, incluido el que quedó a favor, se anuló o se archivó al eliminar un gasto.
+[Historial de pagos](docs/transfer-ledger.md)
 
 `comprobantes.csv` conserva el historial de los archivos, incluidos los reemplazados. Solo las
 dos partes ven los comprobantes adjuntos directamente a su transferencia, incluso en la copia de
