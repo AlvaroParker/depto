@@ -631,6 +631,38 @@ describe("transfer ledger", () => {
 		},
 	);
 
+	it("spends two partial payments only once when two new expenses arrive together", async () => {
+		const id = await owe(3_000);
+		await pay(800, "first", [id]);
+		await pay(1_200, "second", [id]);
+		const { expense } = await detail(id);
+		const removed = await softDeleteExpense(
+			TEST_HOUSEHOLD_ID,
+			id,
+			CAMILA.userId,
+			database,
+			undefined,
+			expense.version,
+			"credit",
+		);
+		expect(removed.unwrap().kind).toBe("deleted");
+		expect(await paymentCredits(ANA)).toMatchObject([{ id: CREDITOR, amountMinor: 2_000 }]);
+
+		const purchases = await Promise.all([owe(1_500), owe(1_500)]);
+		const remaining = await Promise.all(
+			purchases.map(async (p) => (await detail(p)).share.remainingMinor),
+		);
+		expect(remaining.sort()).toEqual([0, 1_000]);
+		expect(await paymentCredits(ANA)).toEqual([]);
+		(await restoreExpense(TEST_HOUSEHOLD_ID, id, CAMILA.userId, false)).unwrap();
+		expect((await detail(id)).share.remainingMinor).toBe(3_000);
+		expect(await owed()).toBe(4_000);
+		expect(await transferTotals()).toMatchObject([
+			{ amount: 800, applied: 800, unapplied: 0 },
+			{ amount: 1_200, applied: 1_200, unapplied: 0 },
+		]);
+	});
+
 	it("archives a historical payment without losing its proof or restoring it as credit", async () => {
 		const id = await owe(3000, true);
 		const { share } = await detail(id);
