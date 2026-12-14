@@ -853,8 +853,8 @@ describe("Authenticated MCP SDK workflows", () => {
 			const fresh = expense.shares.find(
 				({ participant }) => participant.id === "participant_alvaro",
 			)!;
-			expect(fresh.remainingMinor).toBe(5_000);
-			expect(fresh.paymentEffect?.unappliedMinor).toBe(paidBefore ? 3_000 : 0);
+			expect(fresh.remainingMinor).toBe(paidBefore ? 2_000 : 5_000);
+			expect(fresh.paymentEffect?.unappliedMinor).toBe(0);
 			const paid = await call(client, "set_my_payment_status", {
 				...mark,
 				shareId: fresh.id,
@@ -885,8 +885,8 @@ describe("Authenticated MCP SDK workflows", () => {
 					expect.objectContaining({
 						participantId: "participant_alvaro",
 						remainingBeforeMinor: 2_000,
-						remainingAfterMinor: 4_000,
-						releasedMinor: 1_000,
+						remainingAfterMinor: 3_000,
+						releasedMinor: 0,
 					}),
 				]),
 			},
@@ -1207,7 +1207,14 @@ describe("Authenticated MCP SDK workflows", () => {
 			idempotencyKey: "restore-proof",
 			proofInline,
 		});
-		await call(client, "delete_expense", args);
+		const reviewed = z
+			.object({ expense: ExpenseSchema })
+			.parse((await call(client, "get_expense", args)).structuredContent);
+		await call(client, "delete_expense", {
+			...args,
+			expectedVersion: reviewed.expense.version,
+			payments: "credit",
+		});
 		await bindings.database
 			.prepare("UPDATE participants SET active = 0 WHERE id = 'participant_camila'")
 			.run();
@@ -1491,7 +1498,12 @@ describe("Authenticated MCP SDK workflows", () => {
 				.parse(paid.structuredContent)
 				.expense.shares.find((share) => share.id === shareId)?.status,
 		).toBe("paid");
-		await call(client, "delete_expense", { expenseId });
+		await call(client, "delete_expense", {
+			expenseId,
+			expectedVersion: z.object({ expense: ExpenseSchema }).parse(paid.structuredContent).expense
+				.version,
+			payments: "cancel",
+		});
 		const emptyReport = await call(client, "get_expense_report", {
 			dateFrom: "2026-09-30",
 			dateTo: "2026-09-30",

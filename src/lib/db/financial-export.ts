@@ -168,9 +168,10 @@ const tables = {
 		t.amount_minor AS monto_clp, t.remaining_minor AS saldo_posterior_clp,
 		t.by_mark AS por_marca, t.applied_at IS NOT NULL AS reaplicada,
 		COALESCE(t.applied_at, r.created_at) AS aplicada, applier.id AS aplicada_por,
-		t.reversed_at AS revertida, p.id AS revertida_por, t.release_reason AS motivo_reversion,
+		t.reversed_at AS revertida, p.id AS revertida_por, COALESCE(d.decision,t.release_reason) AS motivo_reversion,
 		t.reversed_at IS NULL AND e.deleted_at IS NOT NULL AS retenida
 		FROM selected_transfers r JOIN reimbursement_allocations t ON t.reimbursement_id = r.id
+		LEFT JOIN payment_decisions d ON d.allocation_id=t.id
 		JOIN expenses e ON e.id = t.expense_id AND e.household_id = r.household_id
 		LEFT JOIN participants applier ON applier.household_id = r.household_id
 			AND applier.user_id = CASE WHEN t.applied_at IS NULL THEN r.user_id ELSE t.applied_by_user_id END

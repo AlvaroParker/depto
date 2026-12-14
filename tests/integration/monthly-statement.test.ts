@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { authorizeSharePaymentProofUpload, updateShareStatus } from "@/lib/db/expense-shares";
-import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { createExpense, updateExpense } from "@/lib/db/expenses";
 import {
 	getMonthlyStatement,
 	InconsistentStatementCreditor,
@@ -298,9 +298,12 @@ describe("monthly statements", () => {
 			cash: [],
 			owed: { opening: { amountMinor: 10001 }, appliedMinor: 4000, closing: { amountMinor: 6001 } },
 		});
-		(
-			await softDeleteExpense(home, bill.id, payer.userId, db, new Date("2026-01-03T12:00Z"))
-		).unwrap();
+		// Simulate the old Worker that kept a paid share on a deleted expense.
+		await expenseActorBatch(db, home, payer.userId, "2026-01-03T12:00:00Z", [
+			db
+				.prepare("UPDATE expenses SET deleted_at=? WHERE id=?")
+				.bind("2026-01-03T12:00:00Z", bill.id),
+		]);
 		expect(await statement("2025-12")).toMatchObject({
 			owed: { closing: { amountMinor: 0 } },
 			sent: { datedMinor: 4000, heldMinor: 4000, unappliedMinor: 0 },

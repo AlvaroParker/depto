@@ -115,8 +115,9 @@ es reconstructed_unverified, el pago pudo ser mayor que la parte documentada.
 Si se confirmaron $900 y solo se conservan registros por $500, usa los $500 para
 cuadrar las cuentas. Se desconoce qué pasó con la diferencia.
 
-En cada transferencia vigente, monto_clp se divide en aplicado_clp, retenido_clp
-(gastos eliminados) y sin_aplicar_clp. Solo el primero reduce deudas. Las anuladas
+De cada pago vigente, solo aplicado_clp reduce deudas. Para cuadrar monto_clp,
+suma aplicado_clp, retenido_clp (gastos eliminados antiguos), sin_aplicar_clp
+y los montos con motivo_reversion cancel o archive en aplicaciones.csv. Las anuladas
 se conservan para consulta y no afectan los saldos. La administración de la casa
 puede descargar los montos, fechas y saldos sin aplicar de todas las transferencias
 de la casa. Los comprobantes propios de cada transferencia solo se incluyen para
@@ -127,8 +128,8 @@ gasto. reaplicada vale 1 cuando se usó dinero liberado. por_marca vale 1 si ese
 monto se aplicó al marcar la cuota completa como pagada.
 Ese dato no cambia aunque después se corrija otro pago de la misma cuota.
 Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
-vacío en pagos antiguos. En ese caso, comprueba si ya volviste a registrar el mismo
-pago antes de aplicarlo a otro gasto. Busca los nombres de las personas en participantes.csv.
+vacío en pagos antiguos. credit indica que se guardó saldo a favor al eliminar el gasto.
+Busca los nombres de las personas en participantes.csv.
 
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el

@@ -51,8 +51,7 @@ export const VoidTransferSchema = z.object({
 export type VoidTransferReview = z.infer<typeof VoidTransferSchema>;
 
 export const TransferListQuerySchema = z.object({
-	/** `open` lists what the person sent and can still resolve: unapplied or held money. */
-	filter: z.enum(["all", "sent", "received", "open"]).catch("all"),
+	filter: z.enum(["all", "sent", "received"]).catch("all"),
 	page: z.coerce.number().int().min(1).max(100_000).catch(1),
 });
 export type TransferListQuery = z.infer<typeof TransferListQuerySchema>;
@@ -89,6 +88,7 @@ export interface TransferApplicationPreview {
 }
 
 export interface TransferAllocation {
+	decision?: "credit" | "cancel" | "archive" | null;
 	amountMinor: number;
 	/** Null when it was applied together with the transfer. */
 	appliedAt: string | null;
@@ -105,8 +105,9 @@ export interface TransferAllocation {
 
 /** A transfer between two people, everything it was ever applied to, and where its money is now. */
 export interface Transfer {
+	creditMinor?: number;
 	allocations: TransferAllocation[];
-	/** What Depto can account for: the applied, held, and unapplied money. */
+	/** Documented payment amount, including any portion later cancelled or archived. */
 	amountMinor: number;
 	/**
 	 * Only in older payments that may have covered more than `amountMinor`: what was confirmed, or
@@ -143,6 +144,8 @@ export interface TransferPerson {
 
 /** One row of a person's history. `direction` is theirs. */
 export interface TransferSummary {
+	creditMinor?: number;
+	retiredMinor?: number;
 	unsupportedCurrency: boolean;
 	amountMinor: number;
 	counterparty: TransferPerson;

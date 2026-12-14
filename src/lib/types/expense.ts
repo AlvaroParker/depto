@@ -190,6 +190,7 @@ export const ExpenseCreateInputSchema = ExpenseFieldsSchema.extend({
 export const ExpensePatchSchema = ExpenseFieldsSchema.extend({
 	/** The version being edited. When it is no longer current, nothing is saved. */
 	expectedVersion: z.number().int().positive().optional(),
+	expectedCredits: z.array(z.tuple([z.string(), z.number().int().positive()])).optional(),
 	resetPaidReimbursements: z.boolean().default(false),
 }).superRefine(validateSplitConfiguration);
 

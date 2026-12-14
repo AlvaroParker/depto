@@ -135,7 +135,7 @@ export async function POST(
 			{
 				code: BULK_PAYMENT_CONFIRMATION_REQUIRED_CODE,
 				message:
-					"Actualiza la página, revisa el dinero sin aplicar y confirma que se trata de otra transferencia.",
+					"Actualiza la página, revisa los pagos anteriores y confirma que se trata de otro pago.",
 			},
 			{ status: 400 },
 		);

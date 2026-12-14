@@ -133,6 +133,7 @@ async function reviewRestoration(
 	const debts = describeDebts(obligations, outstanding, names);
 	return {
 		// The deleted expense is not in the outstanding debts yet.
+		credits: people.filter((row) => row.credit > 0).map((row) => [row.id, row.credit]),
 		debts: debts.map((debt) => ({
 			...debt,
 			resultingMinor: debt.resultingMinor + debt.addedMinor,
@@ -196,6 +197,7 @@ export async function restoreExpenseForActor(
 		database,
 		input.expectedVersion,
 		input.expectedInactiveParticipantIds,
+		input.expectedCredits,
 	);
 	if (restored.err)
 		return { kind: isExpenseActorForbidden(restored.val.cause) ? "forbidden" : "storage_error" };

@@ -17,7 +17,7 @@ de los saldos, y el registro explica qué transferencias los respaldan.
 gasto. Un pago completo es una sola transferencia aunque cubra muchos gastos.
 
 Al crear un gasto o publicar un borrador, cada parte marcada como pagada registra una transferencia
-nueva. Si ya anotaste el pago, deja esa parte pendiente y aplica la transferencia después. Para
+nueva. Deja pendiente la parte que deba usar saldo a favor. Para
 pagar todas tus partes pendientes con una persona, si hay dinero sin aplicar debes confirmar que
 hiciste otra transferencia. Reintentar un pago ya registrado con la misma confirmación no lo duplica.
 
@@ -30,20 +30,25 @@ transferencia. Envía el monto revisado en `confirmedUnappliedMinor`, incluso si
 Si cambió, Depto rechaza el pago y pide una nueva revisión. Reintentar la misma operación ya
 registrada devuelve el pago original.
 
-## Liberar no es anular
+## Pagos al editar, eliminar y restaurar
 
-- **Liberar** deja de aplicar la transferencia a un gasto. Ocurre al volver una parte a pendiente o
-  al corregir su monto. La transferencia existió, y su dinero queda **sin aplicar**.
-- **Anular** declara que la transferencia nunca ocurrió. Se liberan todas sus aplicaciones activas
-  y el dinero deja de estar disponible. No se puede deshacer. Si un gasto eliminado retiene una
-  parte del pago, primero hay que restaurarlo.
+Desde `0031`, al eliminar un gasto pagado se guarda en `payment_decisions` una decisión por
+cada monto de ese gasto. El resto del pago sigue cubriendo sus gastos originales.
 
-El dinero sin aplicar no reduce ninguna deuda por sí solo. Si vuelves a marcar como pagada la misma
+- **Guardar como saldo a favor** (`credit`) descuenta el monto de próximas deudas en CLP entre
+  las mismas personas, en la misma dirección y casa. Al restaurar vuelve solo el saldo disponible
+  que corresponde a esa eliminación. Si cambia durante la revisión, se pide confirmar otra vez.
+- **Anular el monto** (`cancel`) deja esa parte fuera del saldo a favor. Al restaurar se vuelve a deber.
+- `archive` conserva los pagos históricos retirados sin generar saldo. Los tres casos mantienen
+  los comprobantes y el historial. Anular un pago completo sigue indicando que nunca ocurrió.
+
+Una corrección conserva lo pagado entre las mismas personas hasta el nuevo monto de la parte.
+El excedente queda a favor de quien lo pagó. No se modifica ningún otro gasto.
+Si vuelves a marcar como pagada la misma
 parte por el mismo monto, Depto reutiliza las transferencias que se liberaron al volverla a pendiente
 si todo ese dinero sigue disponible. Si después o en ese mismo instante hubo una liberación manual,
 una corrección del gasto o una anulación, Depto registra un pago nuevo. También lo hace si el monto
-de una cuenta abierta se editó después de reabrirla, aunque haya vuelto al mismo valor. El dinero
-anterior queda sin aplicar hasta que alguien lo aplique.
+de una cuenta abierta se editó después de reabrirla, aunque haya vuelto al mismo valor.
 
 Antes de cambiar el estado de una parte, la revisión muestra si se registrará una transferencia
 nueva, se reutilizará dinero disponible o se liberará un monto. Si una marca completó un pago
@@ -53,10 +58,8 @@ esa parte. Al registrar un pago nuevo, la revisión también incluye cuánto din
 entre estas dos personas, incluso si es cero. Al guardar se comprueba de nuevo si el dinero sigue
 disponible, aunque haya cambiado sin que cambie el saldo de esta parte.
 
-Eliminar un gasto no libera sus transferencias. Quedan retenidas (`held_minor`) y vuelven a contar
-si el gasto se restaura. Al repetir un pago exacto, `remainingMinor` conserva el saldo original.
-`appliedMinor`, `heldMinor` y `unappliedMinor` muestran cuánto sigue aplicado, retenido y sin aplicar
-en este momento.
+Los gastos eliminados antes de `0031` sin una decisión mantienen el comportamiento histórico
+de `held_minor`. Al repetir un pago exacto, `remainingMinor` conserva el saldo original.
 
 ## Quién puede ver los comprobantes
 
@@ -97,14 +100,14 @@ abrirla ahí. Ser administrador no da acceso.
    comprobarlo en el banco, sin proponer un monto menor.
 6. Si el pago cubre una compra posterior a la transferencia, la revisión lo señala. La transferencia
    conserva su fecha, pero esa deuda baja desde el día de la compra.
-7. En el detalle puedes agregar un comprobante, dejar de aplicar dinero a un gasto, aplicar el que
-   quedó libre o anular una transferencia que nunca se hizo.
+7. **Pagos** permite ver **Todos**, **Enviados** y **Recibidos**. En el detalle puedes
+   consultar el historial, agregar un comprobante o anular una transferencia que nunca se hizo.
 
 Si ya transferiste dinero que no paga ningún gasto, Depto lo avisa en todas las formas de pagar. En
 **Registrar otro monto** y **Registrar pago total** pide confirmar que se trata de otra transferencia.
 También avisa si ya registraste el mismo monto a la misma persona para el mismo día.
 
-Para usar dinero retenido en un gasto eliminado, abre **Gastos → Gastos eliminados** y revisa
+Para recuperar un gasto, abre **Gastos → Gastos eliminados** y revisa
 qué deudas volverían a contar antes de restaurarlo. También puedes usar la herramienta MCP
 `restore_expense`.
 
@@ -323,8 +326,6 @@ y no acepta tokens. El contrato está en
 
 ### Pantallas nuevas
 
-- `HeldMoneyNotice` es el único lugar que explica cómo recuperar dinero retenido. Cuando exista una
-  pantalla para restaurar gastos, enlázala ahí y en esta guía.
 - `transfer-draft.tsx` guarda las transferencias en curso y su clave de reintento en la memoria de
   la pestaña. Cada cuenta y casa tiene su propio `TransferDraftScope`. Al cambiar de casa o de
   cuenta se descartan los borradores. Las pestañas se avisan de los cambios de sesión sin enviar

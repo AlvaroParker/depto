@@ -184,6 +184,10 @@ function explainDirection(lines: Line[], cash: StatementPayment[], month: string
 		cash.reduce((sum, payment) => add(sum, payment[key]), 0);
 	const cashElsewhere = {
 		otherMonthsMinor: add(total("appliedMinor"), -paid.thisMonthMinor),
+		retiredMinor: cash.reduce(
+			(sum, p) => add(sum, p.amountMinor - p.appliedMinor - p.unappliedMinor - p.heldMinor),
+			0,
+		),
 		heldMinor: total("heldMinor"),
 		unappliedMinor: total("unappliedMinor"),
 	};

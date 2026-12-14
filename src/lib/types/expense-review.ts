@@ -196,7 +196,7 @@ export interface PersonImpact {
 	id: string;
 	isViewer: boolean;
 	name: string;
-	/** Money a correction releases or a deletion holds against the removed expense. */
+	/** Surplus from an edit, or the payment affected by a deletion. */
 	paymentMinor: number;
 	proofFilename?: string;
 	/** The new share has no proof. The transfer history retains the existing file. */
