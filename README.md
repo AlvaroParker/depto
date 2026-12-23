@@ -165,7 +165,9 @@ cubrir ambas deudas si los tres estuvieran de acuerdo. Abre el detalle para revi
 originales. El cálculo usa lo que queda por pagar, sin volver a descontar abonos ni usar el saldo
 a favor reservado para gastos futuros.
 
-La simulación no registra acuerdos ni cambia los saldos. Por ahora, paga solo a quien le debes.
+La simulación no cambia los saldos. Si las deudas forman un círculo, cada persona puede
+proponer una compensación y el resto debe aceptarla para que se aplique. Los pagos a una
+persona distinta del acreedor original siguen siendo solo una simulación.
 Si hay deudas en otra moneda, personas sin acceso activo o diferencias entre las personas del
 reparto y las de los pagos, revisa las deudas originales antes de intentar simplificarlas.
 

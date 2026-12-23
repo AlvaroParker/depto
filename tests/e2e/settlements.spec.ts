@@ -1,12 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { type APIRequestContext, type Browser, type Page, expect, test } from "@playwright/test";
 import { signIn } from "./helpers";
 import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./ui-quality";
 
-test("a household can trace a hypothetical payment without changing its debts", async ({
-	page,
-	request,
-	browser,
-}) => {
+async function createHousehold(page: Page, request: APIRequestContext, browser: Browser) {
 	// An isolated household keeps the plan independent of bills left by other tests.
 	const invite = async (displayName: string) => {
 		const username = "persona-" + crypto.randomUUID().slice(0, 12);
@@ -66,6 +62,15 @@ test("a household can trace a hypothetical payment without changing its debts", 
 		expect(expense.status()).toBe(201);
 		return (await expense.json()).id;
 	};
+	return { ana, beto, caro, owe };
+}
+
+test("a household can trace a hypothetical payment without changing its debts", async ({
+	page,
+	request,
+	browser,
+}) => {
+	const { ana, beto, caro, owe } = await createHousehold(page, request, browser);
 	const light = await owe("Luz", ana.participantId, beto.participantId);
 	const gas = await owe("Gas", beto.participantId, caro.participantId);
 	await page.goto("/");
@@ -99,4 +104,57 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	await owe("Agua", ana.participantId, beto.participantId);
 	await page.reload();
 	await expect(plan).toContainText("Seguirían siendo 2 transferencias");
+});
+
+test("an offset needs every answer and losing the proposal response cannot repeat it", async ({
+	page,
+	browser,
+	request,
+}) => {
+	const { ana, beto, owe } = await createHousehold(page, request, browser);
+	const light = await owe("Luz", ana.participantId, beto.participantId);
+	await owe("Gas", beto.participantId, ana.participantId);
+	await page.goto("/settlements");
+	await page.getByRole("button", { name: /Proponer compensación/ }).click();
+	const proposal = page.getByRole("dialog");
+	await expect(proposal).toContainText("Luz");
+	await expect(proposal).toContainText("Gas");
+	await expectNoHorizontalOverflow(page, "offset proposal");
+	await expectNoAccessibilityViolations(page, "offset proposal");
+	await proposal.getByRole("button", { name: "Cancelar" }).click();
+	await page.getByRole("button", { name: /Proponer compensación/ }).press("Enter");
+	await page.route(
+		"**/api/settlements",
+		async (route) => {
+			expect((await route.fetch()).ok()).toBe(true);
+			await route.abort();
+		},
+		{ times: 1 },
+	);
+	const confirm = proposal.getByRole("button", { name: "Proponer y aceptar" });
+	await confirm.press("Enter");
+	await expect(proposal.getByRole("alert")).toBeVisible();
+	await confirm.press("Enter");
+	await expect(page.getByRole("heading", { name: "Faltan respuestas" })).toBeVisible();
+	const url = new URL(page.url()).pathname;
+	const other = await browser.newPage();
+	try {
+		await signIn(other, beto.username);
+		await other.goto("/settlements");
+		await expect(other.getByRole("link", { name: /Falta tu respuesta/ })).toHaveCount(1);
+		await expect(other.getByRole("region", { name: "Tus deudas de hoy" })).toContainText("$30.000");
+		await other.getByRole("link", { name: /Falta tu respuesta/ }).click();
+		await expect(other).toHaveURL(url);
+		await other.getByRole("button", { name: "Revisar y aceptar" }).click();
+		await other.getByRole("dialog").getByRole("button", { name: "Aceptar compensación" }).click();
+		await expect(other.getByRole("heading", { name: "Compensación aplicada" })).toBeVisible();
+		await expect(other.getByRole("status")).toBeFocused();
+		await page.goto("/expenses/" + light);
+		await expect(page.getByText(/\$30.000 por acuerdo/)).toBeVisible();
+		await expect(page.getByRole("button", { name: /Marcar pendiente/ })).toHaveCount(0);
+		await page.goto("/settlements");
+		await expect(page.getByText(/No hay deudas pendientes en la casa/)).toBeVisible();
+	} finally {
+		await other.close();
+	}
 });
