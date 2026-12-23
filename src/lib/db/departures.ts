@@ -2,10 +2,15 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
 import { ledgerActorBatch } from "@/lib/db/expense-history";
-import { formerMembershipSql } from "@/lib/db/membership-sql";
+import { actorParticipantIdSql, formerMembershipSql } from "@/lib/db/membership-sql";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import type { FormerActor, MemberActor } from "@/lib/types/actor";
-import type { Departure, DepartureEvent, FormerHousehold } from "@/lib/types/departure";
+import type {
+	Departure,
+	DepartureDateInput,
+	DepartureEvent,
+	FormerHousehold,
+} from "@/lib/types/departure";
 import { createId } from "@/lib/util/ids";
 import { santiagoDay } from "@/lib/util/monthly-statement";
 
@@ -148,7 +153,7 @@ function isValidDay(departureOn: string, now: Date): boolean {
  */
 export function setDepartureDay(
 	actor: MemberActor,
-	input: { departureOn: string; participantId: string; version: number | null },
+	input: DepartureDateInput & { participantId: string },
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
 ) {
@@ -159,21 +164,31 @@ export function setDepartureDay(
 				 FROM participants p
 				 LEFT JOIN departures d ON d.participant_id = p.id AND d.member_since = p.joined_at
 				   AND d.cancelled_at IS NULL
-				 WHERE p.household_id = ? AND p.id = ? AND p.user_id IS NOT NULL AND p.joined_at IS NOT NULL`,
+				 JOIN participants m ON m.id=(${actorParticipantIdSql(actor, "?1", "?3")})
+				 WHERE p.household_id = ?1 AND p.id = ?2 AND p.user_id IS NOT NULL AND p.joined_at IS NOT NULL
+				   AND m.id=?4 AND (m.id=p.id ${actor.former ? "" : "OR m.role='admin'"})`,
 			)
-			.bind(actor.householdId, input.participantId)
+			.bind(actor.householdId, input.participantId, actor.userId, actor.participantId)
 			.first<{
 				departureId: string | null;
 				departureOn: string | null;
 				joinedAt: string;
 				version: number | null;
 			}>();
-		if (!person || (actor.former && input.participantId !== actor.participantId))
-			return { kind: "not_found" };
+		if (!person) return { kind: "not_found" };
 		if (!isValidDay(input.departureOn, now)) return { kind: "invalid_date" };
+		// Versions start at one for every stay, including a replacement after cancellation.
+		if (input.version !== null && (!input.departureId || input.departureId !== person.departureId))
+			return { kind: "changed" };
+		if (input.version === null && input.departureId) return { kind: "changed" };
 		const done = async (id: string): Promise<DepartureChange> => {
 			const departure = await readDeparture(database, actor.householdId, id);
-			return departure ? { departure, kind: "done" } : { kind: "not_found" };
+			if (!departure) return { kind: "not_found" };
+			return departure.returned ||
+				departure.cancelledAt ||
+				departure.departureOn !== input.departureOn
+				? { kind: "changed" }
+				: { departure, kind: "done" };
 		};
 		// Stating the same day again changes nothing, so a lost answer can be retried.
 		if (person.departureId && person.departureOn === input.departureOn)
@@ -213,7 +228,8 @@ export function setDepartureDay(
 					departureId: id,
 				}),
 			]);
-			return written.results.length ? done(id) : { kind: "not_found" };
+			// The same day may have won a race. Re-read this exact departure before replying.
+			return written.results.length || person.departureId ? done(id) : { kind: "not_found" };
 		} catch (cause) {
 			// Two people stated a day at the same time, or the stay ended meanwhile.
 			if (/UNIQUE constraint failed: departures|departure_changed/.test(String(cause)))
@@ -290,7 +306,7 @@ export function cancelDeparture(
 const WAITING = `departure_charge_parts w
 	JOIN departure_charges c ON c.id = w.charge_id AND c.closed_at IS NULL AND c.applied_at IS NULL
 	JOIN departures d ON d.id = c.departure_id AND d.cancelled_at IS NULL
-	  AND (c.departure_on IS NULL OR c.departure_on = d.departure_on)`;
+	  AND (c.departure_version IS NULL OR c.departure_version = d.version)`;
 
 /** The departures with a proposal that this person has not answered. */
 export function listWaitingDepartures(participantId: string, database = getDatabase()) {

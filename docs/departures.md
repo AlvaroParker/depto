@@ -15,7 +15,9 @@ salidas para quienes ya no estaban: aparecen sin último día hasta que alguien 
 Lo pendiente se puede revisar y pagar después de cualquiera de las dos. La página de la salida lo dice
 junto a las fechas.
 
-El último día se puede corregir y cada cambio queda en el historial. Si la persona vuelve a entrar,
+El último día se puede corregir y cada cambio queda en el historial. Si ya se propuso una cuenta
+prorrateada, hay que volver a acordarla aunque se recupere la fecha original. Una cuenta que ya
+se convirtió en gasto se conserva. Si la persona vuelve a entrar,
 esa salida queda cerrada y conserva cuándo terminó el acceso. Una salida posterior es otra.
 
 ## Qué mueve los saldos
@@ -127,8 +129,10 @@ dos personas y deshacer un acuerdo que los incluya. No se convierten ni se trata
 
 Es una copia numerada de lo pendiente: deudas en ambos sentidos, transferencias relacionadas,
 acuerdos vigentes o en curso, cuentas por acordar y el mes de la salida. No se edita ni se borra. Depto
-muestra junto a cada línea cuánto queda hoy. Si algo cambia, se puede guardar otro. Deshacer un acuerdo
-no modifica los estados que ya se guardaron.
+muestra junto a cada línea cuánto queda hoy. Abre **Transferencias relacionadas** para ver qué
+pagaba cada transferencia y cuánto estaba disponible al guardar la copia. En **Cuentas y ajustes
+de la salida** puedes ver qué propuestas faltaba acordar y cuánto te correspondía. Si algo cambia,
+se puede guardar otro estado. Deshacer un acuerdo no modifica las copias anteriores.
 
 ## Qué ve quien ya no está en la casa
 
@@ -168,13 +172,13 @@ se deshabilita, la página deja de funcionar. También funciona si la casa se ce
 
 Todas las rutas usan la sesión web. Las escrituras exigen el mismo origen que el resto de Depto.
 
-| Ruta de integrante                        | Uso                                                             |
-| ----------------------------------------- | --------------------------------------------------------------- |
-| `PUT /api/departures`                     | `{ participantId, departureOn, version }`. `version` nula crea. |
-| `POST /api/departures/{id}/cancel`        | `{ version }`. Solo mientras la persona sigue en la casa.       |
-| `POST /api/departures/{id}/statements`    | `{ reviewToken }`. Guarda el estado final revisado.             |
-| `POST /api/departures/{id}/charges`       | Propone `expected`, `bill` o `adjustment`.                      |
-| `POST /api/departure-charges/{id}/answer` | `{ answer: "agree" \| "decline" }`.                             |
+| Ruta de integrante                        | Uso                                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /api/departures`                     | Envía `participantId`, `departureOn` y `version: null` para crear. Para corregir incluye el `departureId` y la versión revisados. |
+| `POST /api/departures/{id}/cancel`        | `{ version }`. Solo mientras la persona sigue en la casa.                                                                         |
+| `POST /api/departures/{id}/statements`    | `{ reviewToken }`. Guarda el estado final revisado.                                                                               |
+| `POST /api/departures/{id}/charges`       | Propone `expected`, `bill` o `adjustment`.                                                                                        |
+| `POST /api/departure-charges/{id}/answer` | `{ answer: "agree" \| "decline" }`.                                                                                               |
 
 Quien salió usa `/api/former/{participantId}/…`, siempre para sí:
 
@@ -235,8 +239,10 @@ antes de sumar.
 
 ## Actualizar una instalación
 
-`0034_household_departures.sql` agrega tablas y disparadores, y reemplaza la vista
-`settlement_blockers` de `0033` conservando sus columnas. No cambia filas. Aplícala antes de publicar el
+`0034_household_departures.sql` agrega tablas y disparadores. Reemplaza la vista
+`settlement_blockers` de `0033` conservando sus columnas y el disparador
+`settlement_participants_insert_guard` para que los firmantes puedan deshacer un acuerdo después
+de salir. No cambia filas. Aplícala antes de publicar el
 Worker.
 
 La versión anterior sigue funcionando sobre el esquema nuevo. Después de volver atrás hay tres

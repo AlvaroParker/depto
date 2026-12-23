@@ -1,9 +1,19 @@
 import { Check } from "lucide-react";
 import { IssueStatement } from "@/components/departures/issue-statement";
-import { disclosure, heading, nameOf, type Names, panel } from "@/components/departures/parts";
+import {
+	disclosure,
+	heading,
+	nameOf,
+	type Names,
+	panel,
+	reconstructionNote,
+} from "@/components/departures/parts";
+import { Badge } from "@/components/ui/badge";
 import type { DepartureScope } from "@/lib/api/departures";
 import type {
+	ChargeState,
 	DepartureAccounts,
+	DepartureCharge,
 	FinalStatement,
 	FinalStatementSnapshot,
 	StatementAgreement,
@@ -83,8 +93,9 @@ export function FinalStatements({
 						<p className="text-ink-muted">
 							Con salida el {date(snapshot.departureOn)}. Lo guardó {issuedByName}.
 						</p>
+						<h3 className="mt-4 font-semibold">Deudas ese día</h3>
 						{snapshot.lines.length ? (
-							<table className="mt-3 w-full table-fixed text-right [&_td]:py-2 [&_td]:pl-2 [&_th]:py-2">
+							<table className="mt-1 w-full table-fixed text-right [&_td]:py-2 [&_td]:pl-2 [&_th]:py-2">
 								<caption className="sr-only">
 									Pendiente al guardar el estado final y pendiente hoy
 								</caption>
@@ -101,12 +112,11 @@ export function FinalStatements({
 									{snapshot.lines.map((line) => {
 										const today = accounts.lines.find(({ shareId }) => shareId === line.shareId);
 										const owes = line.debtorId === names.subjectId;
-										const other = owes ? line.creditorId : line.debtorId;
-										const otherName =
-											other === names.viewerId
-												? "ti"
-												: (snapshot.people.find(({ id: person }) => person === other)?.name ??
-													nameOf(names, other));
+										const otherName = savedName(
+											snapshot,
+											names,
+											owes ? line.creditorId : line.debtorId,
+										);
 										return (
 											<tr key={line.shareId}>
 												<th className="text-left font-normal" scope="row">
@@ -134,9 +144,11 @@ export function FinalStatements({
 								</tbody>
 							</table>
 						) : (
-							<p className="mt-3">No había nada pendiente.</p>
+							<p className="text-ink-muted mt-1">Ninguna deuda pendiente.</p>
 						)}
 						<KeptAgreements agreements={snapshot.agreements} viewerId={names.viewerId} />
+						<SavedTransfers names={names} snapshot={snapshot} />
+						<SavedCharges names={names} snapshot={snapshot} />
 						<Month snapshot={snapshot} />
 					</div>
 				</details>
@@ -155,7 +167,7 @@ function KeptAgreements({
 }) {
 	if (!agreements.length) return null;
 	return (
-		<div className="mt-3">
+		<div className="mt-4">
 			<h3 className="font-semibold">Acuerdos entre varias personas ese día</h3>
 			<ul className="text-ink-muted mt-1">
 				{agreements.map(({ id, lines, payment, people, status, undoRequested }) => {
@@ -173,6 +185,201 @@ function KeptAgreements({
 					);
 				})}
 			</ul>
+		</div>
+	);
+}
+
+/** Who someone was in the saved copy, falling back to what the reader may already see. */
+function savedName(snapshot: FinalStatementSnapshot, names: Names, id: string): string {
+	if (id === names.viewerId) return "ti";
+	return snapshot.people.find((person) => person.id === id)?.name ?? nameOf(names, id);
+}
+
+/**
+ * The money that had moved by then and where each peso was. It already lowered the debts above, so
+ * none of it is added to or taken from them.
+ */
+function SavedTransfers({ names, snapshot }: { names: Names; snapshot: FinalStatementSnapshot }) {
+	const { transfers } = snapshot;
+	if (!transfers.length) return null;
+	const unused = transfers.reduce((sum, { unappliedMinor }) => sum + unappliedMinor, 0);
+	return (
+		<details className="mt-2">
+			<summary className={disclosure}>
+				Transferencias relacionadas ({transfers.length})
+				{unused ? <span className="font-normal"> · {money(unused)} sin usar</span> : null}
+			</summary>
+			<p className="text-ink-muted max-w-prose">
+				Las deudas de arriba ya descuentan lo que pagaban.
+			</p>
+			<ul className="divide-line max-w-md divide-y">
+				{transfers.map((transfer) => {
+					const { currency } = transfer;
+					const sent = transfer.debtorId === snapshot.participantId;
+					const other = savedName(snapshot, names, sent ? transfer.creditorId : transfer.debtorId);
+					const unknownOriginal =
+						transfer.evidence === "reconstructed_unverified" &&
+						transfer.originalAmountMinor === null;
+					const note = reconstructionNote(transfer);
+					const beneficiary =
+						transfer.debtorId === names.viewerId
+							? "a tu favor"
+							: `a favor de ${savedName(snapshot, names, transfer.debtorId)}`;
+					return (
+						<li className="py-3" key={transfer.id}>
+							<div className="flex items-baseline justify-between gap-4 font-semibold">
+								<span className="min-w-0 [overflow-wrap:anywhere]">
+									{sent ? "A " : "De "}
+									{other}
+								</span>
+								<span className="shrink-0 whitespace-nowrap">
+									{unknownOriginal ? <span className="font-normal">Al menos </span> : null}
+									{money(transfer.originalAmountMinor ?? transfer.amountMinor, currency)}
+								</span>
+							</div>
+							<p className="text-ink-muted">
+								{transfer.paidOn ? date(transfer.paidOn) : "Sin fecha de pago"} · Registrada el{" "}
+								{date(santiagoDay(transfer.recordedAt))}
+							</p>
+							{note ? (
+								<p
+									className={
+										transfer.evidence === "reconstructed" ? "text-ink-muted" : "text-pending-strong"
+									}
+								>
+									{note}
+								</p>
+							) : null}
+							<dl className="mt-1">
+								{transfer.uses.map((use) => (
+									<Part
+										amount={money(use.amountMinor, currency)}
+										key={use.allocationId}
+										label={
+											use.held
+												? `Reservado para ${use.expenseName}, gasto eliminado`
+												: `Pagaba ${use.expenseName}`
+										}
+									/>
+								))}
+								{transfer.settledMinor ? (
+									<Part
+										amount={money(transfer.settledMinor, currency)}
+										label="Pagaba un acuerdo entre varias personas"
+									/>
+								) : null}
+								{transfer.retiredMinor ? (
+									<Part
+										amount={money(transfer.retiredMinor, currency)}
+										label="Se anuló o archivó"
+									/>
+								) : null}
+								{transfer.unappliedMinor ? (
+									<Part
+										amount={money(transfer.unappliedMinor, currency)}
+										className="text-pending-strong font-semibold"
+										label="Sin usar"
+									/>
+								) : null}
+								{transfer.creditMinor ? (
+									<Part
+										amount={money(transfer.creditMinor, currency)}
+										className="text-ink-muted pl-4"
+										label={`De eso, ${beneficiary}`}
+									/>
+								) : null}
+							</dl>
+						</li>
+					);
+				})}
+			</ul>
+		</details>
+	);
+}
+
+const chargeStates: Record<
+	ChargeState,
+	{ label: string; tone: "neutral" | "paid" | "pending" | "settled" }
+> = {
+	applied: { label: "Acordada", tone: "paid" },
+	declined: { label: "Rechazada", tone: "neutral" },
+	expected: { label: "Por llegar", tone: "pending" },
+	outdated: { label: "Había que rehacerla", tone: "pending" },
+	proposed: { label: "Por acordar", tone: "pending" },
+	replaced: { label: "Reemplazada", tone: "neutral" },
+	withdrawn: { label: "Retirada", tone: "neutral" },
+};
+
+function chargeDay(charge: DepartureCharge): string {
+	if (charge.periodStart && charge.periodEnd)
+		return `Del ${date(charge.periodStart)} al ${date(charge.periodEnd)}`;
+	if (charge.expenseOn) return `Con fecha ${date(charge.expenseOn)}`;
+	return `Propuesta el ${date(santiagoDay(charge.proposedAt))}`;
+}
+
+/** The person's own part, or why it has none. Other people's parts stay out of the copy's summary. */
+function ownPart(charge: DepartureCharge, subjectId: string, own: boolean) {
+	if (charge.kind === "adjustment" && charge.creditorId === subjectId && charge.totalMinor !== null)
+		return { label: own ? "A tu favor" : "A su favor", value: money(charge.totalMinor) };
+	const part = charge.parts.find(({ participantId }) => participantId === subjectId);
+	return {
+		label: own ? "Tu parte" : "Su parte",
+		value: part && charge.totalMinor !== null ? money(part.amountMinor) : "Sin definir",
+	};
+}
+
+/** Bills and adjustments of the departure as they stood. Only agreed ones had become expenses. */
+function SavedCharges({ names, snapshot }: { names: Names; snapshot: FinalStatementSnapshot }) {
+	const { charges } = snapshot;
+	if (!charges.length) return null;
+	const own = snapshot.participantId === names.viewerId;
+	return (
+		<details className="mt-2">
+			<summary className={disclosure}>Cuentas y ajustes de la salida ({charges.length})</summary>
+			<p className="text-ink-muted max-w-prose">
+				Solo las acordadas se volvieron gastos. Las demás no eran deuda.
+			</p>
+			<ul className="divide-line max-w-md divide-y">
+				{charges.map((charge) => {
+					const state = chargeStates[charge.state];
+					const part = ownPart(charge, snapshot.participantId, own);
+					return (
+						<li className="py-3" key={charge.id}>
+							<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+								<span className="min-w-0 flex-1 basis-40 font-semibold [overflow-wrap:anywhere]">
+									{charge.label}
+								</span>
+								<Badge tone={state.tone}>{state.label}</Badge>
+							</div>
+							<p className="text-ink-muted">{chargeDay(charge)}</p>
+							<dl className="mt-1">
+								<Part
+									amount={charge.totalMinor === null ? "Sin monto" : money(charge.totalMinor)}
+									label="Total"
+								/>
+								<Part amount={part.value} className="font-semibold" label={part.label} />
+							</dl>
+						</li>
+					);
+				})}
+			</ul>
+		</details>
+	);
+}
+
+function Part({
+	amount,
+	className = "",
+	label,
+}: {
+	amount: string;
+	className?: string;
+	label: string;
+}) {
+	return (
+		<div className={`flex items-baseline justify-between gap-4 py-0.5 ${className}`}>
+			<dt className="min-w-0 [overflow-wrap:anywhere]">{label}</dt>
+			<dd className="shrink-0 whitespace-nowrap">{amount}</dd>
 		</div>
 	);
 }

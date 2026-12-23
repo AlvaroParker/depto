@@ -6,7 +6,6 @@ import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import { activeRedirectsSql } from "@/lib/db/spending-insights";
 import type { MemberActor } from "@/lib/types/actor";
-import type { AccountTransfer } from "@/lib/types/departure";
 import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 
 export type ExportScope = "personal" | "household";
@@ -83,7 +82,7 @@ function filterPersonalPayments(data: FinancialExport["data"], participantId: st
 // A final statement keeps what the person reviewed. Account and file ids in it mean nothing outside
 // Depto, and only the two parties of a transfer may know about its proofs.
 function portableStatement(snapshot: ExportRow[string]): string {
-	const internal: string[] = ["proofIds", "recordedByUserId"] satisfies (keyof AccountTransfer)[];
+	const internal = ["proofIds", "recordedByUserId", "idempotencyKey", "canVoid"];
 	return JSON.stringify(JSON.parse(String(snapshot)), (key, value: unknown) =>
 		internal.includes(key) ? undefined : value,
 	);

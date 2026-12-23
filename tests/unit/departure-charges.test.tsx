@@ -204,6 +204,15 @@ describe("bills and adjustments of a departure", () => {
 		await user.click(button("Enviar propuesta"));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(sent()).toEqual(first);
+		// Once a response was received, deliberately sending the same terms again is a new proposal.
+		await user.click(button("Agregar una cuenta"));
+		await write(user, "¿Qué cuenta es?", "Luz");
+		await write(user, "Total de la cuenta", "31.000");
+		await user.selectOptions(field("¿Quién la pagó?"), "camila");
+		await user.click(button("Enviar propuesta"));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(sent()).toEqual({ ...first, requestKey: expect.any(String) });
+		expect(sent().requestKey).not.toBe(first.requestKey);
 	});
 
 	it.each([

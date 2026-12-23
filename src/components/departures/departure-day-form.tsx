@@ -9,7 +9,7 @@ import { Field, SelectField } from "@/components/ui/field";
 import { setDeparture } from "@/lib/api/departures";
 
 interface DepartureDayFormProps {
-	current?: { departureOn: string; version: number };
+	current?: { id: string; departureOn: string; version: number };
 	former?: boolean;
 	/** Opens the departure once its day is stated. */
 	opensDeparture?: boolean;
@@ -41,7 +41,7 @@ export function DepartureDayForm({
 			() =>
 				setDeparture(
 					{ former, participantId },
-					{ departureOn: day, version: current?.version ?? null },
+					{ departureId: current?.id, departureOn: day, version: current?.version ?? null },
 				),
 			({ departure }) => {
 				if (opensDeparture) router.push(`/departures/${encodeURIComponent(departure.id)}`);

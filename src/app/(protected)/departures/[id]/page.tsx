@@ -38,7 +38,7 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 	const standing = !departure.cancelledAt;
 	const [details, shared, history, kinds, members] = await Promise.all([
 		canManage ? getDepartureDetails(actor, departure) : null,
-		canManage ? null : getAccountsForMembers(householdId, participantId),
+		canManage ? null : getAccountsForMembers(actor, participantId),
 		canManage ? null : listDepartureEvents(departure.id),
 		listExpenseKinds(householdId),
 		findActiveParticipants(householdId),
@@ -100,13 +100,7 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 			/>
 			{details?.val ? (
 				<>
-					<Transfers
-						names={names}
-						transfers={details.val.accounts.transfers.map((transfer) => ({
-							...transfer,
-							canVoid: false,
-						}))}
-					/>
+					<Transfers names={names} transfers={details.val.accounts.transfers} />
 					<FinalStatements
 						accounts={details.val.accounts}
 						names={names}

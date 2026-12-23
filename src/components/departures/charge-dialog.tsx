@@ -92,7 +92,10 @@ export function ChargeDialog({ charges, draft, onClose, scope, ...context }: Cha
 				input.success
 					? proposeCharge(scope, input.data)
 					: Err({ message: input.error.issues[0].message }),
-			guard.discard,
+			() => {
+				setRequest({ body: "", key: "" });
+				guard.discard();
+			},
 			input.success,
 		);
 	}

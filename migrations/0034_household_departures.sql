@@ -68,6 +68,8 @@ CREATE TABLE departure_charges (
   period_end TEXT CHECK (period_end GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
   -- The proration that was proposed, and the departure day it used.
   departure_on TEXT CHECK (departure_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  -- Returning to a former date cannot revive signatures on an outdated bill.
+  departure_version INTEGER CHECK (departure_version > 0),
   days_present INTEGER,
   days_total INTEGER,
   people_count INTEGER,
@@ -93,6 +95,7 @@ CREATE TABLE departure_charges (
   CHECK ((kind = 'bill') = (period_start IS NOT NULL AND period_end IS NOT NULL)),
   CHECK (period_end >= period_start),
   CHECK (kind = 'bill' OR total_minor IS NOT NULL),
+  CHECK ((departure_on IS NULL) = (departure_version IS NULL)),
   CHECK ((kind = 'bill' AND total_minor IS NOT NULL) = (departure_on IS NOT NULL
     AND expense_on IS NOT NULL AND people_count IS NOT NULL AND days_total IS NOT NULL
     AND days_present IS NOT NULL)),
@@ -156,7 +159,7 @@ WHEN NEW.closed_at IS NOT NULL OR NEW.applied_at IS NOT NULL
   OR NOT EXISTS (
     SELECT 1 FROM departures d
     WHERE d.id = NEW.departure_id AND d.cancelled_at IS NULL
-      AND (NEW.departure_on IS NULL OR NEW.departure_on = d.departure_on)
+      AND (NEW.departure_on IS NULL OR (NEW.departure_on = d.departure_on AND NEW.departure_version = d.version))
       AND (NEW.creditor_id IS NULL OR EXISTS (
         SELECT 1 FROM participants p
         WHERE p.id = NEW.creditor_id AND p.household_id = d.household_id))
@@ -175,7 +178,7 @@ END;
 
 CREATE TRIGGER departure_charges_terms_immutable
 BEFORE UPDATE OF id, departure_id, kind, label, creditor_id, total_minor, period_start, period_end,
-  departure_on, days_present, days_total, people_count, expense_on, kind_id, proposed_by,
+  departure_on, departure_version, days_present, days_total, people_count, expense_on, kind_id, proposed_by,
   proposed_at, request_key, request_hash, replaces_id ON departure_charges
 BEGIN
   SELECT RAISE(ABORT, 'proposed terms cannot change');
@@ -227,7 +230,7 @@ WHEN OLD.agreed_at IS NOT NULL OR NEW.agreed_at IS NULL
     SELECT 1 FROM departure_charges c
     JOIN departures d ON d.id = c.departure_id AND d.cancelled_at IS NULL
     WHERE c.id = NEW.charge_id AND c.closed_at IS NULL AND c.applied_at IS NULL
-      AND (c.departure_on IS NULL OR c.departure_on = d.departure_on)
+      AND (c.departure_version IS NULL OR c.departure_version = d.version)
       AND c.total_minor = (
         SELECT SUM(p.amount_minor) FROM departure_charge_parts p WHERE p.charge_id = c.id)
       AND (SELECT COUNT(*) FROM departure_charge_parts p
@@ -249,7 +252,8 @@ WHEN OLD.applied_at IS NOT NULL OR OLD.closed_at IS NOT NULL OR NEW.applied_at I
   OR NOT EXISTS (
     SELECT 1 FROM expenses e
     JOIN departures d ON d.id = NEW.departure_id AND d.household_id = e.household_id
-    WHERE e.id = NEW.expense_id AND e.deleted_at IS NULL
+    WHERE e.id = NEW.expense_id AND e.deleted_at IS NULL AND d.cancelled_at IS NULL
+      AND (NEW.departure_version IS NULL OR NEW.departure_version = d.version)
       AND e.amount_minor = NEW.total_minor AND e.paid_by_participant_id = NEW.creditor_id
       AND e.currency = 'CLP' AND e.split_mode = 'custom' AND e.kind_id = NEW.kind_id
       AND (NEW.expense_on IS NULL OR e.expense_date = NEW.expense_on)

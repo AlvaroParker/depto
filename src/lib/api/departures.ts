@@ -3,6 +3,7 @@ import type {
 	ChargeAnswer,
 	ChargeInput,
 	Departure,
+	DepartureDateInput,
 	FormerTransferReview,
 } from "@/lib/types/departure";
 import type { TransferApplicationPreview, VoidTransferReview } from "@/lib/types/transfer";
@@ -26,7 +27,7 @@ const send = <T>(path: string, body: unknown, method = "POST"): Promise<ApiResul
 
 export function setDeparture(
 	person: { former: boolean; participantId: string },
-	input: { departureOn: string; version: number | null },
+	input: DepartureDateInput,
 ) {
 	return person.former
 		? send<{ departure: Departure }>(`${formerPath(person.participantId)}/departure`, input, "PUT")

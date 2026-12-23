@@ -8,6 +8,7 @@ import {
 	nameOf,
 	type Names,
 	panel,
+	reconstructionNote,
 } from "@/components/departures/parts";
 import { useRequest } from "@/components/departures/use-request";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,7 @@ interface TransfersProps {
 	names: Names;
 	/** Set for someone who left. Current members see and correct their transfers elsewhere. */
 	participantId?: string;
-	transfers: (AccountTransfer & { canVoid: boolean })[];
+	transfers: AccountTransfer[];
 }
 
 /** The transfers behind the amounts above, so each one can be matched with a bank statement. */
@@ -86,6 +87,7 @@ function Transfer({
 	const other = otherId === names.viewerId ? "ti" : nameOf(names, otherId);
 	const { currency } = transfer;
 	const foreign = currency !== "CLP";
+	const note = reconstructionNote(transfer);
 	return (
 		<li className="py-4">
 			<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -96,7 +98,8 @@ function Transfer({
 				<strong
 					className={`shrink-0 text-base whitespace-nowrap ${transfer.voidedAt ? "text-ink-muted line-through" : ""}`}
 				>
-					{money(transfer.amountMinor, currency)}
+					{transfer.originalAmountMinor === null ? "Al menos " : ""}
+					{money(transfer.originalAmountMinor ?? transfer.amountMinor, currency)}
 				</strong>
 			</div>
 			<p className="text-ink-muted">
@@ -120,6 +123,7 @@ function Transfer({
 					</span>
 				))}
 			</p>
+			{note && <p className="text-pending-strong mt-1">{note}</p>}
 			{transfer.voidedAt ? (
 				<p className="text-danger-strong mt-1">
 					Anulada el {date(santiagoDay(transfer.voidedAt))}. No paga nada.

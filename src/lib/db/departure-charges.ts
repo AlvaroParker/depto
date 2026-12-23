@@ -154,13 +154,13 @@ export function proposeCharge(
 
 		const departure = await database
 			.prepare(
-				`SELECT d.departure_on AS departureOn, d.participant_id AS participantId,
+				`SELECT d.departure_on AS departureOn, d.version, d.participant_id AS participantId,
 				        (SELECT k.id FROM expense_kinds k WHERE k.household_id = d.household_id
 				         ORDER BY k.icon_key = 'other' DESC, k.sort_order DESC LIMIT 1) AS kindId
 				 FROM departures d WHERE d.id = ? AND d.household_id = ? AND d.cancelled_at IS NULL`,
 			)
 			.bind(departureId, actor.householdId)
-			.first<{ departureOn: string; kindId: string; participantId: string }>();
+			.first<{ departureOn: string; version: number; kindId: string; participantId: string }>();
 		if (!departure || (actor.former && departure.participantId !== actor.participantId))
 			return { kind: "not_found" };
 		const terms = resolveTerms(input, departure, departure.kindId);
@@ -184,9 +184,9 @@ export function proposeCharge(
 				.prepare(
 					`INSERT INTO departure_charges
 					 (id, departure_id, kind, label, creditor_id, total_minor, period_start, period_end,
-					  departure_on, days_present, days_total, people_count, expense_on, kind_id,
+					  departure_on, departure_version, days_present, days_total, people_count, expense_on, kind_id,
 					  proposed_by, proposed_at, request_key, request_hash, replaces_id)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.bind(
 					id,
@@ -198,6 +198,7 @@ export function proposeCharge(
 					terms.periodStart,
 					terms.periodEnd,
 					terms.departureOn,
+					terms.departureOn ? departure.version : null,
 					terms.proration?.daysPresent ?? null,
 					terms.proration?.daysTotal ?? null,
 					terms.proration?.peopleCount ?? null,

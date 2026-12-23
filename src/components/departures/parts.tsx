@@ -1,5 +1,22 @@
 import type { ReactNode } from "react";
+import type { AccountTransfer } from "@/lib/types/departure";
 import { cn } from "@/lib/util/cn";
+import { formatMoney as money } from "@/lib/util/format";
+
+/** How much of an older payment was rebuilt, kept short: the full story is on the transfer. */
+export function reconstructionNote({
+	amountMinor,
+	evidence,
+	originalAmountMinor,
+}: Pick<AccountTransfer, "amountMinor" | "evidence" | "originalAmountMinor">) {
+	if (evidence !== "reconstructed" && evidence !== "reconstructed_unverified") return null;
+	const rebuilt = "Reconstruida de pagos anteriores";
+	if (evidence === "reconstructed" || originalAmountMinor === undefined) return `${rebuilt}.`;
+	if (originalAmountMinor === null) return `${rebuilt}. No se conoce el monto original.`;
+	return originalAmountMinor === amountMinor
+		? `${rebuilt}.`
+		: `${rebuilt}. Solo hay registro de ${money(amountMinor)}.`;
+}
 
 export const heading = "font-display text-2xl font-semibold leading-tight";
 export const panel = "border-line bg-paper rounded-2xl border px-4 sm:px-6";

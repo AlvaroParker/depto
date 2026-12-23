@@ -44,6 +44,7 @@ import {
 	findFormerActor,
 	listDepartureEvents,
 	listFormerHouseholds,
+	listWaitingDepartures,
 	setDepartureDay,
 } from "@/lib/db/departures";
 import { expenseActorBatch } from "@/lib/db/expense-history";
@@ -547,6 +548,132 @@ describe("departures", () => {
 		expect((await share(bill!)).remainingMinor).toBe(1000);
 	});
 
+	it("qualifies reconstructed transfer details without exposing another account or payment key", async () => {
+		await buy(SOL, [SOL, ANA], 5000, "Gasto antiguo");
+		const result = await recordReimbursement(
+			{
+				amountMinor: 500,
+				paidToParticipantId: SOL.participantId,
+				idempotencyKey: "original-private-key",
+			},
+			ANA,
+			"original",
+			null,
+			database,
+		);
+		if (result.kind !== "recorded") throw new Error(result.kind);
+		await database
+			.prepare("UPDATE reimbursements SET evidence='reconstructed_unverified' WHERE id=?")
+			.bind(result.payment.id)
+			.run();
+		await depart();
+		await leave();
+		const actor = await former();
+		const departure = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		const details = (await getDepartureDetails(actor, departure)).unwrap()!;
+		const money = {
+			amountMinor: 500,
+			evidence: "reconstructed_unverified",
+			originalAmountMinor: null,
+		};
+		expect(details.accounts.transfers).toMatchObject([{ ...money, canVoid: false }]);
+		expect((await reviewed(actor, departure)).snapshot.transfers).toMatchObject([money]);
+		expect(JSON.stringify(details)).not.toMatch(
+			/user_ana|recordedByUserId|idempotencyKey|original-private-key/,
+		);
+		expect((await getAccountsForMembers(SOL, SOL.participantId)).unwrap()).toBeNull();
+	});
+
+	it("rejects a date from a replaced departure even at the same version", async () => {
+		const old = await depart();
+		expect(
+			(await cancelDeparture(ANA, { departureId: old.id, version: old.version })).unwrap().kind,
+		).toBe("done");
+		const current = await depart("2026-06-18");
+		expect(current.version).toBe(old.version);
+		const edit = {
+			departureId: old.id,
+			departureOn: "2026-06-15",
+			participantId: SOL.participantId,
+			version: old.version,
+		};
+		expect((await setDepartureDay(SOL, edit)).unwrap().kind).toBe("changed");
+		expect(
+			(await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap(),
+		).toMatchObject({ id: current.id, departureOn: "2026-06-18" });
+	});
+
+	it("distinguishes concurrent date corrections from a retry of the winning day", async () => {
+		const old = await depart();
+		const edit = { departureId: old.id, participantId: SOL.participantId, version: old.version };
+		const replies = await Promise.all(
+			["2026-06-14", "2026-06-18"].map((departureOn) =>
+				setDepartureDay(SOL, { ...edit, departureOn }),
+			),
+		);
+		expect(replies.map((r) => r.unwrap().kind).sort()).toEqual(["changed", "done"]);
+		const current = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		expect(
+			(await setDepartureDay(SOL, { ...edit, departureOn: current.departureOn })).unwrap().kind,
+		).toBe("done");
+		expect((await listDepartureEvents(old.id)).unwrap()).toHaveLength(2);
+	});
+
+	it("does not revive past consent when the same departure day is restored", async () => {
+		const departure = await depart();
+		const proposal = (await proposeCharge(ANA, departure.id, juneBill("before-change"))).unwrap();
+		if (proposal.kind !== "done") throw new Error(proposal.kind);
+		await answerCharge(BETO, proposal.chargeId, "agree");
+		const edit = { departureId: departure.id, participantId: SOL.participantId };
+		for (const [version, departureOn] of [
+			[1, "2026-06-15"],
+			[2, "2026-06-12"],
+		] as const)
+			expect((await setDepartureDay(SOL, { ...edit, departureOn, version })).unwrap().kind).toBe(
+				"done",
+			);
+		expect((await listWaitingDepartures(SOL.participantId)).unwrap()).toHaveLength(0);
+		expect((await answerCharge(SOL, proposal.chargeId, "agree")).unwrap().kind).toBe("changed");
+		expect(await database.prepare("SELECT count(*) AS n FROM expenses").first("n")).toBe(0);
+	});
+
+	it("keeps unknown bill participants private even after they report another expected bill", async () => {
+		await buy(ANA, [ANA, SOL], 4000, "Arriendo");
+		const departure = await depart();
+		await leave();
+		const actor = await former();
+		expect((await proposeCharge(ANA, departure.id, juneBill("anon"))).unwrap().kind).toBe("done");
+		const request = {
+			kind: "adjustment",
+			debtorId: BETO.participantId,
+			creditorId: SOL.participantId,
+			label: "Garantía",
+			amountMinor: 1200,
+			requestKey: "bad-adjustment",
+		} as const;
+		for (const step of [1, 2]) {
+			if (step === 2)
+				expect(
+					(
+						await proposeCharge(BETO, departure.id, {
+							kind: "expected",
+							label: "Agua",
+							periodStart: "2026-06-01",
+							periodEnd: "2026-06-30",
+							requestKey: "notice",
+						})
+					).unwrap().kind,
+				).toBe("done");
+			const account = await accountsOf(actor);
+			expect(account.people.map((p) => p.id)).not.toContain(BETO.participantId);
+			expect(account.charges.find((c) => c.label === "Luz de junio")?.otherParts).toMatchObject({
+				count: 1,
+				amountMinor: 13_000,
+			});
+			expect((await proposeCharge(actor, departure.id, request)).unwrap().kind).toBe("invalid");
+		}
+	});
+
 	it("needs a new agreement after the day, the terms, or the decision change", async () => {
 		const departure = await depart();
 		const first = (await proposeCharge(ANA, departure.id, juneBill("k1"))).unwrap() as {
@@ -554,6 +681,7 @@ describe("departures", () => {
 		};
 		await answerCharge(BETO, first.chargeId, "agree");
 		const moved = await setDepartureDay(SOL, {
+			departureId: departure.id,
 			departureOn: "2026-06-15",
 			participantId: SOL.participantId,
 			version: departure.version,
@@ -571,7 +699,7 @@ describe("departures", () => {
 		await answerCharge(BETO, second.chargeId, "agree");
 		expect((await answerCharge(SOL, second.chargeId, "decline")).unwrap().kind).toBe("done");
 		expect((await answerCharge(SOL, second.chargeId, "agree")).unwrap().kind).toBe("changed");
-		const accounts = (await getAccountsForMembers(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap();
+		const accounts = (await getAccountsForMembers(ANA, SOL.participantId)).unwrap()!;
 		expect(accounts.charges.map(({ state: charge }) => charge).sort()).toEqual([
 			"declined",
 			"replaced",
@@ -595,8 +723,8 @@ describe("departures", () => {
 			})
 		).unwrap() as { chargeId: string };
 		const charge = async (id: string) =>
-			(await getAccountsForMembers(TEST_HOUSEHOLD_ID, SOL.participantId))
-				.unwrap()
+			(await getAccountsForMembers(ANA, SOL.participantId))
+				.unwrap()!
 				.charges.find((found) => found.id === id);
 		expect(await charge(noted.chargeId)).toMatchObject({
 			creditorId: null,

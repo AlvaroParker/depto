@@ -13,7 +13,6 @@ import { requireAccountPage } from "@/lib/auth/page";
 import { getDepartureDetails } from "@/lib/db/departure-accounts";
 import { getRedirectReview } from "@/lib/db/redirect-payment";
 import { findCurrentDeparture, findFormerActor } from "@/lib/db/departures";
-import { canVoidFormerTransfer } from "@/lib/services/former-transfers";
 import { santiagoDay } from "@/lib/util/monthly-statement";
 
 export const metadata: Metadata = { title: "Lo que te quedó pendiente" };
@@ -111,14 +110,7 @@ export default async function FormerPage({ params }: FormerPageProps) {
 				people={people}
 				scope={scope}
 			/>
-			<Transfers
-				names={names}
-				participantId={participantId}
-				transfers={transfers.map((transfer) => ({
-					...transfer,
-					canVoid: canVoidFormerTransfer(actor, transfer),
-				}))}
-			/>
+			<Transfers names={names} participantId={participantId} transfers={transfers} />
 			<FinalStatements
 				accounts={accounts}
 				names={names}

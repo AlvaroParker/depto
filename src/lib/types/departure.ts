@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ExpenseDateSchema } from "@/lib/types/expense";
+import type { ReimbursementEvidence } from "@/lib/types/reimbursement";
 import { RecordTransferSchema, type TransferPreview } from "@/lib/types/transfer";
 import { billPeriodProblem } from "@/lib/util/departure";
 import type { MonthlyStatement } from "@/lib/util/monthly-statement";
@@ -19,12 +20,14 @@ const LabelSchema = z
 
 /** The last day someone lived in the household. `version` is null when there is none yet. */
 export const DepartureInputSchema = z.object({
+	departureId: z.string().min(1).optional(),
 	departureOn: ExpenseDateSchema,
 	participantId: ParticipantIdSchema,
 	version: z.number().int().positive().nullable(),
 });
 
 export const DepartureDateSchema = DepartureInputSchema.omit({ participantId: true });
+export type DepartureDateInput = z.infer<typeof DepartureDateSchema>;
 
 export const DepartureCancelSchema = z.object({ version: z.number().int().positive() });
 
@@ -185,6 +188,9 @@ export interface AccountTransferUse {
 
 export interface AccountTransfer {
 	amountMinor: number;
+	canVoid: boolean;
+	evidence: ReimbursementEvidence;
+	originalAmountMinor?: number | null;
 	creditMinor: number;
 	retiredMinor: number;
 	creditorId: string;
@@ -196,7 +202,6 @@ export interface AccountTransfer {
 	paidOn: string | null;
 	proofIds: number[];
 	recordedAt: string;
-	recordedByUserId: string | null;
 	/** The part that pays an agreement in force. It cannot be used or voided until it is undone. */
 	settledMinor: number;
 	/** The last agreement it paid, in force or not. */
@@ -295,7 +300,7 @@ export interface DepartureCharge {
 	periodEnd: string | null;
 	periodStart: string | null;
 	proposedAt: string;
-	proposedBy: string;
+	proposedBy: string | null;
 	state: ChargeState;
 	totalMinor: number | null;
 }
@@ -334,7 +339,7 @@ export interface FinalStatementSnapshot {
 	owedMinor: number;
 	participantId: string;
 	people: { id: string; name: string }[];
-	transfers: Omit<AccountTransfer, "proofIds" | "recordedByUserId">[];
+	transfers: Omit<AccountTransfer, "proofIds" | "canVoid">[];
 }
 
 export interface FinalStatement {

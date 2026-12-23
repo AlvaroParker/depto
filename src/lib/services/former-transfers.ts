@@ -4,7 +4,7 @@ import { Err, Ok, type Result } from "ts-results";
 import type { z } from "zod";
 import { isSettlementLinked } from "@/lib/const/settlements";
 import { getDatabase } from "@/lib/db/bindings";
-import { getAccounts } from "@/lib/db/departure-accounts";
+import { canVoidFormerTransfer, getAccounts } from "@/lib/db/departure-accounts";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { actorParticipantIdSql } from "@/lib/db/membership-sql";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
@@ -101,18 +101,6 @@ export async function voidFormerTransfer(
 	const voided = await voidTransfer(actor, input);
 	if (voided.err && isSettlementLinked(voided.val.cause)) return Ok({ kind: "changed" });
 	return voided.err ? Err(asError(voided.val)) : voided;
-}
-
-export function canVoidFormerTransfer(
-	actor: Pick<FormerActor, "accessEndedAt" | "participantId" | "userId">,
-	transfer: { debtorId: string; recordedAt: string; recordedByUserId: string | null },
-): boolean {
-	return (
-		transfer.debtorId === actor.participantId &&
-		transfer.recordedByUserId === actor.userId &&
-		actor.accessEndedAt !== null &&
-		transfer.recordedAt >= actor.accessEndedAt
-	);
 }
 
 /**

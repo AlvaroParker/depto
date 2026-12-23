@@ -4,14 +4,16 @@ import { getDatabase } from "@/lib/db/bindings";
 import { foreignAccountsStatement, TRANSFER_CURRENCY } from "@/lib/db/departure-currency";
 import { departureEventsStatement } from "@/lib/db/departures";
 import { ledgerActorBatch } from "@/lib/db/expense-history";
-import { actorParticipantIdSql } from "@/lib/db/membership-sql";
+import { activeParticipantIdSql, actorParticipantIdSql } from "@/lib/db/membership-sql";
+import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
+import { originalAmount } from "@/lib/db/transfers";
 import { prepareMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { participantNamesStatement, participantRoster } from "@/lib/db/participants";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import { openAgreementExpenses } from "@/lib/db/settlements";
 import { availableCreditSql } from "@/lib/db/payment-credit";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
-import type { MemberActor } from "@/lib/types/actor";
+import type { FormerActor, MemberActor } from "@/lib/types/actor";
 import type {
 	AccountAgreement,
 	AccountLine,
@@ -72,6 +74,7 @@ const TRANSFERS_FROM = `FROM reimbursements r JOIN reimbursement_totals t ON t.r
 	    JOIN households h ON h.id = p.household_id WHERE p.id = ?2))`;
 
 const TRANSFERS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
+	r.evidence, ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 	r.amount_minor AS amountMinor, r.paid_on AS paidOn, r.created_at AS recordedAt,
 	r.user_id AS recordedByUserId, r.voided_at AS voidedAt, t.held_minor AS heldMinor,
 	t.unapplied_minor AS unappliedMinor, t.settled_minor AS settledMinor,
@@ -97,7 +100,7 @@ const CHARGES = `SELECT c.id, c.departure_id AS departureId, d.participant_id AS
 	c.days_total AS daysTotal, c.people_count AS peopleCount, c.expense_on AS expenseOn,
 	c.proposed_by AS proposedBy, c.proposed_at AS proposedAt, c.expense_id AS expenseId,
 	CASE WHEN c.applied_at IS NOT NULL THEN 'applied' WHEN c.closed_at IS NOT NULL THEN c.close_reason
-	  WHEN d.cancelled_at IS NOT NULL OR c.departure_on <> d.departure_on THEN 'outdated'
+	  WHEN d.cancelled_at IS NOT NULL OR c.departure_version <> d.version THEN 'outdated'
 	  WHEN c.total_minor IS NULL THEN 'expected' ELSE 'proposed' END AS state,
 	(SELECT json_group_array(json_object('participantId', p.participant_id, 'amountMinor',
 	   p.amount_minor, 'agreedAt', p.agreed_at)) FROM departure_charge_parts p WHERE p.charge_id = c.id) AS parts
@@ -145,7 +148,9 @@ const PEOPLE = `SELECT p.id, p.name, u.id IS NOT NULL AS canAgree,
 	EXISTS (SELECT 1 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
 	  WHERE e.household_id = ?1 AND (
 	    (s.participant_id = ?2 AND s.paid_to_participant_id = p.id)
-	    OR (s.participant_id = p.id AND s.paid_to_participant_id = ?2))) AS known
+	    OR (s.participant_id = p.id AND s.paid_to_participant_id = ?2)))
+	OR EXISTS (SELECT 1 FROM reimbursements r WHERE r.household_id=?1
+	  AND ((r.creditor_id=p.id AND r.debtor_id=?2) OR (r.debtor_id=p.id AND r.creditor_id=?2))) AS known
 	FROM participants p JOIN households h ON h.id = p.household_id
 	LEFT JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
 	WHERE p.household_id = ?1 ORDER BY p.sort_order, p.id`;
@@ -261,14 +266,31 @@ function accountQueries(database: D1Database, householdId: string, participantId
 	];
 }
 
-type TransferRow = Omit<AccountTransfer, "proofIds" | "uses"> & { proofIds: string };
+type TransferRow = Omit<AccountTransfer, "proofIds" | "uses" | "canVoid"> & {
+	proofIds: string;
+	recordedByUserId: string | null;
+	idempotencyKey: string | null;
+};
 type UseRow = Omit<AccountTransferUse, "held"> & { held: number; transferId: string };
+
+export function canVoidFormerTransfer(
+	actor: Pick<FormerActor, "accessEndedAt" | "participantId" | "userId">,
+	transfer: { debtorId: string; recordedAt: string; recordedByUserId: string | null },
+): boolean {
+	return (
+		transfer.debtorId === actor.participantId &&
+		transfer.recordedByUserId === actor.userId &&
+		actor.accessEndedAt !== null &&
+		transfer.recordedAt >= actor.accessEndedAt
+	);
+}
 
 /** Puts together the answers to `accountQueries`, in the same order. */
 function assembleAccounts(
 	[lineRows, transferRows, useRows, chargeRows, peopleRows, agreementRows, roster]: D1Result[],
 	participantId: string,
 	everyone = false,
+	formerUserId?: string,
 ): DepartureAccounts {
 	const names = participantRoster(roster).participants;
 	const everybody = (peopleRows.results as PersonRow[]).map((person) => ({
@@ -282,32 +304,35 @@ function assembleAccounts(
 	);
 	const lines = lineRows.results as AccountLine[];
 	const uses = Map.groupBy(useRows.results as UseRow[], ({ transferId }) => transferId);
-	const transfers = (transferRows.results as TransferRow[]).map((row) => ({
-		...row,
-		proofIds: JSON.parse(row.proofIds) as number[],
-		uses: (uses.get(row.id) ?? []).map((use) => ({
-			allocationId: use.allocationId,
-			amountMinor: use.amountMinor,
-			expenseId: use.expenseId,
-			expenseName: use.expenseName,
-			held: Boolean(use.held),
-			reimbursedMinor: use.reimbursedMinor,
-			remainingMinor: use.remainingMinor,
-			shareId: use.shareId,
-		})),
-	}));
+	const endedAt = everybody.find((person) => person.id === participantId)?.endedAt ?? null;
+	const transfers = (transferRows.results as TransferRow[]).map(
+		({ idempotencyKey, recordedByUserId, ...row }) => ({
+			...row,
+			...originalAmount({ ...row, idempotencyKey, unsupportedCurrency: row.currency !== "CLP" }),
+			canVoid:
+				!!formerUserId &&
+				canVoidFormerTransfer(
+					{ accessEndedAt: endedAt, participantId, userId: formerUserId },
+					{ ...row, recordedByUserId },
+				),
+			proofIds: JSON.parse(row.proofIds) as number[],
+			uses: (uses.get(row.id) ?? []).map((use) => ({
+				allocationId: use.allocationId,
+				amountMinor: use.amountMinor,
+				expenseId: use.expenseId,
+				expenseName: use.expenseName,
+				held: Boolean(use.held),
+				reimbursedMinor: use.reimbursedMinor,
+				remainingMinor: use.remainingMinor,
+				shareId: use.shareId,
+			})),
+		}),
+	);
 
 	const charges = chargeRows.results as ChargeRow[];
+	// Only shared amounts establish a relationship. Neither proposing a bill
+	// nor agreeing to pay in the future can expand a former member's roster.
 	const known = new Set([participantId]);
-	for (const { creditorId, debtorId } of [...lines, ...transfers])
-		known.add(creditorId).add(debtorId);
-	for (const { creditorId, departingId, proposedBy } of charges) {
-		known.add(departingId).add(proposedBy);
-		if (creditorId) known.add(creditorId);
-	}
-	// Money may have gone between these two even if they never shared an expense.
-	for (const { payment } of agreements)
-		if (payment) known.add(payment.payerId).add(payment.recipientId);
 	const people: AccountPerson[] = [];
 	for (const row of everybody) {
 		if (row.known || everyone) known.add(row.id);
@@ -327,6 +352,8 @@ function assembleAccounts(
 			const others = parts.filter((part) => !known.has(part.participantId));
 			return {
 				...row,
+				proposedBy: row.proposedBy && known.has(row.proposedBy) ? row.proposedBy : null,
+				creditorId: row.creditorId && known.has(row.creditorId) ? row.creditorId : null,
 				otherParts: {
 					amountMinor: others.reduce((sum, { amountMinor }) => sum + amountMinor, 0),
 					count: others.length,
@@ -358,18 +385,24 @@ export function getAccounts(actor: MemberActor, database = getDatabase()) {
 				.bind(householdId, participantId, userId),
 			...accountQueries(database, householdId, participantId),
 		]);
-		return access.results.length ? assembleAccounts(rows, participantId) : null;
+		return access.results.length ? assembleAccounts(rows, participantId, false, userId) : null;
 	});
 }
 
 /** Other current members need the roster and shared proposals, never private transfers. */
 export function getAccountsForMembers(
-	householdId: string,
+	actor: MemberActor,
 	participantId: string,
 	database = getDatabase(),
 ) {
 	return safeDbCall(async () => {
-		const rows = await database.batch(accountQueries(database, householdId, participantId));
+		const [access, ...rows] = await database.batch([
+			database
+				.prepare(`SELECT 1 WHERE ?2 IN (${activeParticipantIdSql("?1", "?3")})`)
+				.bind(actor.householdId, actor.participantId, actor.userId),
+			...accountQueries(database, actor.householdId, participantId),
+		]);
+		if (!access.results.length) return null;
 		const { people, charges } = assembleAccounts(rows, participantId, true);
 		return { people, charges };
 	});
@@ -417,6 +450,10 @@ async function buildReview(
 			debtorId: t.debtorId,
 			creditorId: t.creditorId,
 			recordedAt: t.recordedAt,
+			evidence: t.evidence,
+			...(t.originalAmountMinor === undefined
+				? {}
+				: { originalAmountMinor: t.originalAmountMinor }),
 			amountMinor: t.amountMinor,
 			currency: t.currency,
 			paidOn: t.paidOn,
@@ -569,7 +606,12 @@ async function readDepartureDetails(
 	const ledger = rows.splice(0, accounts.length);
 	// Both the page and the write must sign the same personal snapshot, even
 	// when a current administrator sees more names in the proposal form.
-	const balances = assembleAccounts(ledger, participantId);
+	const balances = assembleAccounts(
+		ledger,
+		participantId,
+		false,
+		actor.former ? actor.userId : undefined,
+	);
 	let review: StatementReview | null = null;
 	if (monthly && departure) {
 		const [foreign, ...period] = rows.splice(0, 1 + monthly.queries.length);
@@ -589,7 +631,6 @@ async function readDepartureDetails(
 		page && !actor.former ? assembleAccounts(ledger, participantId, true) : balances;
 	if (!actor.former) {
 		for (const transfer of displayed.transfers) {
-			transfer.recordedByUserId = null;
 			if (actor.participantId !== transfer.creditorId && actor.participantId !== transfer.debtorId)
 				transfer.proofIds = [];
 		}
