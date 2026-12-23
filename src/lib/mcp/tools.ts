@@ -8,6 +8,7 @@ import { SETTLEMENT_LINKED_MESSAGE, isSettlementLinked } from "@/lib/const/settl
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
 import {
 	canChangeOpenSplitFinancials,
+	findExpenseForCalculation,
 	previewExpenseUpdate,
 	softDeleteExpense,
 	UnavailableExpenseParticipant,
@@ -255,7 +256,12 @@ export async function getExpenseHistoryTool(input: unknown, actor: OAuthActor) {
 	if (denied) return denied;
 	const parsed = ExpenseHistoryQuery.safeParse(input);
 	if (!parsed.success) return mcpValidationError(parsed.error);
-	const result = await getExpenseHistory(actor.householdId, parsed.data);
+	const result = await getExpenseHistory(
+		actor.householdId,
+		parsed.data,
+		undefined,
+		actor.participantId,
+	);
 	if (result.err) return mcpBusinessError("No pudimos obtener el historial.");
 	if (!result.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	return mcpSuccess("Historial del gasto, del cambio más reciente al más antiguo.", result.val);
@@ -520,7 +526,7 @@ export async function updateExpenseTool(
 	if (denied) return denied;
 	const patch = SparseExpensePatchSchema.safeParse(input);
 	if (!patch.success) return mcpValidationError(patch.error);
-	const existing = await getExpenseForActor(expenseId, actor);
+	const existing = await findExpenseForCalculation(actor.householdId, expenseId);
 	if (existing.err) return mcpBusinessError("No pudimos cargar el gasto.");
 	if (!existing.val) return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
 	const conflict = () =>

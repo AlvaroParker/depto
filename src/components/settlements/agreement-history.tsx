@@ -47,7 +47,7 @@ export function RedirectSummary({
 					{a.appliedAt
 						? `Se conservó la transferencia y las deudas volvieron a aumentar el ${formatDateTime(a.appliedAt)}`
 						: a.closedAt
-							? "Se cerró la solicitud. El acuerdo de pago sigue vigente."
+							? "Se cerró esta solicitud sin modificar las deudas."
 							: "La transferencia se conserva. Las deudas solo vuelven a aumentar si todos aceptan la reversa."}
 				</p>
 			) : a.appliedAt ? (

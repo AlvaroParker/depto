@@ -354,8 +354,11 @@ async function findExpense(
 	database: D1Database,
 	householdId: string,
 	id: string,
-	reviewFiles = false,
-	reviewerId?: string,
+	{
+		reviewFiles = false,
+		reviewerId,
+		forCalculation = false,
+	}: { reviewFiles?: boolean; reviewerId?: string; forCalculation?: boolean } = {},
 ): Promise<ExpenseDetail | null> {
 	// The displayed creditor and the share being confirmed must come from the same revision.
 	const [header, parts, applications, previousProofs] = await database.batch<unknown>([
@@ -365,8 +368,10 @@ async function findExpense(
 			)
 			.bind(householdId, id),
 		sharesStatement(database, householdId, id, reviewFiles, reviewerId),
-		expenseReimbursementsStatement(database, householdId, id),
-		previousPaymentProofsStatement(database, householdId, id),
+		// Calculations need every active allocation. Responses omit redirected transfers
+		// outside the two parties even after that money was applied to another purchase.
+		expenseReimbursementsStatement(database, householdId, id, reviewerId, forCalculation),
+		previousPaymentProofsStatement(database, householdId, id, reviewerId),
 	]);
 	const row = header.results[0] as ExpenseRow | undefined;
 	if (!row) return null;
@@ -694,8 +699,22 @@ export async function findExpenseForReview(
 	householdId: string,
 	id: string,
 	database: D1Database = getDatabase(),
+	reviewerId?: string,
 ): Promise<Result<ExpenseDetail | null, DbError>> {
-	return safeDbCall(() => findExpense(database, householdId, id, true));
+	return safeDbCall(() =>
+		findExpense(database, householdId, id, { reviewFiles: true, reviewerId }),
+	);
+}
+
+/** Internal only. Never return the full ledger to a client. */
+export function findExpenseForCalculation(
+	householdId: string,
+	id: string,
+	database = getDatabase(),
+) {
+	return safeDbCall(() =>
+		findExpense(database, householdId, id, { reviewFiles: true, forCalculation: true }),
+	);
 }
 
 export async function findExpenseById(
@@ -704,7 +723,7 @@ export async function findExpenseById(
 	database: D1Database = getDatabase(),
 	reviewerId?: string,
 ): Promise<Result<ExpenseDetail | null, DbError>> {
-	return safeDbCall(() => findExpense(database, householdId, id, false, reviewerId));
+	return safeDbCall(() => findExpense(database, householdId, id, { reviewerId }));
 }
 
 export async function listExpenses(
@@ -825,6 +844,7 @@ export type ExpenseMutation =
 
 export interface ExpenseMutationActor {
 	householdRole: HouseholdRole;
+	participantId?: string;
 	source: "oauth" | "session";
 	userId: string;
 }
@@ -1018,7 +1038,7 @@ export async function updateExpense(
 	expectedVersion?: number,
 ): Promise<Result<ExpenseMutation, DbError>> {
 	return safeDbCall(async () => {
-		const existing = await findExpense(database, householdId, id);
+		const existing = await findExpense(database, householdId, id, { forCalculation: true });
 		if (!existing) return { kind: "not_found" };
 		if (expectedVersion !== undefined && expectedVersion !== existing.version)
 			return { kind: "version_conflict" };
@@ -1179,7 +1199,9 @@ export async function updateExpense(
 			if (!(await findExpense(database, householdId, id))) return { kind: "not_found" };
 			return { kind: "version_conflict" };
 		}
-		const updated = await findExpense(database, householdId, id);
+		const updated = await findExpense(database, householdId, id, {
+			reviewerId: actor.participantId,
+		});
 		if (!updated) return { kind: "not_found" };
 		return { kind: "updated", expense: updated };
 	});

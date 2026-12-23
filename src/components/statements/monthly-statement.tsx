@@ -238,7 +238,7 @@ function BalanceTable({ statement }: Props) {
 				)}
 				{(owed.redirectedMinor > 0 || due.redirectedMinor > 0) && (
 					<tr>
-						<th scope="row">Por pago directo</th>
+						<th scope="row">Por acuerdo de pago</th>
 						<td>
 							{owed.redirectedMinor > 0 && "−"}
 							{money(owed.redirectedMinor)}
@@ -334,7 +334,7 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 					<Amount value={"−" + money(offsetMinor)}>Compensado sin transferir dinero</Amount>
 				)}
 				{redirectedMinor > 0 && (
-					<Amount value={"−" + money(redirectedMinor)}>Rebaja por pago directo</Amount>
+					<Amount value={"−" + money(redirectedMinor)}>Rebaja por acuerdo de pago</Amount>
 				)}
 				{redirectCashMinor > 0 && (
 					<Amount className="text-ink-muted" value={money(redirectCashMinor)}>

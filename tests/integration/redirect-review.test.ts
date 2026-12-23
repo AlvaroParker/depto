@@ -3,8 +3,13 @@ import { POST as publish } from "@/app/api/expense-drafts/[id]/publish/route";
 import { POST as record } from "@/app/api/transfers/route";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { createExpense } from "@/lib/db/expenses";
+import { attachTransferProof } from "@/lib/db/transfer-history";
+import { applyTransfer, previewTransferApplication, voidTransfer } from "@/lib/db/transfers";
 import {
 	createExpenseTool,
+	getExpenseTool,
+	getExpenseHistoryTool,
+	updateExpenseTool,
 	markMyPaymentPaidWithProofTool,
 	payAllMyDebtTool,
 	recordReimbursementTool,
@@ -18,7 +23,7 @@ import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { PNG_BASE64, PNG_BYTES } from "../fixtures/files";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
-import { approveTestRedirect } from "../fixtures/redirects";
+import { applyTestRedirect, approveTestRedirect, reverseTestRedirect } from "../fixtures/redirects";
 
 let bindings: TestBindings;
 vi.mock("@/lib/db/bindings", () => ({
@@ -102,6 +107,91 @@ describe("reviewing a pending redirected payment", () => {
 		path = [first.shareId, (await owe(original, recipient)).shareId];
 	});
 	afterEach(async () => bindings.dispose());
+
+	it("keeps a redirected payment private after correction while the shared debt stays visible", async () => {
+		const db = bindings.database;
+		const { transferId, settlementId } = await applyTestRedirect(
+			db,
+			path,
+			2000,
+			"2026-07-17T12:00:00.000Z",
+			"2026-07-15",
+		);
+		expect(
+			(
+				await attachTransferProof(payer, transferId, {
+					objectKey: "proof-redirect",
+					filename: "proof.png",
+					contentType: "image/png",
+					sizeBytes: PNG_BYTES.byteLength,
+				})
+			).unwrap(),
+		).toBe("attached");
+		await reverseTestRedirect(db, settlementId, "2026-07-18T12:00:00.000Z");
+		const target = await owe(payer, recipient);
+		const input = { transferId, expenseIds: [target.expenseId] };
+		const preview = (await previewTransferApplication(payer, input)).unwrap();
+		if (preview.kind !== "preview") throw new Error("Missing payment preview");
+		const applied = (
+			await applyTransfer(payer, { ...input, confirmationToken: preview.confirmationToken! })
+		).unwrap();
+		if (applied.kind !== "done") throw new Error("Transfer was not applied");
+		const read = async (actor: OAuthActor) => {
+			const reader: OAuthActor = {
+				...actor,
+				scopes: new Set(["expenses:read"]),
+				consentedScopes: new Set(["expenses:read"]),
+			};
+			return {
+				detail: (await getExpenseTool(target.expenseId, reader)).structuredContent,
+				history: (await getExpenseHistoryTool({ expenseId: target.expenseId }, reader))
+					.structuredContent,
+				preview: (await updateExpenseTool(target.expenseId, { amountMinor: 1000 }, reader, true))
+					.structuredContent,
+			};
+		};
+		for (const actor of [payer, recipient]) {
+			const { detail, history } = await read(actor);
+			expect(detail).toMatchObject({
+				expense: {
+					reimbursements: [{ id: transferId, paidOn: "2026-07-15", proofAttached: true }],
+				},
+			});
+			expect(JSON.stringify(history)).toContain(transferId);
+		}
+		const shared = await read(original);
+		expect(shared.detail).toMatchObject({
+			expense: { shares: [{ remainingMinor: 1000 }], reimbursements: [] },
+		});
+		expect(shared.history).toMatchObject({
+			events: expect.arrayContaining([
+				expect.objectContaining({
+					action: "reimbursement_recorded",
+					after: expect.objectContaining({ amountMinor: 2000 }),
+				}),
+			]),
+		});
+		expect(JSON.stringify(shared)).not.toContain(transferId);
+		expect(shared.preview).toMatchObject({
+			preview: {
+				changes: expect.arrayContaining([
+					expect.objectContaining({ participantId: payer.participantId, releasedMinor: 1000 }),
+				]),
+			},
+		});
+		const payment = applied.transfer.allocations.find((a) => !a.releasedAt)!;
+		expect(
+			(
+				await voidTransfer(payer, {
+					transferId,
+					activeAllocations: [{ id: payment.id, remainingMinor: 1000, reimbursedMinor: 2000 }],
+				})
+			).unwrap().kind,
+		).toBe("done");
+		const after = await read(original);
+		expect(after.detail).toMatchObject({ expense: { shares: [{ remainingMinor: 3000 }] } });
+		expect(JSON.stringify(after)).not.toContain(transferId);
+	});
 
 	it("refuses both destinations after review and discards only the refused uploads", async () => {
 		await owe(payer, recipient);

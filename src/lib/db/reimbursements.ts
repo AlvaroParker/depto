@@ -24,6 +24,8 @@ export function expenseReimbursementsStatement(
 	database: D1Database,
 	householdId: string,
 	id: string,
+	viewerId: string | undefined,
+	forCalculation: boolean,
 ) {
 	return database
 		.prepare(
@@ -33,9 +35,12 @@ export function expenseReimbursementsStatement(
 		EXISTS(SELECT 1 FROM reimbursement_proofs p WHERE p.reimbursement_id=r.id
 			AND (p.expense_id IS NULL OR p.expense_id=a.expense_id)) AS proofAttached FROM reimbursement_allocations a
 		JOIN reimbursements r ON r.id=a.reimbursement_id AND r.household_id=?
-		WHERE a.expense_id=? ORDER BY r.created_at,r.id,a.id`,
+		WHERE a.expense_id=? AND (? OR ? IN (r.debtor_id,r.creditor_id) OR NOT EXISTS (
+			SELECT 1 FROM settlement_redirects d WHERE d.reimbursement_id=r.id
+			AND d.resolution IN ('applied','unapplied')
+		)) ORDER BY r.created_at,r.id,a.id`,
 		)
-		.bind(householdId, id);
+		.bind(householdId, id, Number(forCalculation), viewerId ?? null);
 }
 
 /** Private attachments for the two parties. Never put their metadata in the household share DTO. */
@@ -93,10 +98,15 @@ export function previousPaymentProofsStatement(
 	database: D1Database,
 	householdId: string,
 	expenseId: string,
+	viewerId?: string,
 ) {
 	return database
 		.prepare(
-			`SELECT p.id, p.share_id AS shareId, p.reimbursement_id AS reimbursementId, p.filename,
+			`SELECT p.id, p.share_id AS shareId,
+				CASE WHEN NOT EXISTS (
+					SELECT 1 FROM settlement_redirects d WHERE d.reimbursement_id=p.reimbursement_id
+					  AND d.resolution IN ('applied','unapplied') AND ?1 IS NOT d.payer_id AND ?1 IS NOT d.recipient_id
+				) THEN p.reimbursement_id END AS reimbursementId, p.filename,
 			        p.content_type AS contentType, p.size_bytes AS sizeBytes,
 			        p.uploaded_at AS uploadedAt, p.uploaded_by_user_id AS uploadedByUserId,
 			        member.name AS uploadedByName
@@ -110,7 +120,7 @@ export function previousPaymentProofsStatement(
 			 )
 			 ORDER BY p.id DESC`,
 		)
-		.bind(householdId, expenseId);
+		.bind(viewerId ?? null, householdId, expenseId);
 }
 
 /** Finds any proof ever attached to the expense, whether or not a share still shows it. */

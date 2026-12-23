@@ -73,6 +73,12 @@ quienes integran la casa. Si una transferencia se aplica a otro gasto, el compro
 se queda en el gasto original. Por eso `proofAttached`, en el detalle de un gasto, solo es verdadero
 si hay un comprobante de la transferencia o uno adjunto a ese mismo gasto.
 
+Después de deshacer un acuerdo de pago, se puede aplicar el dinero a otro gasto. La casa
+ve cuánto se descontó y el saldo pendiente. Solo las dos personas de la transferencia
+ven su identificador, su fecha y si tiene comprobante en el detalle de ese gasto.
+El historial del gasto mantiene los importes de cada cambio, incluso al liberar o anular
+el pago.
+
 Aunque se elimine un gasto, las dos partes pueden consultar los comprobantes que quedaron
 asociados a su transferencia en **Transferencias**. La vista del gasto y MCP requieren un gasto
 vigente. Las copias personales y de la casa omiten los archivos vinculados solo a gastos eliminados.

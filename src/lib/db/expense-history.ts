@@ -97,10 +97,13 @@ export const ExpenseHistoryEvent = z.object({
 	before: z.record(z.string(), z.unknown()).nullable(),
 	after: z.record(z.string(), z.unknown()).nullable(),
 });
+/** MCP supplies its viewer for raw events. The server-side history renderer needs
+ * the original keys to group corrections, and only returns formatted summaries. */
 export function getExpenseHistory(
 	householdId: string,
 	input: z.infer<typeof ExpenseHistoryQuery>,
 	db = getDatabase(),
+	viewerId?: string,
 ) {
 	return safeDbCall(async () => {
 		// History of an expense in another household reads exactly like a missing expense.
@@ -112,15 +115,21 @@ export function getExpenseHistory(
 		const rows = await db
 			.prepare(
 				`SELECT h.id AS eventId,h.action,h.occurred_at AS at,h.actor_user_id AS actorUserId,p.name AS actorName,
-			h.before_json AS beforeJson,
-			CASE WHEN h.action IN ('settlement_applied','settlement_reversed','share_updated')
+			CASE WHEN hidden.reimbursement_id IS NOT NULL THEN json_remove(h.before_json,'$.reimbursementId')
+				ELSE h.before_json END AS beforeJson,
+			CASE WHEN hidden.reimbursement_id IS NOT NULL THEN json_remove(h.after_json,'$.reimbursementId')
+				WHEN h.action IN ('settlement_applied','settlement_reversed','share_updated')
 			         AND EXISTS (SELECT 1 FROM settlement_redirects d WHERE d.settlement_id=h.after_json->>'settlementId')
 			     THEN json_set(h.after_json,'$.redirect',json('true')) ELSE h.after_json END AS afterJson
 			FROM expense_history h
+			LEFT JOIN settlement_redirects hidden ON hidden.reimbursement_id=h.after_json->>'reimbursementId'
+				AND hidden.resolution IN ('applied','unapplied')
+				AND ?1 NOT IN (hidden.payer_id,hidden.recipient_id)
 			LEFT JOIN participants p ON p.household_id=? AND p.user_id=h.actor_user_id
 			WHERE h.expense_id=? AND (? IS NULL OR h.id<?) ORDER BY h.id DESC LIMIT ?`,
 			)
 			.bind(
+				viewerId ?? null,
 				householdId,
 				input.expenseId,
 				input.beforeEventId ?? null,
