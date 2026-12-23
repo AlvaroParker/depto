@@ -23,6 +23,77 @@ describe("statement dates and exact CLP", () => {
 		expect(StatementMonth.safeParse(value).success).toBe(false);
 	});
 
+	it("carries earlier offsets into opening balances and dates only this month's reduction", () => {
+		const share = {
+			expenseId: "gas",
+			shareId: "gas",
+			name: "Gas",
+			expenseDate: "2026-10-01",
+			payerId: "other",
+			participantId: "me",
+			shareMinor: 7000,
+			totalMinor: 7000,
+			remainingMinor: 1000,
+		};
+		const agreements = [
+			{ settlementId: "first", appliedAt: "2026-10-23T18:00:00Z" },
+			{ settlementId: "second", appliedAt: "2026-12-01T02:59:59Z" },
+		];
+		const expenses = agreements.map(({ settlementId }) => ({
+			...share,
+			expenseId: settlementId,
+			shareId: settlementId,
+			name: "Pan",
+			payerId: "me",
+			participantId: "other",
+			shareMinor: 3000,
+			totalMinor: 3000,
+			remainingMinor: 0,
+		}));
+		const report = calculateMonthlyStatement({
+			householdId: "home",
+			month: "2026-11",
+			participantId: "me",
+			people: [],
+			shares: [share, ...expenses],
+			payments: [],
+			changes: [],
+			offsets: agreements.flatMap((agreement, i) =>
+				[share, expenses[i]].map((s) => ({
+					...agreement,
+					reversedAt: null,
+					latestExpenseDate: s.expenseDate,
+					shareId: s.shareId,
+					expenseId: s.expenseId,
+					expenseName: s.name,
+					debtorId: s.participantId,
+					creditorId: s.payerId,
+					amountMinor: 3000,
+				})),
+			),
+		});
+		expect(report).toMatchObject({
+			owed: {
+				opening: { amountMinor: 4000 },
+				offsetMinor: 3000,
+				appliedMinor: 0,
+				closing: { amountMinor: 1000 },
+			},
+			due: {
+				opening: { amountMinor: 3000 },
+				offsetMinor: 3000,
+				appliedMinor: 0,
+				closing: { amountMinor: 0 },
+			},
+			cash: [],
+			undated: [],
+			explanation: {
+				owed: { applied: [], offsets: [{ settlementId: "second", effectiveOn: "2026-11-30" }] },
+				due: { applied: [], offsets: [{ settlementId: "second", effectiveOn: "2026-11-30" }] },
+			},
+		});
+	});
+
 	it("refuses a rounded total even when both individual amounts are safe", () => {
 		const shares = [Number.MAX_SAFE_INTEGER, 2].map((shareMinor, i) => ({
 			expenseId: String(i),
@@ -43,6 +114,7 @@ describe("statement dates and exact CLP", () => {
 				people: [],
 				shares,
 				payments: [],
+				offsets: [],
 				changes: [],
 			}),
 		).toThrow(RangeError);

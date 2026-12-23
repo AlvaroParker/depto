@@ -99,9 +99,15 @@ const personalAmounts = {
 	paidUpfrontAmountMinor: money.describe(
 		"Total de gastos completos que pagué inicialmente, incluyendo partes ajenas.",
 	),
-	reimbursedAmountMinor: money.describe("Mis partes marcadas como pagadas a otras personas."),
+	reimbursedAmountMinor: money.describe("Dinero que reembolsé y sigue aplicado a mis deudas."),
 	receivedReimbursementsAmountMinor: money.describe(
-		"Partes ajenas marcadas como pagadas hacia mí.",
+		"Dinero que recibí y sigue aplicado a lo que me debían.",
+	),
+	offsetToPayAmountMinor: money.describe(
+		"Cuánto redujeron las compensaciones vigentes lo que debía, sin transferir dinero.",
+	),
+	offsetToReceiveAmountMinor: money.describe(
+		"Cuánto redujeron las compensaciones vigentes lo que me debían, sin recibir dinero.",
 	),
 	pendingToPayAmountMinor: money.describe("Mis partes que siguen pendientes de reembolso."),
 	pendingToReceiveAmountMinor: money.describe(

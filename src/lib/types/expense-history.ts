@@ -9,6 +9,7 @@ export type HistoryEntryKind =
 	| "registered"
 	| "restored"
 	| "reversal"
+	| "settlement"
 	| "share";
 
 /** One old/new value. `before` is null when there was nothing to compare with. */

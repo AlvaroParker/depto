@@ -34,8 +34,8 @@ function personalShare(snapshot: ExportRow[string], participantId: string) {
 	return JSON.stringify({ shareId, participantId: debtor, paidToParticipantId, shareAmountMinor });
 }
 
-// A shared purchase can contain payments between other people. Proof events identify only
-// the share, so resolve both current and replaced shares before exposing their filenames.
+// A shared purchase can contain payments and adjustments between other people.
+// Resolve both current and replaced shares before exposing their history or proof filenames.
 function filterPersonalPayments(data: FinancialExport["data"], participantId: string) {
 	const transfers = new Set(data.transferencias.map((transfer) => transfer.id));
 	const shares = new Set<string>();
@@ -63,11 +63,10 @@ function filterPersonalPayments(data: FinancialExport["data"], participantId: st
 			// A payment or reopening also fires the share trigger. Drop its time and author too.
 			return row.antes !== row.despues;
 		}
-		if (!action.startsWith("proof_") && !action.startsWith("reimbursement_")) return true;
+		const shareEvent = action.startsWith("proof_") || action.startsWith("settlement_");
+		if (!shareEvent && !action.startsWith("reimbursement_")) return true;
 		const detail = JSON.parse(String(row.despues ?? row.antes));
-		return action.startsWith("proof_")
-			? shares.has(detail?.shareId)
-			: transfers.has(detail?.reimbursementId);
+		return shareEvent ? shares.has(detail?.shareId) : transfers.has(detail?.reimbursementId);
 	});
 	// A share settled by multiple transfers can have a proof without a transfer ID.
 	data.comprobantes = data.comprobantes.filter(
@@ -88,6 +87,9 @@ function personalParticipants(data: FinancialExport["data"]) {
 	for (const row of data.transferencias)
 		ids.add(row.deudor_id).add(row.acreedor_id).add(row.registrada_por).add(row.anulada_por);
 	for (const row of data.aplicaciones) ids.add(row.aplicada_por).add(row.revertida_por);
+	for (const row of data.ajustes)
+		ids.add(row.propuesto_por).add(row.aplicado_por).add(row.cerrado_por);
+	for (const row of data.lineas_ajuste) ids.add(row.deudor_id).add(row.acreedor_id);
 	for (const row of data.comprobantes) ids.add(row.subido_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
 	for (const row of data.historial) {
@@ -118,18 +120,20 @@ const tables = {
 	resumen: `SELECT p.id AS participante_id, p.name AS nombre,
 		COALESCE(SUM(m.consumo), 0) AS consumo_clp, COALESCE(SUM(m.anticipo), 0) AS pagado_clp,
 		COALESCE(SUM(m.enviado), 0) AS enviado_clp, COALESCE(SUM(m.recibido), 0) AS recibido_clp,
-		COALESCE(SUM(m.debe), 0) AS por_pagar_clp, COALESCE(SUM(m.cobra), 0) AS por_cobrar_clp
+		COALESCE(SUM(m.debe), 0) AS por_pagar_clp, COALESCE(SUM(m.cobra), 0) AS por_cobrar_clp,
+		COALESCE(SUM(m.compensado_deuda), 0) AS compensado_por_pagar_clp,
+		COALESCE(SUM(m.compensado_cobro), 0) AS compensado_por_cobrar_clp
 		FROM actor a JOIN participants p ON p.household_id = a.household_id
 		LEFT JOIN (
 			SELECT paid_by_participant_id AS id, 0 AS consumo, amount_minor AS anticipo,
-				0 AS enviado, 0 AS recibido, 0 AS debe, 0 AS cobra
+				0 AS enviado, 0 AS recibido, 0 AS debe, 0 AS cobra, 0 AS compensado_deuda, 0 AS compensado_cobro
 			FROM selected_expenses WHERE deleted_at IS NULL
 			UNION ALL
-			SELECT s.participant_id, s.share_amount_minor, 0, s.reimbursed_minor, 0, s.remaining_minor, 0
-			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id WHERE e.deleted_at IS NULL
+			SELECT participant_id, share_amount_minor, 0, cash_minor, 0, remaining_minor, 0, settled_minor, 0
+			FROM selected_shares WHERE deleted_at IS NULL
 			UNION ALL
-			SELECT s.paid_to_participant_id, 0, 0, 0, s.reimbursed_minor, 0, s.remaining_minor
-			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id WHERE e.deleted_at IS NULL
+			SELECT paid_to_participant_id, 0, 0, 0, cash_minor, 0, remaining_minor, 0, settled_minor
+			FROM selected_shares WHERE deleted_at IS NULL
 		) m ON m.id = p.id
 		WHERE ?4 OR p.id = a.id GROUP BY p.id ORDER BY p.sort_order`,
 	categorias: `SELECT k.id, k.name AS nombre, k.icon_key AS icono
@@ -140,20 +144,35 @@ const tables = {
 		receipt_type AS tipo_documento, receipt_folio AS folio, itemization AS detalle,
 		created_at AS creado, updated_at AS actualizado, deleted_at AS eliminado
 		FROM selected_expenses ORDER BY expense_date, id`,
-	cuotas: `SELECT s.id, s.expense_id AS gasto_id, e.deleted_at AS gasto_eliminado, s.participant_id AS participante_id,
+	cuotas: `SELECT s.id, s.expense_id AS gasto_id, s.deleted_at AS gasto_eliminado, s.participant_id AS participante_id,
 		s.share_amount_minor AS monto_clp, s.paid_to_participant_id AS acreedor_id,
 		CASE WHEN ${visiblePayment} THEN s.status END AS estado,
 		CASE WHEN ${visiblePayment} THEN s.paid_at END AS pagado,
-		CASE WHEN ${visiblePayment} THEN s.reimbursed_minor END AS reembolsado_clp,
+		CASE WHEN ${visiblePayment} THEN s.cash_minor END AS reembolsado_clp,
 		CASE WHEN ${visiblePayment} THEN s.remaining_minor END AS pendiente_clp,
 		CASE WHEN ${visiblePayment} THEN marker.id END AS marcada_por,
 		CASE WHEN ${visibleBulkPayment} THEN
 			DENSE_RANK() OVER (ORDER BY CASE WHEN ${visibleBulkPayment} THEN s.bulk_payment_id END)
 		END AS pago_grupal_id,
-		CASE WHEN ${visibleBulkPayment} THEN COALESCE(s.bulk_paid_minor, s.share_amount_minor) END AS pago_grupal_clp
-		FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
-		LEFT JOIN participants marker ON marker.household_id = e.household_id AND marker.user_id = s.marked_by_user_id
-		ORDER BY e.id, s.id`,
+		CASE WHEN ${visibleBulkPayment} THEN COALESCE(s.bulk_paid_minor, s.cash_minor) END AS pago_grupal_clp,
+		CASE WHEN ${visiblePayment} THEN s.settled_minor END AS compensado_clp
+		FROM selected_shares s
+		LEFT JOIN participants marker ON marker.household_id = s.household_id AND marker.user_id = s.marked_by_user_id
+		ORDER BY s.expense_id, s.id`,
+	ajustes: `SELECT id, kind AS tipo, reverses_id AS revierte_id,
+		proposed_at AS propuesto, proposed_by AS propuesto_por,
+		applied_at AS aplicado, applied_by AS aplicado_por, reversed_at AS revertido,
+		closed_at AS cerrado, closed_by AS cerrado_por, close_reason AS motivo_cierre
+		FROM selected_settlements ORDER BY proposed_at, id`,
+	lineas_ajuste: `SELECT settlement_id AS ajuste_id, step AS paso, share_id AS cuota_id,
+		expense_id AS gasto_id, expense_version AS version_gasto, expense_name AS nombre,
+		expense_date AS fecha_gasto, debtor_id AS deudor_id, creditor_id AS acreedor_id,
+		owed_minor AS pendiente_previo_clp, amount_minor AS monto_clp
+		FROM selected_lines ORDER BY settlement_id, step`,
+	acuerdos_ajuste: `SELECT t.id AS ajuste_id, p.participant_id AS participante_id,
+		CASE WHEN ?4 THEN p.joined_at END AS ingreso, p.agreed_at AS aceptado
+		FROM selected_settlements t JOIN settlement_participants p ON p.settlement_id = t.id
+		WHERE ?4 OR p.participant_id = ?3 ORDER BY t.id, p.participant_id`,
 	transferencias: `SELECT r.id, r.debtor_id AS deudor_id, r.creditor_id AS acreedor_id,
 		r.amount_minor AS monto_clp, r.created_at AS fecha, r.paid_on AS fecha_pago,
 		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
@@ -268,6 +287,18 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			      AND h.action IN ('participant_removed', 'expense_updated')
 			      AND a.id IN (json_extract(h.before_json, '$.participantId'), json_extract(h.before_json, '$.paidByParticipantId'))
 			  ))
+		), selected_shares AS (
+			SELECT s.*, e.household_id, e.deleted_at, COALESCE(t.settled_minor, 0) AS settled_minor,
+				s.reimbursed_minor - COALESCE(t.settled_minor, 0) AS cash_minor
+			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
+			LEFT JOIN expense_share_settlements t ON t.share_id = s.id
+		), selected_lines AS (
+			SELECT l.* FROM actor a JOIN settlements t ON t.household_id = a.household_id
+			JOIN settlement_lines l ON l.settlement_id = t.id
+			WHERE ?4 OR a.id IN (l.debtor_id, l.creditor_id)
+		), selected_settlements AS (
+			SELECT t.* FROM actor a JOIN settlements t ON t.household_id = a.household_id
+			WHERE ?4 OR COALESCE(t.reverses_id, t.id) IN (SELECT settlement_id FROM selected_lines)
 		)`;
 		const statements = [receipts, proofs, ...Object.values(tables)].map((query) =>
 			db

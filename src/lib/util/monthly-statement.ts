@@ -17,6 +17,22 @@ export interface StatementShare {
 	remainingMinor: number;
 }
 
+/** One of the caller's two lines in an agreed cycle, as recorded at the time. */
+export interface StatementOffset {
+	settlementId: string;
+	appliedAt: string;
+	reversedAt: string | null;
+	latestExpenseDate: string;
+	shareId: string;
+	expenseId: string;
+	expenseName: string;
+	debtorId: string;
+	creditorId: string;
+	amountMinor: number;
+}
+
+type Offset = Omit<StatementOffset, "latestExpenseDate"> & { effectiveOn: string };
+
 export type StatementPayment = Omit<
 	Transfer,
 	"proofs" | "recordedByUserId" | "voidedByUserId" | "allocations"
@@ -88,6 +104,7 @@ function emptyDirection() {
 		opening: balance(),
 		incurredMinor: 0,
 		appliedMinor: 0,
+		offsetMinor: 0,
 		closing: balance(),
 	};
 }
@@ -98,6 +115,7 @@ function accumulate(total: Direction, line: Direction) {
 	total.opening = combine(total.opening, line.opening);
 	total.incurredMinor = add(total.incurredMinor, line.incurredMinor);
 	total.appliedMinor = add(total.appliedMinor, line.appliedMinor);
+	total.offsetMinor = add(total.offsetMinor, line.offsetMinor);
 	total.closing = combine(total.closing, line.closing);
 }
 
@@ -112,7 +130,12 @@ interface Application {
 	knownBy: string;
 }
 
-function shareBalance(share: StatementShare, applications: Application[], month: string) {
+function shareBalance(
+	share: StatementShare,
+	applications: Application[],
+	offsets: Offset[],
+	month: string,
+) {
 	const opening = share.expenseDate.slice(0, 7) < month;
 	let before = opening ? share.shareMinor : 0;
 	let appliedMinor = 0;
@@ -136,19 +159,30 @@ function shareBalance(share: StatementShare, applications: Application[], month:
 			}
 		}
 	}
+	// An offset covers the share without contributing to payments or their date ranges.
+	let offsetMinor = 0;
+	for (const { amountMinor, effectiveOn } of offsets) {
+		uncoveredMinor = add(uncoveredMinor, -amountMinor);
+		const byMonth = effectiveOn.slice(0, 7);
+		if (byMonth < month) before = add(before, -amountMinor);
+		else if (byMonth === month) offsetMinor = add(offsetMinor, amountMinor);
+	}
 	if (uncoveredMinor < 0) throw new Error("Allocations exceed share coverage");
 	const incurredMinor = opening ? 0 : share.shareMinor;
 	return {
 		opening: balance(before, opening ? add(uncertainAtOpen, uncoveredMinor) : 0),
 		incurredMinor,
 		appliedMinor,
+		offsetMinor,
 		closing: balance(
-			add(before, incurredMinor) - appliedMinor,
+			add(before, incurredMinor) - appliedMinor - offsetMinor,
 			add(uncertainAtClose, uncoveredMinor),
 		),
 		uncoveredMinor,
 		applications,
 		uncertain,
+		offsets: offsets.filter(({ effectiveOn }) => effectiveOn.slice(0, 7) <= month),
+		laterOffsets: offsets.filter(({ effectiveOn }) => effectiveOn.slice(0, 7) > month),
 		/** Took effect after the month closed, so they explain today's debt and not the closing one. */
 		later: applications.filter(
 			({ effectiveOn }) => effectiveOn !== null && effectiveOn.slice(0, 7) > month,
@@ -192,7 +226,9 @@ function explainDirection(lines: Line[], cash: StatementPayment[], month: string
 		unappliedMinor: total("unappliedMinor"),
 	};
 	return {
-		/** Each amount that lowered a debt this month. */
+		/** Active offsets are independent of transfers, even when both cover the same share. */
+		offsets: lines.flatMap(({ offsets }) => offsets.filter((o) => o.effectiveOn.startsWith(month))),
+		/** Each payment that lowered a debt this month. */
 		applied,
 		/** The same amounts, by when their money moved. */
 		paid,
@@ -224,6 +260,7 @@ export function calculateMonthlyStatement(input: {
 	people: StatementPerson[];
 	shares: StatementShare[];
 	payments: StatementPayment[];
+	offsets: StatementOffset[];
 	/** Changes recorded in this Santiago month, filtered before currency validation. */
 	changes: ExpenseChange[];
 }) {
@@ -279,6 +316,16 @@ export function calculateMonthlyStatement(input: {
 		}
 	}
 
+	// Give the whole cycle one day, even if the last expense is between two other people.
+	// As with released allocations, a reversal only leaves an entry in the change history.
+	const offsets = input.offsets.map(({ latestExpenseDate, ...line }) => {
+		const day = santiagoDay(line.appliedAt);
+		return { ...line, effectiveOn: day < latestExpenseDate ? latestExpenseDate : day };
+	});
+	const activeOffsets = Map.groupBy(
+		offsets.filter((line) => !line.reversedAt),
+		(line) => line.shareId,
+	);
 	const purchases = new Map<
 		string,
 		Pick<StatementShare, "expenseId" | "expenseDate" | "name" | "payerId" | "totalMinor"> & {
@@ -320,7 +367,12 @@ export function calculateMonthlyStatement(input: {
 			}
 		}
 		if (share.participantId === payerId || !share.shareMinor) continue;
-		const line = shareBalance(share, applications.get(share.shareId) ?? [], month);
+		const line = shareBalance(
+			share,
+			applications.get(share.shareId) ?? [],
+			activeOffsets.get(share.shareId) ?? [],
+			month,
+		);
 		if (!line.opening.beforeUndatedMinor && !line.incurredMinor) continue;
 		const otherId = payer ? share.participantId : payerId;
 		const other = counterparties.get(otherId) ?? {
@@ -361,6 +413,9 @@ export function calculateMonthlyStatement(input: {
 		cash,
 		undated,
 		adjustments,
+		offsetChanges: offsets.filter(
+			({ appliedAt, reversedAt }) => during(appliedAt) || during(reversedAt),
+		),
 		reserved,
 		changes: input.changes,
 	};

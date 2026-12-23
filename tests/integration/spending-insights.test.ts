@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createExpense, softDeleteExpense } from "@/lib/db/expenses";
+import { recordReimbursement } from "@/lib/db/reimbursements";
 import {
 	getExpenseComparison,
 	getExpenseTrends,
@@ -14,6 +15,7 @@ import type { ExpenseCreateInput } from "@/lib/types/expense";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
 
 const HOUSEHOLD = TEST_HOUSEHOLD_ID;
 const alvaro = "participant_alvaro";
@@ -282,6 +284,76 @@ describe("spending insight database reports", () => {
 		});
 	});
 
+	it("keeps active offsets separate from money paid in each direction and category", async () => {
+		const db = bindings.database;
+		await insertTestUser(db, { id: "camila", participantId: camila });
+		const water = await expense(10_000, {
+			kindId: "kind-water",
+			paidByParticipantId: camila,
+			participantIds: [alvaro, camila],
+		});
+		const other = await expense(9000, { initialPaidParticipantIds: [trinidad] });
+		const offset = await applyTestOffset(
+			db,
+			[
+				water.shares.find((s) => s.participant.id === alvaro)!.id,
+				other.shares.find((s) => s.participant.id === camila)!.id,
+			],
+			3000,
+			"2026-10-02T12:00:00Z",
+		);
+		const payment = await recordReimbursement(
+			{ paidToParticipantId: camila, amountMinor: 1000, idempotencyKey: "water" },
+			{ householdId: HOUSEHOLD, participantId: alvaro, userId: "report-user" },
+			"hash",
+			null,
+			db,
+		);
+		expect(payment.kind).toBe("recorded");
+
+		async function report() {
+			return MySpendingSchema.parse(
+				(await getMySpendingReport(HOUSEHOLD, september, alvaro, db)).unwrap(),
+			);
+		}
+		const money = {
+			expenseCount: 2,
+			allocatedAmountMinor: 8000,
+			paidUpfrontAmountMinor: 9000,
+			reimbursedAmountMinor: 1000,
+			receivedReimbursementsAmountMinor: 3000,
+		};
+		expect(await report()).toMatchObject({
+			...money,
+			offsetToPayAmountMinor: 3000,
+			offsetToReceiveAmountMinor: 3000,
+			pendingToPayAmountMinor: 1000,
+			pendingToReceiveAmountMinor: 0,
+			categories: [
+				{
+					kindId: "kind-water",
+					reimbursedAmountMinor: 1000,
+					offsetToPayAmountMinor: 3000,
+					offsetToReceiveAmountMinor: 0,
+				},
+				{
+					kindId: "kind-other",
+					receivedReimbursementsAmountMinor: 3000,
+					offsetToPayAmountMinor: 0,
+					offsetToReceiveAmountMinor: 3000,
+				},
+			],
+		});
+		await reverseTestOffset(db, offset, new Date().toISOString());
+		expect(await report()).toMatchObject({
+			...money,
+			offsetToPayAmountMinor: 0,
+			offsetToReceiveAmountMinor: 0,
+			pendingToPayAmountMinor: 4000,
+			pendingToReceiveAmountMinor: 3000,
+		});
+	});
+
 	it("returns an empty personal report with zero totals", async () => {
 		const result = await getMySpendingReport(HOUSEHOLD, september, alvaro, bindings.database);
 		if (result.err) throw result.val;
@@ -289,6 +361,8 @@ describe("spending insight database reports", () => {
 			expenseCount: 0,
 			allocatedAmountMinor: 0,
 			paidUpfrontAmountMinor: 0,
+			offsetToPayAmountMinor: 0,
+			offsetToReceiveAmountMinor: 0,
 			pendingToPayAmountMinor: 0,
 			pendingToReceiveAmountMinor: 0,
 			categories: [],

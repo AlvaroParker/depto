@@ -568,7 +568,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"get_my_spending_report",
 		"expenses:read",
-		"Informa cuánto le correspondió pagar al usuario conectado, cuánto pagó por adelantado y sus reembolsos pagados, recibidos y pendientes, por categoría en pesos CLP. Usa las partes asignadas, incluyendo divisiones abiertas actuales. Filtra por fecha del gasto, no por fecha de transferencia; los reembolsos reflejan el estado actual incluso si ocurrieron después del período. Resuelve fechas relativas según la zona horaria del usuario. Máximo 60 meses; no admite consultar como otra persona.",
+		"Informa cuánto le correspondió pagar al usuario conectado, cuánto pagó por adelantado, sus reembolsos pagados, recibidos y pendientes y las compensaciones vigentes sin transferencia, por categoría en pesos CLP. Usa las partes asignadas, incluyendo divisiones abiertas actuales. Filtra por fecha del gasto. Los reembolsos y acuerdos reflejan el estado actual incluso si ocurrieron después del período. Resuelve fechas relativas según la zona horaria del usuario. Máximo 60 meses. No admite consultar como otra persona.",
 		MySpendingInputSchema.shape,
 		{ report: MySpendingSchema, household },
 		(input) => handlers.getMySpendingReportTool(input, actor),

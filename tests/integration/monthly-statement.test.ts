@@ -20,6 +20,7 @@ import { paymentEvents } from "@/lib/util/monthly-statement";
 import { TEST_HOUSEHOLD_ID as home } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
 
 const member = { householdId: home, participantId: "participant_alvaro", userId: "alvaro" };
 const payer = { householdId: home, participantId: "participant_camila", userId: "camila" };
@@ -115,6 +116,111 @@ describe("monthly statements", () => {
 			received: { datedMinor: 7000 },
 			owed: december.due,
 			due: december.owed,
+		});
+	});
+
+	it("dates a cycle together and restates a reversal without erasing a real payment", async () => {
+		const third = { householdId: home, userId: "trinidad", participantId: "participant_trinidad" };
+		const other = { householdId: home, userId: "ines", participantId: "participant_ines" };
+		for (const { userId, participantId } of [third, other])
+			await insertTestUser(db, { id: userId, participantId });
+
+		const debt = async (
+			debtor: typeof member,
+			creditor: typeof member,
+			name: string,
+			amountMinor: number,
+			expenseDate: string,
+		) => {
+			const input = {
+				...fields,
+				name,
+				amountMinor,
+				expenseDate,
+				participantIds: [debtor.participantId],
+				paidByParticipantId: creditor.participantId,
+			};
+			return (
+				await createExpense(home, input, creditor.userId, db, new Date("2026-10-20T15:00Z"))
+			).unwrap();
+		};
+		const gas = await debt(member, payer, "Gas", 10001, "2026-10-12");
+		const water = await debt(payer, third, "Agua", 6000, "2026-11-02");
+		const bread = await debt(third, member, "Pan", 9000, "2026-10-17");
+		const appliedAt = "2026-11-01T02:30:00.000Z";
+		const settlementId = await applyTestOffset(
+			db,
+			[gas.shares[0].id, water.shares[0].id, bread.shares[0].id],
+			6000,
+			appliedAt,
+		);
+		const october = await statement("2026-10");
+		expect(october).toMatchObject({
+			consumptionMinor: 10001,
+			paidUpfrontMinor: 9000,
+			owed: { offsetMinor: 0, closing: { amountMinor: 10001 } },
+			due: { offsetMinor: 0, closing: { amountMinor: 9000 } },
+			cash: [],
+			undated: [],
+			changes: [],
+			offsetChanges: [
+				{ settlementId, expenseId: gas.id, effectiveOn: "2026-11-02" },
+				{ settlementId, expenseId: bread.id, effectiveOn: "2026-11-02" },
+			],
+		});
+		expect(JSON.stringify(october)).not.toContain(water.id);
+		expect(october.counterparties.flatMap((c) => c.lines)).toMatchObject([
+			{ laterOffsets: [{ settlementId }], uncoveredMinor: 0 },
+			{ laterOffsets: [{ settlementId }], uncoveredMinor: 0 },
+		]);
+		expect((await statement("2026-10", other)).offsetChanges).toEqual([]);
+
+		const payment = await pay(4001, { expenseIds: [gas.id], paidOn: "2026-11-14" });
+		const november = await statement("2026-11");
+		expect(november).toMatchObject({
+			owed: {
+				opening: october.owed.closing,
+				appliedMinor: 4001,
+				offsetMinor: 6000,
+				closing: { amountMinor: 0 },
+			},
+			due: {
+				opening: october.due.closing,
+				appliedMinor: 0,
+				offsetMinor: 6000,
+				closing: { amountMinor: 3000 },
+			},
+			explanation: {
+				owed: { paid: { thisMonthMinor: 4001 }, offsets: [{ expenseId: gas.id }] },
+				due: { applied: [], offsets: [{ expenseId: bread.id }] },
+			},
+			sent: { datedMinor: 4001 },
+			received: { datedMinor: 0 },
+			cash: [{ id: payment }],
+			undated: [],
+			offsetChanges: [],
+		});
+		expect((await statement("2026-11", payer)).due).toEqual(november.owed);
+
+		const reversedAt = "2026-12-03T18:00:00.000Z";
+		await reverseTestOffset(db, settlementId, reversedAt);
+		const restated = await statement("2026-11");
+		expect(restated).toMatchObject({
+			owed: { appliedMinor: 4001, offsetMinor: 0, closing: { amountMinor: 6000 } },
+			due: { offsetMinor: 0, closing: { amountMinor: 9000 } },
+			cash: november.cash,
+			offsetChanges: [],
+		});
+		const history = october.offsetChanges.map((line) => ({ ...line, reversedAt }));
+		expect((await statement("2026-10")).offsetChanges).toEqual(history);
+		expect(await statement("2026-12")).toMatchObject({
+			owed: { opening: restated.owed.closing, closing: restated.owed.closing },
+			due: { opening: restated.due.closing, closing: restated.due.closing },
+			offsetChanges: history,
+			adjustments: [],
+			changes: [],
+			cash: [],
+			undated: [],
 		});
 	});
 
