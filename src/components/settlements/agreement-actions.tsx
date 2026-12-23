@@ -172,6 +172,7 @@ function Consequences({ items }: { items: (string | null | false | undefined)[] 
 
 interface Review {
 	amountMinor: number;
+	recipient?: string;
 	terms: Term[];
 	/** Display names, the reader first as "tú". */
 	participants: string[];
@@ -179,7 +180,7 @@ interface Review {
 	others: string[];
 }
 
-/** Propose a complete cycle, or undoing one, and accept it in the same step. */
+/** Propose and accept one agreement. A proposed payment never records money. */
 export function ProposeAgreement({
 	context,
 	kind,
@@ -189,7 +190,7 @@ export function ProposeAgreement({
 }: Review & {
 	/** Tells apart repeated buttons for screen readers. */
 	context?: string;
-	kind: "offset" | "reversal";
+	kind: "offset" | "redirect" | "reversal";
 	reversesId?: string;
 	token: string;
 }) {
@@ -197,6 +198,8 @@ export function ProposeAgreement({
 	const intention = useRef<{ token: string; key: string } | null>(null);
 	const { dismiss, failure, pending, reset, send } = useAgreementRequest();
 	const offset = kind === "offset";
+	const redirect = kind === "redirect";
+	const reversal = kind === "reversal";
 	const shown = reviewed ?? { ...review, token };
 	const money = formatMoney(shown.amountMinor);
 
@@ -212,7 +215,7 @@ export function ProposeAgreement({
 			() =>
 				post(
 					"/api/settlements",
-					offset
+					!reversal
 						? { kind, token: reviewed.token, idempotencyKey }
 						: { kind, reversesId, token: reviewed.token, idempotencyKey },
 				),
@@ -224,9 +227,14 @@ export function ProposeAgreement({
 		);
 	}
 
-	const waiting = shown.others.length
-		? `Se ${offset ? "aplicará" : "deshará"} automáticamente cuando ${shown.others.length === 1 ? "acepte" : "acepten"} ${listNames(shown.others)}. Hasta entonces, ${offset ? "ningún saldo cambia" : "la compensación sigue aplicada"}.`
-		: `Se ${offset ? "aplicará" : "deshará"} de inmediato.`;
+	const waiting = redirect
+		? "Cuando todos acepten, vuelve a este acuerdo para confirmar si transferiste. Solo entonces se descontará el pago."
+		: `Se ${offset ? "aplicará" : "deshará"} automáticamente cuando ${shown.others.length === 1 ? "acepte" : "acepten"} ${listNames(shown.others)}.`;
+	const title = redirect
+		? "Proponer pago"
+		: offset
+			? "Proponer compensación"
+			: "Deshacer el acuerdo";
 
 	return (
 		<>
@@ -237,15 +245,17 @@ export function ProposeAgreement({
 				}}
 				variant="secondary"
 			>
-				{offset ? "Proponer compensación" : "Proponer deshacerla"}
+				{!reversal ? title : review.recipient ? "Proponer deshacerlo" : "Proponer deshacerla"}
 				{context ? <span className="sr-only"> {context}</span> : null}
 			</Button>
 			<ConfirmDialog
 				confirmLabel="Proponer y aceptar"
 				description={
-					offset
-						? `Se descontarán ${money} de cada deuda, sin transferir dinero.`
-						: `Cada deuda volverá a aumentar ${money}, sin transferir dinero.`
+					redirect
+						? `Propones transferir ${money} a ${shown.recipient}. Espera a que todos acepten antes de pagar.`
+						: offset
+							? `Se descontarán ${money} de cada deuda, sin transferir dinero.`
+							: `Cada deuda volverá a aumentar ${money}, sin transferir dinero.`
 				}
 				failure={failure}
 				onClose={close}
@@ -253,10 +263,10 @@ export function ProposeAgreement({
 				open={!!reviewed}
 				pending={pending}
 				stale={!!reviewed && reviewed.token !== token}
-				title={offset ? "Proponer compensación" : "Deshacer la compensación"}
+				title={title}
 			>
 				<AgreementTerms
-					label={offset ? "Deudas que bajarían" : "Deudas que volverían a aumentar"}
+					label={reversal ? "Deudas que volverían a aumentar" : "Deudas que bajarían"}
 					terms={shown.terms}
 				/>
 				<p>
@@ -265,10 +275,12 @@ export function ProposeAgreement({
 				<Consequences
 					items={[
 						offset && "Lo que debes y lo que te deben bajan por igual. Tu saldo neto no cambia.",
-						`Al confirmar, propones y aceptas ${offset ? "esta compensación" : "deshacerla"}. ${waiting}`,
-						offset
-							? "No es un pago: nadie transfiere dinero y los pagos ya registrados no cambian. Para deshacerla, todas las personas tendrían que volver a aceptar."
-							: "Los pagos reales registrados se mantienen.",
+						waiting,
+						reversal
+							? shown.recipient
+								? "La transferencia seguirá registrada sin pagar estas deudas. No se devuelve el dinero."
+								: "Los pagos reales registrados se mantienen."
+							: "Para deshacer el acuerdo, todos tendrán que volver a aceptar.",
 					]}
 				/>
 			</ConfirmDialog>
@@ -289,6 +301,7 @@ export function AgreementResponse({
 	amountMinor,
 	decisions,
 	kind,
+	payment,
 	staleReason,
 	terms,
 	version,
@@ -298,6 +311,7 @@ export function AgreementResponse({
 	amountMinor: number;
 	decisions: Decision[];
 	kind: "offset" | "reversal";
+	payment?: string;
 	/** Why the proposal can no longer be accepted, when it is outdated. */
 	staleReason?: string;
 	terms: Term[];
@@ -341,11 +355,24 @@ export function AgreementResponse({
 		}
 	> = {
 		agree: {
-			title: offset ? "Aceptar compensación" : "Aceptar deshacer la compensación",
-			description: offset
-				? `Se descontarán ${money} de cada deuda, sin transferir dinero.`
-				: `Cada deuda volverá a aumentar ${money}, sin transferir dinero.`,
-			confirmLabel: offset ? "Aceptar compensación" : "Aceptar deshacerla",
+			title: !offset
+				? "Aceptar deshacer el acuerdo"
+				: payment
+					? "Aceptar pago por acuerdo"
+					: "Aceptar compensación",
+			description:
+				payment && offset
+					? payment
+					: offset
+						? `Se descontarán ${money} de cada deuda, sin transferir dinero.`
+						: `Cada deuda volverá a aumentar ${money}, sin transferir dinero.`,
+			confirmLabel: !offset
+				? payment
+					? "Aceptar deshacerlo"
+					: "Aceptar deshacerla"
+				: payment
+					? "Aceptar propuesta"
+					: "Aceptar compensación",
 			body: (
 				<>
 					<AgreementTerms
@@ -354,12 +381,16 @@ export function AgreementResponse({
 					/>
 					<Consequences
 						items={[
-							last
-								? `Eres la última persona en responder: al aceptar, la compensación se ${offset ? "aplicará" : "deshará"} de inmediato.`
-								: `Se ${offset ? "aplicará" : "deshará"} automáticamente cuando ${waiting.length === 1 ? "acepte" : "acepten"} ${listNames(waiting)}.`,
-							offset
-								? "No es un pago: nadie transfiere dinero y los pagos ya registrados no cambian. Para deshacerla, todas las personas tendrían que volver a aceptar."
-								: "Los pagos reales registrados se mantienen.",
+							payment && offset
+								? "Tu respuesta no registra una transferencia. Después de que todos acepten, quien paga tiene que confirmar el envío del dinero."
+								: last
+									? `Eres la última persona en responder: al aceptar, la compensación se ${offset ? "aplicará" : "deshará"} de inmediato.`
+									: `Se ${offset ? "aplicará" : "deshará"} automáticamente cuando ${waiting.length === 1 ? "acepte" : "acepten"} ${listNames(waiting)}.`,
+							payment && !offset
+								? "La transferencia queda registrada sin aplicar a estas deudas. No se devuelve el dinero."
+								: offset
+									? "Para deshacer este acuerdo, todos tendrán que volver a aceptar."
+									: "Los pagos reales registrados se mantienen.",
 						]}
 					/>
 				</>
@@ -374,8 +405,8 @@ export function AgreementResponse({
 				<Consequences
 					items={[
 						offset
-							? "Si después quieren compensar estas deudas, alguien tendrá que proponerlo de nuevo."
-							: "La compensación seguirá aplicada.",
+							? "Si después quieren hacer este acuerdo, tendrán que proponerlo de nuevo."
+							: "El acuerdo seguirá aplicado.",
 					]}
 				/>
 			),
@@ -386,7 +417,7 @@ export function AgreementResponse({
 				"La propuesta se cerrará para todas las personas, también para quienes ya aceptaron. Ningún saldo cambia.",
 			confirmLabel: "Retirar propuesta",
 			variant: "danger",
-			body: offset ? null : <Consequences items={["La compensación seguirá aplicada."]} />,
+			body: offset ? null : <Consequences items={["El acuerdo seguirá aplicado."]} />,
 		},
 		close: {
 			title: "Cerrar propuesta desactualizada",
@@ -396,7 +427,7 @@ export function AgreementResponse({
 				<Consequences
 					items={[
 						"Cerrarla no cambia ningún saldo.",
-						offset && "Si todavía quieren compensar, propónganlo de nuevo con las deudas actuales.",
+						offset && "Si todavía quieren hacerlo, revisen las deudas actuales.",
 					]}
 				/>
 			),

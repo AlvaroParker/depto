@@ -36,7 +36,6 @@ export function RedirectSummary({
 	const payer = who(a.payerId);
 	const recipient = who(a.recipientId);
 	const reversal = a.kind === "reversal";
-	const open = !a.appliedAt && !a.closedAt;
 	return (
 		<div className="mt-4 grid max-w-prose gap-1">
 			<p className="font-semibold tabular-nums">
@@ -79,12 +78,6 @@ export function RedirectSummary({
 						? "Esta propuesta ya no se puede aplicar."
 						: "Esperen a que todos acepten antes de transferir dinero."}{" "}
 					Ningún saldo cambió.
-				</p>
-			)}
-			{open && (reversal || !a.approvedAt) && (
-				<p className="text-ink-muted">
-					La revisión del acuerdo no está disponible por el momento.{" "}
-					{a.payerId === viewerId && !reversal ? "No repitas el pago." : ""}
 				</p>
 			)}
 			{a.paymentId && (

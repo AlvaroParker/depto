@@ -190,7 +190,7 @@ function Path({
 	);
 }
 
-/** Propose the exact cycle shown, or go to the proposal that already covers it. */
+/** Propose just this path, even if the simulation grouped several together. */
 function OfferAction({ context, offer }: { context: Context; offer: SettlementOffer }) {
 	const { viewerId } = context;
 	const who = (id: string) => name(context, id);
@@ -217,6 +217,8 @@ function OfferAction({ context, offer }: { context: Context; offer: SettlementOf
 		);
 	if (!offer.token) return null;
 	const lines = offer.shareIds.map((id) => context.debts.get(id)!);
+	const recipient = lines.at(-1)!.creditorId;
+	const redirect = lines[0].debtorId !== recipient;
 	const ids = offer.requiredAgreementParticipantIds;
 	const participants = participantNames(ids, viewerId, who);
 	return (
@@ -224,7 +226,8 @@ function OfferAction({ context, offer }: { context: Context; offer: SettlementOf
 			<ProposeAgreement
 				amountMinor={offer.amountMinor}
 				context={`de ${money} entre ${listNames(participants)}`}
-				kind="offset"
+				kind={redirect ? "redirect" : "offset"}
+				recipient={redirect ? who(recipient) : undefined}
 				others={ids.filter((id) => id !== viewerId).map(who)}
 				participants={participants}
 				terms={lines.map((debt) => ({
@@ -347,12 +350,10 @@ function Plan({ context }: { context: Context }) {
 			</p>
 			{transfers.length > 0 && (
 				<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
-					<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
+					<p className="font-semibold">Espera el acuerdo antes de pagarle a otra persona.</p>
 					<p className="mt-1">
-						Las transferencias de este plan son solo una simulación y no se pueden registrar como
-						pagos a otra persona.
-						{plan.offsets.length > 0 &&
-							" Las compensaciones sin transferir dinero sí se pueden proponer más abajo."}
+						Para cambiar a quién le pagas, abre el detalle y propón un pago por cada grupo de
+						deudas. Espera a que todos acepten. Depto no mueve dinero.
 					</p>
 				</div>
 			)}
@@ -385,7 +386,9 @@ function Plan({ context }: { context: Context }) {
 											}
 											key={index}
 											path={path}
-										/>
+										>
+											{path.shareIds.length > 1 && <OfferAction context={context} offer={path} />}
+										</Path>
 									))}
 								</ul>
 							</PlanDisclosure>
