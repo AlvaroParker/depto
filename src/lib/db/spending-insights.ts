@@ -158,6 +158,16 @@ export function getExpenseTrends(
 	});
 }
 
+// The transfer counts once, on the payer's first debt and the recipient's last
+// receivable. Every other reduction along the path is noncash for that person.
+export const activeRedirectsSql = `SELECT l.share_id, SUM(l.amount_minor) AS redirected_minor,
+	SUM(l.amount_minor) FILTER (WHERE l.debtor_id = d.payer_id) AS sent_minor,
+	SUM(l.amount_minor) FILTER (WHERE l.creditor_id = d.recipient_id) AS received_minor
+	FROM settlement_redirects d JOIN settlements a ON a.id = d.settlement_id
+	JOIN settlement_lines l ON l.settlement_id = a.id
+	WHERE a.household_id = ?1 AND a.applied_at IS NOT NULL AND a.reversed_at IS NULL
+	GROUP BY l.share_id`;
+
 export function getMySpendingReport(
 	householdId: string,
 	input: MySpendingInput,
@@ -169,43 +179,37 @@ export function getMySpendingReport(
 		// be counted once even when an expense has several reimbursement recipients.
 		const { results: categories } = await database
 			.prepare(
-				`SELECT e.kind_id AS kindId, k.name AS kindName, COUNT(*) AS expenseCount,
+				`WITH redirects AS (${activeRedirectsSql})
+				 SELECT e.kind_id AS kindId, k.name AS kindName, COUNT(*) AS expenseCount,
 				 SUM(COALESCE(own.share_amount_minor, 0)) AS allocatedAmountMinor,
-				 SUM(CASE WHEN e.paid_by_participant_id = ? THEN e.amount_minor ELSE 0 END) AS paidUpfrontAmountMinor,
-				 SUM(COALESCE(own.reimbursed_minor, 0) - COALESCE(own_offset.settled_minor, 0)) AS reimbursedAmountMinor,
-				 SUM(COALESCE(own_offset.settled_minor, 0)) AS offsetToPayAmountMinor,
+				 SUM(CASE WHEN e.paid_by_participant_id = ?2 THEN e.amount_minor ELSE 0 END) AS paidUpfrontAmountMinor,
+				 SUM(COALESCE(own.reimbursed_minor, 0) - COALESCE(own_offset.settled_minor, 0)
+				   + COALESCE(outgoing.sent_minor, 0)) AS reimbursedAmountMinor,
+				 SUM(COALESCE(own_offset.settled_minor, 0) - COALESCE(outgoing.sent_minor, 0)) AS offsetToPayAmountMinor,
 				 SUM(COALESCE(own.remaining_minor,0)) AS pendingToPayAmountMinor,
 				 SUM(COALESCE(incoming.received, 0)) AS receivedReimbursementsAmountMinor,
 				 SUM(COALESCE(incoming.settled, 0)) AS offsetToReceiveAmountMinor,
 				 SUM(COALESCE(incoming.pending, 0)) AS pendingToReceiveAmountMinor
 				 FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id
-				 LEFT JOIN expense_shares own ON own.expense_id = e.id AND own.participant_id = ?
+				 LEFT JOIN expense_shares own ON own.expense_id = e.id AND own.participant_id = ?2
 				 LEFT JOIN expense_share_settlements own_offset ON own_offset.share_id = own.id
+				 LEFT JOIN redirects outgoing ON outgoing.share_id = own.id
 				 LEFT JOIN (
 				   SELECT s.expense_id,
-				     SUM(s.reimbursed_minor - COALESCE(t.settled_minor, 0)) AS received,
-				     SUM(t.settled_minor) AS settled,
+				     SUM(s.reimbursed_minor - COALESCE(t.settled_minor, 0) + COALESCE(r.received_minor, 0)) AS received,
+				     SUM(COALESCE(t.settled_minor, 0) - COALESCE(r.received_minor, 0)) AS settled,
 				     SUM(s.remaining_minor) AS pending
 				   FROM expense_shares s LEFT JOIN expense_share_settlements t ON t.share_id = s.id
-				   WHERE s.paid_to_participant_id = ? GROUP BY s.expense_id
+				   LEFT JOIN redirects r ON r.share_id = s.id
+				   WHERE s.paid_to_participant_id = ?2 GROUP BY s.expense_id
 				 ) incoming ON incoming.expense_id = e.id
-				 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'
-				 AND e.expense_date >= ? AND e.expense_date <= ?
-				 AND (? IS NULL OR e.kind_id = ?)
-				 AND (e.paid_by_participant_id = ? OR own.id IS NOT NULL)
+				 WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND e.currency = 'CLP'
+				 AND e.expense_date >= ?3 AND e.expense_date <= ?4
+				 AND (?5 IS NULL OR e.kind_id = ?5)
+				 AND (e.paid_by_participant_id = ?2 OR own.id IS NOT NULL)
 				 GROUP BY e.kind_id ORDER BY allocatedAmountMinor DESC, kindId`,
 			)
-			.bind(
-				participantId,
-				participantId,
-				participantId,
-				householdId,
-				input.dateFrom,
-				input.dateTo,
-				input.kind ?? null,
-				input.kind ?? null,
-				participantId,
-			)
+			.bind(householdId, participantId, input.dateFrom, input.dateTo, input.kind ?? null)
 			.all<MySpending["categories"][number]>();
 		return {
 			...describeSpendingPeriod({ dateFrom: input.dateFrom, dateTo: input.dateTo }),

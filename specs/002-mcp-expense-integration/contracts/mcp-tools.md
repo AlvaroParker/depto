@@ -201,6 +201,12 @@ Otherwise the tool returns `UNSUPPORTED_CURRENCY` without a preview or changes. 
 installation administrator to review the currency. Previously recorded bulk payments and
 exact reimbursements still replay with their original confirmation or idempotency key.
 
+If a new payment returns `REDIRECT_REVIEW_REQUIRED`, the caller already has an approved
+payment to review in **Simplificar deudas**. Ask them to confirm what happened there
+before recording anything else for either recipient. Never submit a second payment to
+get around this review. Retrying a confirmed request with the original inputs, proof and
+key still recovers its first result.
+
 ### `set_my_payment_status`
 
 - Scope: `reimbursements:write`
@@ -351,10 +357,14 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 - `paidUpfrontAmountMinor`: full expenses initially paid by the caller, including expenses
   where the payer has no allocated share. Each expense is counted once.
 - `reimbursedAmountMinor` and `receivedReimbursementsAmountMinor` count money currently
-  applied to the caller's debts and receivables, including partial payments.
+  applied to the caller's debts and receivables, including partial payments. For an
+  agreed payment from A to C through B, A sees the payment against the first purchase,
+  C sees the receipt against the last purchase, and B sees only the two offsets. The
+  date and category of those purchases can differ.
 - `offsetToPayAmountMinor` and `offsetToReceiveAmountMinor` count how much active agreements
   reduced what the caller owed and was owed without moving money. The two amounts may differ
-  within a category or date range. Reversing an offset removes it from these totals.
+  within a category or date range. Undoing an agreement removes its effects from the
+  affected purchases. A payment left unapplied is still in transfer history.
 - `pendingToPayAmountMinor` / `pendingToReceiveAmountMinor`: currently pending shares in
   those directions. Zero-value shares do not add debt.
 - `expenseCount`: expenses with a caller share or paid upfront by the caller, counted once.

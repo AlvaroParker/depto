@@ -99,9 +99,11 @@ const personalAmounts = {
 	paidUpfrontAmountMinor: money.describe(
 		"Total de gastos completos que pagué inicialmente, incluyendo partes ajenas.",
 	),
-	reimbursedAmountMinor: money.describe("Dinero que reembolsé y sigue aplicado a mis deudas."),
+	reimbursedAmountMinor: money.describe(
+		"Dinero que reembolsé y sigue aplicado a mis deudas. Un pago redirigido usa la fecha y categoría del primer gasto de la cadena, aunque haya transferido otro día.",
+	),
 	receivedReimbursementsAmountMinor: money.describe(
-		"Dinero que recibí y sigue aplicado a lo que me debían.",
+		"Dinero que recibí y sigue aplicado a lo que me debían. Un pago redirigido usa la fecha y categoría del último gasto de la cadena, aunque haya recibido el dinero otro día.",
 	),
 	offsetToPayAmountMinor: money.describe(
 		"Cuánto redujeron las compensaciones vigentes lo que debía, sin transferir dinero.",

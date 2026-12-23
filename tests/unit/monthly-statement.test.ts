@@ -61,6 +61,7 @@ describe("statement dates and exact CLP", () => {
 			offsets: agreements.flatMap((agreement, i) =>
 				[share, expenses[i]].map((s) => ({
 					...agreement,
+					redirectRole: null,
 					reversedAt: null,
 					latestExpenseDate: s.expenseDate,
 					shareId: s.shareId,
@@ -91,6 +92,100 @@ describe("statement dates and exact CLP", () => {
 				owed: { applied: [], offsets: [{ settlementId: "second", effectiveOn: "2026-11-30" }] },
 				due: { applied: [], offsets: [{ settlementId: "second", effectiveOn: "2026-11-30" }] },
 			},
+		});
+	});
+
+	it("counts a direct transfer and an ordinary payment on the same debt only once each", () => {
+		const share = {
+			expenseId: "gas",
+			shareId: "mine",
+			name: "Gas",
+			expenseDate: "2026-11-01",
+			payerId: "ana",
+			participantId: "me",
+			shareMinor: 9000,
+			totalMinor: 9000,
+			remainingMinor: 1000,
+		};
+		const payment = {
+			debtorId: "me",
+			paidOn: "2026-11-05",
+			recordedAt: "2026-11-05T14:00Z",
+			source: "exact" as const,
+			evidence: "recorded" as const,
+			unsupportedCurrency: false,
+			unappliedMinor: 0,
+			heldMinor: 0,
+			voidedAt: null,
+		};
+		const report = calculateMonthlyStatement({
+			householdId: "home",
+			month: "2026-11",
+			participantId: "me",
+			people: [],
+			changes: [],
+			shares: [share],
+			offsets: [
+				{
+					settlementId: "agreement",
+					redirectRole: "payer",
+					appliedAt: payment.recordedAt,
+					reversedAt: null,
+					shareId: share.shareId,
+					expenseId: share.expenseId,
+					expenseName: share.name,
+					latestExpenseDate: share.expenseDate,
+					debtorId: "me",
+					creditorId: "ana",
+					amountMinor: 6000,
+				},
+			],
+			payments: [
+				{
+					...payment,
+					id: "direct",
+					creditorId: "beto",
+					amountMinor: 6000,
+					appliedMinor: 6000,
+					redirectId: "agreement",
+					redirectedMinor: 6000,
+					allocations: [],
+				},
+				{
+					...payment,
+					id: "ordinary",
+					creditorId: "ana",
+					amountMinor: 2000,
+					appliedMinor: 2000,
+					allocations: [
+						{
+							id: 1,
+							amountMinor: 2000,
+							shareId: share.shareId,
+							expenseId: share.expenseId,
+							expenseName: share.name,
+							expenseDate: share.expenseDate,
+							deletedAt: null,
+							appliedAt: null,
+							releasedAt: null,
+							releaseReason: null,
+						},
+					],
+				},
+			],
+		});
+		expect(report.sent.datedMinor).toBe(8000);
+		expect(report.owed).toMatchObject({
+			appliedMinor: 2000,
+			redirectedMinor: 6000,
+			offsetMinor: 0,
+			closing: { amountMinor: 1000 },
+		});
+		expect(report.explanation.owed).toMatchObject({
+			redirectCashMinor: 6000,
+			paid: { thisMonthMinor: 2000 },
+			applied: [{ transferId: "ordinary" }],
+			cashElsewhere: { otherMonthsMinor: 0, retiredMinor: 0, heldMinor: 0, unappliedMinor: 0 },
 		});
 	});
 

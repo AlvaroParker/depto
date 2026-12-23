@@ -108,6 +108,11 @@ function AppliedPayment({
 
 function OffsetLink({ offset }: { offset: Offset }) {
 	const day = santiagoDay(offset.appliedAt);
+	const label = !offset.redirectRole
+		? "Compensación del"
+		: offset.redirectRole === "intermediary"
+			? "Pago entre otras personas aplicado el"
+			: "Pago directo aplicado el";
 	return (
 		<>
 			<Link
@@ -116,7 +121,7 @@ function OffsetLink({ offset }: { offset: Offset }) {
 				href={"/settlements/" + encodeURIComponent(offset.settlementId)}
 				prefetch={false}
 			>
-				Compensación del <span className="whitespace-nowrap">{date(day)}</span>
+				{label} <span className="whitespace-nowrap">{date(day)}</span>
 				<span className="sr-only">
 					{" "}
 					por {money(offset.amountMinor)} para {offset.expenseName}
@@ -231,6 +236,19 @@ function BalanceTable({ statement }: Props) {
 						</td>
 					</tr>
 				)}
+				{(owed.redirectedMinor > 0 || due.redirectedMinor > 0) && (
+					<tr>
+						<th scope="row">Por pago directo</th>
+						<td>
+							{owed.redirectedMinor > 0 && "−"}
+							{money(owed.redirectedMinor)}
+						</td>
+						<td>
+							{due.redirectedMinor > 0 && "−"}
+							{money(due.redirectedMinor)}
+						</td>
+					</tr>
+				)}
 			</tbody>
 			<tfoot>
 				<tr className="border-line-strong border-t font-bold sm:text-lg">
@@ -270,9 +288,11 @@ function UndatedSources({ line }: { line: Line }) {
 
 /** Why the payments of the month differ from its transfers, and what makes a closing uncertain. */
 function Explanation({ direction, statement }: Props & { direction: "owed" | "due" }) {
-	const { applied, cashElsewhere, offsets, paid, undated } = statement.explanation[direction];
-	const { appliedMinor, closing, offsetMinor } = statement[direction];
-	const count = applied.length + offsets.length + undated.length;
+	const { applied, cashElsewhere, offsets, paid, redirectCashMinor, redirects, undated } =
+		statement.explanation[direction];
+	const { appliedMinor, closing, offsetMinor, redirectedMinor } = statement[direction];
+	const agreements = [...offsets, ...redirects];
+	const count = applied.length + agreements.length + undated.length;
 	const owed = direction === "owed";
 	const moved = owed ? "Enviado" : "Recibido";
 	const sources = [
@@ -312,6 +332,14 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 				)}
 				{offsetMinor > 0 && (
 					<Amount value={"−" + money(offsetMinor)}>Compensado sin transferir dinero</Amount>
+				)}
+				{redirectedMinor > 0 && (
+					<Amount value={"−" + money(redirectedMinor)}>Rebaja por pago directo</Amount>
+				)}
+				{redirectCashMinor > 0 && (
+					<Amount className="text-ink-muted" value={money(redirectCashMinor)}>
+						{moved} en pagos directos este mes
+					</Amount>
 				)}
 				{elsewhere.length > 0 && (
 					<>
@@ -390,11 +418,11 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 							</dl>
 						</>
 					)}
-					{offsets.length > 0 && (
+					{agreements.length > 0 && (
 						<>
-							<h3 className="font-semibold">Compensaciones</h3>
+							<h3 className="font-semibold">{redirects.length ? "Acuerdos" : "Compensaciones"}</h3>
 							<dl className="divide-line mb-3 divide-y">
-								{offsets.map((offset) => (
+								{agreements.map((offset) => (
 									<Amount
 										className="py-2"
 										key={offset.settlementId}
@@ -479,9 +507,12 @@ export function StatementBalances({ statement }: Props) {
 	const { counterparties, explanation } = statement;
 	// When every transfer of the month paid a debt of the same size that month, the table says it all.
 	const explained = (["owed", "due"] as const).filter((direction) => {
-		const { cashElsewhere, offsets, paid, undated } = explanation[direction];
+		const { cashElsewhere, offsets, paid, redirectCashMinor, redirects, undated } =
+			explanation[direction];
 		return (
 			offsets.length > 0 ||
+			redirects.length > 0 ||
+			redirectCashMinor > 0 ||
 			undated.length > 0 ||
 			statement[direction].appliedMinor !== paid.thisMonthMinor ||
 			Object.values(cashElsewhere).some(Boolean)
@@ -641,6 +672,15 @@ function Payment({
 					Anulado el {date(santiagoDay(payment.voidedAt))}. No cuenta como pago.
 				</p>
 			)}
+			{payment.redirectId && (
+				<Link
+					className={link}
+					href={"/settlements/" + encodeURIComponent(payment.redirectId)}
+					prefetch={false}
+				>
+					Ver acuerdo de pago directo
+				</Link>
+			)}
 			{payment.allocations
 				.filter(({ releasedAt }) => !releasedAt)
 				.map((a) => (
@@ -746,6 +786,18 @@ function Change({ statement, change: c }: Props & { change: ExpenseChange }) {
 
 function OffsetChange({ lines, statement }: Props & { lines: Offset[] }) {
 	const [offset] = lines;
+	const transferred = offset.redirectRole === "payer" || offset.redirectRole === "recipient";
+	let note = "No hubo transferencia de dinero.";
+	if (offset.reversedAt) {
+		const effect = transferred
+			? "La transferencia quedó registrada sin aplicar."
+			: "Ya no se descuenta del saldo.";
+		note = `Se deshizo el ${date(santiagoDay(offset.reversedAt))}. ${effect}`;
+	} else if (transferred) {
+		note = "La transferencia cuenta una sola vez, en el mes del pago.";
+	} else if (offset.redirectRole === "intermediary") {
+		note = "Este acuerdo rebaja ambas deudas. Tú no enviaste ni recibiste dinero.";
+	}
 	return (
 		<li className="py-3">
 			<strong>
@@ -761,11 +813,7 @@ function OffsetChange({ lines, statement }: Props & { lines: Offset[] }) {
 					</Amount>
 				))}
 			</dl>
-			<p className={hint}>
-				{offset.reversedAt
-					? `Se deshizo el ${date(santiagoDay(offset.reversedAt))}. Ya no se descuenta del saldo.`
-					: "No hubo transferencia de dinero."}
-			</p>
+			<p className={hint}>{note}</p>
 		</li>
 	);
 }

@@ -112,7 +112,10 @@ export function getExpenseHistory(
 		const rows = await db
 			.prepare(
 				`SELECT h.id AS eventId,h.action,h.occurred_at AS at,h.actor_user_id AS actorUserId,p.name AS actorName,
-			h.before_json AS beforeJson,h.after_json AS afterJson
+			h.before_json AS beforeJson,
+			CASE WHEN h.action IN ('settlement_applied','settlement_reversed','share_updated')
+			         AND EXISTS (SELECT 1 FROM settlement_redirects d WHERE d.settlement_id=h.after_json->>'settlementId')
+			     THEN json_set(h.after_json,'$.redirect',json('true')) ELSE h.after_json END AS afterJson
 			FROM expense_history h
 			LEFT JOIN participants p ON p.household_id=? AND p.user_id=h.actor_user_id
 			WHERE h.expense_id=? AND (? IS NULL OR h.id<?) ORDER BY h.id DESC LIMIT ?`,
