@@ -62,7 +62,7 @@ CREATE TABLE departure_charges (
   -- Who paid, and so who is owed. Null while a bill that has not arrived has no payer yet.
   creditor_id TEXT REFERENCES participants(id) ON DELETE RESTRICT,
   -- Null for a bill that has not arrived. Such a charge has no parts and nobody can agree to it.
-  total_minor INTEGER CHECK (total_minor > 0),
+  total_minor INTEGER CHECK (total_minor IS NULL OR (typeof(total_minor) = 'integer' AND total_minor > 0)),
   -- A bill covers these days, both included.
   period_start TEXT CHECK (period_start GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
   period_end TEXT CHECK (period_end GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
@@ -111,7 +111,7 @@ CREATE UNIQUE INDEX idx_departure_charges_replaces
 CREATE TABLE departure_charge_parts (
   charge_id TEXT NOT NULL REFERENCES departure_charges(id),
   participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE RESTRICT,
-  amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+  amount_minor INTEGER NOT NULL CHECK (typeof(amount_minor) = 'integer' AND amount_minor >= 0),
   agreed_at TEXT,
   PRIMARY KEY (charge_id, participant_id)
 );
@@ -131,35 +131,13 @@ CREATE TABLE departure_statements (
   UNIQUE (departure_id, review_token)
 );
 
-CREATE TRIGGER departures_insert_guard BEFORE INSERT ON departures
-WHEN NEW.version <> 1 OR NEW.cancelled_at IS NOT NULL OR NEW.access_ended_at IS NOT NULL
-  OR NEW.opened_by IS NOT (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
-  OR NOT EXISTS (
-    SELECT 1 FROM participants p
-    WHERE p.id = NEW.participant_id AND p.household_id = NEW.household_id
-      AND p.user_id IS NOT NULL AND p.joined_at = NEW.member_since
-  )
-BEGIN
-  SELECT RAISE(ABORT, 'departure_changed');
-END;
-
+-- Opening or correcting a date, closing a charge and issuing a statement each have
+-- one conditional writer. It checks the actor, current stay and version in its D1 batch.
+-- Every departure has an opening event whose foreign key prevents deleting its parent.
 CREATE TRIGGER departures_identity_immutable
 BEFORE UPDATE OF id, household_id, participant_id, member_since, opened_by, opened_at ON departures
 BEGIN
   SELECT RAISE(ABORT, 'departure identity cannot change');
-END;
-
-CREATE TRIGGER departures_update_guard
-BEFORE UPDATE OF departure_on, version, cancelled_at, cancelled_by ON departures
-WHEN OLD.cancelled_at IS NOT NULL OR NEW.version <> OLD.version + 1
-  OR NOT EXISTS (SELECT 1 FROM expense_history_actor WHERE singleton = 1)
-BEGIN
-  SELECT RAISE(ABORT, 'departure_changed');
-END;
-
-CREATE TRIGGER departures_no_delete BEFORE DELETE ON departures
-BEGIN
-  SELECT RAISE(ABORT, 'departures are never deleted');
 END;
 
 CREATE TRIGGER departure_events_no_update BEFORE UPDATE ON departure_events
@@ -206,14 +184,6 @@ END;
 CREATE TRIGGER departure_charges_no_delete BEFORE DELETE ON departure_charges
 BEGIN
   SELECT RAISE(ABORT, 'proposals are never deleted');
-END;
-
-CREATE TRIGGER departure_charges_close_guard
-BEFORE UPDATE OF closed_at, closed_by, close_reason ON departure_charges
-WHEN OLD.closed_at IS NOT NULL OR OLD.applied_at IS NOT NULL
-  OR NEW.closed_by IS NOT (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
-BEGIN
-  SELECT RAISE(ABORT, 'departure_changed');
 END;
 
 -- Parts arrive with their proposal, before anyone agrees.
@@ -292,15 +262,6 @@ WHEN OLD.applied_at IS NOT NULL OR OLD.closed_at IS NOT NULL OR NEW.applied_at I
       ON s.expense_id = NEW.expense_id AND s.participant_id = p.participant_id
     WHERE p.charge_id = NEW.id AND (s.share_amount_minor IS NOT p.amount_minor
       OR s.paid_to_participant_id IS NOT NULLIF(NEW.creditor_id, p.participant_id))
-  )
-BEGIN
-  SELECT RAISE(ABORT, 'departure_changed');
-END;
-
-CREATE TRIGGER departure_statements_insert_guard BEFORE INSERT ON departure_statements
-WHEN NEW.issued_by IS NOT (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
-  OR NOT EXISTS (
-    SELECT 1 FROM departures d WHERE d.id = NEW.departure_id AND d.cancelled_at IS NULL
   )
 BEGIN
   SELECT RAISE(ABORT, 'departure_changed');

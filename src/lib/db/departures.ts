@@ -187,6 +187,8 @@ export function setDepartureDay(
 					.prepare(
 						`UPDATE departures SET departure_on = ?1, version = version + 1, updated_at = ?2
 						 WHERE id = ?3 AND version = ?4 AND cancelled_at IS NULL
+						   AND EXISTS (SELECT 1 FROM participants p WHERE p.id=departures.participant_id
+						     AND p.household_id=departures.household_id AND p.joined_at=departures.member_since)
 						   AND ${mayManage(actor, "departures.participant_id")} RETURNING id`,
 					)
 					.bind(input.departureOn, at, id, input.version)
@@ -196,7 +198,8 @@ export function setDepartureDay(
 						 (id, household_id, participant_id, member_since, departure_on, opened_by, opened_at, updated_at)
 						 SELECT ?1, ?2, p.id, p.joined_at, ?3, a.participant_id, ?4, ?4
 						 FROM participants p JOIN expense_history_actor a ON a.singleton = 1
-						 WHERE p.id = ?5 AND p.joined_at = ?6 AND ${mayManage(actor, "p.id")} RETURNING id`,
+						 WHERE p.id = ?5 AND p.household_id = ?2 AND p.user_id IS NOT NULL
+						   AND p.joined_at = ?6 AND ${mayManage(actor, "p.id")} RETURNING id`,
 					)
 					.bind(id, actor.householdId, input.departureOn, at, input.participantId, person.joinedAt);
 		try {
