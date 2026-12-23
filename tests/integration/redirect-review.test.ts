@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as publish } from "@/app/api/expense-drafts/[id]/publish/route";
+import { POST as confirm } from "@/app/api/settlements/[id]/payment/route";
 import { POST as record } from "@/app/api/transfers/route";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { createExpense } from "@/lib/db/expenses";
+import { getRedirectReview } from "@/lib/db/redirect-payment";
+import { pendingRedirect } from "@/lib/db/settlements";
 import { attachTransferProof } from "@/lib/db/transfer-history";
 import { applyTransfer, previewTransferApplication, voidTransfer } from "@/lib/db/transfers";
 import {
@@ -107,6 +110,39 @@ describe("reviewing a pending redirected payment", () => {
 		path = [first.shareId, (await owe(original, recipient)).shareId];
 	});
 	afterEach(async () => bindings.dispose());
+
+	it("lets the payer resolve an already signed chain even when proposals are unavailable", async () => {
+		const id = await approve();
+		expect(await getRedirectReview(original, id)).toBeNull();
+		const review = await getRedirectReview(payer, id);
+		const url = `https://expenses.example/api/settlements/${id}/payment`;
+		const submit = () =>
+			confirm(
+				new Request(url, {
+					method: "POST",
+					body: JSON.stringify({
+						resolution: "applied",
+						token: review!.token,
+						paidOn: "2026-07-18",
+					}),
+				}),
+				{ params: Promise.resolve({ id }) },
+			);
+		for (const replayed of [false, true]) {
+			const response = await submit();
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ id, replayed });
+		}
+		expect(await pendingRedirect(payer)).toBeNull();
+		expect(
+			await bindings.database
+				.prepare("SELECT settled_minor FROM reimbursement_totals")
+				.first("settled_minor"),
+		).toBe(2000);
+		expect((await recordReimbursementTool(exact, undefined, payer)).structuredContent).toMatchObject({
+			payment: { amountMinor: 500 },
+		});
+	});
 
 	it("keeps a redirected payment private after correction while the shared debt stays visible", async () => {
 		const db = bindings.database;

@@ -68,5 +68,11 @@ Un pago guardado sin aplicar nunca se descuenta automáticamente de otros gastos
 Antes de migrar, guarda un nuevo marcador de Time Travel. Actualiza primero la versión que
 muestra estos pagos. Mientras nadie haya propuesto uno, la versión anterior puede seguir
 registrando compensaciones. Una vez habilitados los pagos por acuerdo, vuelve solo a una
-versión compatible con su historial y sus restricciones. Si queda un pago por revisar,
-recupera la versión que permite confirmar el resultado antes de registrar otro.
+versión que permita revisar los pagos pendientes. Aunque no esté disponible proponer ni
+aceptar otros acuerdos de pago, quien iba a transferir puede confirmar el envío, identificar
+el pago existente o cerrar el acuerdo si no envió el dinero.
+
+Las aceptaciones individuales determinan cuándo se puede confirmar un pago. La columna
+`ultima_aceptacion` de la exportación indica la hora más reciente de esas respuestas y queda
+vacía mientras falte alguna. El orden en que el servidor recibió las solicitudes no influye
+en el resultado.

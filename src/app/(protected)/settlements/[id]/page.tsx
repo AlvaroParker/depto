@@ -14,6 +14,9 @@ import {
 	RedirectSummary,
 } from "@/components/settlements/agreement-history";
 import { AgreementNotice } from "@/components/settlements/agreement-notice";
+import { RedirectPayment } from "@/components/settlements/redirect-payment";
+import { getRedirectReview } from "@/lib/db/redirect-payment";
+import { santiagoDate } from "@/lib/util/calendar";
 import {
 	listNames,
 	participantNames,
@@ -60,6 +63,8 @@ export default async function AgreementPage({
 	const reversal = a.kind === "reversal";
 	const related = a.reversesId ?? a.reversalId;
 	const open = !a.appliedAt && !a.closedAt;
+	const needsPayment = open && !reversal && !!a.approvedAt;
+	const review = needsPayment && a.payerId === me ? await getRedirectReview(actor, id) : null;
 	const stale = isStale(a);
 	const money = formatMoney(a.amountMinor);
 	const applies = reversal ? "deshará" : "aplicará";
@@ -102,13 +107,19 @@ export default async function AgreementPage({
 	// A query string can request focus, but only the current membership's saved action
 	// can produce a confirmation, including after someone else's later response.
 	const recorded =
-		a.closedBy === me && a.closeReason
-			? `Tú ${CLOSED[a.closeReason][1]} la propuesta. Ningún saldo cambió.`
-			: a.agreedAt
-				? a.proposedBy === me
-					? "Propusiste y aceptaste este acuerdo."
-					: "Tu aceptación quedó registrada."
-				: null;
+		a.payerId === me && !reversal && a.paymentDecision
+			? a.paymentDecision === "applied"
+				? "Pago registrado y aplicado."
+				: a.paymentDecision === "unapplied"
+					? "Transferencia registrada sin aplicar."
+					: "Acuerdo cerrado sin registrar otra transferencia."
+			: a.closedBy === me && a.closeReason
+				? `Tú ${CLOSED[a.closeReason][1]} la propuesta. Ningún saldo cambió.`
+				: a.agreedAt
+					? a.proposedBy === me
+						? "Propusiste y aceptaste este acuerdo."
+						: "Tu aceptación quedó registrada."
+					: null;
 	const notice = aviso === "guardado" || aviso === "repetido" ? recorded : null;
 
 	return (
@@ -179,6 +190,16 @@ export default async function AgreementPage({
 				<p>
 					Los pagos reales se conservaron al revertir el acuerdo el {formatDateTime(a.reversedAt)}
 				</p>
+			)}
+			{review && a.recipientId && (
+				<RedirectPayment
+					id={a.id}
+					amountMinor={a.amountMinor}
+					recipient={who(a.recipientId)}
+					review={review}
+					terms={terms}
+					today={santiagoDate()}
+				/>
 			)}
 			{!a.payerId && (
 				<AgreementResponse

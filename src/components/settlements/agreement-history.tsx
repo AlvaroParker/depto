@@ -81,7 +81,7 @@ export function RedirectSummary({
 					Ningún saldo cambió.
 				</p>
 			)}
-			{open && (
+			{open && (reversal || !a.approvedAt) && (
 				<p className="text-ink-muted">
 					La revisión del acuerdo no está disponible por el momento.{" "}
 					{a.payerId === viewerId && !reversal ? "No repitas el pago." : ""}

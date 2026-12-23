@@ -18,21 +18,21 @@ export type Decision = "agree" | "withdraw" | "decline" | "close";
 const UNCERTAIN =
 	"No sabemos si tu respuesta llegó. Vuelve a intentarlo: no se registrará dos veces.";
 
-async function post(url: string, body: object): Promise<ApiResult<Saved>> {
+export async function post(url: string, body: object): Promise<ApiResult<Saved>> {
 	const result = await apiRequest<Saved>(url, { body: JSON.stringify(body), method: "POST" });
 	if (result.ok && (typeof result.val?.id !== "string" || !result.val.id))
 		return Err({ code: "INVALID_RESPONSE", message: UNCERTAIN });
 	return result;
 }
 
-const agreementUrl = ({ id, replayed }: Saved) =>
+export const agreementUrl = ({ id, replayed }: Saved) =>
 	`/settlements/${encodeURIComponent(id)}?aviso=${replayed ? "repetido" : "guardado"}`;
 
 /**
  * Sends one request at a time. A lost answer can be retried as is: the server recognizes it.
  * A refusal means nothing changed and the review cannot be sent. Closing it shows the current page.
  */
-function useAgreementRequest() {
+export function useAgreementRequest() {
 	const router = useRouter();
 	const [pending, startTransition] = useTransition();
 	const busy = useRef(false);
@@ -86,7 +86,7 @@ function useAgreementRequest() {
 	return { dismiss, failure, pending, reset: () => setFailure(null), send };
 }
 
-function ConfirmDialog({
+export function ConfirmDialog({
 	children,
 	confirmLabel,
 	description,
