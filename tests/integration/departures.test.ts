@@ -691,14 +691,38 @@ describe("departures", () => {
 		expect(account.people.map((p) => p.id)).not.toContain(BETO.participantId);
 		expect(account.charges[0]).toMatchObject({
 			creditorId: BETO.participantId,
-			counterparty: { id: BETO.participantId, name: "Beto" },
+			counterparties: [{ id: BETO.participantId, name: "Beto" }],
 		});
 		expect(
 			(await proposeCharge(actor, departure.id, { ...proposal, requestKey: "another" })).unwrap()
 				.kind,
 		).toBe("invalid");
 		const current = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
-		expect((await reviewed(actor, current)).snapshot.charges[0].counterparty?.name).toBe("Beto");
+		expect(
+			(await reviewed(actor, current)).snapshot.charges[0].counterparties?.map((p) => p.name),
+		).toEqual(["Beto"]);
+	});
+
+	it("identifies each person reimbursing a former payer only within that bill", async () => {
+		const departure = await depart();
+		await leave();
+		const actor = await former();
+		const proposal = { ...juneBill("own"), creditorId: SOL.participantId };
+		expect((await proposeCharge(ANA, departure.id, proposal)).unwrap().kind).toBe("done");
+		const account = await accountsOf(actor);
+		expect(account.people.map((p) => p.id)).toEqual([SOL.participantId]);
+		const charge = account.charges[0];
+		expect(charge.parts.map((p) => p.amountMinor)).toEqual([4000, 13000, 13000]);
+		expect(charge.counterparties?.map((p) => p.name)).toEqual(["Ana", "Beto"]);
+		expect(charge.otherParts.count).toBe(0);
+		const current = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		expect((await reviewed(actor, current)).snapshot.charges[0].counterparties).toEqual(
+			charge.counterparties,
+		);
+		expect(
+			(await proposeCharge(actor, departure.id, { ...proposal, requestKey: "fresh" })).unwrap()
+				.kind,
+		).toBe("invalid");
 	});
 
 	it("needs a new agreement after the day, the terms, or the decision change", async () => {

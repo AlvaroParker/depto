@@ -352,21 +352,20 @@ function assembleAccounts(
 			// A signer must see who will pay them or whom they will owe. Keep
 			// that identity on this proposal only. Other bill shares stay grouped.
 			const own = parts.find((p) => p.participantId === participantId);
-			const directId = !own
-				? null
-				: row.creditorId !== participantId
-					? row.creditorId
-					: row.kind === "adjustment"
-						? parts.find((p) => p.amountMinor > 0)?.participantId
-						: null;
-			const visible = (id: string) => known.has(id) || id === directId;
+			const direct = new Set<string>();
+			if (own && row.creditorId) {
+				if (row.creditorId === participantId) {
+					for (const p of parts) if (p.amountMinor > 0) direct.add(p.participantId);
+				} else if (own.amountMinor > 0) direct.add(row.creditorId);
+			}
+			const counterparties = [...direct]
+				.filter((id) => !known.has(id))
+				.map((id) => ({ id, name: names.get(id) ?? "Otra persona" }));
+			const visible = (id: string) => known.has(id) || direct.has(id);
 			const others = parts.filter((part) => !visible(part.participantId));
 			return {
 				...row,
-				...(directId &&
-					!known.has(directId) && {
-						counterparty: { id: directId, name: names.get(directId) ?? "Otra persona" },
-					}),
+				...(counterparties.length && { counterparties }),
 				proposedBy: row.proposedBy && known.has(row.proposedBy) ? row.proposedBy : null,
 				creditorId: row.creditorId && visible(row.creditorId) ? row.creditorId : null,
 				otherParts: {

@@ -144,8 +144,9 @@ se puede guardar otro estado. Deshacer un acuerdo no modifica las copias anterio
 - Los [acuerdos entre varias personas](#acuerdos-entre-varias-personas) en que participa.
 
 No muestra otros gastos, recibos, deudas entre otras personas, datos bancarios ni información de la
-casa. Al decidir sobre una propuesta se ve a quién se le pagaría o quién pagaría el ajuste.
-Ese nombre solo sirve para revisar esa propuesta. No habilita nuevos ajustes ni revela su parte en
+casa. Al decidir sobre una propuesta se ve a quién se le pagaría. Si ya pagaste la cuenta, ves quiénes
+te reembolsarían y cuánto corresponde a cada persona. Estos nombres solo sirven para revisar esa
+propuesta. No habilitan nuevos ajustes ni revelan las partes de esas personas en
 otras cuentas. Las demás personas sin montos compartidos aparecen agrupadas. No hay acceso por MCP
 ni con aplicaciones conectadas.
 

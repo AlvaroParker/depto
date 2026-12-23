@@ -281,8 +281,8 @@ export interface ChargePart {
 }
 
 export interface DepartureCharge {
-	/** A direct party needed for this decision only. Does not expand the former member's contacts. */
-	counterparty?: { id: string; name: string };
+	/** Parties to this decision only. These names do not expand the former member's contacts. */
+	counterparties?: { id: string; name: string }[];
 	creditorId: string | null;
 	daysPresent: number | null;
 	daysTotal: number | null;

@@ -166,8 +166,8 @@ function Charge({
 	waiting: boolean;
 }) {
 	const { error, pending, run } = useRequest();
-	const names = charge.counterparty
-		? { ...contacts, people: [...contacts.people, charge.counterparty] }
+	const names = charge.counterparties
+		? { ...contacts, people: [...contacts.people, ...charge.counterparties] }
 		: contacts;
 	const { creditorId, otherParts, parts, state, totalMinor } = charge;
 	const open = state === "proposed" || state === "outdated" || state === "expected";
@@ -269,7 +269,8 @@ function Charge({
 					{charge.kind === "bill" && creditorId && (state === "proposed" || state === "applied") ? (
 						<li className="border-line mt-1 flex items-baseline justify-between gap-4 border-t pt-2 font-semibold">
 							<span className="min-w-0 [overflow-wrap:anywhere]">
-								Reembolso para {creditorId === names.viewerId ? "ti" : nameOf(names, creditorId)}
+								{state === "applied" ? "Reembolso acordado para " : "Reembolso para "}
+								{creditorId === names.viewerId ? "ti" : nameOf(names, creditorId)}
 							</span>
 							<span className="shrink-0 whitespace-nowrap">{money(owedMinor)}</span>
 						</li>
@@ -299,7 +300,7 @@ function Charge({
 						</Button>
 					) : null}
 					{/* Someone outside cannot name, or include, people they never shared an amount with. */}
-					{onCorrect && !otherParts.count && !charge.counterparty ? (
+					{onCorrect && !otherParts.count && !charge.counterparties?.length ? (
 						<Button disabled={pending} onClick={onCorrect} variant="secondary">
 							{state === "expected"
 								? "Agregar el total"

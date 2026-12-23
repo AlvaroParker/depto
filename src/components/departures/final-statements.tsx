@@ -21,7 +21,7 @@ import type {
 } from "@/lib/types/departure";
 import { formatExpenseDate as date, formatMoney as money } from "@/lib/util/format";
 import { santiagoDay } from "@/lib/util/monthly-statement";
-import { joinNames } from "@/lib/util/departure";
+import { joinNames, reimbursement } from "@/lib/util/departure";
 
 interface FinalStatementsProps {
 	accounts: DepartureAccounts;
@@ -347,27 +347,49 @@ function chargeDay(charge: DepartureCharge): string {
 	return `Propuesta el ${date(santiagoDay(charge.proposedAt))}`;
 }
 
-/** Separate consumption from what the person would pay or receive. */
-function savedReimbursement(
-	charge: DepartureCharge,
-	snapshot: FinalStatementSnapshot,
-	names: Names,
-) {
+/** The signed amounts explain the original split. Only debt lines say what was still unpaid. */
+function SavedReimbursement({
+	charge,
+	snapshot,
+	names,
+}: {
+	charge: DepartureCharge;
+	snapshot: FinalStatementSnapshot;
+	names: Names;
+}) {
+	const { creditorId, parts, state } = charge;
+	if (!creditorId || state === "outdated" || !parts.length) return null;
 	const subject = snapshot.participantId;
-	const share = charge.parts.find((p) => p.participantId === subject);
-	if (!share || charge.totalMinor === null || !charge.creditorId) return null;
-	const receives = charge.creditorId === subject;
-	if (receives && charge.kind === "bill")
-		return { label: "Por recibir", amount: money(charge.totalMinor - share.amountMinor) };
-	const otherId = receives
-		? charge.parts.find((p) => p.participantId !== subject)?.participantId
-		: charge.creditorId;
-	if (!otherId) return null;
-	const other = charge.counterparty?.name ?? savedName(snapshot, names, otherId);
-	return {
-		label: receives ? `De ${other}` : `A ${other}`,
-		amount: money(receives ? charge.totalMinor : share.amountMinor),
-	};
+	const receives = creditorId === subject;
+	const { debts, totalMinor } = reimbursement(
+		receives ? parts : parts.filter((p) => p.participantId === subject),
+		creditorId,
+	);
+	if (!debts.length) return null;
+	const label = (id: string) =>
+		charge.counterparties?.find((p) => p.id === id)?.name ?? savedName(snapshot, names, id);
+	const applied = state === "applied";
+	const pending = snapshot.lines
+		.filter((l) => l.chargeId === charge.id)
+		.reduce((sum, l) => sum + l.remainingMinor, 0);
+	return (
+		<>
+			<Part
+				label={applied ? "Reembolso acordado" : "Reembolso propuesto"}
+				amount={money(totalMinor)}
+				className="font-semibold"
+			/>
+			{debts.map(({ participantId, amountMinor }) => (
+				<Part
+					key={participantId}
+					label={receives ? `De ${label(participantId)}` : `A ${label(creditorId)}`}
+					amount={money(amountMinor)}
+					className="text-ink-muted pl-3"
+				/>
+			))}
+			{applied && <Part label="Pendiente al guardar" amount={money(pending)} />}
+		</>
+	);
 }
 
 /** Bills and adjustments of the departure as they stood. Only agreed ones had become expenses. */
@@ -385,7 +407,6 @@ function SavedCharges({ names, snapshot }: { names: Names; snapshot: FinalStatem
 				{charges.map((charge) => {
 					const state = chargeStates[charge.state];
 					const share = charge.parts.find((p) => p.participantId === snapshot.participantId);
-					const reimbursement = savedReimbursement(charge, snapshot, names);
 					return (
 						<li className="py-3" key={charge.id}>
 							<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -406,7 +427,7 @@ function SavedCharges({ names, snapshot }: { names: Names; snapshot: FinalStatem
 										amount={share ? money(share.amountMinor) : "Sin definir"}
 									/>
 								)}
-								{reimbursement && <Part {...reimbursement} className="font-semibold" />}
+								<SavedReimbursement charge={charge} names={names} snapshot={snapshot} />
 							</dl>
 						</li>
 					);

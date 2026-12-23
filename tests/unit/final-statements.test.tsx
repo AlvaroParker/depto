@@ -112,7 +112,20 @@ const snapshot = {
 	agreements: [],
 	charges: [
 		bill,
-		{ ...bill, id: "gas", label: "Gas del mes", creditorId: "camila" },
+		{
+			...bill,
+			id: "gas",
+			label: "Gas del mes",
+			creditorId: "camila",
+			state: "applied",
+			expenseId: "settled",
+			parts: [
+				...bill.parts,
+				{ participantId: "beto", amountMinor: 13833, agreedAt: bill.proposedAt },
+			].map((p) => ({ ...p, agreedAt: bill.proposedAt })),
+			counterparties: [{ id: "beto", name: "Beto" }],
+			otherParts: { count: 0, amountMinor: 0, pending: 0 },
+		},
 		{
 			...bill,
 			id: "luz",
@@ -249,7 +262,11 @@ describe("a saved final statement", () => {
 		expect(water.textContent).toContain("1 ene 2027");
 		expect(within(water).getByText("A Alvaro").nextSibling?.textContent).toBe("$3.333");
 		const gas = screen.getByText("Gas del mes").closest("li")!;
-		expect(within(gas).getByText("Por recibir").nextSibling?.textContent).toBe("$27.667");
+		expect(within(gas).getByText("Reembolso acordado").nextSibling?.textContent).toBe("$27.667");
+		expect(within(gas).getByText("De Beto").nextSibling?.textContent).toBe("$13.833");
+		expect(within(gas).getByText("De Alvaro").nextSibling?.textContent).toBe("$13.834");
+		expect(within(gas).getByText("Pendiente al guardar").nextSibling?.textContent).toBe("$0");
+		expect(within(gas).queryByText("Por recibir")).toBeNull();
 		const light = screen.getByText("Luz de diciembre").closest("li")!;
 		expect(within(light).getByText("Por llegar")).toBeTruthy();
 		expect(within(light).getByText("Tu parte").nextSibling?.textContent).toBe("Sin definir");
