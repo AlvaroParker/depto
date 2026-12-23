@@ -4,6 +4,7 @@ import type { Result } from "ts-results";
 import {
 	calculateSettlementPlan,
 	type SettlementObligation,
+	type SettlementPath,
 	type SettlementPlan,
 } from "@/lib/settlement-plan";
 import type { MemberActor } from "@/lib/types/actor";
@@ -14,6 +15,7 @@ import { activeMembershipSql } from "./membership-sql";
 import { type DbError, safeDbCall } from "./safe-db-call";
 import { paymentCreditsStatement } from "./transfer-history";
 import { type Agreement, agreementsStatement } from "./settlements";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 
 export interface SimulationDebt extends SettlementObligation {
 	expenseName: string;
@@ -23,14 +25,25 @@ export interface SimulationDebt extends SettlementObligation {
 
 export interface SettlementSimulation {
 	agreements: Agreement[];
+	memberSince: Map<string, string | null>;
 	names: Map<string, string>;
 	debts: SimulationDebt[];
 	credits: { creditorId: string; amountMinor: number }[];
-	plan: SettlementPlan | null;
+	plan: (Omit<SettlementPlan, "offsets"> & { offsets: OffsetOffer[] }) | null;
 	problems: ("currency" | "creditor" | "membership")[];
 }
 
-type Member = Participant & { active: number; eligible: number; viewer: number };
+type Member = Participant & {
+	active: number;
+	eligible: number;
+	viewer: number;
+	joinedAt: string | null;
+};
+interface OffsetOffer extends SettlementPath {
+	token?: string;
+	blocked?: boolean;
+	agreementId?: string;
+}
 
 /** Keep the complete set of debts. Omitting an ineligible share would change the net plan. */
 export function getSettlementSimulation(
@@ -41,7 +54,7 @@ export function getSettlementSimulation(
 		const [roster, pending, credit, agreements] = await db.batch([
 			db
 				.prepare(
-					`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active,
+					`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active, p.joined_at AS joinedAt,
 				        (${activeMembershipSql("p")}) AS eligible,
 				        (p.id = ?2 AND p.user_id = ?3) AS viewer
 				 FROM participants p WHERE p.household_id = ?1 ORDER BY p.sort_order`,
@@ -53,6 +66,7 @@ export function getSettlementSimulation(
 				        e.expense_date AS expenseDate, e.version AS expenseVersion, e.currency,
 				        s.id AS shareId, s.participant_id AS debtorId, s.paid_to_participant_id AS creditorId,
 				        s.remaining_minor AS remainingMinor,
+				        (SELECT c.uncovered_minor FROM expense_share_coverage c WHERE c.share_id=s.id) AS uncovered,
 				        (s.paid_to_participant_id IS NOT e.paid_by_participant_id
 				         OR s.participant_id = e.paid_by_participant_id OR EXISTS (
 				           SELECT 1 FROM reimbursement_allocations a JOIN reimbursements r ON r.id=a.reimbursement_id
@@ -71,29 +85,59 @@ export function getSettlementSimulation(
 
 		const members = roster.results as Member[];
 		if (!members.some((person) => person.viewer && person.eligible)) return null;
-		const eligible = new Set(members.filter((p) => p.eligible).map((p) => p.id));
+		const eligible = new Map(members.filter((p) => p.eligible).map((p) => [p.id, p.joinedAt]));
 		const names = participantNames(members.map((p) => ({ ...p, active: Boolean(p.active) })));
 		const problems = new Set<SettlementSimulation["problems"][number]>();
-		const debts = (pending.results as (SimulationDebt & { conflict: number })[]).map(
-			({ conflict, ...debt }) => {
-				if (debt.currency !== "CLP") problems.add("currency");
-				if (conflict) problems.add("creditor");
-				if (!eligible.has(debt.debtorId) || !eligible.has(debt.creditorId))
-					problems.add("membership");
-				return debt;
-			},
-		);
+		const unverified = new Set<string>();
+		const debts = (
+			pending.results as (SimulationDebt & { conflict: number; uncovered: number })[]
+		).map(({ conflict, uncovered, ...debt }) => {
+			if (uncovered !== 0) unverified.add(debt.shareId);
+			if (debt.currency !== "CLP") problems.add("currency");
+			if (conflict) problems.add("creditor");
+			if (!eligible.has(debt.debtorId) || !eligible.has(debt.creditorId))
+				problems.add("membership");
+			return debt;
+		});
 		// Applied credit already reduced remaining_minor. Only the sender sees their unused credit.
 		const credits = (credit.results as { id: string; amountMinor: number }[]).map(
 			({ id, amountMinor }) => ({ creditorId: id, amountMinor }),
 		);
+		const history = agreements.results as Agreement[];
+		const plan = problems.size ? null : calculateSettlementPlan(debts);
+		const byId = new Map(debts.map((d) => [d.shareId, d]));
+		const open = new Map(
+			history
+				.filter((a) => !a.closedAt && !a.appliedAt && !a.blocker)
+				.map((a) => [a.requestHash, a.id]),
+		);
+		const offsets = await Promise.all(
+			(plan?.offsets ?? []).map(async (path): Promise<OffsetOffer> => {
+				if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
+				if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: true };
+				// Consent covers this exact path. A corrected expense or a new membership
+				// must be reviewed even when the total number of pesos didn't change.
+				const token = await sha256Base64Url(
+					JSON.stringify([
+						"offset",
+						actor.householdId,
+						path.amountMinor,
+						path.shareIds.map((id) => byId.get(id)),
+						path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id), names.get(id)]),
+					]),
+				);
+				const agreementId = open.get(token);
+				return agreementId ? { ...path, agreementId } : { ...path, token };
+			}),
+		);
 		return {
-			agreements: agreements.results as Agreement[],
+			agreements: history,
+			memberSince: eligible,
 			names,
 			debts,
 			credits,
 			problems: [...problems],
-			plan: problems.size ? null : calculateSettlementPlan(debts),
+			plan: plan ? { ...plan, offsets } : null,
 		};
 	});
 }

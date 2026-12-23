@@ -2,12 +2,14 @@ import "server-only";
 
 import type { MemberActor } from "@/lib/types/actor";
 import { getDatabase } from "./bindings";
-import { activeParticipantIdSql } from "./membership-sql";
+import { activeParticipantIdSql, activeMembershipSql } from "./membership-sql";
 import { participantNamesStatement, participantRoster } from "./participants";
 import { safeDbCall } from "./safe-db-call";
+import { sha256Base64Url } from "@/lib/oauth/crypto";
 
 export interface Agreement {
 	id: string;
+	requestHash: string;
 	kind: "offset" | "reversal";
 	reversesId: string | null;
 	reversalId: string | null;
@@ -38,6 +40,8 @@ export interface AgreementLine {
 export interface AgreementParticipant {
 	participantId: string;
 	agreedAt: string | null;
+	joinedAt: string | null;
+	active: number;
 }
 
 // The agreement page is for signatories only. Admins can also export the full household history.
@@ -46,7 +50,7 @@ const visible = `FROM settlements a
 	WHERE a.household_id=?1 AND me.participant_id=?2
 	  AND me.participant_id=(${activeParticipantIdSql("?1", "?3")})`;
 
-const agreements = `SELECT a.id, a.kind, a.reverses_id AS reversesId, a.proposed_by AS proposedBy,
+const agreements = `SELECT a.id, a.kind,a.request_hash AS requestHash, a.reverses_id AS reversesId, a.proposed_by AS proposedBy,
 	a.proposed_at AS proposedAt, a.applied_at AS appliedAt, a.reversed_at AS reversedAt,
 	a.closed_by AS closedBy, a.closed_at AS closedAt, a.close_reason AS closeReason,
 	me.agreed_at AS agreedAt, (SELECT id FROM settlements r
@@ -73,9 +77,10 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 			db.prepare(`${agreements} AND a.id=?4`).bind(...params),
 			db
 				.prepare(
-					`SELECT participant_id AS participantId, agreed_at AS agreedAt
-				FROM settlement_participants WHERE settlement_id IN
-				(SELECT a.id ${visible} AND a.id=?4) ORDER BY participant_id`,
+					`SELECT sp.participant_id AS participantId, sp.agreed_at AS agreedAt,
+					p.joined_at AS joinedAt, (${activeMembershipSql("p")}) AS active
+				FROM settlement_participants sp JOIN participants p ON p.id=sp.participant_id
+				WHERE sp.settlement_id IN (SELECT a.id ${visible} AND a.id=?4) ORDER BY sp.participant_id`,
 				)
 				.bind(...params),
 			db
@@ -91,11 +96,31 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 			participantNamesStatement(db, actor.householdId),
 		]);
 		if (!summary.results.length) return null;
+		const agreement = summary.results[0] as Agreement;
+		const signers = participants.results as AgreementParticipant[];
+		const names = participantRoster(people).participants;
+		// Undo only restores the original adjustment. Later payments stay in place.
+		const reversalToken =
+			agreement.kind === "offset" &&
+			agreement.appliedAt &&
+			!agreement.reversedAt &&
+			!agreement.reversalId &&
+			signers.every((p) => p.active)
+				? await sha256Base64Url(
+						JSON.stringify([
+							"reversal",
+							actor.householdId,
+							id,
+							signers.map((p) => [p.participantId, p.joinedAt, names.get(p.participantId)]),
+						]),
+					)
+				: undefined;
 		return {
-			agreement: summary.results[0] as Agreement,
-			participants: participants.results as AgreementParticipant[],
+			agreement,
+			participants: signers,
 			lines: lines.results as AgreementLine[],
-			names: participantRoster(people).participants,
+			names,
+			reversalToken,
 		};
 	});
 }
