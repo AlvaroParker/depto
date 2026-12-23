@@ -7,8 +7,10 @@ import {
 import { configureExpectation, ExpectationInput } from "@/lib/db/expected-expenses";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
+import { endHouseholdMembership } from "@/lib/db/households";
 import { createGrantAndAuthorizationCode, createOAuthClient } from "@/lib/db/oauth";
 import { changeSplitPreset } from "@/lib/db/split-presets";
+import { updateOwnProfile } from "@/lib/db/users";
 import { prepareBillExpense } from "@/lib/services/bill-expenses";
 import { publishDraftForActor, saveDraftForActor } from "@/lib/services/expense-drafts";
 import type { OAuthActor } from "@/lib/types/actor";
@@ -36,6 +38,24 @@ const input = {
 const month = "2027-01";
 const bill = async () => (await listHouseholdBills(home, month, db)).unwrap().bills[0];
 const pending = async () => (await listBillObservations(reviewer, month, db)).unwrap().items;
+
+async function applyNotice(
+	target: MonthlyBill,
+	observationId: string,
+	acknowledgePrevious?: Pick<MonthlyBill, "month" | "ruleId">,
+) {
+	const { month, ruleId, revision } = target;
+	const review = {
+		action: "apply" as const,
+		month,
+		ruleId,
+		revision,
+		observationId,
+		acknowledgePrevious,
+		replaceInvoice: target.actualAmountMinor !== null,
+	};
+	return (await changeHouseholdBill(reviewer, review, db)).unwrap();
+}
 
 async function grant(
 	clientId: string,
@@ -99,7 +119,7 @@ beforeEach(async () => {
 	await applyMigrations(db, files.slice(0, index));
 	await insertTestHousehold(db, home, "Casa", "");
 	await insertTestUser(db, { id: "ana", displayName: "Ana", participantId: "p1" });
-	await insertTestUser(db, { id: "bea", participantId: "p2" });
+	await insertTestUser(db, { id: "bea", displayName: "Bea", participantId: "p2" });
 	actor = await grant(await client());
 	const rule = ExpectationInput.parse({
 		id: "agua",
@@ -124,6 +144,82 @@ beforeEach(async () => {
 	expect(await bill()).toEqual(paid);
 });
 afterEach(async () => bindings.dispose());
+
+it("keeps each household's participant names for pending and applied notices after departure", async () => {
+	await insertTestUser(db, { id: "cam", participantId: "p3", role: "admin" });
+	await insertTestHousehold(db, "other", "Otra", "other-");
+	const { observationId } = (await recordBillObservation(actor, input, db)).unwrap()!;
+	expect(await applyNotice(await bill(), observationId)).toBe(true);
+	const correction = { ...input, version: 2 };
+	(await recordBillObservation(actor, correction, db)).unwrap();
+	for (const userId of ["ana", "bea"]) {
+		await prepareTestMembership(db, {
+			householdId: "other",
+			participantId: "other-" + userId,
+			userId,
+		}).run();
+		expect((await endHouseholdMembership(home, userId, db)).unwrap().kind).toBe("updated");
+		const profile = { username: userId, displayName: "Nueva " + userId };
+		expect((await updateOwnProfile(userId, profile, db)).unwrap()).toBe("updated");
+	}
+	const other = await grant(actor.clientId, "other", "other-ana");
+	(await recordBillObservation(other, input, db)).unwrap();
+	(await recordBillObservation(other, correction, db)).unwrap();
+	const current = { householdId: home, userId: "cam", participantId: "p3" };
+	const inbox = (await listBillObservations(current, month, db)).unwrap();
+	expect(inbox.items).toMatchObject([{ submitter: "Ana", previous: { month, ruleId: "agua" } }]);
+	expect(inbox.applied).toMatchObject([{ submitter: "Ana", reviewer: "Bea" }]);
+	expect((await listBillObservations(other, month, db)).unwrap().items).toMatchObject([
+		{ submitter: "Nueva ana", version: 2, previous: null },
+	]);
+});
+
+it("requires acknowledgement of the last applied rule and month, skipping dismissed corrections", async () => {
+	const nextMonth = "2027-02";
+	const send = async (version: number) => {
+		const notice = { ...input, month: nextMonth, version, amountMinor: version * 1000 };
+		return (await recordBillObservation(actor, notice, db)).unwrap()!;
+	};
+	const first = await send(1);
+	expect(await applyNotice(await bill(), first.observationId)).toBe(true);
+	const original = await bill();
+	const dismissed = await send(2);
+	expect((await dismissBillObservation(reviewer, dismissed.observationId, db)).unwrap()).toBe(true);
+	for (const id of ["agua", "otra"]) {
+		const rule = ExpectationInput.parse({
+			id,
+			label: "Nueva " + id,
+			merchantName: "Agua",
+			startMonth: month,
+		});
+		expect((await configureExpectation(home, rule, "ana", db)).unwrap()).toBe(id);
+	}
+	actor = await grant(actor.clientId);
+	const third = await send(3);
+	const read = async () => (await listHouseholdBills(home, nextMonth, db)).unwrap().bills;
+	const [water, other] = await read();
+	expect(await applyNotice(water, third.observationId)).toBe(false);
+	expect(await pending()).toMatchObject([{ previous: { month, ruleId: "agua", label: "Agua" } }]);
+	expect(await read()).toEqual([water, other]);
+	const previous = { month, ruleId: "agua" };
+	expect(await applyNotice(water, third.observationId, previous)).toBe(true);
+	expect(await send(3)).toEqual({ ...third, replayed: true });
+	expect(await applyNotice(water, third.observationId, previous)).toBe(false);
+	expect(await bill()).toEqual(original);
+	const fourth = await send(4);
+	expect(await pending()).toMatchObject([
+		{ previous: { month: nextMonth, ruleId: "agua", label: "Nueva agua" } },
+	]);
+	expect(await applyNotice(other, fourth.observationId)).toBe(false);
+	expect(await applyNotice(other, fourth.observationId, previous)).toBe(false);
+	const current = { month: nextMonth, ruleId: "agua" };
+	expect(await applyNotice(other, fourth.observationId, { ...current, ruleId: "otra" })).toBe(
+		false,
+	);
+	expect(await applyNotice(other, fourth.observationId, current)).toBe(true);
+	expect(await read()).toMatchObject([{ actualAmountMinor: 3000 }, { actualAmountMinor: 4000 }]);
+	expect(await pending()).toEqual([]);
+});
 
 it("reviews only the latest version once, against the exact monthly snapshot, preserving prior payments", async () => {
 	const first = (await recordBillObservation(actor, input, db)).unwrap()!;

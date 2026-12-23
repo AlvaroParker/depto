@@ -57,6 +57,11 @@ datos de la boleta son información enviada por esa aplicación. Compruébalos a
    adjunto se conserva. El detalle indica de dónde vino el último aviso usado y quién lo revisó.
    **Descartar aviso** pide confirmación y lo retira de la lista de toda la casa.
 
+Si ya se aplicó una versión de la misma boleta, la revisión muestra la última cuenta y el mes
+elegidos, aunque se haya descartado una corrección posterior. Para guardar en otra cuenta o mes
+debes confirmar que la boleta anterior quedará en su lugar y podría quedar duplicada. Si el
+destino también tiene una boleta, confirma por separado que quieres reemplazarla.
+
 Ni el envío ni la revisión crean gastos, cambian divisiones o saldos, pagan al proveedor o
 registran reembolsos. Una corrección necesita su propia revisión, incluso después de descartar
 el aviso original. No se descargan archivos ni se abren enlaces enviados por la aplicación.
@@ -148,9 +153,14 @@ hay que abrir la cuenta otra vez para obtener el enlace vigente.
   solo por proveedor, fecha y monto.
 - `listBillObservations(actor, month, db)` devuelve los pendientes de la casa y el último aviso
   aplicado por cuenta del mes. La vista `pending_bill_observations` solo incluye la versión más
-  reciente de cada origen si sigue sin revisar. Consulta siempre con el filtro de casa.
+  reciente de cada origen si sigue sin revisar. Consulta siempre con el filtro de casa. Los nombres
+  del remitente y de quien revisó el aviso provienen de sus participantes en esa casa, incluso
+  después de salir. En cada pendiente, `previous` indica la última aplicación del mismo origen
+  con el nombre guardado en la copia de la regla, o vale `null` si todavía no se aplicó.
   `PATCH /api/household-bills/observations` requiere sesión y acepta `observationId` y
   `action: "dismiss"`, o `action: "apply"` con `month`, `ruleId`, `revision` y `replaceInvoice`.
+  Para cambiar de mes o regla, envía en `acknowledgePrevious` el par `{ month, ruleId }` anterior
+  tras la confirmación. Si falta o no coincide, la operación devuelve 409 sin modificar las cuentas.
   Si alguien ya resolvió el aviso, llegó una corrección o cambió la cuenta, vuelve a leer tras
   el 409. La vinculación y la actualización del mes se guardan en la misma transacción.
 - Aceptar un aviso es una acción más sobre la cuenta. Si es la primera, guarda la copia de la

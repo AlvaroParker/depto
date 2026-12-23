@@ -76,6 +76,22 @@ export function recordBillObservation(
 	});
 }
 
+// Both the review and the conditional write compare against the last application of this
+// source, even across reconnects, intervening dismissals and changes to the suggested month.
+export const previousApplicationJoin = `LEFT JOIN bill_observations previous ON previous.id=(
+	SELECT h.id FROM bill_observations h
+	WHERE h.household_id=o.household_id AND h.submitted_by=o.submitted_by
+	AND h.client_id=o.client_id AND h.source_hash=o.source_hash
+	AND h.source_version<o.source_version AND h.period IS NOT NULL
+	ORDER BY h.source_version DESC LIMIT 1
+)`;
+
+type PendingRow = Omit<BillObservation, "previous"> & {
+	previousMonth: string | null;
+	previousRuleId: string | null;
+	previousLabel: string | null;
+};
+
 /** Review is global to the house. Only the latest applied notice per bill belongs to this period. */
 export function listBillObservations(actor: MemberActor, month: string, db = getDatabase()) {
 	return safeDbCall(async () => {
@@ -84,19 +100,25 @@ export function listBillObservations(actor: MemberActor, month: string, db = get
 				.prepare(
 					`SELECT o.id,o.source_version AS version,o.provider AS providerName,
 			o.reference,o.suggested_period AS month,o.amount_minor AS amountMinor,o.due_date AS dueDate,
-			o.received_at AS receivedAt,c.name AS clientName,u.display_name AS submitter
+			o.received_at AS receivedAt,c.name AS clientName,p.name AS submitter,
+			previous.period AS previousMonth,previous.rule_key AS previousRuleId,
+			json_extract(b.snapshot,'$.label') AS previousLabel
 			FROM pending_bill_observations o JOIN oauth_clients c ON c.id=o.client_id
-			JOIN app_users u ON u.id=o.submitted_by
+			JOIN participants p ON p.household_id=o.household_id AND p.user_id=o.submitted_by
+			${previousApplicationJoin}
+			LEFT JOIN household_bills b ON b.household_id=o.household_id
+				AND b.period=previous.period AND b.rule_key=previous.rule_key
 			WHERE o.household_id=?1 AND ?3 IN (${activeParticipantIdSql("?1", "?2")})
 			ORDER BY o.received_at,o.id LIMIT 21`,
 				)
 				.bind(actor.householdId, actor.userId, actor.participantId),
 			db
 				.prepare(
-					`SELECT o.rule_key AS ruleId,c.name AS clientName,u.display_name AS submitter,
-				r.display_name AS reviewer,o.amount_minor AS amountMinor,o.reviewed_at AS reviewedAt
+					`SELECT o.rule_key AS ruleId,c.name AS clientName,p.name AS submitter,
+				r.name AS reviewer,o.amount_minor AS amountMinor,o.reviewed_at AS reviewedAt
 				FROM bill_observations o JOIN oauth_clients c ON c.id=o.client_id
-				JOIN app_users u ON u.id=o.submitted_by JOIN app_users r ON r.id=o.reviewed_by
+				JOIN participants p ON p.household_id=o.household_id AND p.user_id=o.submitted_by
+				JOIN participants r ON r.household_id=o.household_id AND r.user_id=o.reviewed_by
 				WHERE o.household_id=?1 AND ?3 IN (${activeParticipantIdSql("?1", "?2")})
 				AND o.period=?4 AND o.id=(
 					SELECT id FROM bill_observations h WHERE h.household_id=?1 AND h.period=?4
@@ -106,7 +128,12 @@ export function listBillObservations(actor: MemberActor, month: string, db = get
 				.bind(actor.householdId, actor.userId, actor.participantId, month),
 		]);
 		return {
-			items: rows.results.slice(0, 20) as BillObservation[],
+			items: (rows.results.slice(0, 20) as PendingRow[]).map(
+				({ previousMonth: month, previousRuleId: ruleId, previousLabel: label, ...notice }) => ({
+					...notice,
+					previous: month && ruleId && label ? { month, ruleId, label } : null,
+				}),
+			),
 			more: rows.results.length > 20,
 			applied: history.results as AppliedNotice[],
 		} satisfies BillNoticesInbox;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ExpenseDateSchema } from "./expense";
-import { BillMonth, BillTarget } from "./household-bills";
+import { BillKey, BillMonth, BillTarget } from "./household-bills";
 
 const label = z
 	.string()
@@ -48,6 +48,7 @@ export const BillObservationReview = z.discriminatedUnion("action", [
 		action: z.literal("apply"),
 		observationId,
 		replaceInvoice: z.boolean(),
+		acknowledgePrevious: BillKey.strict().optional(),
 	}).strict(),
 ]);
 export type BillObservationReview = z.infer<typeof BillObservationReview>;
@@ -63,6 +64,7 @@ export interface BillObservation {
 	receivedAt: string;
 	clientName: string;
 	submitter: string;
+	previous: (z.infer<typeof BillKey> & { label: string }) | null;
 }
 
 export interface AppliedNotice {

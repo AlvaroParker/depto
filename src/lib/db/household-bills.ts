@@ -1,5 +1,6 @@
 import "server-only";
 import { getDatabase } from "./bindings";
+import { previousApplicationJoin } from "./bill-observations";
 import { dueRuleSql, expectedDueDate } from "./expected-expenses";
 import { activeMembershipSql, activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
@@ -453,6 +454,16 @@ export async function prepareBillChange(
 	};
 	const nextRevision = createId();
 	const now = new Date().toISOString();
+	const reviewJoin = review
+		? `JOIN pending_bill_observations o ON o.household_id=r.household_id AND o.id=?27
+ ${previousApplicationJoin}`
+		: "";
+	// Changing the target must acknowledge the actual prior association, independently of
+	// replacing an invoice already at the destination. The previous bill stays untouched.
+	const reviewGuard = review
+		? `AND (previous.id IS NULL OR (previous.period=?2 AND previous.rule_key=?3)
+ OR (previous.period=?29 AND previous.rule_key=?30))`
+		: "";
 	// Take the immutable values from the pending notice, never from the browser.
 	const write = db
 		.prepare(
@@ -463,8 +474,9 @@ export async function prepareBillChange(
  CASE WHEN ?20 THEN (SELECT COALESCE(MAX(h.id),0) FROM expense_history h WHERE h.expense_id=?9) ELSE ?25 END
  FROM expense_expectations r LEFT JOIN household_information_items i
  ON i.id=r.provider_id AND i.household_id=r.household_id AND i.archived_at IS NULL
- ${review ? "JOIN pending_bill_observations o ON o.household_id=r.household_id AND o.id=?27" : ""}
+ ${reviewJoin}
  WHERE r.household_id=?1 AND r.rule_key=?3
+ ${reviewGuard}
  AND ?28 IN (${activeParticipantIdSql("?1", "?15")})
  AND (?17 OR (r.updated_at=?18 AND i.updated_at IS ?19 AND (${divisionSql}) IS ?26))
  AND (?20=0 OR EXISTS(SELECT 1 FROM expenses WHERE household_id=?1 AND id=?9 AND deleted_at IS NULL
@@ -510,6 +522,9 @@ export async function prepareBillChange(
 			bill.division ? `${bill.division.presetId}:${bill.division.version}` : null,
 			review?.observationId ?? null,
 			actor.participantId,
+			...(review
+				? [review.acknowledgePrevious?.month ?? null, review.acknowledgePrevious?.ruleId ?? null]
+				: []),
 		);
 	if (!review) return [write];
 	// D1 batches are atomic. Only the winner of both checks can produce this revision.

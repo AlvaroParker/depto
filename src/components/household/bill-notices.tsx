@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -44,6 +44,15 @@ function Review({
 	const [discard, setDiscard] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<ApiError | null>(null);
+	const errorRef = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		if (error) errorRef.current?.focus();
+	}, [error]);
+	const { previous } = notice;
+	const differentTarget =
+		previous &&
+		selected &&
+		(previous.month !== selected.month || previous.ruleId !== selected.ruleId);
 	const bills =
 		month === inbox.month ? inbox.bills : remote?.month === month ? remote.bills : undefined;
 	const valid = BillMonth.safeParse(month).success;
@@ -93,7 +102,9 @@ function Review({
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (discard) void submit({ action: "dismiss", observationId: notice.id });
-					else if (selected)
+					else if (selected) {
+						if (differentTarget && !new FormData(event.currentTarget).has("acknowledgePrevious"))
+							return;
 						void submit({
 							action: "apply",
 							observationId: notice.id,
@@ -101,7 +112,11 @@ function Review({
 							ruleId: selected.ruleId,
 							revision: selected.revision,
 							replaceInvoice: selected.actualAmountMinor !== null,
+							acknowledgePrevious: differentTarget
+								? { month: previous.month, ruleId: previous.ruleId }
+								: undefined,
 						});
+					}
 				}}
 			>
 				<div className="border-line border-b pb-4">
@@ -126,9 +141,14 @@ function Review({
 						{formatDateTime(notice.receivedAt)}
 						{notice.version > 1 && " · Corrección " + (notice.version - 1)}
 					</p>
+					{previous && (
+						<p className="mt-2 font-medium">
+							Última versión aplicada en <bdi>{previous.label}</bdi> · {formatMonth(previous.month)}
+						</p>
+					)}
 				</div>
 				{error && (
-					<p className="text-danger" role="alert" tabIndex={-1} ref={(element) => element?.focus()}>
+					<p className="text-danger" role="alert" tabIndex={-1} ref={errorRef}>
 						{error.message}
 					</p>
 				)}
@@ -220,6 +240,24 @@ function Review({
 											);
 										})}
 									</fieldset>
+								)}
+								{differentTarget && (
+									<label
+										key={"target-" + selected.revision}
+										className="flex min-h-11 cursor-pointer items-start gap-3 font-medium"
+									>
+										<input
+											className="accent-accent mt-1 size-4 shrink-0"
+											type="checkbox"
+											name="acknowledgePrevious"
+											required
+										/>
+										<span>
+											Guardar también en <bdi>{selected.label}</bdi> de{" "}
+											{formatMonth(selected.month)}. La boleta de <bdi>{previous.label}</bdi> de{" "}
+											{formatMonth(previous.month)} seguirá allí. Podría quedar duplicada.
+										</span>
+									</label>
 								)}
 								{selected?.actualAmountMinor != null && (
 									<label
