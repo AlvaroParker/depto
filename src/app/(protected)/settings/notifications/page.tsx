@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { NotificationSettings } from "@/components/settings/notification-settings";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { canManageHousehold } from "@/lib/const/roles";
@@ -14,7 +15,11 @@ export default async function NotificationsPage() {
 	if (settings.err || !settings.val) throw new Error("Could not load notification settings.");
 
 	return (
-		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11"
+		>
 			<div className="mx-auto max-w-3xl">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] [overflow-wrap:anywhere] uppercase">
 					{membership.householdName}
@@ -32,6 +37,6 @@ export default async function NotificationsPage() {
 					mailAvailable={getNoticeMailConfig(getBindings()) !== null}
 				/>
 			</div>
-		</main>
+		</HouseholdMain>
 	);
 }
