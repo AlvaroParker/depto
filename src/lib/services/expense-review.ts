@@ -16,9 +16,11 @@ import {
 	type ExpenseCreationExtras,
 	findExpenseForReview,
 	findExpenseForCalculation,
+	isDepartureExpense,
 	previewExpenseUpdate,
 	UnavailableExpenseParticipant,
 } from "@/lib/db/expenses";
+import { safeDbCall } from "@/lib/db/safe-db-call";
 import { foldText } from "@/lib/db/text-fold";
 import {
 	type CreateIdempotentExpenseServiceResult,
@@ -456,7 +458,7 @@ type CorrectionRefusal = InvalidSelection | { kind: "forbidden" | "itemization_r
 type PlannedCorrection =
 	| CorrectionRefusal
 	| StorageError
-	| { kind: "not_found" | "settlement_linked" | "unsupported_currency" }
+	| { kind: "departure_agreed" | "not_found" | "settlement_linked" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseCorrectionReview };
 
 export type CorrectionReviewResult =
@@ -617,7 +619,7 @@ async function planCorrection(
 
 export type DeletionReviewResult =
 	| StorageError
-	| { kind: "not_found" | "settlement_linked" | "unsupported_currency" }
+	| { kind: "departure_agreed" | "not_found" | "settlement_linked" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseDeletionReview };
 
 /** Shows who stops owing, or being owed, when an expense no longer counts. */
@@ -631,6 +633,10 @@ export async function reviewExpenseDeletion(
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
 	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
+	// The write refuses these too. Saying it first avoids reviewing figures that can never happen.
+	const agreed = await safeDbCall(() => isDepartureExpense(database, actor.householdId, expenseId));
+	if (agreed.err) return { kind: "storage_error" };
+	if (agreed.val) return { kind: "departure_agreed" };
 	if (expense.shares.some((share) => (share.settledMinor ?? 0) > 0))
 		return { kind: "settlement_linked" };
 	let household: HouseholdBalance[];

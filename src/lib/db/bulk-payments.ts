@@ -6,7 +6,7 @@ import { unappliedMoneySql } from "./transfer-warnings";
 
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
-import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { activeParticipantIdSql, actorParticipantIdSql } from "@/lib/db/membership-sql";
 import { readParticipantNames } from "@/lib/db/participants";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
@@ -71,8 +71,11 @@ export async function previewBulkPayment(
 	participantId: string,
 	paidToParticipantId: string,
 	database: D1Database = getDatabase(),
+	actor?: MemberActor,
 ): Promise<Result<BulkPaymentPreview | { kind: "unsupported_currency" } | null, DbError>> {
 	return safeDbCall(async () => {
+		const membership = actor ? actorParticipantIdSql(actor, "?1", "?4") : null;
+		const identity = actor ? [actor.userId] : [];
 		const [targets, pending] = await database.batch([
 			database
 				.prepare(
@@ -81,18 +84,20 @@ export async function previewBulkPayment(
 					          (SELECT COALESCE(SUM(s.remaining_minor), 0) ${PENDING_OBLIGATIONS})
 					        END AS due_to_me,
 					        ${unappliedMoneySql("?1", "?3", "?2")} AS unapplied
-					 FROM participants WHERE id = ?2 AND household_id = ?1`,
+					 FROM participants WHERE id = ?2 AND household_id = ?1
+					   ${membership ? `AND ?3 IN (${membership})` : ""}`,
 				)
 				// The opposite direction is informational only. It never reduces the payment.
-				.bind(householdId, paidToParticipantId, participantId),
+				.bind(householdId, paidToParticipantId, participantId, ...identity),
 			database
 				.prepare(
 					`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
 					        e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor
 					 ${PENDING_OBLIGATIONS}
+					   ${membership ? `AND ?2 IN (${membership})` : ""}
 					 ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC`,
 				)
-				.bind(householdId, participantId, paidToParticipantId),
+				.bind(householdId, participantId, paidToParticipantId, ...identity),
 		]);
 		const target = targets.results[0] as unknown as
 			(ParticipantRow & { due_to_me: number | null; unapplied: string | null }) | undefined;

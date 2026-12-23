@@ -6,6 +6,7 @@ import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 import { activeRedirectsSql } from "@/lib/db/spending-insights";
 import type { MemberActor } from "@/lib/types/actor";
+import type { AccountTransfer } from "@/lib/types/departure";
 import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 
 export type ExportScope = "personal" | "household";
@@ -20,6 +21,7 @@ export interface FinancialExport {
 }
 
 const visiblePayment = "(?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
+const ownDeparture = "(?4 OR d.participant_id = ?3)";
 const visibleBulkPayment = `s.bulk_payment_id IS NOT NULL AND ${visiblePayment}`;
 const visibleRedirect = "(?4 OR ?3 IN (d.payer_id, d.recipient_id))";
 
@@ -78,6 +80,15 @@ function filterPersonalPayments(data: FinancialExport["data"], participantId: st
 	);
 }
 
+// A final statement keeps what the person reviewed. Account and file ids in it mean nothing outside
+// Depto, and only the two parties of a transfer may know about its proofs.
+function portableStatement(snapshot: ExportRow[string]): string {
+	const internal: string[] = ["proofIds", "recordedByUserId"] satisfies (keyof AccountTransfer)[];
+	return JSON.stringify(JSON.parse(String(snapshot)), (key, value: unknown) =>
+		internal.includes(key) ? undefined : value,
+	);
+}
+
 // The personal archive needs names for historical counterparties too, but never
 // contains the unrelated roster or membership administration data.
 function personalParticipants(data: FinancialExport["data"]) {
@@ -98,6 +109,13 @@ function personalParticipants(data: FinancialExport["data"]) {
 			.add(row.destinatario_id);
 	for (const row of data.lineas_ajuste) ids.add(row.deudor_id).add(row.acreedor_id);
 	for (const row of data.comprobantes) ids.add(row.subido_por);
+	for (const row of data.salidas)
+		ids.add(row.participante_id).add(row.registrada_por).add(row.descartada_por);
+	for (const row of data.salida_historial) ids.add(row.autor_id);
+	for (const row of data.salida_cuentas)
+		ids.add(row.acreedor_id).add(row.propuesta_por).add(row.cerrada_por);
+	for (const row of data.salida_cuenta_partes) ids.add(row.participante_id);
+	for (const row of data.salida_estados) ids.add(row.guardado_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
 	for (const row of data.historial) {
 		ids.add(row.autor_id);
@@ -215,6 +233,40 @@ const tables = {
 			AND applier.user_id = CASE WHEN t.applied_at IS NULL THEN r.user_id ELSE t.applied_by_user_id END
 		LEFT JOIN participants p ON p.user_id = t.reversed_by_user_id AND p.household_id = e.household_id
 		ORDER BY r.created_at, r.id, t.id`,
+	// Someone else's departure is only a reference for the bills and adjustments shared with them.
+	salidas: `SELECT d.id, d.participant_id AS participante_id, d.departure_on AS ultimo_dia,
+		CASE WHEN ${ownDeparture} THEN d.member_since END AS ingreso,
+		CASE WHEN ${ownDeparture} THEN COALESCE(d.access_ended_at,
+			CASE WHEN p.joined_at = d.member_since THEN p.left_at END) END AS fin_acceso,
+		CASE WHEN ${ownDeparture} THEN d.opened_by END AS registrada_por,
+		CASE WHEN ${ownDeparture} THEN d.opened_at END AS registrada,
+		CASE WHEN ${ownDeparture} THEN d.cancelled_by END AS descartada_por,
+		CASE WHEN ${ownDeparture} THEN d.cancelled_at END AS descartada
+		FROM selected_departures d JOIN participants p ON p.id = d.participant_id
+		ORDER BY d.opened_at, d.id`,
+	salida_historial: `SELECT v.id, v.departure_id AS salida_id, v.actor_id AS autor_id,
+		v.occurred_at AS fecha, v.action AS accion, v.before_on AS antes_dia, v.after_on AS despues_dia
+		FROM selected_departures d JOIN departure_events v ON v.departure_id = d.id
+		WHERE ${ownDeparture} ORDER BY v.id`,
+	// The keys that identify each request are left out, as the token of each final statement is.
+	salida_cuentas: `SELECT c.id, c.departure_id AS salida_id, c.kind AS tipo, c.label AS nombre,
+		c.creditor_id AS acreedor_id, c.total_minor AS monto_clp, c.period_start AS periodo_desde,
+		c.period_end AS periodo_hasta, c.departure_on AS ultimo_dia_usado,
+		c.days_present AS dias_presente, c.days_total AS dias_total, c.people_count AS personas,
+		c.expense_on AS fecha_gasto, c.kind_id AS categoria_id, c.proposed_by AS propuesta_por,
+		c.proposed_at AS propuesta,
+		CASE WHEN c.replaces_id IN (SELECT id FROM selected_charges) THEN c.replaces_id END AS reemplaza_id,
+		c.closed_by AS cerrada_por, c.closed_at AS cerrada, c.close_reason AS motivo_cierre,
+		c.applied_at AS aplicada, c.expense_id AS gasto_id
+		FROM selected_charges c ORDER BY c.proposed_at, c.id`,
+	salida_cuenta_partes: `SELECT p.charge_id AS cuenta_id, p.participant_id AS participante_id,
+		p.amount_minor AS monto_clp, p.agreed_at AS aceptada
+		FROM selected_charges c JOIN departure_charge_parts p ON p.charge_id = c.id
+		ORDER BY c.proposed_at, c.id, p.participant_id`,
+	salida_estados: `SELECT f.id, f.departure_id AS salida_id, f.number AS numero,
+		f.issued_by AS guardado_por, f.issued_at AS guardado, f.snapshot AS contenido
+		FROM selected_departures d JOIN departure_statements f ON f.departure_id = d.id
+		WHERE ${ownDeparture} ORDER BY f.issued_at, f.id`,
 	historial: `SELECT h.id, h.expense_id AS gasto_id, p.id AS autor_id, h.occurred_at AS fecha,
 		h.action AS accion, h.before_json AS antes, h.after_json AS despues
 		FROM selected_expenses e JOIN expense_history h ON h.expense_id = e.id
@@ -282,6 +334,7 @@ const proofs = `SELECT p.id, p.expense_id AS gasto_id, p.share_id AS cuota_id,
 /** D1 runs the batch in one transaction, including the live role and membership check. */
 export function readFinancialExport(actor: MemberActor, scope: ExportScope, db = getDatabase()) {
 	return safeDbCall<FinancialExport | null>(async () => {
+		if (actor.former) return null;
 		const household = scope === "household";
 		const context = `WITH actor AS (
 			SELECT id, household_id FROM participants
@@ -293,6 +346,15 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		), selected_transfers AS (
 			SELECT r.* FROM actor a JOIN reimbursements r ON r.household_id = a.household_id
 			WHERE ?4 OR a.id IN (r.debtor_id, r.creditor_id)
+		), selected_charges AS (
+			SELECT c.* FROM actor a JOIN departures d ON d.household_id = a.household_id
+			JOIN departure_charges c ON c.departure_id = d.id
+			WHERE ?4 OR a.id IN (d.participant_id, c.creditor_id) OR EXISTS (
+				SELECT 1 FROM departure_charge_parts p WHERE p.charge_id = c.id AND p.participant_id = a.id
+			)
+		), selected_departures AS (
+			SELECT d.* FROM actor a JOIN departures d ON d.household_id = a.household_id
+			WHERE ?4 OR d.participant_id = a.id OR d.id IN (SELECT departure_id FROM selected_charges)
 		), selected_expenses AS (
 			SELECT * FROM current_expenses
 			UNION ALL
@@ -348,6 +410,7 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 					: row.monto_clp,
 		}));
 		data.comprobantes = history.results;
+		for (const row of data.salida_estados) row.contenido = portableStatement(row.contenido);
 		if (!household) {
 			filterPersonalPayments(data, actor.participantId);
 			data.participantes = personalParticipants(data);

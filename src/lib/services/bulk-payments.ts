@@ -7,7 +7,7 @@ import {
 	previewBulkPayment,
 	type PayableBulkPaymentPreview,
 } from "@/lib/db/bulk-payments";
-import { getBindings } from "@/lib/db/bindings";
+import { getBindings, getDatabase } from "@/lib/db/bindings";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { isRedirectReviewRequired } from "@/lib/const/redirect-review";
 import type { MemberActor } from "@/lib/types/actor";
@@ -55,6 +55,8 @@ export async function previewActorBulkPayment(
 		actor.householdId,
 		actor.participantId,
 		paidToParticipantId,
+		getDatabase(),
+		actor,
 	);
 	if (preview.err) return Err({ kind: "database_error" });
 	if (!preview.val) return Ok({ kind: "not_found" });

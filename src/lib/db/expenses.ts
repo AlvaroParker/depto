@@ -2,6 +2,7 @@ import "server-only";
 
 import {
 	expenseActorBatch,
+	isAgreedExpenseChange,
 	isExpenseActorForbidden,
 	prepareItemDetailHistory,
 } from "./expense-history";
@@ -843,6 +844,7 @@ export type ExpenseMutation =
 	| { kind: "itemization_required" }
 	| { kind: "version_conflict" }
 	| { kind: "paid_reset_required" }
+	| { kind: "departure_agreed" }
 	| { kind: "forbidden" };
 
 export interface ExpenseMutationActor {
@@ -856,6 +858,22 @@ export interface ExpenseMutationActor {
 // connected applications never could, and a migrated role must not hand them that power.
 export function canChangeOpenSplitFinancials(actor: ExpenseMutationActor): boolean {
 	return actor.source === "session" && canManageHousehold(actor.householdRole);
+}
+
+/** People agreed to this expense when someone left, so nobody can change its amounts alone. */
+export async function isDepartureExpense(
+	database: D1Database,
+	householdId: string,
+	id: string,
+): Promise<boolean> {
+	const charge = await database
+		.prepare(
+			`SELECT 1 FROM departure_charges c JOIN departures d ON d.id = c.departure_id
+			WHERE c.expense_id = ? AND d.household_id = ?`,
+		)
+		.bind(id, householdId)
+		.first();
+	return charge !== null;
 }
 
 async function prepareExpenseUpdate(
@@ -910,11 +928,12 @@ async function prepareExpenseUpdate(
 		existing.shares.some(
 			(share) => requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 		);
-	if (
-		(financialChange || input.expenseDate !== existing.expenseDate) &&
-		existing.shares.some((s) => s.settledMinor)
-	)
-		return { kind: "settlement_linked" } as const;
+	// The write refuses this too. Saying it here lets a review explain it before anyone confirms.
+	if (financialChange || existing.expenseDate !== input.expenseDate) {
+		if (await isDepartureExpense(database, householdId, id))
+			return { kind: "departure_agreed" } as const;
+		if (existing.shares.some((s) => s.settledMinor)) return { kind: "settlement_linked" } as const;
+	}
 	if (
 		existing.itemization &&
 		!receipt &&
@@ -1196,6 +1215,7 @@ export async function updateExpense(
 			);
 		} catch (cause) {
 			if (isExpenseActorForbidden(cause)) return { kind: "forbidden" };
+			if (isAgreedExpenseChange(cause)) return { kind: "departure_agreed" };
 			if (isSettlementLinked(cause)) return { kind: "settlement_linked" };
 			if (!String(cause).includes("valid_expense_version")) throw cause;
 			// The version check also fails when the expense was deleted concurrently.
@@ -1213,6 +1233,7 @@ export async function updateExpense(
 export type ExpenseDeletion = {
 	kind:
 		| "deleted"
+		| "departure_agreed"
 		| "settlement_linked"
 		| "not_found"
 		| "unsupported_currency"
@@ -1241,6 +1262,7 @@ export async function softDeleteExpense(
 				.prepare(
 					`UPDATE expenses SET deleted_at = ?1, updated_at = ?1
 					 WHERE household_id = ?2 AND id = ?3 AND currency = ?4 AND version = COALESCE(?5, version)
+					   AND NOT EXISTS (SELECT 1 FROM departure_charges WHERE expense_id = ?3)
 					   AND deleted_at IS NULL AND NOT EXISTS (
 					     SELECT 1 FROM expense_shares s JOIN expense_share_coverage c ON c.share_id = s.id
 					     WHERE s.expense_id = ?3 AND (${shareSettlementSql} > 0 OR c.uncovered_minor <> 0 OR
@@ -1269,6 +1291,7 @@ export async function softDeleteExpense(
 		const current = await database
 			.prepare(
 				`SELECT currency, deleted_at, version,
+				   EXISTS (SELECT 1 FROM departure_charges WHERE expense_id = expenses.id) AS agreed,
 				   EXISTS (SELECT 1 FROM expense_shares s JOIN expense_share_settlements x ON x.share_id = s.id
 				     WHERE s.expense_id = expenses.id AND x.settled_minor > 0) AS linked,
 				   EXISTS (SELECT 1 FROM payment_decisions d JOIN reimbursement_allocations a
@@ -1282,6 +1305,7 @@ export async function softDeleteExpense(
 				deleted_at: string | null;
 				version: number;
 				repeated: number;
+				agreed: number;
 				linked: number;
 			}>();
 		if (!current) return { kind: "not_found" };
@@ -1294,6 +1318,7 @@ export async function softDeleteExpense(
 						? "deleted"
 						: "not_found",
 			};
+		if (current.agreed) return { kind: "departure_agreed" };
 		if (current.linked) return { kind: "settlement_linked" };
 		if (
 			current.currency === DEFAULT_CURRENCY &&

@@ -18,6 +18,8 @@ export const config = {
 		"/expenses/:path*",
 		"/statements/:path*",
 		"/settlements/:path*",
+		"/departures/:path*",
+		"/former/:path*",
 		"/settings/:path*",
 		"/household/:path*",
 		"/households/:path*",

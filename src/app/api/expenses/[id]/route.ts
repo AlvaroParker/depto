@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
 import {
 	actorAuthenticationErrorResponse,
+	agreedExpenseResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
 	settlementLinkedResponse,
@@ -74,6 +75,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 			);
 		return databaseErrorResponse();
 	}
+	if (result.val.kind === "departure_agreed") return agreedExpenseResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
 	if (result.val.kind === "settlement_linked") return settlementLinkedResponse();
 	if (result.val.kind === "not_found")
@@ -132,6 +134,8 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 			? forbiddenResponse()
 			: databaseErrorResponse();
 	switch (result.val.kind) {
+		case "departure_agreed":
+			return agreedExpenseResponse();
 		case "settlement_linked":
 			return settlementLinkedResponse();
 		case "payment_choice_required":

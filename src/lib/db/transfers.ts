@@ -4,12 +4,11 @@ import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { availableCreditSql } from "./payment-credit";
 import { shareSettlementSql } from "./payment-review";
-import { expenseActorBatch } from "@/lib/db/expense-history";
-import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { expenseActorBatch, ledgerActorBatch } from "@/lib/db/expense-history";
+import { actorParticipantIdSql } from "@/lib/db/membership-sql";
 import {
 	CLP_CONFIRMATION_KEY,
 	HAS_FOREIGN_ALLOCATION,
-	HAS_FOREIGN_DEBT,
 	hasForeignDebtSql,
 } from "@/lib/db/payment-currency";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
@@ -32,38 +31,50 @@ import { createTransferConfirmation } from "@/lib/util/transfers";
  * the state the person reviewed, inside the transaction that applies it.
  */
 
-/** Pending shares, oldest first, or in the order given. Binds household, debtor, creditor, ids. */
-const ELIGIBLE_LINES = `SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
-	       e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor,
-	       (SELECT key FROM json_each(?4) WHERE value = e.id) AS position
-	FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND NOT ${HAS_FOREIGN_DEBT}
-	  AND s.participant_id = ?2 AND s.paid_to_participant_id = ?3 AND s.remaining_minor > 0
-	  AND (?4 IS NULL OR e.id IN (SELECT value FROM json_each(?4)))
-	ORDER BY position, e.expense_date, e.created_at, e.id`;
-
 type UnsupportedCurrency = { kind: "unsupported_currency" };
 
-async function eligibleLines(
+const FOREIGN_APPLICATION = `${HAS_FOREIGN_ALLOCATION} OR ${hasForeignDebtSql("r.household_id", "r.debtor_id", "r.creditor_id")}`;
+
+/** Read only the transfer owner’s pending expenses under the same membership as the money. */
+async function applicationSnapshot(
 	database: D1Database,
-	people: { creditorId: string; debtorId: string; householdId: string },
-	expenseIds: string[] | undefined,
-): Promise<PayableExpense[] | UnsupportedCurrency> {
-	const pair = [people.householdId, people.debtorId, people.creditorId];
-	const rows = await database
-		.prepare(ELIGIBLE_LINES)
-		.bind(...pair, expenseIds ? JSON.stringify(expenseIds) : null)
-		.all<PayableExpense>();
-	if (
-		!rows.results.length &&
-		(await database
-			.prepare(`SELECT 1 WHERE ${HAS_FOREIGN_DEBT}`)
-			.bind(...pair)
-			.first())
-	)
-		return { kind: "unsupported_currency" };
-	// A selection that includes something unpayable is refused instead of paying only the rest.
-	return expenseIds && rows.results.length !== expenseIds.length ? [] : rows.results;
+	actor: MemberActor,
+	{ transferId, expenseIds }: { transferId: string; expenseIds?: string[] },
+) {
+	const owner = `r.household_id = ?1 AND r.id = ?2 AND r.debtor_id = ?3
+		AND r.debtor_id IN (${actorParticipantIdSql(actor, "?1", "?4")})`;
+	const identity = [actor.householdId, transferId, actor.participantId, actor.userId];
+	const [payment, pending] = await database.batch([
+		database
+			.prepare(
+				`SELECT r.creditor_id AS creditorId, t.unapplied_minor AS unappliedMinor,
+				(${FOREIGN_APPLICATION}) AS unsupportedCurrency
+			FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
+			WHERE ${owner}`,
+			)
+			.bind(...identity),
+		database
+			.prepare(
+				`SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion,
+				e.name, e.expense_date AS expenseDate, s.remaining_minor AS remainingMinor,
+				(SELECT key FROM json_each(?5) WHERE value = e.id) AS position
+			FROM reimbursements r JOIN expense_shares s ON s.participant_id = r.debtor_id
+				AND s.paid_to_participant_id = r.creditor_id
+			JOIN expenses e ON e.id = s.expense_id AND e.household_id = r.household_id
+			WHERE ${owner} AND e.deleted_at IS NULL AND s.remaining_minor > 0
+			  AND (?5 IS NULL OR e.id IN (SELECT value FROM json_each(?5)))
+			ORDER BY position, e.expense_date, e.created_at, e.id`,
+			)
+			.bind(...identity, expenseIds ? JSON.stringify(expenseIds) : null),
+	]);
+	const transfer = payment.results[0] as
+		Pick<TransferRow, "creditorId" | "unappliedMinor" | "unsupportedCurrency"> | undefined;
+	// A selection with any unavailable expense must never pay only the rest.
+	const eligible =
+		expenseIds && pending.results.length !== expenseIds.length
+			? []
+			: (pending.results as PayableExpense[]);
+	return { transfer, eligible };
 }
 
 interface TransferRow {
@@ -236,16 +247,14 @@ export async function previewTransferApplication(
 	Result<TransferApplicationPreview | UnsupportedCurrency | { kind: "not_found" }, DbError>
 > {
 	return safeDbCall(async () => {
-		const transfer = await readTransfer(database, actor.householdId, input.transferId);
-		if (transfer?.debtorId !== actor.participantId) return { kind: "not_found" };
+		const { transfer, eligible } = await applicationSnapshot(database, actor, input);
+		if (!transfer) return { kind: "not_found" };
 		if (transfer.unsupportedCurrency) return { kind: "unsupported_currency" };
 		const people = {
 			creditorId: transfer.creditorId,
-			debtorId: transfer.debtorId,
+			debtorId: actor.participantId,
 			householdId: actor.householdId,
 		};
-		const eligible = await eligibleLines(database, people, input.expenseIds);
-		if (!Array.isArray(eligible)) return eligible;
 		const owed = eligible.reduce((sum, { remainingMinor }) => sum + remainingMinor, 0);
 		const amountMinor = Math.min(owed, transfer.unappliedMinor);
 		const lines = allocateTransfer(eligible, amountMinor) ?? [];
@@ -256,7 +265,7 @@ export async function previewTransferApplication(
 						...people,
 						expenseIds: input.expenseIds,
 						lines,
-						transferId: transfer.id,
+						transferId: input.transferId,
 						availableMinor: transfer.unappliedMinor,
 					})
 				: null,
@@ -276,9 +285,7 @@ export type TransferChange =
 	| { kind: "held" }
 	| { kind: "not_found" };
 
-const UNSUPPORTED_APPLICATION = `SELECT 1 FROM reimbursements r WHERE r.id = ?2 AND (
-	${HAS_FOREIGN_ALLOCATION} OR ${hasForeignDebtSql("r.household_id", "r.debtor_id", "r.creditor_id")}
-)`;
+const UNSUPPORTED_APPLICATION = `SELECT 1 FROM reimbursements r WHERE r.id = ?2 AND (${FOREIGN_APPLICATION})`;
 
 /**
  * Applies released money exactly as previewed. The confirmation identifies the application, so
@@ -297,9 +304,15 @@ export async function applyTransfer(
 					`SELECT 1 FROM reimbursement_allocations a
 					 JOIN reimbursements r ON r.id = a.reimbursement_id
 					 WHERE r.id = ?3 AND r.household_id = ?1 AND a.operation_token = ?4
-					   AND r.debtor_id = (${activeParticipantIdSql("?1", "?2")}) LIMIT 1`,
+					   AND r.debtor_id = ?5 AND r.debtor_id = (${actorParticipantIdSql(actor, "?1", "?2")}) LIMIT 1`,
 				)
-				.bind(actor.householdId, actor.userId, input.transferId, input.confirmationToken)
+				.bind(
+					actor.householdId,
+					actor.userId,
+					input.transferId,
+					input.confirmationToken,
+					actor.participantId,
+				)
 				.first();
 			return row !== null;
 		};
@@ -317,15 +330,10 @@ export async function applyTransfer(
 		if (preview.confirmationToken !== input.confirmationToken)
 			return unlessApplied({ kind: "changed" });
 		const timestamp = now.toISOString();
-		const [applied, , unsupported] = await expenseActorBatch(
-			database,
-			actor.householdId,
-			actor.userId,
-			timestamp,
-			[
-				database
-					.prepare(
-						`WITH reviewed (position, share_id, expense_id, version, owed, amount, remaining) AS (
+		const [applied, , unsupported] = await ledgerActorBatch(database, actor, timestamp, [
+			database
+				.prepare(
+					`WITH reviewed (position, share_id, expense_id, version, owed, amount, remaining) AS (
 						   SELECT key, json_extract(value, '$.shareId'), json_extract(value, '$.expenseId'),
 						          json_extract(value, '$.expenseVersion'), json_extract(value, '$.owedMinor'),
 						          json_extract(value, '$.amountMinor'), json_extract(value, '$.remainingMinor')
@@ -336,6 +344,7 @@ export async function applyTransfer(
 						   FROM reimbursements r JOIN expenses e ON e.household_id = r.household_id
 						   JOIN expense_shares s ON s.expense_id = e.id
 						   WHERE r.id = ?2 AND e.deleted_at IS NULL AND s.remaining_minor > 0
+						     AND r.debtor_id = (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
 						     AND s.participant_id = r.debtor_id AND s.paid_to_participant_id = r.creditor_id
 						     AND (?7 IS NULL OR e.id IN (SELECT value FROM json_each(?7)))
 						   ORDER BY position, e.expense_date, e.created_at, e.id
@@ -351,22 +360,22 @@ export async function applyTransfer(
 						     = (SELECT json_group_array(json_array(share_id, owed, version) ORDER BY position) FROM reviewed)
 						 ORDER BY position
 						 RETURNING id`,
-					)
-					.bind(
-						JSON.stringify(preview.lines),
-						input.transferId,
-						timestamp,
-						actor.userId,
-						input.confirmationToken,
-						preview.amountMinor + preview.unappliedAfterMinor,
-						input.expenseIds ? JSON.stringify(input.expenseIds) : null,
-						// With money left over the review must still cover every eligible share.
-						preview.unappliedAfterMinor > 0 ? -1 : preview.lines.length,
-					),
-				// A competing duplicate inserts nothing above, so changes() also keeps it from paying.
-				database
-					.prepare(
-						`UPDATE expense_shares AS s
+				)
+				.bind(
+					JSON.stringify(preview.lines),
+					input.transferId,
+					timestamp,
+					actor.userId,
+					input.confirmationToken,
+					preview.amountMinor + preview.unappliedAfterMinor,
+					input.expenseIds ? JSON.stringify(input.expenseIds) : null,
+					// With money left over the review must still cover every eligible share.
+					preview.unappliedAfterMinor > 0 ? -1 : preview.lines.length,
+				),
+			// A competing duplicate inserts nothing above, so changes() also keeps it from paying.
+			database
+				.prepare(
+					`UPDATE expense_shares AS s
 						 SET partial_paid_minor = s.partial_paid_minor + a.amount_minor,
 						     status = CASE WHEN a.remaining_minor = 0 THEN 'paid' ELSE 'pending' END,
 						     paid_at = CASE WHEN a.remaining_minor = 0 THEN ?1 END,
@@ -375,13 +384,12 @@ export async function applyTransfer(
 						 FROM reimbursement_allocations a
 						 WHERE changes() > 0 AND a.reimbursement_id = ?3 AND a.operation_token = ?4
 						   AND a.share_id = s.id`,
-					)
-					.bind(timestamp, actor.userId, input.transferId, input.confirmationToken),
-				database
-					.prepare(`${UNSUPPORTED_APPLICATION} AND r.household_id = ?1`)
-					.bind(actor.householdId, input.transferId),
-			],
-		);
+				)
+				.bind(timestamp, actor.userId, input.transferId, input.confirmationToken),
+			database
+				.prepare(`${UNSUPPORTED_APPLICATION} AND r.household_id = ?1`)
+				.bind(actor.householdId, input.transferId),
+		]);
 		if (applied.results.length) return done(false);
 		return unlessApplied({ kind: unsupported.results.length ? "unsupported_currency" : "changed" });
 	});
@@ -494,7 +502,14 @@ export async function voidTransfer(
 				.toSorted((a, b) => a.id - b.id)
 				.map(({ id, remainingMinor, reimbursedMinor }) => [id, remainingMinor, reimbursedMinor]),
 		);
-		const results = await expenseActorBatch(database, actor.householdId, actor.userId, at, [
+		// Returning and leaving again ends the right to correct payments from the prior stay.
+		const formerOwner = actor.former
+			? `AND r.user_id = ?2 AND r.created_at >= (
+			     SELECT COALESCE(p.left_at, h.archived_at) FROM participants p
+			     JOIN households h ON h.id = p.household_id WHERE p.id = ?5 AND h.id = ?4
+			   )`
+			: "";
+		const results = await ledgerActorBatch(database, actor, at, [
 			database
 				.prepare(
 					`UPDATE reimbursement_allocations
@@ -503,6 +518,7 @@ export async function voidTransfer(
 					   AND EXISTS (
 					     SELECT 1 FROM reimbursements r
 					     WHERE r.id = ?3 AND r.household_id = ?4 AND r.debtor_id = ?5 AND r.voided_at IS NULL
+					       ${formerOwner}
 					       AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   )
 					   AND (SELECT json_group_array(json_array(id, remaining_minor, reimbursed_minor)) FROM (
@@ -522,6 +538,7 @@ export async function voidTransfer(
 				.prepare(
 					`UPDATE reimbursements AS r SET voided_at = ?1, voided_by_user_id = ?2
 					 WHERE id = ?3 AND household_id = ?4 AND debtor_id = ?5 AND voided_at IS NULL
+					   ${formerOwner}
 					   AND NOT ${HAS_FOREIGN_ALLOCATION}
 					   AND NOT EXISTS (
 					     SELECT 1 FROM reimbursement_allocations

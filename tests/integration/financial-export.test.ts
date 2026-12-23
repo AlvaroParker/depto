@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { issueFinalStatement, reviewFinalStatement } from "@/lib/db/departure-accounts";
+import { answerCharge, proposeCharge } from "@/lib/db/departure-charges";
+import { findFormerActor, setDepartureDay } from "@/lib/db/departures";
 import {
 	attachSharePaymentProof,
 	findShareByExpenseAndParticipant,
@@ -8,6 +11,8 @@ import {
 } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
+import { endHouseholdMembership } from "@/lib/db/households";
+import { getMonthlyStatement } from "@/lib/db/monthly-statement";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { changeSplitPreset } from "@/lib/db/split-presets";
 import { attachTransferProof } from "@/lib/db/transfer-history";
@@ -878,6 +883,132 @@ describe("financial export snapshot", () => {
 			});
 		}
 		expect(deleted.data.resumen).toMatchObject([{ enviado_clp: 0, por_pagar_clp: 0 }]);
+	});
+
+	it("exports a departure to the member and household, limiting others to shared charges", async () => {
+		const third = { householdId, userId: "trinidad", participantId: "participant_trinidad" };
+		const bystander = { householdId, userId: "vecina", participantId: "participant_vecina" };
+		for (const actor of [third, bystander])
+			await insertTestUser(db, { id: actor.userId, participantId: actor.participantId });
+		// Trinidad shares only the adjustment, not this partially paid purchase.
+		(
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 9_000,
+					currency: "CLP",
+					expenseDate: "2026-11-02",
+					kindId: "kind-other",
+					name: "Taller privado",
+					paidByParticipantId: admin.participantId,
+					participantIds: [member.participantId],
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		await recordReimbursement(
+			{ amountMinor: 1_000, idempotencyKey: "k", paidToParticipantId: admin.participantId },
+			member,
+			"private-hash",
+			null,
+			db,
+		);
+		const departed = (
+			await setDepartureDay(
+				member,
+				{ departureOn: "2026-11-15", participantId: member.participantId, version: null },
+				db,
+			)
+		).unwrap();
+		if (departed.kind !== "done") throw new Error(departed.kind);
+		const { departure } = departed;
+		const propose = async (amountMinor: number, other: typeof member, label: string) => {
+			const proposed = await proposeCharge(
+				member,
+				departure.id,
+				{
+					amountMinor,
+					creditorId: other.participantId,
+					debtorId: member.participantId,
+					kind: "adjustment",
+					label,
+					requestKey: `private-key-${label}`,
+				},
+				db,
+			);
+			const change = proposed.unwrap();
+			if (change.kind !== "done") throw new Error(change.kind);
+			return change.chargeId;
+		};
+		const shared = await propose(2_000, third, "Llaves");
+		const secret = await propose(3_000, admin, "Multa");
+		(await answerCharge(third, shared, "agree", db)).unwrap();
+		const review = (await reviewFinalStatement(member, departure, db)).unwrap();
+		if (review?.kind !== "review") throw new Error("Expected a review.");
+		(await issueFinalStatement(member, departure, review.reviewToken, db)).unwrap();
+
+		const household = (await read(admin, "household"))!;
+		const own = (await read(member, "personal"))!.data;
+		for (const data of [household.data, own]) {
+			expect(data.salidas).toMatchObject([{ id: departure.id, ultimo_dia: "2026-11-15" }]);
+			expect(data.salida_historial).toMatchObject([{ accion: "opened" }]);
+			expect(data.salida_cuentas).toHaveLength(2);
+			expect(data.salida_cuentas.find(({ id }) => id === shared)).toMatchObject({
+				aplicada: expect.any(String),
+				gasto_id: data.gastos.find(({ nombre }) => nombre === "Llaves")?.id,
+			});
+			expect(data.salida_cuentas.find(({ id }) => id === secret)).toMatchObject({
+				aplicada: null,
+				gasto_id: null,
+			});
+			expect(data.salida_cuenta_partes).toHaveLength(4);
+			// The agreed adjustment counts once, as the expense it became.
+			expect(
+				data.resumen.find(({ participante_id }) => participante_id === member.participantId),
+			).toMatchObject({ enviado_clp: 1_000, por_pagar_clp: 10_000 });
+		}
+		const archive = await archiveContents(financialExportFiles(household));
+		const [statement] = JSON.parse(archive.get("datos.json")!).salida_estados;
+		expect(statement).toMatchObject({
+			contenido: { owedMinor: 10_000, month: { month: "2026-11" } },
+			numero: 1,
+		});
+		for (const text of archive.values())
+			expect(text).not.toMatch(
+				new RegExp(`private-|proofIds|recordedByUserId|${review.reviewToken}`),
+			);
+
+		const other = (await read(third, "personal"))!.data;
+		expect(other.salidas).toEqual([
+			expect.objectContaining({
+				participante_id: member.participantId,
+				registrada: null,
+				ultimo_dia: "2026-11-15",
+			}),
+		]);
+		expect(other).toMatchObject({ salida_estados: [], salida_historial: [] });
+		expect(other.salida_cuentas.map(({ id }) => id)).toEqual([shared]);
+		expect(JSON.stringify(other)).not.toMatch(/Taller|Multa/);
+		expect((await read(bystander, "personal"))!.data).toMatchObject({
+			salida_cuenta_partes: [],
+			salida_cuentas: [],
+			salida_estados: [],
+			salida_historial: [],
+			salidas: [],
+		});
+
+		expect((await endHouseholdMembership(householdId, member.userId, db)).unwrap().kind).toBe(
+			"updated",
+		);
+		const former = (await findFormerActor(member.userId, member.participantId, db)).unwrap()!;
+		expect((await read(admin, "household"))?.data.salidas).toMatchObject([
+			{ fin_acceso: former.accessEndedAt, ultimo_dia: "2026-11-15" },
+		]);
+		expect((await reviewFinalStatement(former, departure, db)).unwrap()?.kind).toBe("review");
+		expect((await getMonthlyStatement(former, "2026-11", db)).unwrap()).toBeNull();
+		expect(await read(former, "personal")).toBeNull();
+		expect(await read(former, "household")).toBeNull();
 	});
 
 	it("exports an unapplied transfer with its own proof even without an expense", async () => {

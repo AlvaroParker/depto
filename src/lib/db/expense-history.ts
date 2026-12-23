@@ -2,11 +2,17 @@ import "server-only";
 import { z } from "zod";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
 import { getDatabase } from "./bindings";
-import { activeParticipantIdSql } from "./membership-sql";
+import { activeParticipantIdSql, actorParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
+import type { MemberActor } from "@/lib/types/actor";
 
 export function isExpenseActorForbidden(cause: unknown) {
 	return String(cause).includes("active_expense_actor");
+}
+
+/** The change would alter an expense that a departure agreement created, so nothing was written. */
+export function isAgreedExpenseChange(cause: unknown) {
+	return String(cause).includes("departure_agreed_expense");
 }
 
 // The subquery returns NULL if access changed since authentication. The active_expense_actor
@@ -19,13 +25,53 @@ export async function expenseActorBatch<T = unknown>(
 	statements: D1PreparedStatement[],
 	requireAdmin = false,
 ) {
+	return participantBatch<T>(
+		db,
+		activeParticipantIdSql("?1", "?2", requireAdmin),
+		{ householdId, userId },
+		at,
+		statements,
+	);
+}
+
+/**
+ * Like `expenseActorBatch`, but someone whose access ended can also act, only as a former member.
+ * Use it only where every statement is limited to the actor's own obligations.
+ */
+export async function ledgerActorBatch<T = unknown>(
+	db: D1Database,
+	actor: MemberActor,
+	at: string,
+	statements: D1PreparedStatement[],
+) {
+	return participantBatch<T>(
+		db,
+		actorParticipantIdSql(actor, "?1", "?2") + " AND actor.id=?4",
+		actor,
+		at,
+		statements,
+	);
+}
+
+async function participantBatch<T>(
+	db: D1Database,
+	participantIdSql: string,
+	actor: Pick<MemberActor, "householdId" | "userId"> & Partial<Pick<MemberActor, "participantId">>,
+	at: string,
+	statements: D1PreparedStatement[],
+) {
 	const result = await db.batch<T>([
 		db
 			.prepare(
 				`INSERT INTO expense_history_actor (singleton,user_id,occurred_at,participant_id)
-				 VALUES (1, ?2, ?3, (${activeParticipantIdSql("?1", "?2", requireAdmin)}))`,
+				 VALUES (1, ?2, ?3, (${participantIdSql}))`,
 			)
-			.bind(householdId, userId, at),
+			.bind(
+				actor.householdId,
+				actor.userId,
+				at,
+				...("participantId" in actor ? [actor.participantId] : []),
+			),
 		...statements,
 		db.prepare("DELETE FROM expense_history_actor WHERE singleton=1"),
 	]);

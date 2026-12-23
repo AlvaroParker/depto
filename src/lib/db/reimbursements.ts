@@ -1,9 +1,9 @@
 import "server-only";
 
-import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
+import { isExpenseActorForbidden, ledgerActorBatch } from "./expense-history";
 import type { z } from "zod";
 import { getDatabase } from "./bindings";
-import { activeParticipantIdSql } from "./membership-sql";
+import { activeParticipantIdSql, actorParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
 import { similarCandidatesSql, unappliedAmountSql, unappliedMoneySql } from "./transfer-warnings";
@@ -179,6 +179,7 @@ export async function lookupReimbursement(
 	request: Pick<z.infer<typeof RecordReimbursementSchema>, "idempotencyKey" | "paidOn">,
 	hash: string,
 	database = getDatabase(),
+	former?: true,
 ) {
 	const row = await database
 		.prepare(
@@ -189,7 +190,7 @@ export async function lookupReimbursement(
 			  FROM (SELECT * FROM reimbursement_allocations WHERE reimbursement_id=r.id AND applied_at IS NULL ORDER BY id) a) AS allocations
 			 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id=r.id
 			 WHERE r.user_id=?1 AND r.idempotency_key=?2
-			   AND EXISTS (${activeParticipantIdSql("?3", "?1")})`,
+			   AND EXISTS (${actorParticipantIdSql({ former }, "?3", "?1")})`,
 		)
 		.bind(userId, request.idempotencyKey, householdId)
 		.first<{
@@ -226,7 +227,7 @@ export async function lookupReimbursement(
  */
 export async function recordReimbursement(
 	input: z.infer<typeof RecordReimbursementSchema>,
-	actor: { householdId: string; participantId: string; userId: string },
+	actor: MemberActor,
 	hash: string,
 	proof: PaymentProofStorageMetadata | null,
 	database = getDatabase(),
@@ -339,13 +340,7 @@ export async function recordReimbursement(
 	];
 	let recorded: boolean;
 	try {
-		const [inserted] = await expenseActorBatch(
-			database,
-			actor.householdId,
-			actor.userId,
-			timestamp,
-			statements,
-		);
+		const [inserted] = await ledgerActorBatch(database, actor, timestamp, statements);
 		recorded = inserted.results.length > 0;
 	} catch (cause) {
 		if (isExpenseActorForbidden(cause)) throw cause;
@@ -355,6 +350,7 @@ export async function recordReimbursement(
 			input,
 			hash,
 			database,
+			actor.former,
 		);
 		if (existing) return { ...existing, replayed: true };
 		if (isRedirectReviewRequired(cause)) return { kind: "redirect_review_required" } as const;
@@ -362,7 +358,14 @@ export async function recordReimbursement(
 			return { kind: "insufficient_balance" } as const;
 		throw cause;
 	}
-	const saved = await lookupReimbursement(actor.householdId, actor.userId, input, hash, database);
+	const saved = await lookupReimbursement(
+		actor.householdId,
+		actor.userId,
+		input,
+		hash,
+		database,
+		actor.former,
+	);
 	if (!recorded) {
 		if (saved) return { ...saved, replayed: true };
 		// Like a mismatch in the ordered lines, a failed review needs the current balance.

@@ -12,7 +12,21 @@ interface HouseholdActor {
 }
 
 /** The membership fields that household services need to authorize and attribute a change. */
-export type MemberActor = Pick<HouseholdActor, "householdId" | "participantId" | "userId">;
+export type MemberActor = Pick<HouseholdActor, "householdId" | "participantId" | "userId"> & {
+	/**
+	 * Set only by `authenticateFormerMember`, for a web session of someone whose access ended. Only
+	 * the operations that settle their own obligations accept it; every other write still requires an
+	 * active membership and refuses it.
+	 */
+	former?: true;
+};
+
+/** Someone whose access ended, settling what is still open between them and the others. */
+export interface FormerActor extends MemberActor {
+	accessEndedAt: string | null;
+	former: true;
+	householdName: string;
+}
 
 export interface SessionActor extends HouseholdActor {
 	source: "session";
