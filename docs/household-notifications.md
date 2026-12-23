@@ -62,10 +62,10 @@ temporal impiden que dos ejecuciones preparen el mismo. `notification_items` rec
 - **Rechazo** (otro 3xx o 4xx): nada se entregó. Se escribe un mensaje nuevo con los datos del momento.
 - **401, 403 o 429**, o dos envíos seguidos sin respuesta: el resto espera a la hora siguiente.
 
-Cada ejecución atiende hasta 10 personas. Las demás siguen una hora después. Usa cerca de 17 consultas
-a D1 por casa y 8 por persona. El plan gratuito de Workers admite 50 por ejecución, así que con varias
-casas una ejecución puede detenerse antes. Lo pendiente continúa en la hora siguiente. Los registros se
-eliminan a los 180 días.
+Cada ejecución atiende hasta 10 personas, incluidos los reintentos. Las demás siguen en una ejecución
+posterior. El Worker reutiliza las consultas de una casa para sus integrantes. Antes de aumentar el
+límite, revisa los [límites de D1 por ejecución](https://developers.cloudflare.com/d1/platform/limits/)
+y la cuota del proveedor de correo. Los registros de envíos se eliminan a los 180 días.
 
 Casos conocidos:
 
