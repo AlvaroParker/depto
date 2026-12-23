@@ -7,7 +7,7 @@ import { getDatabase } from "./bindings";
 import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall, type DbError } from "./safe-db-call";
-import { getSettlementSimulation } from "./settlement-simulation";
+import { getSettlementSimulation, openAgreementExpenses } from "./settlement-simulation";
 import { findAgreement } from "./settlements";
 
 const proposalFields = { token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), idempotencyKey: z.uuid() };
@@ -70,26 +70,8 @@ export function proposeAgreement(
 		const id = createId();
 		const at = new Date().toISOString();
 		const participants = new Map<string, string | null>();
-		const statements = [
-			db
-				.prepare(
-					`INSERT INTO settlements
-			(id,household_id,kind,reverses_id,idempotency_key,request_hash,proposed_by,proposed_at)
-			SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS (
-				SELECT 1 FROM settlements WHERE household_id=?2 AND request_hash=?6
-				AND applied_at IS NULL AND closed_at IS NULL)`,
-				)
-				.bind(
-					id,
-					actor.householdId,
-					input.kind === "redirect" ? "offset" : input.kind,
-					input.kind === "reversal" ? input.reversesId : null,
-					input.idempotencyKey,
-					input.token,
-					actor.participantId,
-					at,
-				),
-		];
+		const statements: D1PreparedStatement[] = [];
+		let expenseIds: string[] = [];
 		if (input.kind !== "reversal") {
 			const current = (await getSettlementSimulation(actor, db)).unwrap();
 			if (!current) return { kind: "forbidden" };
@@ -102,6 +84,7 @@ export function proposeAgreement(
 			for (const person of path.requiredAgreementParticipantIds)
 				participants.set(person, current.memberSince.get(person)!);
 			const shares = new Map(current.debts.map((d) => [d.shareId, d]));
+			expenseIds = path.shareIds.map((key) => shares.get(key)!.expenseId);
 			// The insert guards compare the reviewed share, expense version and parties again inside the batch.
 			statements.push(
 				db
@@ -132,6 +115,29 @@ export function proposeAgreement(
 			for (const person of original.participants)
 				participants.set(person.participantId, person.joinedAt);
 		}
+		statements.unshift(
+			db
+				.prepare(
+					`INSERT INTO settlements
+			(id,household_id,kind,reverses_id,idempotency_key,request_hash,proposed_by,proposed_at)
+			SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS (
+				SELECT 1 FROM settlements WHERE household_id=?2 AND request_hash=?6
+				AND applied_at IS NULL AND closed_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM (${openAgreementExpenses})
+				WHERE householdId=?2 AND expenseId IN (SELECT value FROM json_each(?9)))`,
+				)
+				.bind(
+					id,
+					actor.householdId,
+					input.kind === "redirect" ? "offset" : input.kind,
+					input.kind === "reversal" ? input.reversesId : null,
+					input.idempotencyKey,
+					input.token,
+					actor.participantId,
+					at,
+					JSON.stringify(expenseIds),
+				),
+		);
 		statements.push(
 			db
 				.prepare(

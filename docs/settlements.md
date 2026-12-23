@@ -55,6 +55,10 @@ una versión que lea las compensaciones. Conserva el esquema y los archivos.
 
 ## Registro de pagos por acuerdo
 
+Cada pago que cambia de destinatario se confirma por separado. Si aparecen dos montos
+para la misma persona, no los sumes en una sola transferencia. Si comparten un gasto,
+resuelve la primera propuesta y vuelve a revisar los saldos antes de hacer la siguiente.
+
 Un pago redirigido usa una transferencia real. Si Ana le debe a Beto y Beto le debe a Carla,
 los tres pueden acordar que Ana le pague a Carla. La última aceptación deja los saldos intactos.
 La casa descuenta el monto de las dos deudas solo cuando Ana confirma el pago. Beto ve el

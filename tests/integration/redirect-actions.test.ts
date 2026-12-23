@@ -137,6 +137,46 @@ describe("redirect actions", () => {
 		expect(await sent()).toEqual([]);
 	});
 
+	it("allows one open proposal when two participants race for the same expense", async () => {
+		await owe(recipient, payer, 1_000);
+		const redirect = await offer();
+		const offset = (await read(middle)).plan!.offsets[0];
+		const answers = await Promise.all([
+			proposeAgreement(payer, redirect, db),
+			proposeAgreement(
+				middle,
+				{ kind: "offset", token: offset.token!, idempotencyKey: crypto.randomUUID() },
+				db,
+			),
+		]);
+		expect(answers.map((r) => r.unwrap().kind).sort()).toEqual(["changed", "saved"]);
+		const after = await read();
+		expect(after.agreements).toHaveLength(1);
+		expect(after.plan!.offsets[0].token).toBeUndefined();
+		expect((await paths()).some((p) => p.token)).toBe(false);
+		expect(await sent()).toHaveLength(0);
+	});
+
+	it("shows separately confirmable amounts and refreshes overlapping paths after each payment", async () => {
+		await owe(middle, recipient, 1_000);
+		const transfers = (await read()).plan!.transfers;
+		expect(transfers.map((t) => t.amountMinor).sort((a, b) => a - b)).toEqual([1000, 2000]);
+		expect(transfers.every((t) => t.paths.length === 1)).toBe(true);
+		expect((await paths()).filter((p) => p.token)).toHaveLength(1);
+		const id = await approve();
+		expect((await paths()).some((p) => p.token)).toBe(false);
+		expect(
+			(await resolve(id, { resolution: "applied", paidOn, token: (await review(id)).token })).kind,
+		).toBe("saved");
+		const next = await approve();
+		expect(
+			(await resolve(next, { resolution: "applied", paidOn, token: (await review(next)).token }))
+				.kind,
+		).toBe("saved");
+		expect((await read()).debts).toEqual([]);
+		expect((await sent()).map((t) => t.amountMinor).sort((a, b) => a - b)).toEqual([1000, 2000]);
+	});
+
 	it("records one dated payment on duplicate confirmation and preserves it after fresh consent to reverse", async () => {
 		const id = await approve();
 		const { token } = await review(id);

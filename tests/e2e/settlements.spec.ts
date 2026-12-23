@@ -47,12 +47,12 @@ async function createHousehold(page: Page, request: APIRequestContext, browser: 
 	const beto = await invite("Beto");
 	const caro = await invite("Carolina");
 	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
-	const owe = async (name: string, from: string, to: string) => {
+	const owe = async (name: string, from: string, to: string, amountMinor = 30000) => {
 		const expense = await page.request.post("/api/expenses", {
 			data: {
 				name,
 				expenseDate: "2026-07-10",
-				amountMinor: 30000,
+				amountMinor,
 				kindId: kinds[0].id,
 				paidByParticipantId: to,
 				participantIds: [from],
@@ -168,10 +168,23 @@ test("a redirected payment needs everyone and only the sender can confirm it", a
 	request,
 }) => {
 	const { ana, beto, caro, owe } = await createHousehold(page, request, browser);
-	await owe("Luz", ana.participantId, beto.participantId);
+	await owe("Luz", ana.participantId, beto.participantId, 50_000);
 	await owe("Gas", beto.participantId, caro.participantId);
+	await owe("Agua", beto.participantId, caro.participantId, 20_000);
 	await page.goto("/settlements");
-	await page.getByText(/Ver de qué deudas sale/).click();
+	const plan = page.getByRole("region", { name: "Transferencias sugeridas" });
+	await expect(plan).toContainText("Seguirían siendo 2 transferencias");
+	const breakdowns = plan.getByText(/Ver de qué deudas sale/);
+	await expect(breakdowns).toHaveCount(2);
+	await expect(breakdowns.filter({ hasText: "$30.000" })).toHaveCount(1);
+	await expect(breakdowns.filter({ hasText: "$20.000" })).toHaveCount(1);
+	const firstAmount = (await breakdowns.first().textContent())!.includes("$30.000")
+		? "$30.000"
+		: "$20.000";
+	await breakdowns.first().press("Enter");
+	await breakdowns.last().press("Enter");
+	await expect(plan.getByText(/Primero resuelve el pago anterior/)).toBeVisible();
+	await expect(plan.getByRole("button", { name: /Proponer pago/ })).toHaveCount(1);
 	await page.getByRole("button", { name: /Proponer pago/ }).click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toContainText("Carolina");
@@ -197,7 +210,7 @@ test("a redirected payment needs everyone and only the sender can confirm it", a
 		await expect(page.getByRole("heading", { name: "Falta revisar el pago" })).toBeVisible();
 		await page.getByLabel("Fecha de la transferencia").fill("2026-07-12");
 		await page.getByRole("button", { name: "Revisar pago" }).click();
-		await expect(dialog).toContainText("$30.000 a Carolina");
+		await expect(dialog).toContainText(`${firstAmount} a Carolina`);
 		await expectNoHorizontalOverflow(page, "redirect payment");
 		await expectNoAccessibilityViolations(page, "redirect payment");
 		await page.route(
@@ -225,6 +238,11 @@ test("a redirected payment needs everyone and only the sender can confirm it", a
 		);
 		await last.reload();
 		await expect(last.getByRole("link", { name: "Ver transferencia", exact: true })).toBeVisible();
+		await page.goto("/settlements");
+		await expect(breakdowns).toHaveCount(1);
+		await expect(breakdowns).toContainText(firstAmount === "$30.000" ? "$20.000" : "$30.000");
+		await breakdowns.press("Enter");
+		await expect(plan.getByRole("button", { name: /Proponer pago/ })).toBeVisible();
 	} finally {
 		await Promise.all([middle.close(), last.close()]);
 	}
