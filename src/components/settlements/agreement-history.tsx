@@ -45,14 +45,14 @@ export function RedirectSummary({
 			{reversal ? (
 				<p>
 					{a.appliedAt
-						? `Las deudas volvieron a aumentar el ${formatDateTime(a.appliedAt)}.`
-						: "Las deudas solo vuelven a aumentar si todos aceptan la reversa."}{" "}
-					La transferencia se conserva.
+						? `Se conservó la transferencia y las deudas volvieron a aumentar el ${formatDateTime(a.appliedAt)}`
+						: a.closedAt
+							? "Se cerró la solicitud. El acuerdo de pago sigue vigente."
+							: "La transferencia se conserva. Las deudas solo vuelven a aumentar si todos aceptan la reversa."}
 				</p>
 			) : a.appliedAt ? (
 				<p>
 					El pago redujo cada deuda en {formatMoney(a.amountMinor)} el {formatDateTime(a.appliedAt)}
-					.
 				</p>
 			) : a.closedAt ? (
 				<p>
@@ -83,7 +83,8 @@ export function RedirectSummary({
 			)}
 			{open && (
 				<p className="text-ink-muted">
-					La revisión del acuerdo no está disponible por el momento. No repitas el pago.
+					La revisión del acuerdo no está disponible por el momento.{" "}
+					{a.payerId === viewerId && !reversal ? "No repitas el pago." : ""}
 				</p>
 			)}
 			{a.paymentId && (

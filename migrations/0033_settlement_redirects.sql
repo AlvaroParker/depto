@@ -68,7 +68,6 @@ WHEN NEW.approved_at IS NOT NULL OR NEW.resolution IS NOT NULL
     WHERE a.id = NEW.settlement_id AND a.kind = 'offset' AND a.proposed_by = NEW.payer_id
       AND a.closed_at IS NULL AND a.applied_at IS NULL AND last.step >= 2
       AND first.debtor_id = NEW.payer_id AND last.creditor_id = NEW.recipient_id
-      AND typeof(first.amount_minor) = 'integer'
   )
   OR EXISTS (
     SELECT 1 FROM settlement_lines WHERE settlement_id = NEW.settlement_id AND debtor_id = NEW.recipient_id
