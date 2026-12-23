@@ -243,7 +243,11 @@ export default async function AgreementPage({
 							/>
 						</div>
 					) : (
-						<p className="text-ink-muted mt-1">Por ahora no se puede proponer deshacerla.</p>
+						<p className="text-ink-muted mt-1">
+							{lines.some((line) => line.reserved)
+								? "Uno de estos gastos tiene otra propuesta en curso. Cuando se resuelva podrás volver a revisar el acuerdo."
+								: "Por ahora no se puede proponer deshacer este acuerdo."}
+						</p>
 					)}
 				</div>
 			)}

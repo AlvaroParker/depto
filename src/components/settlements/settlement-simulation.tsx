@@ -213,9 +213,7 @@ function OfferAction({ context, offer }: { context: Context; offer: SettlementOf
 			<p className="text-ink-muted mt-2 max-w-prose leading-5">
 				{offer.blocked === "unverified"
 					? "No podemos comprobar todos los pagos registrados en estas deudas."
-					: offer.blocked === "open"
-						? "Uno de estos gastos tiene una propuesta en curso. Revisa los saldos cuando se resuelva."
-						: "Primero resuelve el pago anterior que incluye este gasto. Luego vuelve a revisar el monto."}
+					: "Uno de estos gastos tiene una propuesta en curso. Revisa los saldos cuando se resuelva."}
 			</p>
 		);
 	if (!offer.token) return null;
@@ -358,7 +356,8 @@ function Plan({ context }: { context: Context }) {
 					<p className="font-semibold">Espera el acuerdo antes de pagarle a otra persona.</p>
 					<p className="mt-1">
 						Revisa cada pago por separado, aunque vaya a la misma persona. Si cambia el
-						destinatario, abre el detalle y espera a que todos acepten. Depto no mueve dinero.
+						destinatario, abre el detalle y espera a que todos acepten. Si dos pagos comparten un
+						gasto, elige cuál proponer primero. Depto no mueve dinero.
 					</p>
 				</div>
 			)}

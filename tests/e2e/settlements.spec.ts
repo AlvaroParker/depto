@@ -183,14 +183,19 @@ test("a redirected payment needs everyone and only the sender can confirm it", a
 		: "$20.000";
 	await breakdowns.first().press("Enter");
 	await breakdowns.last().press("Enter");
-	await expect(plan.getByText(/Primero resuelve el pago anterior/)).toBeVisible();
-	await expect(plan.getByRole("button", { name: /Proponer pago/ })).toHaveCount(1);
-	await page.getByRole("button", { name: /Proponer pago/ }).click();
+	await expect(plan.getByText(/elige cuál proponer primero/)).toBeVisible();
+	const choices = plan.getByRole("button", { name: /Proponer pago/ });
+	await expect(choices).toHaveCount(2);
+	await choices.first().click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toContainText("Carolina");
 	await dialog.getByRole("button", { name: "Proponer y aceptar" }).click();
 	await expect(page.getByRole("heading", { name: "Faltan respuestas" })).toBeVisible();
 	const path = new URL(page.url()).pathname;
+	await page.goto("/settlements");
+	await breakdowns.last().press("Enter");
+	await expect(plan.getByText(/tiene una propuesta en curso/)).toBeVisible();
+	await expect(choices).toHaveCount(0);
 	const middle = await browser.newPage();
 	const last = await browser.newPage();
 	try {

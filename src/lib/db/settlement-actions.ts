@@ -7,8 +7,8 @@ import { getDatabase } from "./bindings";
 import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
 import { activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall, type DbError } from "./safe-db-call";
-import { getSettlementSimulation, openAgreementExpenses } from "./settlement-simulation";
-import { findAgreement } from "./settlements";
+import { getSettlementSimulation } from "./settlement-simulation";
+import { findAgreement, openAgreementExpenses } from "./settlements";
 
 const proposalFields = { token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), idempotencyKey: z.uuid() };
 export const ProposalInput = z.discriminatedUnion("kind", [
@@ -124,7 +124,9 @@ export function proposeAgreement(
 				SELECT 1 FROM settlements WHERE household_id=?2 AND request_hash=?6
 				AND applied_at IS NULL AND closed_at IS NULL)
 			AND NOT EXISTS (SELECT 1 FROM (${openAgreementExpenses})
-				WHERE householdId=?2 AND expenseId IN (SELECT value FROM json_each(?9)))`,
+				WHERE householdId=?2 AND expenseId IN (
+					SELECT value FROM json_each(?9)
+					UNION ALL SELECT expense_id FROM settlement_lines WHERE settlement_id=?4))`,
 				)
 				.bind(
 					id,

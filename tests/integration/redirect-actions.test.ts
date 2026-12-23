@@ -157,13 +157,53 @@ describe("redirect actions", () => {
 		expect(await sent()).toHaveLength(0);
 	});
 
+	it("reserves the same expenses for a live reversal and releases them on withdrawal or stale terms", async () => {
+		await owe(middle, payer, 1_000);
+		const offset = await propose({
+			kind: "offset",
+			token: (await read()).plan!.offsets[0].token!,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await agree(middle, offset);
+		const undo = {
+			kind: "reversal" as const,
+			reversesId: offset,
+			token: (await detail(offset)).reversalToken!,
+			idempotencyKey: crypto.randomUUID(),
+		};
+		const redirect = await offer();
+		const reversal = await propose(undo);
+		expect((await paths()).some((p) => p.token)).toBe(false);
+		expect((await proposeAgreement(payer, redirect, db)).unwrap().kind).toBe("changed");
+		expect((await decideAgreement(payer, reversal, "withdraw", db)).unwrap().kind).toBe("saved");
+		const id = await propose(redirect);
+		expect((await detail(offset)).reversalToken).toBeUndefined();
+		expect(
+			(await proposeAgreement(payer, { ...undo, idempotencyKey: crypto.randomUUID() }, db)).unwrap()
+				.kind,
+		).toBe("changed");
+		await pay(middle, 500);
+		expect((await detail(id)).agreement.blocker).toBe("expense_changed");
+		expect((await detail(offset)).reversalToken).toBeTruthy();
+		expect(await propose(await offer())).not.toBe(id);
+	});
+
 	it("shows separately confirmable amounts and refreshes overlapping paths after each payment", async () => {
 		await owe(middle, recipient, 1_000);
 		const transfers = (await read()).plan!.transfers;
 		expect(transfers.map((t) => t.amountMinor).sort((a, b) => a - b)).toEqual([1000, 2000]);
 		expect(transfers.every((t) => t.paths.length === 1)).toBe(true);
-		expect((await paths()).filter((p) => p.token)).toHaveLength(1);
-		const id = await approve();
+		const first = await propose(await offer());
+		expect((await decideAgreement(middle, first, "decline", db)).unwrap().kind).toBe("saved");
+		const choices = (await paths()).filter((p) => p.token);
+		expect(choices).toHaveLength(2);
+		const id = await propose({
+			kind: "redirect",
+			token: choices[1].token!,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await agree(middle, id);
+		await agree(recipient, id);
 		expect((await paths()).some((p) => p.token)).toBe(false);
 		expect(
 			(await resolve(id, { resolution: "applied", paidOn, token: (await review(id)).token })).kind,

@@ -15,7 +15,7 @@ import { getDatabase } from "./bindings";
 import { activeMembershipSql } from "./membership-sql";
 import { type DbError, safeDbCall } from "./safe-db-call";
 import { paymentCreditsStatement } from "./transfer-history";
-import { type Agreement, agreementsStatement } from "./settlements";
+import { type Agreement, agreementsStatement, openAgreementExpenses } from "./settlements";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 
 export interface SimulationDebt extends SettlementObligation {
@@ -47,15 +47,9 @@ type Member = Participant & {
 };
 export interface SettlementOffer extends SettlementPath {
 	token?: string;
-	blocked?: "unverified" | "open" | "later";
+	blocked?: "unverified" | "open";
 	agreementId?: string;
 }
-
-// Changes to a single share also change the version of its entire expense.
-// Reuse this check at insertion so a second proposer cannot race the review.
-export const openAgreementExpenses = `SELECT a.household_id AS householdId, l.expense_id AS expenseId FROM settlements a
-	JOIN settlement_lines l ON l.settlement_id=a.id
-	WHERE a.applied_at IS NULL AND a.closed_at IS NULL`;
 
 /** Keep the complete set of debts. Omitting an ineligible share would change the net plan. */
 export function getSettlementSimulation(
@@ -93,7 +87,9 @@ export function getSettlementSimulation(
 				.bind(actor.householdId),
 			paymentCreditsStatement(actor, db),
 			agreementsStatement(db, actor),
-			db.prepare(`${openAgreementExpenses} AND a.household_id=?`).bind(actor.householdId),
+			db
+				.prepare(`SELECT expenseId FROM (${openAgreementExpenses}) WHERE householdId=?`)
+				.bind(actor.householdId),
 		]);
 
 		const members = roster.results as Member[];
@@ -118,7 +114,6 @@ export function getSettlementSimulation(
 		);
 		const history = agreements.results as Agreement[];
 		const busy = new Set((reserved.results as { expenseId: string }[]).map((row) => row.expenseId));
-		const scheduled = new Set<string>();
 		const plan = problems.size ? null : calculateSettlementPlan(debts);
 		const byId = new Map(debts.map((d) => [d.shareId, d]));
 		const open = new Map(
@@ -134,12 +129,6 @@ export function getSettlementSimulation(
 			if (kind === "redirect" && byId.get(path.shareIds[0])?.debtorId !== actor.participantId)
 				return path;
 			if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: "unverified" };
-			const expenses = path.shareIds.map((id) => byId.get(id)!.expenseId);
-			const occupied = expenses.some((id) => busy.has(id));
-			if (kind === "redirect" && !occupied) {
-				if (expenses.some((id) => scheduled.has(id))) return { ...path, blocked: "later" };
-				for (const id of expenses) scheduled.add(id);
-			}
 			// Consent covers this exact path. A corrected expense or a new membership
 			// must be reviewed even when the total number of pesos didn't change.
 			const token = await sha256Base64Url(
@@ -154,6 +143,7 @@ export function getSettlementSimulation(
 			);
 			const agreementId = open.get(token);
 			if (agreementId) return { ...path, agreementId };
+			const occupied = path.shareIds.some((id) => busy.has(byId.get(id)!.expenseId));
 			return occupied ? { ...path, blocked: "open" } : { ...path, token };
 		}
 		const offsets = await Promise.all((plan?.offsets ?? []).map((path) => offer(path, "offset")));
