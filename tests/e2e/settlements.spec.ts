@@ -145,6 +145,9 @@ test("an offset needs every answer and losing the proposal response cannot repea
 		await expect(other.getByRole("region", { name: "Tus deudas de hoy" })).toContainText("$30.000");
 		await other.getByRole("link", { name: /Falta tu respuesta/ }).click();
 		await expect(other).toHaveURL(url);
+		await other.goto(`${url}?aviso=guardado`);
+		await expect(other.getByText("Tu aceptación quedó registrada.")).toHaveCount(0);
+		await expect(other.getByRole("heading", { name: "Falta tu respuesta" })).toBeVisible();
 		await other.getByRole("button", { name: "Revisar y aceptar" }).click();
 		await other.getByRole("dialog").getByRole("button", { name: "Aceptar compensación" }).click();
 		await expect(other.getByRole("heading", { name: "Compensación aplicada" })).toBeVisible();

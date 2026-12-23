@@ -1,17 +1,19 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { SettlementSimulation, SimulationDebt } from "@/lib/db/settlement-simulation";
+import type {
+	OffsetOffer,
+	SettlementSimulation,
+	SimulationDebt,
+} from "@/lib/db/settlement-simulation";
 import type { SettlementPath } from "@/lib/settlement-plan";
 import { cn } from "@/lib/util/cn";
 import { formatExpenseDate as date, formatMoney } from "@/lib/util/format";
 import { ProposeAgreement } from "./agreement-actions";
-import { keepsBalances, listNames, participantNames, relationText } from "./agreement-terms";
+import { listNames, participantNames, relationText } from "./agreement-terms";
 import { PlanDisclosure } from "./plan-disclosure";
 
 type Props = { simulation: SettlementSimulation; viewerId: string };
 type Context = Props & { debts: Map<string, SimulationDebt>; labels: Map<string, string> };
-/** A cycle with no money moving. Only the people it affects can act on it. */
-type Offer = SettlementPath & { token?: string; blocked?: boolean; agreementId?: string };
 
 const section = "border-line mt-8 border-t pt-6";
 const heading = "font-display text-2xl leading-tight font-semibold";
@@ -189,7 +191,7 @@ function Path({
 }
 
 /** Propose the exact cycle shown, or go to the proposal that already covers it. */
-function OfferAction({ context, offer }: { context: Context; offer: Offer }) {
+function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer }) {
 	const { viewerId } = context;
 	const who = (id: string) => name(context, id);
 	const money = formatMoney(offer.amountMinor);
@@ -221,7 +223,6 @@ function OfferAction({ context, offer }: { context: Context; offer: Offer }) {
 		<div className="mt-3">
 			<ProposeAgreement
 				amountMinor={offer.amountMinor}
-				balanced={keepsBalances(lines)}
 				context={`de ${money} entre ${listNames(participants)}`}
 				kind="offset"
 				others={ids.filter((id) => id !== viewerId).map(who)}
@@ -396,7 +397,7 @@ function Plan({ context }: { context: Context }) {
 				<PlanDisclosure section="offsets" open>
 					<summary className={cn(disclosure, "mt-3")}>Compensaciones sin transferir dinero</summary>
 					<ul className="divide-line divide-y">
-						{(plan.offsets as Offer[]).map((offer) => (
+						{plan.offsets.map((offer) => (
 							<Path
 								context={context}
 								intro={`Se descontarían ${money(offer.amountMinor)} de cada deuda de este grupo.`}

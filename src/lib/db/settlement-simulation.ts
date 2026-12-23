@@ -39,7 +39,7 @@ type Member = Participant & {
 	viewer: number;
 	joinedAt: string | null;
 };
-interface OffsetOffer extends SettlementPath {
+export interface OffsetOffer extends SettlementPath {
 	token?: string;
 	blocked?: boolean;
 	agreementId?: string;

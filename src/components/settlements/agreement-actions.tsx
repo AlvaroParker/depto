@@ -25,8 +25,8 @@ async function post(url: string, body: object): Promise<ApiResult<Saved>> {
 	return result;
 }
 
-const agreementUrl = (id: string, notice: string) =>
-	`/settlements/${encodeURIComponent(id)}?aviso=${notice}`;
+const agreementUrl = ({ id, replayed }: Saved) =>
+	`/settlements/${encodeURIComponent(id)}?aviso=${replayed ? "repetido" : "guardado"}`;
 
 /**
  * Sends one request at a time. A lost answer can be retried as is: the server recognizes it.
@@ -177,8 +177,6 @@ interface Review {
 	participants: string[];
 	/** The other people whose acceptance the proposal still needs. */
 	others: string[];
-	/** Nobody's total changes: they stop owing and being owed the same amount. */
-	balanced?: boolean;
 }
 
 /** Propose a complete cycle, or undoing one, and accept it in the same step. */
@@ -218,12 +216,7 @@ export function ProposeAgreement({
 						? { kind, token: reviewed.token, idempotencyKey }
 						: { kind, reversesId, token: reviewed.token, idempotencyKey },
 				),
-			({ id, replayed }) => ({
-				url: agreementUrl(
-					id,
-					replayed ? "ya-propuesta" : offset ? "propuesta" : "reversa-propuesta",
-				),
-			}),
+			(saved) => ({ url: agreementUrl(saved) }),
 			() => setReviewed(null),
 			(uncertain) => {
 				if (!uncertain) intention.current = null;
@@ -271,9 +264,7 @@ export function ProposeAgreement({
 				</p>
 				<Consequences
 					items={[
-						offset &&
-							shown.balanced &&
-							"Lo que cada persona debe en total no cambia: deja de deber y de cobrar el mismo monto.",
+						offset && "Lo que debes y lo que te deben bajan por igual. Tu saldo neto no cambia.",
 						`Al confirmar, propones y aceptas ${offset ? "esta compensación" : "deshacerla"}. ${waiting}`,
 						offset
 							? "No es un pago: nadie transfiere dinero y los pagos ya registrados no cambian. Para deshacerla, todas las personas tendrían que volver a aceptar."
@@ -290,13 +281,6 @@ const triggers: Record<Decision, { label: string; variant: "primary" | "secondar
 	decline: { label: "Rechazar", variant: "secondary" },
 	withdraw: { label: "Retirar propuesta", variant: "secondary" },
 	close: { label: "Cerrar propuesta", variant: "secondary" },
-};
-
-const notices: Record<Decision, string> = {
-	agree: "aceptada",
-	decline: "rechazada",
-	withdraw: "retirada",
-	close: "cerrada",
 };
 
 /** Answer an open proposal. Every answer is confirmed against the terms the person saw. */
@@ -337,8 +321,8 @@ export function AgreementResponse({
 				post(`/api/settlements/${encodeURIComponent(agreementId)}/decisions`, {
 					decision,
 				}),
-			({ id, replayed }) => ({
-				url: agreementUrl(id, replayed ? "ya-respondida" : notices[decision]),
+			(saved) => ({
+				url: agreementUrl(saved),
 				replace: true,
 			}),
 			() => setOpen(null),

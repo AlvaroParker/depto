@@ -94,26 +94,17 @@ export default async function AgreementPage({
 	]);
 	const undoable = a.kind === "offset" && !!a.appliedAt && !a.reversedAt && !a.reversalId;
 
-	const notices: Record<string, { message: string; informational?: boolean }> = {
-		propuesta: { message: `Propusiste y aceptaste esta compensación. ${waitingText}` },
-		"reversa-propuesta": {
-			message: `Propusiste deshacer la compensación y lo aceptaste. ${waitingText}`,
-		},
-		"ya-propuesta": {
-			message: "Esta propuesta ya estaba enviada. No creamos otra.",
-			informational: true,
-		},
-		aceptada: {
-			message: a.appliedAt
-				? `Aceptaste. Con todas las respuestas, la compensación quedó ${reversal ? "deshecha" : "aplicada"}.`
-				: `Aceptaste. ${waitingText}`,
-		},
-		rechazada: { message: "Rechazaste la propuesta. Ningún saldo cambió." },
-		retirada: { message: "Retiraste la propuesta. Ningún saldo cambió." },
-		cerrada: { message: "Cerraste la propuesta desactualizada. Ningún saldo cambió." },
-		"ya-respondida": { message: "Esta respuesta ya estaba registrada.", informational: true },
-	};
-	const notice = typeof aviso === "string" && Object.hasOwn(notices, aviso) ? aviso : null;
+	// A query string can request focus, but only the current membership's saved action
+	// can produce a confirmation, including after someone else's later response.
+	const recorded =
+		a.closedBy === me && a.closeReason
+			? `Tú ${CLOSED[a.closeReason][1]} la propuesta. Ningún saldo cambió.`
+			: a.agreedAt
+				? a.proposedBy === me
+					? "Propusiste y aceptaste este acuerdo."
+					: "Tu aceptación quedó registrada."
+				: null;
+	const notice = aviso === "guardado" || aviso === "repetido" ? recorded : null;
 
 	return (
 		<HouseholdMain
@@ -137,9 +128,9 @@ export default async function AgreementPage({
 			</p>
 			{notice && (
 				<AgreementNotice
-					informational={notices[notice].informational}
 					key={notice}
-					message={notices[notice].message.trim()}
+					informational={aviso === "repetido"}
+					message={aviso === "repetido" ? `Esta respuesta ya estaba registrada. ${notice}` : notice}
 				/>
 			)}
 			<p className="mt-4 font-semibold tabular-nums">
@@ -155,7 +146,8 @@ export default async function AgreementPage({
 					{a.closedBy === me
 						? `Tú ${CLOSED[a.closeReason][1]}`
 						: `${who(a.closedBy)} ${CLOSED[a.closeReason][0]}`}{" "}
-					la propuesta el {formatDateTime(a.closedAt)}<span className="block">Esta propuesta no cambió ningún saldo.</span>
+					la propuesta el {formatDateTime(a.closedAt)}
+					<span className="block">Esta propuesta no cambió ningún saldo.</span>
 				</p>
 			) : stale ? (
 				<p className="text-pending-strong max-w-prose">

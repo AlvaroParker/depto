@@ -33,8 +33,8 @@ export default async function SettlementsPage() {
 				Simplificar deudas
 			</h1>
 			<p className="text-ink-muted mt-4 max-w-prose">
-				Una simulación con las deudas pendientes de hoy en la casa. No registra pagos ni cambia lo
-				que cada persona debe, salvo una compensación que acepten todas las personas involucradas.
+				Revisa cómo podrían pagar las deudas de hoy. La simulación no cambia los saldos. Una
+				compensación se aplica cuando todas las personas involucradas aceptan.
 			</p>
 			<AgreementHistory agreements={result.val.agreements} />
 			<StatementContents label="Detalle de la simulación">

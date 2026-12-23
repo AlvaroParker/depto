@@ -32,16 +32,6 @@ export function participantNames(ids: string[], viewerId: string, name: (id: str
 		.map((id) => (id === viewerId ? "tú" : name(id)));
 }
 
-/** In a closed cycle every person stops owing and being owed the same amount. */
-export function keepsBalances(lines: { debtorId: string; creditorId: string }[]) {
-	const net = new Map<string, number>();
-	for (const { debtorId, creditorId } of lines) {
-		net.set(debtorId, (net.get(debtorId) ?? 0) + 1);
-		net.set(creditorId, (net.get(creditorId) ?? 0) - 1);
-	}
-	return [...net.values()].every((n) => n === 0);
-}
-
 export function AgreementTerms({ label, terms }: { label: string; terms: Term[] }) {
 	return (
 		<ul
@@ -50,16 +40,16 @@ export function AgreementTerms({ label, terms }: { label: string; terms: Term[] 
 		>
 			{terms.map((term) => (
 				<li
-					className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5"
+					className="grid items-baseline gap-x-4 gap-y-1 px-4 py-2.5 [overflow-wrap:anywhere] sm:grid-cols-[minmax(0,1fr)_auto]"
 					key={term.shareId}
 				>
-					<div className="min-w-0 flex-[1_1_10rem]">
+					<div className="min-w-0">
 						<p className="font-semibold">{term.relation}</p>
 						<p className="text-ink-muted">
 							{term.expense} · {term.date}
 						</p>
 					</div>
-					<p className="ml-auto text-right font-semibold tabular-nums">{term.change}</p>
+					<p className="font-semibold tabular-nums">{term.change}</p>
 				</li>
 			))}
 		</ul>
