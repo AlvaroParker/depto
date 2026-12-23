@@ -110,6 +110,8 @@ de salida (el mes actual si la salida es futura) en el mismo lote que las cuenta
 verificación de acceso. Solo la persona que sale, incluso después de salir, o quien administra la
 casa puede revisar ese estado. La copia guarda los totales del mes en ambos sentidos.
 
+La herramienta MCP [`get_monthly_statement`](../specs/002-mcp-expense-integration/contracts/mcp-tools.md#get_monthly_statement) consulta el mismo estado con el permiso `statements:read`, siempre para la persona conectada.
+
 `MonthlyStatement` en `src/lib/util/monthly-statement.ts` identifica la base `current_restated`,
 la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMinor` es nulo, usa
 `minimumMinor` y `beforeUndatedMinor`. Las líneas de `counterparties` enlazan `expenseId`, `shareId`,

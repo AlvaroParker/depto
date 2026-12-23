@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { type Browser, expect, type Page } from "@playwright/test";
 
 export async function signIn(page: Page, username = "alvaro", passwordOverride?: string) {
@@ -121,4 +122,76 @@ export function currentHouseholdLink(page: Page, householdName: string) {
 
 export function uniqueName(prefix: string): string {
 	return `${prefix} ${Date.now()}-${Math.round(Math.random() * 10_000)}`;
+}
+
+/** Registers an application, approves exactly these permissions and calls MCP tools with them. */
+export async function connectApplication(
+	page: Page,
+	name: string,
+	scope: string,
+	reviewConsent: () => Promise<void>,
+) {
+	const resource = new URL(page.url()).origin;
+	const redirect_uri = resource + "/oauth/callback";
+	const registration = await page.request.post("/oauth/register", {
+		data: { client_name: name, redirect_uris: [redirect_uri], scope },
+	});
+	expect(registration.status()).toBe(201);
+	const { client_id } = await registration.json();
+	const code_verifier = randomUUID() + randomUUID();
+	await page.goto(
+		"/oauth/authorize?" +
+			new URLSearchParams({
+				client_id,
+				redirect_uri,
+				resource,
+				scope,
+				state: "test",
+				response_type: "code",
+				code_challenge_method: "S256",
+				code_challenge: createHash("sha256").update(code_verifier).digest("base64url"),
+			}),
+	);
+	await reviewConsent();
+	await page.getByRole("button", { name: "Permitir conexión" }).click();
+	await page.waitForURL(/callback\?code=/);
+	const response = await page.request.post("/oauth/token", {
+		form: {
+			grant_type: "authorization_code",
+			client_id,
+			redirect_uri,
+			resource,
+			code_verifier,
+			code: new URL(page.url()).searchParams.get("code")!,
+		},
+	});
+	const token = await response.json();
+	expect(token.scope).toBe(scope);
+	const headers = { authorization: "Bearer " + token.access_token };
+	return {
+		async call(tool: string, args: Record<string, unknown> = {}) {
+			const response = await page.request.post("/mcp", {
+				headers: { ...headers, accept: "application/json, text/event-stream" },
+				data: {
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: tool, arguments: args },
+				},
+			});
+			return (await response.json()).result.structuredContent;
+		},
+		headers,
+	};
+}
+
+/**
+ * Opens a link from an application. `next dev` redirects to localhost, where this session has no
+ * cookies, so this follows the redirect on the origin under test.
+ */
+export async function openOnThisOrigin(page: Page, url: string): Promise<string> {
+	const opened = await page.request.get(url, { maxRedirects: 0 });
+	const { pathname, search, hash } = new URL(opened.headers().location);
+	await page.goto(pathname + search + hash);
+	return pathname + search + hash;
 }

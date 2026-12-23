@@ -63,14 +63,17 @@ import {
 	updateActorOpenShareAmount,
 } from "@/lib/services/reimbursements";
 import { recordBillObservation } from "@/lib/db/bill-observations";
+import { listBillReferences } from "@/lib/db/household-bills";
 import type { OAuthActor } from "@/lib/types/actor";
 import type { BillObservationInput } from "@/lib/types/bill-observations";
+import type { HouseholdBillQuery } from "@/lib/types/household-bills";
 import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
 import {
 	acquireFile,
 	connectedHousehold,
 	hasScopes,
+	householdPageUrl,
 	proofTypes,
 	receiptTypes,
 	requireScope,
@@ -139,6 +142,27 @@ function writeError(
 	);
 }
 
+function billsUrl(actor: OAuthActor, month?: string, section = "") {
+	return householdPageUrl(actor, "/household/bills" + (month ? "?month=" + month : "") + section);
+}
+
+export async function listHouseholdBillsTool(input: HouseholdBillQuery, actor: OAuthActor) {
+	const denied = requireScope(actor, "bills:read");
+	if (denied) return denied;
+	const result = await listBillReferences(actor, input);
+	if (result.err)
+		return mcpBusinessError(
+			"No pudimos consultar las cuentas del mes. Inténtalo nuevamente.",
+			"TEMPORARILY_UNAVAILABLE",
+		);
+	if (!result.val)
+		return mcpBusinessError("Esta conexión ya no tiene acceso a la casa.", "FORBIDDEN");
+	return mcpSuccess(
+		"Cuentas configuradas para el mes. Los avisos enviados aparecen aquí solo cuando alguien de la casa los acepta.",
+		{ ...result.val, reviewUrl: billsUrl(actor, result.val.month) },
+	);
+}
+
 export async function recordBillObservationTool(input: BillObservationInput, actor: OAuthActor) {
 	const denied = requireScope(actor, "bills:observe");
 	if (denied) return denied;
@@ -155,7 +179,7 @@ export async function recordBillObservationTool(input: BillObservationInput, act
 		);
 	return mcpSuccess(
 		result.val.replayed ? "Este aviso ya se recibió." : "Aviso enviado a Casa para revisión.",
-		result.val,
+		{ ...result.val, reviewUrl: billsUrl(actor, input.month, "#avisos") },
 	);
 }
 

@@ -1,6 +1,13 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { publishCurrentDraft, signIn, uniqueName } from "./helpers";
+import {
+	connectApplication,
+	currentHouseholdLink,
+	openOnThisOrigin,
+	publishCurrentDraft,
+	signIn,
+	uniqueName,
+} from "./helpers";
 import {
 	expectNoAccessibilityViolations,
 	expectNoHorizontalOverflow,
@@ -8,61 +15,24 @@ import {
 } from "./ui-quality";
 
 async function connect(page: Page) {
-	const resource = new URL(page.url()).origin;
-	const redirect_uri = resource + "/oauth/callback";
-	const scope = "bills:observe";
-	const registration = await page.request.post("/oauth/register", {
-		data: { client_name: "Buzón de boletas", redirect_uris: [redirect_uri], scope },
+	const scope = "bills:observe bills:read";
+	const { call, headers } = await connectApplication(page, "Buzón de boletas", scope, async () => {
+		await expect(page.getByText(/Enviar avisos de boletas/)).toBeVisible();
+		await expect(page.getByText(/Ver las cuentas del mes/)).toBeVisible();
+		await expect(page.getByText(/Ver gastos, saldos/)).toHaveCount(0);
+		await expectNoAccessibilityViolations(page, "bill permissions consent");
 	});
-	expect(registration.status()).toBe(201);
-	const { client_id } = await registration.json();
-	const code_verifier = randomUUID() + randomUUID();
-	await page.goto(
-		"/oauth/authorize?" +
-			new URLSearchParams({
-				client_id,
-				redirect_uri,
-				resource,
-				scope,
-				state: "test",
-				response_type: "code",
-				code_challenge_method: "S256",
-				code_challenge: createHash("sha256").update(code_verifier).digest("base64url"),
-			}),
-	);
-	await expect(page.getByText(/Enviar avisos de boletas/)).toBeVisible();
-	await expect(page.getByText(/Ver gastos, saldos/)).toHaveCount(0);
-	await page.getByRole("button", { name: "Permitir conexión" }).click();
-	await page.waitForURL(/callback\?code=/);
-	const response = await page.request.post("/oauth/token", {
-		form: {
-			grant_type: "authorization_code",
-			client_id,
-			redirect_uri,
-			resource,
-			code_verifier,
-			code: new URL(page.url()).searchParams.get("code")!,
-		},
-	});
-	const token = await response.json();
-	expect(token.scope).toBe(scope);
-	const headers = { authorization: "Bearer " + token.access_token };
 	expect((await page.request.get("/api/expenses", { headers })).status()).toBe(403);
 	expect(
 		(await page.request.patch("/api/household-bills/observations", { headers, data: {} })).status(),
 	).toBe(401);
-	return async (args: Record<string, unknown>) => {
-		const response = await page.request.post("/mcp", {
-			headers: { ...headers, accept: "application/json, text/event-stream" },
-			data: {
-				jsonrpc: "2.0",
-				id: 1,
-				method: "tools/call",
-				params: { name: "record_bill_observation", arguments: args },
-			},
-		});
-		const { result } = await response.json();
-		expect(result.structuredContent.replayed).toBe(false);
+	return {
+		list: (month: string) => call("list_household_bills", { month, pageSize: 100 }),
+		async send(args: Record<string, unknown>): Promise<string> {
+			const result = await call("record_bill_observation", args);
+			expect(result.replayed).toBe(false);
+			return result.reviewUrl;
+		},
 	};
 }
 
@@ -92,7 +62,7 @@ test("the household reviews a notice, takes the bill to its expense and reviews 
 		});
 		expect(rule.ok()).toBe(true);
 	}
-	const send = await connect(page);
+	const { list, send } = await connect(page);
 	const input = {
 		idempotencyKey: randomUUID(),
 		providerName,
@@ -100,9 +70,22 @@ test("the household reviews a notice, takes the bill to its expense and reviews 
 		month: "2024-01",
 		dueDate: "2024-01-04",
 	};
-	await send(input);
-	await page.goto("/household/bills?month=" + month);
+	const reviewUrl = await send(input);
 	const button = page.getByRole("button", { name: new RegExp(providerName + " .*Buzón") });
+	// Creating a house selects it in this browser. The link must still open the connected one.
+	const other = await page.request.post("/api/households", { data: { name: "Otra casa" } });
+	const { householdId } = (await other.json()).household;
+	try {
+		await page.goto("/household/bills");
+		await expect(currentHouseholdLink(page, "Otra casa")).toBeVisible();
+		await expect(button).toHaveCount(0);
+		expect(await openOnThisOrigin(page, reviewUrl)).toBe("/household/bills?month=2024-01#avisos");
+		await expect(currentHouseholdLink(page, "Casa E2E")).toBeVisible();
+		await expect(button).toBeVisible();
+	} finally {
+		await page.request.post("/api/households/leave", { data: { householdId } });
+	}
+	await page.goto("/household/bills?month=" + month);
 	const dialog = page.getByRole("dialog");
 	const row = page.getByRole("button", { name: new RegExp(labels[0]) });
 	await button.focus();
@@ -119,10 +102,12 @@ test("the household reviews a notice, takes the bill to its expense and reviews 
 		await candidate.check();
 	}
 	await select();
+	const save = dialog.getByRole("button", { name: "Guardar boleta" });
+	// Measure settled colors, not a button halfway through its enabled transition.
+	await expect(save).toHaveCSS("opacity", "1");
 	await expectNoHorizontalOverflowWithin(dialog, "bill notice");
 	await expectNoAccessibilityViolations(page, "bill notice");
 	await send({ ...input, version: 2, amountMinor: 22300 });
-	const save = dialog.getByRole("button", { name: "Guardar boleta" });
 	await save.click();
 	await expect(dialog.getByRole("alert")).toContainText("cambió");
 	await dialog.getByRole("button", { name: "Actualizar lista" }).click();
@@ -133,6 +118,13 @@ test("the household reviews a notice, takes the bill to its expense and reviews 
 	await expect(row).toContainText("$22.300");
 	await expect(row).toContainText("Por pagar al proveedor");
 	await expect(row).toContainText("Sin gasto vinculado");
+	const listed = (await list(month)).bills.filter((b: { label: string }) =>
+		labels.includes(b.label),
+	);
+	expect(listed).toMatchObject([
+		{ label: labels[0], actualAmountMinor: 22300, status: "received" },
+		{ label: labels[1], actualAmountMinor: null, status: "expected" },
+	]);
 	await row.click();
 	await expect(dialog.getByText(/Último aviso usado/)).toContainText("Buzón de boletas");
 	await expectNoAccessibilityViolations(page, "bill received from a notice");
@@ -155,4 +147,9 @@ test("the household reviews a notice, takes the bill to its expense and reviews 
 	await expect(button).toHaveCount(0);
 	await expect(row).toContainText("$22.300");
 	await expectNoHorizontalOverflow(page, "reviewed bills");
+	await page.goto("/settings");
+	const application = page.getByRole("listitem").filter({ hasText: "Buzón de boletas" }).first();
+	await expect(application).toContainText("Lectura de las cuentas del mes");
+	await expect(application).toContainText("Envío de avisos de boletas para revisión");
+	await expect(application).not.toContainText("Lectura de gastos");
 });

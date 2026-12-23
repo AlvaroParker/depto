@@ -323,18 +323,18 @@ y no acepta tokens. El contrato está en
 - `held` significa que un gasto eliminado retiene el dinero. Hay que restaurarlo primero.
 - Repetir una operación confirmada devuelve `replayed` y no la aplica dos veces.
 
-### Una herramienta MCP `preview_reimbursement`
+### La herramienta MCP `preview_reimbursement`
 
-- Llama a `reviewActorTransfer` con el actor del token y entrega la revisión completa. El
-  `confirmationToken` identifica a las personas, la fecha, los gastos en su orden, sus versiones y
-  montos, los saldos en ambas direcciones, las posibles coincidencias y el dinero sin aplicar.
-- Registra con `recordActorTransfer` y la misma entrada. Si responde `changed`, muestra
-  `current.review` y pide otra confirmación. No vuelvas a confirmar por tu cuenta.
-- Antes de registrar, muestra `similar` y `unapplied`. Si hay dinero sin aplicar, comprueba con la
-  persona si ya anotó ese pago otra vez y si ahora está registrando otra transferencia.
-- `paidOn` es opcional en el servicio, pero obligatorio en la web. Envíalo solo si la persona dijo
-  la fecha. El último día admitido por la web y MCP es hoy en `America/Santiago`.
-- `record_reimbursement` identifica el comprobante por su `file_id`, y el servicio, por su contenido.
+- Llama a `reviewActorTransfer` con el actor del token. Solo lee y tiene su propio permiso,
+  `reimbursements:preview`.
+- No entrega el `confirmationToken`. Con esa vista previa no se puede registrar nada. El contrato está en
+  [herramientas MCP](../specs/002-mcp-expense-integration/contracts/mcp-tools.md#preview_reimbursement).
+- `similarTransfers` y `unappliedMinor` sirven para preguntar antes de registrar. Si hay dinero sin
+  aplicar, confirma con la persona si ya anotó ese pago o si corresponde a otra transferencia.
+- `paidOn` es opcional y solo se usa para encontrar pagos parecidos. Envíalo solo si la persona dijo la
+  fecha. El último día admitido por la web y MCP es hoy en `America/Santiago`.
+- `record_reimbursement` no cambia: necesita `reimbursements:write` y no exige una vista previa.
+  Identifica el comprobante por su `file_id`, y el servicio, por su contenido.
   Si la herramienta pasa a usar el servicio, conserva la huella anterior: de lo contrario, un
   reintento pendiente con comprobante se rechazaría como conflicto.
 

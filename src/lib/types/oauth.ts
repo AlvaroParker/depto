@@ -3,9 +3,13 @@ import type { HouseholdRole } from "@/lib/const/roles";
 
 export const OAuthScopeSchema = z.enum([
 	"bills:observe",
+	"bills:read",
 	"expenses:read",
 	"expenses:write",
+	"reimbursements:preview",
 	"reimbursements:write",
+	"settlements:read",
+	"statements:read",
 	"drafts:read",
 	"drafts:write",
 	"offline_access",

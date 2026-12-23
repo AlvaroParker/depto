@@ -70,6 +70,34 @@ Después de guardar la boleta, alguien elige cómo [llevarla a un gasto](#de-la-
 cuenta ya tenía un gasto, un borrador o una propuesta en una salida, no cambian. La revisión lo
 advierte antes de guardar.
 
+## Conectar un asistente de boletas
+
+Hay dos permisos independientes. Puedes conceder uno o ambos al conectar la aplicación:
+
+- `bills:read` permite ver las cuentas recurrentes de un mes con `list_household_bills`: nombre,
+  proveedor, vencimiento, monto previsto y monto de la boleta guardada.
+- `bills:observe` permite enviar avisos con `record_bill_observation`.
+
+Ninguno permite ver o cambiar gastos, pagos, reembolsos o reglas, ni revisar avisos. La lista
+tampoco incluye números de cliente, enlaces de pago, archivos, responsables ni avisos pendientes.
+La conexión trabaja solo con la casa elegida al autorizarla. Deja de funcionar si sales de esa
+casa o la casa se cierra.
+
+Un uso habitual para diciembre de 2026:
+
+1. El asistente llama a `list_household_bills` con `{ "month": "2026-12" }` y ve que **Agua** está
+   en `expected`, es decir, que falta la boleta.
+2. Encuentra la boleta en el sitio del proveedor y la envía con `record_bill_observation`.
+3. Entrega el enlace `reviewUrl`. Al abrirlo, el navegador cambia a la casa de la conexión y
+   muestra **Avisos por revisar**.
+4. Una persona de la casa compara los datos y guarda la boleta. Recién entonces la lista muestra
+   `received` con el monto guardado.
+
+Las conexiones anteriores conservan sus permisos y no pueden agregar `bills:read` al renovarse.
+Para usarlo, registra una aplicación con ambos permisos y autorízala de nuevo. Una aplicación
+nueva no reconoce los avisos que envió la anterior, así que envía solo las boletas que falten.
+[Contrato y errores de las herramientas](../specs/002-mcp-expense-integration/contracts/mcp-tools.md)
+
 ## Contrato para otras funciones
 
 Después de autorizar la casa, usa `listHouseholdBills(householdId, month, db)` en
@@ -214,7 +242,8 @@ duda porque la base de datos todavía puede completar la escritura.
 
 Luego aplica `0036_bill_observations.sql`. Solo agrega la tabla, los índices y la vista. El Worker
 anterior puede seguir usando las cuentas y los permisos anteriores. Publica la nueva versión en
-todo el tráfico antes de registrar clientes con `bills:observe`. Para habilitar los avisos registra
-un cliente con ese permiso explícito y autoriza la casa en el navegador. Los clientes y permisos
-anteriores no cambian al actualizar o renovar tokens. Si vuelves al Worker anterior, conserva la
-migración. Ese Worker no admite los clientes ni las autorizaciones con el permiso nuevo.
+todo el tráfico antes de registrar clientes con `bills:observe` o `bills:read`. `bills:read` no
+necesita otra migración. Para habilitar estos permisos registra un cliente que los pida de forma
+explícita y autoriza la casa en el navegador. Los clientes y permisos anteriores no cambian al
+actualizar o renovar tokens. Si vuelves al Worker anterior, conserva la migración. Ese Worker no
+admite los clientes ni las autorizaciones con permisos que no conoce.

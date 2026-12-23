@@ -12,9 +12,13 @@ const scopeLabels: Record<string, string> = {
 	"drafts:read": "Lectura de borradores",
 	"drafts:write": "Cambios en borradores",
 	"bills:observe": "Envío de avisos de boletas para revisión",
+	"bills:read": "Lectura de las cuentas del mes",
 	"expenses:read": "Lectura de gastos",
 	"expenses:write": "Cambios en gastos",
+	"reimbursements:preview": "Cálculo previo de tus pagos",
 	"reimbursements:write": "Cambios en reembolsos",
+	"settlements:read": "Lectura de deudas de la casa y cómo simplificarlas",
+	"statements:read": "Lectura de tus estados de cuenta",
 	offline_access: "Conexión persistente",
 };
 

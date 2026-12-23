@@ -230,10 +230,21 @@ conectar la aplicación y acéptalo.
 
 [Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
 
-Si solo quieres recibir avisos de boletas, registra y autoriza la aplicación con el permiso
-`bills:observe`. En **Casa → Cuentas del mes** puedes revisar cada aviso, elegir la cuenta y el
+Para un asistente que solo maneje boletas, registra y autoriza la aplicación con `bills:read`, para
+que vea qué cuentas faltan, y `bills:observe`, para que envíe avisos. Cada permiso se aprueba por
+separado. Ninguno permite ver o cambiar gastos, pagos o reembolsos. En **Casa → Cuentas del mes** puedes revisar cada aviso, elegir la cuenta y el
 mes o descartarlo. Depto funciona sin conectar un asistente.
 [Avisos y revisión de cuentas](docs/household-bills.md)
+
+Otros tres permisos opcionales solo permiten consultar. También se aprueban por separado, y las
+conexiones que ya tenías no los reciben:
+
+- `reimbursements:preview` calcula qué gastos cubriría un pago tuyo y cuánto quedarías debiendo.
+- `settlements:read` explica las deudas de la casa y cómo podrían simplificarlas. Los acuerdos se
+  proponen y aceptan solo en Depto.
+- `statements:read` muestra tu estado de cuenta de un mes, nunca el de otra persona.
+
+[Detalle de las herramientas](specs/002-mcp-expense-integration/contracts/mcp-tools.md#upgrade-to-250)
 
 ## Contribuciones y licencia
 

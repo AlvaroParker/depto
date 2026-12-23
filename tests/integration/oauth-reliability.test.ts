@@ -251,6 +251,10 @@ describe("OAuth reliability", () => {
 		for (const [scope, accountId, status] of [
 			["expenses:write", "user", 400],
 			["bills:observe", "user", 400],
+			["bills:read", "user", 400],
+			["reimbursements:preview", "user", 400],
+			["settlements:read", "user", 400],
+			["statements:read", "user", 400],
 			["expenses:read offline_access", "user", 400],
 			["drafts:read", "user", 400],
 			["expenses:read", "another-user", 403],
@@ -376,7 +380,15 @@ describe("OAuth reliability", () => {
 	});
 	it("rejects scope escalation without consuming a refresh token, and supports scope reduction", async () => {
 		const data = await fixture();
-		expect(data.client.scopes).not.toContain("bills:observe");
+		// Keep the registration defaults from the draft release. Bill scopes must be requested.
+		expect([...data.client.scopes].sort()).toEqual([
+			"drafts:read",
+			"drafts:write",
+			"expenses:read",
+			"expenses:write",
+			"offline_access",
+			"reimbursements:write",
+		]);
 		const first = (await (await exchange(data.request())).json()) as { refresh_token: string };
 		const refresh = (scope: string) =>
 			exchange(
@@ -394,7 +406,14 @@ describe("OAuth reliability", () => {
 		expect(await (await refresh("expenses:write")).json()).toMatchObject({
 			error: "invalid_scope",
 		});
-		expect(await (await refresh("bills:observe")).json()).toMatchObject({ error: "invalid_scope" });
+		for (const scope of [
+			"bills:observe",
+			"bills:read",
+			"reimbursements:preview",
+			"settlements:read",
+			"statements:read",
+		])
+			expect(await (await refresh(scope)).json(), scope).toMatchObject({ error: "invalid_scope" });
 		const reduced = await refresh("expenses:read");
 		expect(reduced.status).toBe(200);
 		const result = (await reduced.json()) as { access_token: string; scope: string };

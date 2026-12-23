@@ -1,6 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { signIn, uniqueName } from "./helpers";
-import { expectNoHorizontalOverflow, expectNoHorizontalOverflowWithin } from "./ui-quality";
+import {
+	connectApplication,
+	currentHouseholdLink,
+	openOnThisOrigin,
+	signIn,
+	uniqueName,
+} from "./helpers";
+import {
+	expectNoAccessibilityViolations,
+	expectNoHorizontalOverflow,
+	expectNoHorizontalOverflowWithin,
+} from "./ui-quality";
 
 async function register(page: import("@playwright/test").Page, name: string, origin: string) {
 	const response = await page.request.post("/oauth/register", {
@@ -106,4 +116,61 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	await expect(notice).toBeFocused();
 	await expect(application).not.toBeVisible();
 	await expect(page.getByText(deniedName)).not.toBeVisible();
+});
+
+test("explains report permissions and opens each report in the connected house", async ({
+	page,
+}) => {
+	await signIn(page, "alvaro");
+	await page.setViewportSize({ height: 700, width: 200 });
+	const { participants } = await (await page.request.get("/api/participants")).json();
+	const camila = participants.find(({ name }: { name: string }) => name === "Camila");
+	const name = uniqueName("Informes");
+	const { call } = await connectApplication(
+		page,
+		name,
+		"reimbursements:preview settlements:read statements:read",
+		async () => {
+			await expect(page.getByText(/Este permiso no permite registrar pagos/)).toBeVisible();
+			await expect(page.getByText(/no permite proponer ni aceptar acuerdos/)).toBeVisible();
+			await expect(page.getByText(/Ver tu estado de cuenta de cada mes/)).toBeVisible();
+			await expect(page.getByText(/Ver gastos, saldos/)).toHaveCount(0);
+			await expectNoHorizontalOverflow(page, "report permissions consent at 200x700");
+			await expectNoAccessibilityViolations(page, "report permissions consent");
+		},
+	);
+	const { plan, reviewUrl: settlements } = await call("get_settlement_plan");
+	const { reviewUrl: statement } = await call("get_monthly_statement", { month: "2024-01" });
+	expect(plan.people).toContainEqual(expect.objectContaining({ id: plan.callerParticipantId }));
+	const { code } = await call("preview_reimbursement", {
+		amountMinor: Number.MAX_SAFE_INTEGER,
+		paidToParticipantId: camila.id,
+	});
+	expect(code).toBe("INSUFFICIENT_BALANCE");
+
+	// Creating a house selects it in this browser. The links must still open the connected one.
+	const other = await page.request.post("/api/households", { data: { name: "Otra casa" } });
+	const { householdId } = (await other.json()).household;
+	try {
+		for (const [url, path, heading] of [
+			[settlements, "/settlements", "Simplificar deudas"],
+			[statement, "/statements?month=2024-01", "Estado de cuenta"],
+		]) {
+			await page.request.put("/api/households/current", { data: { householdId } });
+			await page.goto("/");
+			await expect(currentHouseholdLink(page, "Otra casa")).toBeVisible();
+			expect(await openOnThisOrigin(page, url)).toBe(path);
+			await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+			await expect(currentHouseholdLink(page, "Casa E2E")).toBeVisible();
+		}
+	} finally {
+		await page.request.post("/api/households/leave", { data: { householdId } });
+	}
+	await page.goto("/settings");
+	const application = page.getByRole("listitem").filter({ hasText: name });
+	await expect(application).toContainText("Cálculo previo de tus pagos");
+	await expect(application).toContainText("Lectura de deudas de la casa y cómo simplificarlas");
+	await expect(application).toContainText("Lectura de tus estados de cuenta");
+	await expect(application).not.toContainText("Lectura de gastos");
+	await expectNoHorizontalOverflow(page, "report permissions in settings at 200x700");
 });

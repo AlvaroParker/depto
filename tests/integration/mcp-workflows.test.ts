@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
-import { insertTestUser } from "../fixtures/households";
+import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { PNG_BASE64 } from "../fixtures/files";
 import {
@@ -23,6 +23,9 @@ import {
 	insertAccessAndRefreshTokens,
 } from "@/lib/db/oauth";
 import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
+import { configureExpectation } from "@/lib/db/expected-expenses";
+import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
+import { createHouseholdInformation } from "@/lib/db/household-information";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { POST, GET, DELETE } from "@/app/mcp/route";
 
@@ -76,6 +79,7 @@ describe("Authenticated MCP SDK workflows", () => {
 	async function connect(
 		scopes: OAuthScope[] = ["expenses:read", "expenses:write", "reimbursements:write"],
 		userId = "sdk-user",
+		householdId = TEST_HOUSEHOLD_ID,
 	) {
 		const registered = await createOAuthClient({
 			name: "SDK",
@@ -92,7 +96,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			userId,
 			codeChallenge: "a".repeat(43),
 			codeHash: await sha256Base64Url(crypto.randomUUID()),
-			householdId: TEST_HOUSEHOLD_ID,
+			householdId,
 			redirectUri: registered.val.redirectUris[0],
 			resource: origin,
 			scopes,
@@ -201,6 +205,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			{ name: "list_expenses", arguments: {} },
 			{ name: "create_expense", arguments: expenseInput() },
 			{ name: "set_my_payment_status", arguments: { expenseId: "a", status: "paid" } },
+			{ name: "list_household_bills", arguments: {} },
 		])
 			expect(await client.callTool(request)).toMatchObject({
 				isError: true,
@@ -214,7 +219,14 @@ describe("Authenticated MCP SDK workflows", () => {
 		).toMatchObject({ isError: true });
 		const attempts = await Promise.all([call(client, name, input), call(client, name, input)]);
 		const first = z
-			.strictObject({ observationId: z.uuid(), version: z.literal(1), replayed: z.boolean() })
+			.strictObject({
+				observationId: z.uuid(),
+				version: z.literal(1),
+				replayed: z.boolean(),
+				reviewUrl: z.literal(
+					`${origin}/households/open?household=${TEST_HOUSEHOLD_ID}&next=%2Fhousehold%2Fbills%23avisos`,
+				),
+			})
 			.parse(attempts[0].structuredContent);
 		expect(attempts[1].structuredContent).toEqual({ ...first, replayed: !first.replayed });
 		const correction = { ...input, amountMinor: 0 };
@@ -222,9 +234,18 @@ describe("Authenticated MCP SDK workflows", () => {
 			isError: true,
 			structuredContent: { code: "OBSERVATION_CONFLICT" },
 		});
-		expect(
-			(await call(client, name, { ...correction, version: 2 })).structuredContent,
-		).toMatchObject({ version: 2, replayed: false });
+		// Two corrections racing for the same version: one is kept and the other must be reported.
+		const corrections = await Promise.all(
+			[0, 8500].map((amountMinor) =>
+				client.callTool({ name, arguments: { ...correction, amountMinor, version: 2 } }),
+			),
+		);
+		expect(corrections.filter((result) => !result.isError)).toMatchObject([
+			{ structuredContent: { version: 2, replayed: false } },
+		]);
+		expect(corrections.find((result) => result.isError)?.structuredContent).toMatchObject({
+			code: "OBSERVATION_CONFLICT",
+		});
 		const db = bindings.database;
 		expect(
 			await db.prepare("SELECT count(*) FROM pending_bill_observations").first("count(*)"),
@@ -232,6 +253,155 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(await db.prepare("SELECT count(*) FROM household_bills").first("count(*)")).toBe(0);
 		expect(await db.prepare("SELECT count(*) FROM expenses").first("count(*)")).toBe(0);
 		expect((await bindings.receipts.list()).objects).toHaveLength(0);
+	});
+
+	it("lists only bill references from the consented household, with its own permission", async () => {
+		const db = bindings.database;
+		const name = "list_household_bills";
+		const month = "2026-12";
+		await insertTestHousehold(db, "cabin", "Cabaña", "cabin-");
+		await prepareTestMembership(db, {
+			householdId: "cabin",
+			participantId: "cabin-p",
+			userId: "sdk-user",
+			role: "admin",
+		}).run();
+		const provider = (
+			await createHouseholdInformation(
+				"cabin",
+				{
+					title: "Agua cabaña",
+					providerName: "Aguas del Sur",
+					customerReference: "CLIENTE-PRIVADO",
+					paymentUrl: "https://example.com/pago-privado",
+					notes: undefined,
+					iconKey: "water",
+					fields: [],
+				},
+				"sdk-user",
+				db,
+			)
+		).unwrap()!;
+		const rule = {
+			id: "agua",
+			startMonth: month,
+			intervalMonths: 1,
+			dueDay: 31,
+			merchantName: "Comercio privado",
+			enabled: true,
+		};
+		const cabinRule = {
+			...rule,
+			label: "Agua",
+			providerId: provider.id,
+			expectedAmountMinor: 8000,
+			participantIds: ["cabin-p"],
+			updatedAt: null,
+		};
+		for (const [householdId, input] of [
+			["cabin", cabinRule],
+			["cabin", { ...cabinRule, id: "luz", label: "Luz", dueDay: undefined }],
+			["cabin", { ...cabinRule, id: "gas", label: "Gas", enabled: false }],
+			[TEST_HOUSEHOLD_ID, { ...rule, label: "Cuenta de otra casa" }],
+		] as const)
+			expect((await configureExpectation(householdId, input, "sdk-user", db)).unwrap()).toBe(
+				input.id,
+			);
+
+		const client = await connect(["bills:read"], "sdk-user", "cabin");
+		const tool = (await client.listTools()).tools.find((t) => t.name === name)!;
+		expect(tool._meta?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["bills:read"] }]);
+		expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+		// Neither earlier finance grants nor the permission to send notices include this one.
+		for (const scopes of [
+			["expenses:read", "expenses:write", "reimbursements:write"],
+			["bills:observe"],
+		] as OAuthScope[][]) {
+			const earlier = await connect(scopes, "sdk-user", "cabin");
+			const denied = await earlier.callTool({ name, arguments: { month } });
+			expect(denied).toMatchObject({
+				isError: true,
+				structuredContent: { code: "INSUFFICIENT_SCOPE" },
+			});
+			expect(denied._meta?.["mcp/www_authenticate"]).toEqual([
+				// New consent replaces the old grant. Keep exactly its scopes plus the missing read.
+				expect.stringContaining(`scope="${[...scopes, "bills:read"].sort().join(" ")}"`),
+			]);
+		}
+		for (const request of [
+			{
+				name: "record_bill_observation",
+				arguments: { idempotencyKey: "a", providerName: "Agua", amountMinor: 1 },
+			},
+			{ name: "list_expected_expenses", arguments: { month } },
+			{ name: "get_expense_reference_data", arguments: {} },
+			{ name: "configure_expense_expectation", arguments: { ...rule, label: "Agua" } },
+			{ name: "delete_expense", arguments: { expenseId: "a" } },
+			{
+				name: "record_reimbursement",
+				arguments: {
+					paidToParticipantId: "participant_camila",
+					amountMinor: 1,
+					idempotencyKey: "a",
+				},
+			},
+		])
+			expect(await client.callTool(request)).toMatchObject({
+				isError: true,
+				structuredContent: { code: "INSUFFICIENT_SCOPE" },
+			});
+		expect(
+			await client.callTool({ name, arguments: { month, householdId: TEST_HOUSEHOLD_ID } }),
+		).toMatchObject({ isError: true });
+
+		const bill = (await listHouseholdBills("cabin", month, db)).unwrap().bills[0];
+		const cabin = { householdId: "cabin", userId: "sdk-user", participantId: "cabin-p" };
+		expect(
+			(
+				await changeHouseholdBill(
+					cabin,
+					{ ...bill, action: "invoice", actualAmountMinor: 0, dueDate: "2027-01-04" },
+					db,
+				)
+			).unwrap(),
+		).toBe(true);
+		const listed = await call(client, name, { month });
+		expect(listed.structuredContent).toEqual({
+			household: { id: "cabin", name: "Cabaña" },
+			month,
+			bills: [
+				{
+					ruleId: "agua",
+					label: "Agua",
+					providerName: "Aguas del Sur",
+					dueDate: "2027-01-04",
+					expectedAmountMinor: 8000,
+					actualAmountMinor: 0,
+					status: "received",
+				},
+				{
+					ruleId: "luz",
+					label: "Luz",
+					providerName: "Aguas del Sur",
+					dueDate: null,
+					expectedAmountMinor: 8000,
+					actualAmountMinor: null,
+					status: "expected",
+				},
+			],
+			page: 1,
+			pageSize: 25,
+			total: 2,
+			reviewUrl: `${origin}/households/open?household=cabin&next=%2Fhousehold%2Fbills%3Fmonth%3D2026-12`,
+		});
+		expect(
+			(await call(client, name, { month, page: 2, pageSize: 1 })).structuredContent,
+		).toMatchObject({ bills: [{ ruleId: "luz" }], page: 2, total: 2 });
+		// Reading never saves a month that nobody has touched.
+		expect(await db.prepare("SELECT count(*) FROM household_bills").first("count(*)")).toBe(1);
+
+		await db.prepare("UPDATE households SET archived_at='2026-12-12' WHERE id='cabin'").run();
+		await expect(client.callTool({ name, arguments: { month } })).rejects.toThrow();
 	});
 
 	it("previews, persists and corrects discounted itemized receipts", async () => {
@@ -1421,7 +1591,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(37);
+		expect((await client.listTools()).tools).toHaveLength(41);
 		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
 			capabilities: {
 				canReadExpenses: true,
