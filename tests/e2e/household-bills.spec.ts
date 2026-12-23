@@ -29,7 +29,7 @@ async function receiveBill(admin: Page, title: string, people: string[], amountM
 	expect(rule.status()).toBe(204);
 	return {
 		ruleId,
-		async receive() {
+		async receive(actualAmountMinor = amountMinor) {
 			const { bills } = await (
 				await admin.request.get(`/api/household-bills?month=${month}`)
 			).json();
@@ -37,7 +37,7 @@ async function receiveBill(admin: Page, title: string, people: string[], amountM
 			const received = await admin.request.patch("/api/household-bills", {
 				data: {
 					action: "invoice",
-					actualAmountMinor: amountMinor,
+					actualAmountMinor,
 					dueDate: null,
 					month,
 					revision,
@@ -148,11 +148,28 @@ test("a bill that spans a departure is prorated there and linked once both accep
 	await expect(row).toContainText("Por acordar en una salida");
 
 	await guest.page.goto(departureUrl);
-	await guest.page.getByRole("button", { name: "Acepto pagar $5.000" }).click();
-	await expect(guest.page.getByRole("link", { name: "Ver el gasto" })).toBeVisible();
+	const sign = guest.page.getByRole("button", { name: "Acepto pagar $5.000" });
+	await expect(sign).toBeVisible();
+	// A correction after opening the proposal must stop consent on the old amount.
+	await bill.receive(24_800);
+	await sign.click();
+	await expect(guest.page.getByText("Hay que rehacerla", { exact: true })).toBeVisible();
+	await expect(sign).toHaveCount(0);
+	await expect(guest.page.getByRole("link", { name: "Ver el gasto" })).toHaveCount(0);
+
 	await page.reload();
+	await row.click();
+	await expect(dialog.getByText(/monto de la propuesta difiere/)).toBeVisible();
+	await dialog.getByRole("link", { name: /Ver la salida de/ }).click();
+	await expect(dialog.getByLabel("Total de la cuenta")).toHaveValue("24.800");
+	await dialog.getByRole("button", { name: "Enviar propuesta" }).click();
+	await expect(dialog).toHaveCount(0);
+	await guest.page.reload();
+	await guest.page.getByRole("button", { name: "Acepto pagar $4.000" }).click();
+	await expect(guest.page.getByRole("link", { name: "Ver el gasto" })).toBeVisible();
+	await page.goto("/household/bills?month=2024-05");
 	await expect(row).toContainText("Gasto vinculado");
-	await expect(row).toContainText("$5.000 por reembolsar");
+	await expect(row).toContainText("$4.000 por reembolsar");
 	await leaveHousehold(guest.page);
 	await guest.context.close();
 });
@@ -249,7 +266,10 @@ test("an admin schedules a provider and a member records, attaches, pays and mat
 	await dialog.getByRole("button", { name: "Guardar pago" }).click();
 	await expect(row).toContainText("Proveedor pagado");
 	await expect(row).toContainText("Sin gasto vinculado");
+	expect((await page.request.get(file!)).status()).toBe(404);
 	await row.click();
+	const latest = await dialog.getByRole("link", { name: /agua.png/ }).getAttribute("href");
+	expect(await (await page.request.get(latest!)).body()).toEqual(Buffer.from(PNG_BYTES));
 	await dialog.getByText("Buscar gasto").click();
 	const candidate = dialog.getByRole("radio", { name: new RegExp(title) });
 	await expect(candidate).not.toBeChecked();

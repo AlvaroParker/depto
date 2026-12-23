@@ -3,6 +3,13 @@ import "server-only";
 import { getDatabase } from "@/lib/db/bindings";
 import { safeDbCall } from "@/lib/db/safe-db-call";
 
+// For a departure charge c. Check the same condition when displaying a proposal and
+// when signing it. Former members only learn that the amounts no longer match.
+export const billTermsChanged = `EXISTS (
+	SELECT 1 FROM household_bills b WHERE b.charge_id = c.id AND b.expense_id IS NULL
+	AND (c.kind <> 'bill' OR (c.total_minor IS NOT NULL AND b.actual_minor IS NOT c.total_minor))
+)`;
+
 /**
  * Keeps a monthly bill pointing at the expense it leads to. Each statement joins the transaction of
  * the service that owns the expense, so a bill never misses its expense nor waits for a second one.

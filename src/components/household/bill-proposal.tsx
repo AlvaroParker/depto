@@ -155,11 +155,13 @@ export function BillChargeDetail({ bill, inbox }: BillRouteProps) {
 		<>
 			<p>
 				{state === "expected"
-					? actualAmountMinor
-						? "Ya llegó la boleta. Falta proponer el reparto."
-						: "Anotada como cuenta por llegar. No tiene un reparto todavía."
+					? actualAmountMinor === null
+						? "Anotada como cuenta por llegar. No tiene un reparto todavía."
+						: actualAmountMinor === 0
+							? "La boleta llegó en $0. Puedes descartar la cuenta pendiente en la salida."
+							: "Ya llegó la boleta. Falta proponer el reparto."
 					: state === "outdated"
-						? "El último día cambió después de la propuesta. Hay que rehacerla."
+						? "Se canceló la salida o cambió el último día. Revisen la propuesta."
 						: `Propuesta de ${formatMoney(totalMinor!)}. ${
 								pendingCount === 1
 									? "Falta que acepte 1 persona."

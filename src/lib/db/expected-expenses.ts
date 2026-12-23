@@ -52,7 +52,10 @@ export function configureExpectation(
 			 provider_id,responsible_id,allocation_json)
 			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
 			WHERE (?10 IS NULL OR EXISTS(SELECT 1 FROM expense_kinds WHERE id=?10 AND household_id=?3))
-			AND (?13 IS NULL OR EXISTS(SELECT 1 FROM participants WHERE id=?13 AND household_id=?3 AND active=1))
+			AND (?13 IS NULL OR EXISTS(SELECT 1 FROM participants WHERE id=?13 AND household_id=?3 AND active=1)
+				OR (?14=0 AND ?19 IS NULL AND EXISTS (
+					SELECT 1 FROM expense_expectations WHERE household_id=?3 AND rule_key=?2
+					AND allocation_json IS NULL AND payer_id=?13)))
 			AND EXISTS (${activeParticipantIdSql("?3", "?15", Boolean(bill))})
 			AND (?17 IS NULL OR EXISTS(SELECT 1 FROM household_information_items WHERE id=?17 AND household_id=?3 AND archived_at IS NULL))
 			AND (?18 IS NULL OR EXISTS(SELECT 1 FROM participants p WHERE p.id=?18 AND p.household_id=?3 AND ${activeMembershipSql("p")}))

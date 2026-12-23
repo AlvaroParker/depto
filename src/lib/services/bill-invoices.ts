@@ -1,5 +1,5 @@
 import "server-only";
-import { changeHouseholdBill, findBillInvoice } from "@/lib/db/household-bills";
+import { billHasInvoice, changeHouseholdBill, findBillInvoice } from "@/lib/db/household-bills";
 import type { MemberActor } from "@/lib/types/actor";
 import type { BillTarget } from "@/lib/types/household-bills";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
@@ -44,14 +44,16 @@ export async function replaceBillInvoice(
 		database,
 	);
 	if (result.err) {
-		// A timed-out write can have committed. Keep the object until we know it is unreferenced.
-		const stored = await findBillInvoice(actor.householdId, target, database);
+		// A timed-out write can have committed and replaced the revision in the link.
+		// Only delete our upload if it is unreferenced. A confirmed upload is a success.
+		if (!file) return "failed";
+		const stored = await billHasInvoice(file.objectKey, database);
 		if (stored.err) return "failed";
-		if (file && stored.val?.objectKey !== file.objectKey)
+		if (!stored.val) {
 			await receipts.delete(file.objectKey).catch(() => undefined);
-		return "failed";
-	}
-	if (!result.val) {
+			return "failed";
+		}
+	} else if (!result.val) {
 		if (file) await receipts.delete(file.objectKey).catch(() => undefined);
 		return "conflict";
 	}

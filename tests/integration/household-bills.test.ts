@@ -17,7 +17,9 @@ import {
 	createHouseholdInformation,
 } from "@/lib/db/household-information";
 import { answerCharge, proposeCharge } from "@/lib/db/departure-charges";
-import { setDepartureDay } from "@/lib/db/departures";
+import { getAccounts, getAccountsForMembers } from "@/lib/db/departure-accounts";
+import { cancelDeparture, setDepartureDay } from "@/lib/db/departures";
+import { endHouseholdMembership } from "@/lib/db/households";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { changeSplitPreset } from "@/lib/db/split-presets";
 import { prepareBillExpense, proposeBillCharge } from "@/lib/services/bill-expenses";
@@ -333,6 +335,22 @@ describe("household bills", () => {
 		).toBe(false);
 	});
 
+	it("allows pausing a legacy rule with its departed payer, never assigning one anew", async () => {
+		const legacy = ExpectationInput.parse({
+			...rule,
+			id: "gas",
+			paidByParticipantId: member.participantId,
+		});
+		const save = async (changes: Partial<typeof legacy>) =>
+			(await configureExpectation(home, { ...legacy, ...changes }, admin.userId, db)).unwrap();
+		expect(await save({})).toBe("gas");
+		await endHouseholdMembership(home, member.userId, db);
+		expect(await save({ enabled: false })).toBe("gas");
+		expect(await save({ enabled: true })).toBeNull();
+		expect(await save({ id: "new", enabled: false })).toBeNull();
+		expect(await save({ id: rule.id, enabled: false })).toBeNull();
+	});
+
 	describe("with a boleta", () => {
 		const preset = (members: number[], name = "Casa") => ({
 			defaults: { ruleKey: rule.id },
@@ -554,6 +572,44 @@ describe("household bills", () => {
 			).toBe(false);
 		});
 
+		it("lets the remaining household dismiss an empty bill after a cancelled departure", async () => {
+			const departure = await leaveOn("2024-02-10");
+			const proposed = (
+				await proposeBillCharge(
+					member,
+					{
+						...target(await bill()),
+						departureId: departure.id,
+						charge: {
+							kind: "expected",
+							label: "Agua",
+							periodStart: "2024-02-01",
+							periodEnd: "2024-02-29",
+							requestKey: "water",
+						},
+					},
+					db,
+				)
+			).unwrap();
+			if (proposed.kind !== "done") throw new Error(proposed.kind);
+			expect(
+				(
+					await cancelDeparture(
+						admin,
+						{ departureId: departure.id, version: departure.version },
+						db,
+					)
+				).unwrap().kind,
+			).toBe("done");
+			await endHouseholdMembership(home, member.userId, db);
+			expect((await bill()).charge).toMatchObject({ state: "outdated", totalMinor: null });
+			expect((await answerCharge(admin, proposed.chargeId, "decline", db)).unwrap().kind).toBe(
+				"done",
+			);
+			expect((await bill()).charge).toBeNull();
+			expect(await receive(9600)).toBe(true);
+		});
+
 		it("becomes the expense everyone agreed on when someone left during the bill", async () => {
 			const departure = await leaveOn("2024-02-10");
 			const period = { periodEnd: "2024-02-29", periodStart: "2024-02-01" };
@@ -622,22 +678,40 @@ describe("household bills", () => {
 			const unlink = { ...target(await bill()), action: "unlink" as const };
 			expect((await changeHouseholdBill(admin, unlink, db)).unwrap()).toBe(false);
 
+			// An open signature page cannot accept stale terms, even after the signer left.
+			expect(await receive(9000)).toBe(true);
+			const account = (await getAccountsForMembers(admin, member.participantId, db)).unwrap();
+			expect(account?.charges.find((c) => c.id === proposed.chargeId)?.state).toBe("outdated");
+			expect((await answerCharge(member, proposed.chargeId, "agree", db)).unwrap().kind).toBe(
+				"changed",
+			);
+			await endHouseholdMembership(home, member.userId, db);
+			const former = { ...member, former: true as const };
+			const limited = (await getAccounts(former, db)).unwrap();
+			expect(limited?.charges.find((c) => c.id === proposed.chargeId)?.state).toBe("outdated");
+			expect((await answerCharge(former, proposed.chargeId, "agree", db)).unwrap().kind).toBe(
+				"changed",
+			);
+			expect(await count("expenses")).toBe(0);
+
 			// Correcting it from the departure keeps the bill on the proposal in force.
 			const corrected = (
-				await proposeCharge(admin, departure.id, terms(9600, "6", proposed.chargeId), db)
+				await proposeCharge(admin, departure.id, terms(9000, "6", proposed.chargeId), db)
 			).unwrap();
 			if (corrected.kind !== "done") throw new Error(corrected.kind);
 			expect((await bill()).charge?.id).toBe(corrected.chargeId);
 			expect(await count("expenses")).toBe(0);
 
-			(await answerCharge(member, corrected.chargeId, "agree", db)).unwrap();
+			expect((await answerCharge(former, corrected.chargeId, "agree", db)).unwrap().kind).toBe(
+				"done",
+			);
 			const agreed = await db
 				.prepare("SELECT expense_id AS id FROM departure_charges WHERE id=?")
 				.bind(corrected.chargeId)
 				.first<{ id: string }>();
 			expect(await bill()).toMatchObject({
 				charge: null,
-				expense: { amountMinor: 9600, changed: false, id: agreed!.id, remainingMinor: 1655 },
+				expense: { amountMinor: 9000, changed: false, id: agreed!.id, remainingMinor: 1552 },
 			});
 			expect(await count("expenses")).toBe(1);
 		});
@@ -674,6 +748,10 @@ describe("household bills", () => {
 		]);
 		expect((await bindings.receipts.list()).objects).toHaveLength(1);
 		expect((await findBillInvoice("other", ref, db)).unwrap()).toBeNull();
+		expect((await findBillInvoice(home, ref, db)).unwrap()).toBeNull();
+		expect((await findBillInvoice(home, target(await bill()), db)).unwrap()?.filename).toBe(
+			"agua.png",
+		);
 		expect((await bill()).invoice).toEqual({
 			filename: "agua.png",
 			contentType: "image/png",

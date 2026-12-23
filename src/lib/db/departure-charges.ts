@@ -1,6 +1,6 @@
 import "server-only";
 
-import { followReplacedCharge, linkAppliedCharge } from "@/lib/db/bill-links";
+import { billTermsChanged, followReplacedCharge, linkAppliedCharge } from "@/lib/db/bill-links";
 import { getDatabase } from "@/lib/db/bindings";
 import { ledgerActorBatch } from "@/lib/db/expense-history";
 import { applyPaymentCredit } from "@/lib/db/payment-credit";
@@ -260,6 +260,8 @@ function prepareAgreement(database: D1Database, chargeId: string, actor: MemberA
 		.prepare(
 			`UPDATE departure_charge_parts SET agreed_at = ?
 			 WHERE charge_id = ? AND participant_id = ? AND agreed_at IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM departure_charges c
+			     WHERE c.id = departure_charge_parts.charge_id AND ${billTermsChanged})
 			 RETURNING participant_id`,
 		)
 		.bind(at, chargeId, actor.participantId);

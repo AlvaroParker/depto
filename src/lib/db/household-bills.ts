@@ -349,18 +349,21 @@ export function listBillCandidates(
 	});
 }
 
-export function findBillInvoice(
-	householdId: string,
-	target: Pick<BillTarget, "month" | "ruleId">,
-	db = getDatabase(),
-) {
+/** A committed file replacement also changes the revision in the previous download URL. */
+export function billHasInvoice(objectKey: string, db = getDatabase()) {
+	return safeDbCall(() =>
+		db.prepare("SELECT 1 FROM household_bills WHERE invoice_key=?").bind(objectKey).first(),
+	);
+}
+
+export function findBillInvoice(householdId: string, target: BillTarget, db = getDatabase()) {
 	return safeDbCall(() =>
 		db
 			.prepare(
 				`SELECT invoice_key AS objectKey,invoice_name AS filename,invoice_type AS contentType,invoice_size AS sizeBytes
- FROM household_bills WHERE household_id=? AND period=? AND rule_key=? AND invoice_key IS NOT NULL`,
+ FROM household_bills WHERE household_id=? AND period=? AND rule_key=? AND revision=? AND invoice_key IS NOT NULL`,
 			)
-			.bind(householdId, target.month, target.ruleId)
+			.bind(householdId, target.month, target.ruleId, target.revision)
 			.first<ReceiptMetadata>(),
 	);
 }

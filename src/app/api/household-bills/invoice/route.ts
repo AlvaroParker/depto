@@ -4,7 +4,7 @@ import { validationErrorResponse, databaseErrorResponse } from "@/lib/api/server
 import { getBindings } from "@/lib/db/bindings";
 import { findBillInvoice } from "@/lib/db/household-bills";
 import { replaceBillInvoice } from "@/lib/services/bill-invoices";
-import { BillKey, BillTarget } from "@/lib/types/household-bills";
+import { BillTarget } from "@/lib/types/household-bills";
 import { receiptContentDisposition } from "@/lib/util/receipts";
 
 async function replace(request: Request) {
@@ -42,7 +42,7 @@ export { replace as PUT, replace as DELETE };
 export async function GET(request: Request) {
 	const auth = await authorizeHouseholdMember(request);
 	if (!auth.allowed) return auth.response;
-	const target = BillKey.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+	const target = BillTarget.safeParse(Object.fromEntries(new URL(request.url).searchParams));
 	if (!target.success) return validationErrorResponse(target.error);
 	const result = await findBillInvoice(auth.actor.householdId, target.data);
 	if (result.err) return databaseErrorResponse();

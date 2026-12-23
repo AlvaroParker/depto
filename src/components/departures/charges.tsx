@@ -193,7 +193,7 @@ function Charge({
 	const own = parts.find(({ participantId }) => participantId === names.viewerId);
 	const proposedByMe = charge.proposedBy === names.viewerId;
 	// Nobody can touch a proposal they have no part in. Without an amount there are no parts yet.
-	const mayChange = own || proposedByMe || state === "expected";
+	const mayChange = own || proposedByMe || totalMinor === null;
 	const owedMinor =
 		(totalMinor ?? 0) -
 		(parts.find(({ participantId }) => participantId === creditorId)?.amountMinor ?? 0);
@@ -227,7 +227,9 @@ function Charge({
 				<p className="text-pending-strong mt-2 flex gap-2">
 					<CalendarClock aria-hidden className="mt-1 shrink-0" size={16} />
 					<span>
-						El último día en la casa cambió después de esta propuesta. Los montos ya no sirven.
+						{charge.kind === "bill"
+							? "Cambió la salida o el monto de la boleta. Revisen la cuenta antes de volver a proponer el reparto."
+							: "Cambió la salida. Hay que revisar el ajuste."}
 						{otherParts.count ? " Alguien de la casa tiene que rehacerla." : ""}
 					</span>
 				</p>
@@ -334,7 +336,7 @@ function Charge({
 						onClick={() => answer("decline")}
 						variant="ghost"
 					>
-						{proposedByMe ? "Retirar" : state === "expected" ? "Descartar" : "No acepto"}
+						{proposedByMe ? "Retirar" : totalMinor === null ? "Descartar" : "No acepto"}
 					</Button>
 				</div>
 			) : null}

@@ -100,6 +100,19 @@ describe("bills and adjustments of a departure", () => {
 		return user;
 	}
 
+	it("lets a member dismiss an outdated placeholder without accepting outdated amounts", async () => {
+		const user = userEvent.setup();
+		render(
+			page([
+				{ ...expected, id: "esperada", state: "outdated", proposedBy: "camila" },
+				{ ...proposal, state: "outdated" },
+			]),
+		);
+		expect(screen.queryByRole("button", { name: /^Acepto/ })).toBeNull();
+		await user.click(button("Descartar"));
+		await waitFor(() => expect(sent()).toEqual({ answer: "decline" }));
+	});
+
 	it("keeps an edited bill attached to the reviewed month and stops when the link changes", async () => {
 		const bill: DepartureBill = {
 			actualAmountMinor: 31_000,

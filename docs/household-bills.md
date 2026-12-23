@@ -104,6 +104,14 @@ gastos desde otro módulo de cuentas.
 - `household_bills.expense_id` sigue siendo la única referencia al gasto. `draft_id` y `charge_id`
   guardan de dónde viene y pueden apuntar a algo ya cerrado.
 
+Si se corrige el monto de una boleta mientras se acuerda el reparto, nadie puede aceptar la
+propuesta anterior mientras los montos difieran. Quienes participan en la salida pueden rehacer
+la propuesta o retirarla. Una cuenta que todavía no tiene reparto se puede descartar aunque se
+haya cancelado la salida. Corregir la boleta después del acuerdo no modifica el gasto acordado.
+
+El enlace de descarga identifica una versión de la cuenta. Si se modifica o se cambia de casa,
+hay que abrir la cuenta otra vez para obtener el enlace vigente.
+
 ## En la exportación
 
 | Archivo             | Contenido                                                                            |
