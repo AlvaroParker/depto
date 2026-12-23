@@ -292,6 +292,7 @@ export async function deletePaymentProofObjectIfUnreferenced(objectKey: string):
 
 export type PaymentProofAttachment =
 	| { kind: "attached"; share: ExpenseShare }
+	| { kind: "redirect_review_required" }
 	| { kind: "forbidden" }
 	| { kind: "unsupported_currency" }
 	/** The share was paid, reopened or recalculated after `expectedRemainingMinor` was read. */
@@ -352,7 +353,10 @@ export async function attachPaymentProofToShare(
 	}
 	if (result.val.kind !== "updated") {
 		await deletePaymentProofObjectIfUnreferenced(objectKey);
-		return result.val.kind === "unsupported_currency" ? result.val : { kind: "changed" };
+		return result.val.kind === "unsupported_currency" ||
+			result.val.kind === "redirect_review_required"
+			? result.val
+			: { kind: "changed" };
 	}
 	// An older proof can still belong to a recorded transfer.
 	return { kind: "attached", share: result.val.share };

@@ -29,6 +29,7 @@ import { detachExpenseReceipt, findExpenseReceipt } from "@/lib/db/receipts";
 import { findSharePaymentProof, authorizeSharePaymentProofUpload } from "@/lib/db/expense-shares";
 import { getBindings } from "@/lib/db/bindings";
 import { BULK_PAYMENT_CHANGED_CODE } from "@/lib/const/bulk-payments";
+import { REDIRECT_REVIEW_REQUIRED } from "@/lib/const/redirect-review";
 import {
 	PAYMENT_CHANGED,
 	paymentReview,
@@ -136,6 +137,7 @@ function writeError(
 
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
+		redirect_review_required: REDIRECT_REVIEW_REQUIRED.message,
 		settlement_linked: SETTLEMENT_LINKED_MESSAGE,
 		unsupported_currency: UNSUPPORTED_PAYMENT_CURRENCY.message,
 		not_found: "No tienes una parte en ese gasto, o el gasto ya no existe.",
@@ -457,7 +459,8 @@ export async function markMyPaymentPaidWithProofTool(
 				"No pudimos confirmar si se guardaron el pago y su comprobante. Revisa el gasto y el archivo en Depto antes de volver a intentarlo.",
 				"TEMPORARILY_UNAVAILABLE",
 			);
-		if (attached.kind === "unsupported_currency") return reimbursementError(attached.kind);
+		if (attached.kind === "unsupported_currency" || attached.kind === "redirect_review_required")
+			return reimbursementError(attached.kind);
 		return mcpSuccess("Pago marcado y comprobante adjuntado.", { share: attached.share });
 	} catch {
 		return mcpBusinessError(
@@ -885,7 +888,8 @@ export async function recordReimbursementTool(input: unknown, proof: unknown, ac
 	// Only clean up after an answered refusal or a replay, checking for the winning payment first.
 	if (metadata && (result.kind !== "recorded" || result.replayed))
 		await deletePaymentProofObjectIfUnreferenced(metadata.objectKey);
-	if (result.kind === "unsupported_currency") return reimbursementError(result.kind);
+	if (result.kind === "unsupported_currency" || result.kind === "redirect_review_required")
+		return reimbursementError(result.kind);
 	if (result.kind === "conflict") return conflict();
 	if (result.kind === "confirmation_required") return confirmSeparate();
 	if (result.kind === "insufficient_balance")
@@ -970,7 +974,8 @@ export async function payAllMyDebtTool(
 			"Revisa los pagos anteriores en preview_pay_all_my_debt. Si el usuario confirma que es otra transferencia, repite con confirmedSeparateTransfer en true.",
 			"CONFIRMATION_REQUIRED",
 		);
-	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
+	if (result.val.kind === "unsupported_currency" || result.val.kind === "redirect_review_required")
+		return reimbursementError(result.val.kind);
 	if (result.val.kind === "changed") {
 		// Only include participant and balance information with read permission.
 		const preview = actor.scopes.has("expenses:read") ? result.val.preview : undefined;

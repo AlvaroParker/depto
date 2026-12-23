@@ -7,6 +7,7 @@ import { activeParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_ALLOCATION, HAS_FOREIGN_DEBT } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
 import { similarCandidatesSql, unappliedAmountSql, unappliedMoneySql } from "./transfer-warnings";
+import { isRedirectReviewRequired } from "@/lib/const/redirect-review";
 import type { MemberActor } from "@/lib/types/actor";
 import {
 	type RecordReimbursementSchema,
@@ -346,6 +347,7 @@ export async function recordReimbursement(
 			database,
 		);
 		if (existing) return { ...existing, replayed: true };
+		if (isRedirectReviewRequired(cause)) return { kind: "redirect_review_required" } as const;
 		if (String(cause).includes("reimbursement_exact"))
 			return { kind: "insufficient_balance" } as const;
 		throw cause;

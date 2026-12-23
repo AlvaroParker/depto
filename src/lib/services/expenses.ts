@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isRedirectReviewRequired, REDIRECT_REVIEW_REQUIRED } from "@/lib/const/redirect-review";
 import { findExpenseKindById } from "@/lib/db/expense-kinds";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import type { ExpenseIdempotencyInput } from "@/lib/db/expense-idempotency";
@@ -19,7 +20,18 @@ import type { ExpenseQuery } from "@/lib/types/expense";
 import type { MemberActor } from "@/lib/types/actor";
 import { paidWithoutAmountError } from "@/lib/util/expense-shares";
 
-function paymentFailure(cause: unknown) {
+function paymentFailure(cause: unknown, input: ExpenseCreateInput, actor: ExpenseCreator) {
+	if (isRedirectReviewRequired(cause)) {
+		// With several initial marks the refusal does not say whose payment was blocked.
+		const paid = input.initialPaidParticipantIds;
+		return {
+			kind: "invalid_payment" as const,
+			message:
+				paid?.length === 1 && paid[0] === actor.participantId
+					? REDIRECT_REVIEW_REQUIRED.message
+					: "No pudimos marcar todas las partes como pagadas. Déjalas pendientes para que cada persona revise y registre su pago.",
+		};
+	}
 	return cause instanceof ZeroPaidShareError
 		? { kind: "invalid_payment" as const, message: paidWithoutAmountError(cause.participantName) }
 		: { kind: "storage_error" as const };
@@ -49,6 +61,7 @@ export interface ExpenseServiceDependencies {
 interface ExpenseCreator {
 	displayName: string;
 	householdId: string;
+	participantId?: string;
 	userId: string;
 }
 
@@ -101,7 +114,7 @@ export async function createExpenseForActor(
 	if (created.err)
 		return isExpenseActorForbidden(created.val.cause)
 			? { kind: "forbidden" }
-			: paymentFailure(created.val.cause);
+			: paymentFailure(created.val.cause, input, actor);
 	return {
 		expense: created.val,
 		kind: "created",
@@ -128,7 +141,7 @@ export async function createIdempotentExpenseForActor(
 		extras,
 	);
 	if (created.err) {
-		const failure = paymentFailure(created.val.cause);
+		const failure = paymentFailure(created.val.cause, input, actor);
 		return failure.kind === "storage_error" ? { ...failure, cause: created.val.cause } : failure;
 	}
 	if (created.val.kind !== "created") return created.val;

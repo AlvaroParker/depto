@@ -108,9 +108,13 @@ function draftFailure(
 				{ draft: draftDto(failure.draft, actor), issues: toIssues(failure.errors) },
 			);
 		case "invalid":
-			return mcpBusinessError("Revisa los datos del borrador.", "VALIDATION_ERROR", {
-				issues: toIssues(failure.errors),
-			});
+			return mcpBusinessError(
+				failure.errors.initialPaidParticipantIds?.[0] ?? "Revisa los datos del borrador.",
+				"VALIDATION_ERROR",
+				{
+					issues: toIssues(failure.errors),
+				},
+			);
 	}
 }
 

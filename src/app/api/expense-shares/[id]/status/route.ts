@@ -10,6 +10,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
+import { redirectReviewResponse } from "@/lib/api/transfer-responses";
 import { updateShareStatus } from "@/lib/db/expense-shares";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
 import { PAYMENT_CHANGED, PAYMENT_REVIEW_HEADER } from "@/lib/const/payment-proofs";
@@ -54,6 +55,7 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			? forbiddenResponse()
 			: databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
+	if (result.val.kind === "redirect_review_required") return redirectReviewResponse();
 	if (result.val.kind === "settlement_linked") return settlementLinkedResponse();
 	if (result.val.kind === "not_found") return shareNotFoundResponse();
 	if (result.val.kind === "payer_immutable")

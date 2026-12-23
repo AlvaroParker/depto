@@ -191,7 +191,7 @@ export type ReviewedCreationResult =
  */
 export async function createReviewedExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: Pick<AuthenticatedActor, "displayName" | "householdId" | "userId">,
+	actor: Parameters<typeof createIdempotentExpenseForActor>[1],
 	idempotency: Parameters<typeof createIdempotentExpenseForActor>[2],
 	acknowledgedDuplicates: AcknowledgedDuplicate[],
 	dependencies: ExpenseServiceDependencies = {},

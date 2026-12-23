@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateRequestActor } from "@/lib/auth/actor";
+import { redirectReviewResponse } from "@/lib/api/transfer-responses";
 import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
@@ -130,6 +131,7 @@ export async function POST(
 			{ status: 503 },
 		);
 	}
+	if (result.val.kind === "redirect_review_required") return redirectReviewResponse();
 	if (result.val.kind === "confirmation_required")
 		return NextResponse.json(
 			{

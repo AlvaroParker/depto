@@ -9,6 +9,7 @@ import {
 } from "@/lib/db/bulk-payments";
 import { getBindings } from "@/lib/db/bindings";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
+import { isRedirectReviewRequired } from "@/lib/const/redirect-review";
 import type { MemberActor } from "@/lib/types/actor";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofContentType } from "@/lib/const/payment-proofs";
@@ -35,6 +36,7 @@ type InvalidTarget =
 
 export type BulkPaymentOutcome =
 	| InvalidTarget
+	| { kind: "redirect_review_required" }
 	| { kind: "confirmation_required" }
 	| { kind: "changed"; preview: BulkPaymentPreview }
 	| { kind: "paid"; payment: BulkPaymentResponse };
@@ -132,9 +134,11 @@ export async function payAllActorDebt(
 	// Either the debt changed first, an identical confirmation won, or the database answer was lost.
 	// A lost answer can precede the commit. Only a confirmed refusal rules out a later reference.
 	const forbidden = paid.err && isExpenseActorForbidden(paid.val.cause);
-	if (proof && (paid.ok || forbidden))
+	const redirect = paid.err && isRedirectReviewRequired(paid.val.cause);
+	if (proof && (paid.ok || forbidden || redirect))
 		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	if (forbidden) return Err({ kind: "forbidden" });
+	if (redirect) return Ok({ kind: "redirect_review_required" });
 	const settled = await reviewConfirmation(paidToParticipantId, confirmationToken, actor);
 	if (settled.err) return settled;
 	if (settled.val.kind === "paid") return Ok(settled.val);

@@ -101,7 +101,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 			{
 				code: "VALIDATION_ERROR",
 				errors,
-				message: "Revisa los datos ingresados.",
+				message:
+					result.kind === "invalid_payment" ? result.message : "Revisa los datos ingresados.",
 			},
 			{ status: 400 },
 		);
