@@ -231,21 +231,28 @@ export async function attachTransferProof(
 	});
 }
 
-/** Credit stays visible even when there is no debt row for that person. */
-export async function paymentCredits(
+export function paymentCreditsStatement(
 	{ householdId, participantId }: Pick<MemberActor, "householdId" | "participantId">,
-	db = getDatabase(),
+	db: D1Database,
 ) {
-	const [credits, people] = await db.batch([
-		db
-			.prepare(
-				`SELECT r.creditor_id AS id, SUM(${availableCreditSql}) AS amountMinor
+	return db
+		.prepare(
+			`SELECT r.creditor_id AS id, SUM(${availableCreditSql}) AS amountMinor
 			FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id=r.id
 			WHERE r.household_id=? AND r.debtor_id=? AND t.unapplied_minor>0
 			GROUP BY r.creditor_id HAVING amountMinor>0 ORDER BY amountMinor DESC,r.creditor_id`,
-			)
-			.bind(householdId, participantId),
-		participantNamesStatement(db, householdId),
+		)
+		.bind(householdId, participantId);
+}
+
+/** Credit stays visible even when there is no debt row for that person. */
+export async function paymentCredits(
+	actor: Pick<MemberActor, "householdId" | "participantId">,
+	db = getDatabase(),
+) {
+	const [credits, people] = await db.batch([
+		paymentCreditsStatement(actor, db),
+		participantNamesStatement(db, actor.householdId),
 	]);
 	const { participants } = participantRoster(people);
 	return (credits.results as { id: string; amountMinor: number }[]).map((row) => ({
