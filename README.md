@@ -159,6 +159,16 @@ Si transferiste un monto que no cubre toda la deuda, usa **Registrar otro monto*
 Indica cuánto y qué día transferiste, y Depto te muestra qué gastos paga antes de guardar. En
 **Pagos** ves **Todos**, **Enviados** y **Recibidos**. Anula un pago completo solo si nunca se hizo.
 
+En **Resumen → Simplificar deudas** puedes simular cómo saldar las cuentas de la casa. Por ejemplo,
+si Ana le debe $30.000 a Beto y Beto le debe $30.000 a Caro, un solo pago de Ana a Caro podría
+cubrir ambas deudas si los tres estuvieran de acuerdo. Abre el detalle para revisar los gastos
+originales. El cálculo usa lo que queda por pagar, sin volver a descontar abonos ni usar el saldo
+a favor reservado para gastos futuros.
+
+La simulación no registra acuerdos ni cambia los saldos. Por ahora, paga solo a quien le debes.
+Si hay deudas en otra moneda, personas sin acceso activo o diferencias entre las personas del
+reparto y las de los pagos, revisa las deudas originales antes de intentar simplificarlas.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
