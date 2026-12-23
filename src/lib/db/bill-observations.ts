@@ -100,7 +100,7 @@ export function listBillObservations(actor: MemberActor, month: string, db = get
 				.prepare(
 					`SELECT o.id,o.source_version AS version,o.provider AS providerName,
 			o.reference,o.suggested_period AS month,o.amount_minor AS amountMinor,o.due_date AS dueDate,
-			o.received_at AS receivedAt,c.name AS clientName,p.name AS submitter,
+			o.received_at AS receivedAt,c.name AS clientName,p.id AS submitterId,p.name AS submitter,
 			previous.period AS previousMonth,previous.rule_key AS previousRuleId,
 			json_extract(b.snapshot,'$.label') AS previousLabel
 			FROM pending_bill_observations o JOIN oauth_clients c ON c.id=o.client_id
@@ -114,8 +114,8 @@ export function listBillObservations(actor: MemberActor, month: string, db = get
 				.bind(actor.householdId, actor.userId, actor.participantId),
 			db
 				.prepare(
-					`SELECT o.rule_key AS ruleId,c.name AS clientName,p.name AS submitter,
-				r.name AS reviewer,o.amount_minor AS amountMinor,o.reviewed_at AS reviewedAt
+					`SELECT o.rule_key AS ruleId,c.name AS clientName,p.id AS submitterId,p.name AS submitter,
+				r.id AS reviewerId,r.name AS reviewer,o.amount_minor AS amountMinor,o.reviewed_at AS reviewedAt
 				FROM bill_observations o JOIN oauth_clients c ON c.id=o.client_id
 				JOIN participants p ON p.household_id=o.household_id AND p.user_id=o.submitted_by
 				JOIN participants r ON r.household_id=o.household_id AND r.user_id=o.reviewed_by

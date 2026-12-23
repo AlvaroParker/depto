@@ -384,8 +384,9 @@ export function BillDetail({
 					{!changed && applied && (
 						<p className="text-ink-muted">
 							Último aviso usado · {formatMoney(applied.amountMinor)} de{" "}
-							<bdi>{applied.clientName}</bdi> (conexión de <bdi>{applied.submitter}</bdi>). Lo
-							revisó <bdi>{applied.reviewer}</bdi> el{" "}
+							<bdi>{applied.clientName}</bdi> (conexión de{" "}
+							<bdi>{names.get(applied.submitterId) ?? applied.submitter}</bdi>). Lo revisó{" "}
+							<bdi>{names.get(applied.reviewerId) ?? applied.reviewer}</bdi> el{" "}
 							{formatExpenseDate(santiagoDate(new Date(applied.reviewedAt)))}.
 						</p>
 					)}

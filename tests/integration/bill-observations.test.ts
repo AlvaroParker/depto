@@ -168,7 +168,9 @@ it("keeps each household's participant names for pending and applied notices aft
 	const current = { householdId: home, userId: "cam", participantId: "p3" };
 	const inbox = (await listBillObservations(current, month, db)).unwrap();
 	expect(inbox.items).toMatchObject([{ submitter: "Ana", previous: { month, ruleId: "agua" } }]);
-	expect(inbox.applied).toMatchObject([{ submitter: "Ana", reviewer: "Bea" }]);
+	expect(inbox.applied).toMatchObject([
+		{ submitter: "Ana", submitterId: "p1", reviewer: "Bea", reviewerId: "p2" },
+	]);
 	expect((await listBillObservations(other, month, db)).unwrap().items).toMatchObject([
 		{ submitter: "Nueva ana", version: 2, previous: null },
 	]);

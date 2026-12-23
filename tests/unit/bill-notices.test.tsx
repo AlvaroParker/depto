@@ -21,6 +21,7 @@ it("focuses a failed review once and requires fresh confirmation when switching 
 		amountMinor: 4500,
 		clientName: "Avisos",
 		submitter: "Ana",
+		submitterId: "a2",
 		receivedAt: "2027-01-02T12:00:00Z",
 		reference: null,
 		dueDate: null,
@@ -49,6 +50,12 @@ it("focuses a failed review once and requires fresh confirmation when switching 
 	const saved = vi.fn();
 	render(
 		<BillNotices
+			names={
+				new Map([
+					["a1", "Ana (1)"],
+					["a2", "Ana (2)"],
+				])
+			}
 			inbox={{ month: "2026-11", bills: [], rules: [], participants: [], divisions: {} }}
 			observations={{ items: [notice], more: false, applied: [] }}
 			pending={false}
@@ -56,6 +63,7 @@ it("focuses a failed review once and requires fresh confirmation when switching 
 		/>,
 	);
 	await user.click(screen.getByRole("button", { name: /Corrección/ }));
+	expect(screen.getByText("Ana (2)")).toBeVisible();
 	await user.click(await screen.findByRole("radio", { name: /norte/ }));
 	await user.click(screen.getByRole("checkbox", { name: /Reemplazar/ }));
 	const save = screen.getByRole("button", { name: "Guardar boleta" });

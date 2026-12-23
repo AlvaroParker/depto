@@ -63,6 +63,7 @@ export interface BillObservation {
 	dueDate: string | null;
 	receivedAt: string;
 	clientName: string;
+	submitterId: string;
 	submitter: string;
 	previous: (z.infer<typeof BillKey> & { label: string }) | null;
 }
@@ -70,7 +71,9 @@ export interface BillObservation {
 export interface AppliedNotice {
 	ruleId: string;
 	clientName: string;
+	submitterId: string;
 	submitter: string;
+	reviewerId: string;
 	reviewer: string;
 	amountMinor: number;
 	reviewedAt: string;

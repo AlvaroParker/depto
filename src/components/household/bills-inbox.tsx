@@ -282,7 +282,13 @@ export function BillsInbox({
 					/>
 				)}
 			</section>
-			<BillNotices inbox={inbox} observations={observations} pending={pending} saved={saved} />
+			<BillNotices
+				inbox={inbox}
+				names={names}
+				observations={observations}
+				pending={pending}
+				saved={saved}
+			/>
 			{view?.type === "month" && (
 				<Dialog title="Elegir mes" open onClose={() => setView(null)}>
 					<form

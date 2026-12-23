@@ -300,11 +300,13 @@ function Review({
 
 export function BillNotices({
 	inbox,
+	names,
 	observations,
 	pending,
 	saved,
 }: {
 	inbox: BillInbox;
+	names: ReadonlyMap<string, string>;
 	observations: BillNoticesInbox | null;
 	pending: boolean;
 	saved: (message: string) => void;
@@ -334,7 +336,9 @@ export function BillNotices({
 						<button
 							type="button"
 							disabled={pending}
-							onClick={() => setNotice(o)}
+							onClick={() =>
+								setNotice({ ...o, submitter: names.get(o.submitterId) ?? o.submitter })
+							}
 							className="hover:bg-paper-strong/60 focus-visible:outline-accent relative flex w-full min-w-0 scroll-mb-28 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-4 pr-10 pl-4 text-left [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2 sm:pr-12 sm:pl-6"
 						>
 							<span className="min-w-0 grow basis-32 font-semibold">
