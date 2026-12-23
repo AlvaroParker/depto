@@ -11,6 +11,7 @@ vi.mock("@/lib/db/bindings", () => ({
 }));
 
 import { paymentReview } from "@/lib/const/payment-proofs";
+import { updateOpenShareAmount } from "@/lib/db/expense-shares";
 import { createExpense, softDeleteExpense } from "@/lib/db/expenses";
 import { findAgreement } from "@/lib/db/settlements";
 import { getSettlementSimulation } from "@/lib/db/settlement-simulation";
@@ -262,6 +263,7 @@ describe("debt offsets", () => {
 		await refuse(propose("broken", 2_000, [ac, ta]), /settlement_invalid/);
 		await refuse(propose("repeated", 2_000, [ac, ac]), /settlement_invalid|UNIQUE/);
 		await refuse(propose("overdrawn", 3_500, [ac, ct, ta]), /CHECK constraint/);
+		await refuse(propose("fractional", 123.5), /CHECK constraint/);
 		const forged = tick();
 		await refuse(
 			writeAs(
@@ -382,8 +384,20 @@ describe("debt offsets", () => {
 	});
 
 	it("lets the rest be paid and guards what the offset lowered", async () => {
-		await applyOffset();
 		const [internet, luz, gas] = path;
+		await database
+			.prepare("UPDATE expenses SET split_mode='open' WHERE id=?")
+			.bind(internet.expenseId)
+			.run();
+		await applyOffset();
+		expect(
+			(
+				await updateOpenShareAmount(TEST_HOUSEHOLD_ID, internet.shareId, 1_500, {
+					id: ALVARO.userId,
+					participantId: ALVARO.participantId,
+				})
+			).unwrap(),
+		).toEqual({ kind: "settlement_linked" });
 
 		// Paying what is left records only the residual, once, as a real payment.
 		expect((await mark(ALVARO, internet.expenseId, "paid")).unwrap()).toMatchObject({

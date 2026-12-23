@@ -80,6 +80,11 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 		["evidence", "paidOn", "releaseReason", "source", "voidedAt"],
 	],
 	[DebtSchema, ["unappliedMinor"]],
+	[MySpendingSchema, ["offsetToPayAmountMinor", "offsetToReceiveAmountMinor"]],
+	[
+		MySpendingSchema.shape.categories.element,
+		["offsetToPayAmountMinor", "offsetToReceiveAmountMinor"],
+	],
 	[DebtSchema.shape.expenses.element, ["shareId"]],
 	[BulkPaymentPreviewSchema, ["unapplied"]],
 	[

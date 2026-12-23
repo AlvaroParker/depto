@@ -6,7 +6,8 @@ no genera saldo a favor. La misma regla funciona en una cadena que vuelve a la p
 
 En **Resumen → Simplificar deudas → Tus acuerdos**, cada participante puede revisar los
 montos originales, las personas que aceptaron y las fechas. El resto de la casa conserva el
-historial de cada gasto, sin acceso a las respuestas del grupo. Una simulación no registra
+historial de cada gasto. Las respuestas también se incluyen en la exportación completa que
+puede descargar quien administra la casa. Una simulación no registra
 un acuerdo. Esta versión permite consultar acuerdos existentes y conserva sus efectos aunque
 la instalación se encuentre temporalmente sin la opción de responder.
 

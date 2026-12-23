@@ -78,6 +78,7 @@ export type OpenShareAmountMutation =
 	| { kind: "not_open" }
 	| { kind: "payer_immutable" }
 	| { kind: "paid_locked" }
+	| { kind: "settlement_linked" }
 	| { kind: "amount_exceeds_total" }
 	| { kind: "unsupported_currency" }
 	| { kind: "forbidden" };
@@ -457,6 +458,7 @@ export async function updateOpenShareAmount(
 		if (existing.participant_id === existing.expense_payer_id) return { kind: "payer_immutable" };
 		if (!canMutateShare(existing, actor)) return { kind: "forbidden" };
 		if (existing.expense_currency !== "CLP") return { kind: "unsupported_currency" };
+		if (existing.settled_minor > 0) return { kind: "settlement_linked" };
 		if (existing.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (!Number.isSafeInteger(shareAmountMinor) || shareAmountMinor < 0) {
 			throw new Error("Open share amounts must be non-negative safe integers.");
@@ -536,6 +538,7 @@ export async function updateOpenShareAmount(
 		if (!updated) return { kind: "not_found" };
 		if (updated.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 		if (updated.expense_split_mode !== "open") return { kind: "not_open" };
+		if (!writes[0].meta.changes && updated.settled_minor > 0) return { kind: "settlement_linked" };
 		if (!writes[0].meta.changes && updated.reimbursed_minor > 0) return { kind: "paid_locked" };
 		if (updated.share_amount_minor !== shareAmountMinor) return { kind: "amount_exceeds_total" };
 		return {

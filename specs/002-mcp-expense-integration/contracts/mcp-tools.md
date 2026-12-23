@@ -340,6 +340,9 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 
 ### `get_my_spending_report`
 
+- Refresh cached tool definitions after installing the support for agreements in `0032`.
+  During rollback an earlier Worker can omit both offset fields from the report and its
+  categories. Refresh the connection before interpreting missing values.
 - Input: `dateFrom`, `dateTo`, optional `kind`. Report identity always comes from the OAuth
   actor, never from a supplied participant ID.
 - Output: `{household, report}`. The report includes period metadata, `participantId`, `currency`, `filters`, totals,

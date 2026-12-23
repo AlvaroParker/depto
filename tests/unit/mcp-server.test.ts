@@ -119,6 +119,22 @@ describe("MCP server definition", () => {
 			"publish_expense_draft",
 		]);
 		expect(body.result.tools.every(({ outputSchema }) => outputSchema)).toBe(true);
+		// A client with these definitions may briefly receive an earlier Worker's reply.
+		type Fields = { required: string[]; properties: Record<string, unknown> };
+		const spending = body.result.tools.find((t) => t.name === "get_my_spending_report")!
+			.outputSchema as {
+			anyOf: [
+				{ properties: { report: Fields & { properties: { categories: { items: Fields } } } } },
+			];
+		};
+		const { report } = spending.anyOf[0].properties;
+		for (const schema of [report, report.properties.categories.items]) {
+			expect(schema.required).toContain("reimbursedAmountMinor");
+			for (const field of ["offsetToPayAmountMinor", "offsetToReceiveAmountMinor"]) {
+				expect(schema.properties).toHaveProperty(field);
+				expect(schema.required).not.toContain(field);
+			}
+		}
 		expect(body.result.tools[0]?.annotations).toMatchObject({
 			destructiveHint: false,
 			idempotentHint: true,

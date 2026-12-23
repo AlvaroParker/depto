@@ -85,7 +85,9 @@ CREATE TABLE settlement_lines (
   creditor_id TEXT NOT NULL REFERENCES participants(id) ON DELETE RESTRICT,
   -- What the share still owed when proposed, and how much of it the offset lowers.
   owed_minor INTEGER NOT NULL,
-  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0 AND amount_minor <= owed_minor),
+  amount_minor INTEGER NOT NULL CHECK (
+    typeof(amount_minor) = 'integer' AND amount_minor > 0 AND amount_minor <= owed_minor
+  ),
   PRIMARY KEY (settlement_id, step),
   UNIQUE (settlement_id, share_id),
   CHECK (debtor_id <> creditor_id)

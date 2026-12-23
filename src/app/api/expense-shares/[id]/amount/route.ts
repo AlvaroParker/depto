@@ -4,6 +4,7 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	settlementLinkedResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
@@ -63,6 +64,7 @@ export async function PATCH(
 			{ status: 400 },
 		);
 	}
+	if (result.val.kind === "settlement_linked") return settlementLinkedResponse();
 	if (result.val.kind === "paid_locked") {
 		return NextResponse.json({ message: SHARE_AMOUNT_LOCKED_MESSAGE }, { status: 409 });
 	}

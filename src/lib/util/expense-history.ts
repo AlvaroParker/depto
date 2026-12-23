@@ -301,7 +301,8 @@ function describeShareState(
 	if (status === "settled") return "pagó el gasto";
 	if (amount(share, "shareAmountMinor") === 0) return "sin monto asignado";
 	const creditor = person(text(share, "paidToParticipantId"));
-	if (status === "paid") return `reembolsada a ${creditor}`;
+	// Historical share snapshots cannot distinguish transfers from agreements.
+	if (status === "paid") return `saldada con ${creditor}`;
 	if (amount(share, "reimbursedMinor") > 0)
 		return `quedan ${money(amount(share, "remainingMinor"))} por pagar a ${creditor}`;
 	return `por pagar a ${creditor}`;

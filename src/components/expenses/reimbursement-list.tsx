@@ -396,6 +396,11 @@ export function ReimbursementList({
 													Ver acuerdos
 												</Link>
 											)}
+											{share.paidAt && (
+												<span className="text-ink-faint mt-1 block text-xs">
+													Saldado el {formatDateTime(share.paidAt)}
+												</span>
+											)}
 										</p>
 									) : share.paidAt ? (
 										<p className="text-ink-faint mt-1 text-xs">
@@ -560,7 +565,9 @@ export function ReimbursementList({
 				description={
 					paymentShare
 						? paymentShare.status === "paid"
-							? `La parte de ${paymentShare.participant.name} (${formatMoney(paymentShare.shareAmountMinor, currency)}) figura pagada a ${payeeName}.`
+							? paymentShare.settledMinor
+								? `La parte de ${paymentShare.participant.name} se saldó con ${formatMoney(paymentShare.shareAmountMinor - paymentShare.settledMinor, currency)} pagados a ${payeeName} y ${formatMoney(paymentShare.settledMinor, currency)} por acuerdo.`
+								: `La parte de ${paymentShare.participant.name} (${formatMoney(paymentShare.shareAmountMinor, currency)}) figura pagada a ${payeeName}.`
 							: `${paymentShare.participant.name} debe ${formatMoney(paymentShare.remainingMinor ?? paymentShare.shareAmountMinor, currency)} a ${payeeName}.`
 						: undefined
 				}

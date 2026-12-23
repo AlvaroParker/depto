@@ -40,7 +40,7 @@ export interface AgreementParticipant {
 	agreedAt: string | null;
 }
 
-// Only signatories can see the history of consent, including on reversal proposals.
+// The agreement page is for signatories only. Admins can also export the full household history.
 const visible = `FROM settlements a
 	JOIN settlement_participants me ON me.settlement_id=a.id
 	WHERE a.household_id=?1 AND me.participant_id=?2

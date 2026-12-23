@@ -37,7 +37,7 @@ export default async function AgreementPage({ params }: { params: Promise<{ id: 
 			</h1>
 			<p className="text-ink-muted mt-3">
 				{who(a.proposedBy)} propuso {reversal ? "deshacer la compensación" : "compensar las deudas"}{" "}
-				el {formatDateTime(a.proposedAt)}.
+				el {formatDateTime(a.proposedAt)}
 			</p>
 			<p className="mt-4 font-semibold tabular-nums">
 				{formatMoney(a.amountMinor)} por deuda · Sin transferencia de dinero
@@ -45,18 +45,22 @@ export default async function AgreementPage({ params }: { params: Promise<{ id: 
 			{a.appliedAt ? (
 				<p>
 					{reversal ? "Las deudas volvieron a aumentar" : "Se descontó el monto de cada deuda"} el{" "}
-					{formatDateTime(a.appliedAt)}.
+					{formatDateTime(a.appliedAt)}
 				</p>
 			) : (
 				<p>
-					{a.closedAt && a.closedBy
-						? `${who(a.closedBy)} cerró la propuesta el ${formatDateTime(a.closedAt)}. `
-						: ""}
+					{a.closedAt && a.closedBy && (
+						<span className="block">
+							{who(a.closedBy)} cerró la propuesta el {formatDateTime(a.closedAt)}
+						</span>
+					)}
 					Esta propuesta no cambió ningún saldo.
 				</p>
 			)}
 			{a.reversedAt && (
-				<p>Se revirtió el {formatDateTime(a.reversedAt)}. Los pagos reales se conservaron.</p>
+				<p>
+					Los pagos reales se conservaron al revertir el acuerdo el {formatDateTime(a.reversedAt)}
+				</p>
 			)}
 			{related && (
 				<Link
