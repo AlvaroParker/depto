@@ -39,6 +39,15 @@ export function formatExpenseDate(value: string): string {
 	}).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
+/** A `YYYY-MM` month, such as "marzo de 2024". */
+export function formatMonth(month: string): string {
+	return new Intl.DateTimeFormat("es-CL", {
+		month: "long",
+		timeZone: "UTC",
+		year: "numeric",
+	}).format(new Date(`${month}-01T00:00:00Z`));
+}
+
 export function formatDateTime(value: string, timeStyle: "short" | "medium" = "short"): string {
 	return new Intl.DateTimeFormat("es-CL", {
 		dateStyle: "medium",

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { followReplacedCharge, linkAppliedCharge } from "@/lib/db/bill-links";
 import { getDatabase } from "@/lib/db/bindings";
 import { ledgerActorBatch } from "@/lib/db/expense-history";
 import { applyPaymentCredit } from "@/lib/db/payment-credit";
@@ -46,7 +47,9 @@ interface Terms {
 const invalid = (message: string) => ({ kind: "invalid", message }) as const;
 
 const wasChanged = (cause: unknown) =>
-	/departure_changed|UNIQUE constraint failed: departure_charges/.test(String(cause));
+	/departure_changed|UNIQUE constraint failed: departure_charges|household_bills\.revision/.test(
+		String(cause),
+	);
 
 /** Works out the parts from the request, or says why they cannot be proposed. */
 function resolveTerms(
@@ -125,6 +128,9 @@ function resolveTerms(
  * Proposes a bill or an adjustment. Whoever proposes and has a part agrees by proposing. Correcting
  * a proposal closes it and starts the agreement again. The request key makes a retry return the
  * original proposal.
+ *
+ * `attach` adds the writes of whoever asked for the proposal, such as a monthly bill, to the same
+ * transaction. It returns null when that changed meanwhile, and then nothing is proposed.
  */
 export function proposeCharge(
 	actor: MemberActor,
@@ -132,6 +138,7 @@ export function proposeCharge(
 	input: ChargeInput,
 	database: D1Database = getDatabase(),
 	now: Date = new Date(),
+	attach?: (chargeId: string) => Promise<D1PreparedStatement[] | null>,
 ) {
 	return safeDbCall(async (): Promise<ChargeChange> => {
 		const requestHash = await sha256Base64Url(JSON.stringify([departureId, input]));
@@ -179,6 +186,8 @@ export function proposeCharge(
 
 		const id = createId();
 		const at = now.toISOString();
+		const attached = attach ? await attach(id) : [];
+		if (!attached) return (await replay()) ?? { kind: "changed" };
 		const statements = [
 			database
 				.prepare(
@@ -217,9 +226,14 @@ export function proposeCharge(
 				)
 				.bind(id, JSON.stringify(terms.parts)),
 			prepareAgreement(database, id, actor, at),
+			...attached,
 		];
-		if (input.replacesId)
+		if (input.replacesId) {
 			statements.unshift(prepareClose(database, input.replacesId, actor, "replaced", at));
+			statements.push(
+				followReplacedCharge(database, input.replacesId, id, { at, userId: actor.userId }),
+			);
+		}
 		try {
 			await ledgerActorBatch(database, actor, at, statements);
 		} catch (cause) {
@@ -381,6 +395,7 @@ export function answerCharge(
 						 WHERE id = ?3 AND EXISTS (SELECT 1 FROM expenses WHERE id = ?2)`,
 					)
 					.bind(at, expenseId, chargeId),
+				linkAppliedCharge(database, chargeId, expenseId, { at, userId: actor.userId }),
 			]);
 			if (agreement.results.length) return { ...replayed, replayed: false };
 		} catch (cause) {

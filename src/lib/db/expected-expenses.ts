@@ -1,37 +1,13 @@
 import "server-only";
 import { z } from "zod";
 import { getDatabase } from "./bindings";
-import { activeParticipantIdSql } from "./membership-sql";
+import { activeMembershipSql, activeParticipantIdSql } from "./membership-sql";
 import { safeDbCall } from "./safe-db-call";
 import { foldSql } from "./text-fold";
 import { createId } from "@/lib/util/ids";
+import { BillMonth as month, type BillRule, ExpectationInput } from "@/lib/types/household-bills";
 
-const month = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[012])$/, "Usa el formato YYYY-MM.");
-const optionalName = z.string().trim().min(1).max(150).optional();
-export const ExpectationInput = z.object({
-	id: z
-		.string()
-		.trim()
-		.min(1)
-		.max(100)
-		.describe("Identificador estable de la regla. Reutilízalo para reemplazar su configuración."),
-	label: z.string().trim().min(1).max(120),
-	startMonth: month,
-	endMonth: month.optional(),
-	intervalMonths: z.number().int().min(1).max(60).default(1),
-	dueDay: z.number().int().min(1).max(31).optional(),
-	expectedAmountMinor: z
-		.number()
-		.int()
-		.nonnegative()
-		.optional()
-		.describe("Importe de referencia. Las facturas pueden variar de un mes a otro."),
-	kindId: optionalName,
-	merchantName: optionalName,
-	expenseName: optionalName,
-	paidByParticipantId: optionalName,
-	enabled: z.boolean().default(true),
-});
+export { ExpectationInput };
 export const ExpectedExpenseQuery = z.object({
 	month,
 	page: z.number().int().min(1).max(100000).default(1),
@@ -61,22 +37,36 @@ export const ExpectedExpenseSchema = z.object({
  */
 export function configureExpectation(
 	householdId: string,
-	input: z.infer<typeof ExpectationInput>,
+	input: z.infer<typeof ExpectationInput> | BillRule,
 	userId: string,
 	db = getDatabase(),
 ) {
+	// A web-managed rule stores its split and can only be changed by a current admin.
+	// The legacy tool receives the narrower ExpectationInput and cannot overwrite these rules.
+	const bill = "participantIds" in input ? input : null;
 	return safeDbCall(async () => {
 		const row = await db
 			.prepare(
 				`INSERT INTO expense_expectations
-			(id,rule_key,household_id,label,start_month,end_month,interval_months,due_day,expected_amount_minor,kind_id,merchant_name,expense_name,payer_id,enabled,updated_by_user_id,updated_at)
-			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS(SELECT 1 FROM expense_kinds WHERE id=? AND household_id=?))
-			AND (? IS NULL OR EXISTS(SELECT 1 FROM participants WHERE id=? AND household_id=?))
-			AND EXISTS (${activeParticipantIdSql("?3", "?15")})
+			(id,rule_key,household_id,label,start_month,end_month,interval_months,due_day,expected_amount_minor,kind_id,merchant_name,expense_name,payer_id,enabled,updated_by_user_id,updated_at,
+			 provider_id,responsible_id,allocation_json)
+			SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+			WHERE (?10 IS NULL OR EXISTS(SELECT 1 FROM expense_kinds WHERE id=?10 AND household_id=?3))
+			AND (?13 IS NULL OR EXISTS(SELECT 1 FROM participants WHERE id=?13 AND household_id=?3 AND active=1))
+			AND EXISTS (${activeParticipantIdSql("?3", "?15", Boolean(bill))})
+			AND (?17 IS NULL OR EXISTS(SELECT 1 FROM household_information_items WHERE id=?17 AND household_id=?3 AND archived_at IS NULL))
+			AND (?18 IS NULL OR EXISTS(SELECT 1 FROM participants p WHERE p.id=?18 AND p.household_id=?3 AND ${activeMembershipSql("p")}))
+			AND NOT EXISTS(SELECT 1 FROM json_each(?19) a WHERE NOT EXISTS (
+				SELECT 1 FROM participants p WHERE p.id=a.value AND p.household_id=?3 AND ${activeMembershipSql("p")}))
+			AND (?20 IS NULL OR EXISTS(SELECT 1 FROM expense_expectations WHERE rule_key=?2 AND household_id=?3 AND updated_at=?20))
 			ON CONFLICT(household_id, rule_key) DO UPDATE SET label=excluded.label,start_month=excluded.start_month,end_month=excluded.end_month,
 			interval_months=excluded.interval_months,due_day=excluded.due_day,expected_amount_minor=excluded.expected_amount_minor,
 			kind_id=excluded.kind_id,merchant_name=excluded.merchant_name,expense_name=excluded.expense_name,payer_id=excluded.payer_id,
-			enabled=excluded.enabled,updated_by_user_id=excluded.updated_by_user_id,updated_at=excluded.updated_at RETURNING rule_key AS id`,
+			enabled=excluded.enabled,updated_by_user_id=excluded.updated_by_user_id,updated_at=excluded.updated_at,
+			provider_id=excluded.provider_id,responsible_id=excluded.responsible_id,allocation_json=excluded.allocation_json
+			WHERE (excluded.allocation_json IS NULL AND expense_expectations.allocation_json IS NULL)
+			   OR (excluded.allocation_json IS NOT NULL AND expense_expectations.updated_at=?20)
+			RETURNING rule_key AS id`,
 			)
 			.bind(
 				createId(),
@@ -95,17 +85,25 @@ export function configureExpectation(
 				Number(input.enabled),
 				userId,
 				new Date().toISOString(),
-				input.kindId ?? null,
-				input.kindId ?? null,
-				householdId,
-				input.paidByParticipantId ?? null,
-				input.paidByParticipantId ?? null,
-				householdId,
+				bill?.providerId ?? null,
+				bill?.responsibleId ?? null,
+				bill ? JSON.stringify(bill.participantIds) : null,
+				bill?.updatedAt ?? null,
 			)
 			.first<{ id: string }>();
 		return row?.id ?? null;
 	});
 }
+
+export function expectedDueDate(month: string, dueDay: number | null) {
+	if (!dueDay) return null;
+	const [year, monthNumber] = month.split("-").map(Number);
+	const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+	return month + "-" + String(Math.min(dueDay, lastDay)).padStart(2, "0");
+}
+
+export const dueRuleSql = `enabled=1 AND start_month<=?1 AND (end_month IS NULL OR end_month>=?1)
+	AND ((?2 - (CAST(substr(start_month,1,4) AS INTEGER)*12 + CAST(substr(start_month,6,2) AS INTEGER))) % interval_months)=0`;
 
 interface MatchRow {
 	id: string;
@@ -128,11 +126,9 @@ export function listExpectedExpenses(
 	return safeDbCall(async () => {
 		const first = input.month + "-01";
 		const [year, monthNumber] = input.month.split("-").map(Number);
-		const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
 		const due = `WITH due AS (
 			SELECT rule_key AS id,label,due_day,expected_amount_minor,kind_id,payer_id,merchant_name,expense_name
-			FROM expense_expectations WHERE household_id=?6 AND enabled=1 AND start_month<=?1 AND (end_month IS NULL OR end_month>=?1)
-			AND ((?2 - (CAST(substr(start_month,1,4) AS INTEGER)*12 + CAST(substr(start_month,6,2) AS INTEGER))) % interval_months)=0
+			FROM expense_expectations WHERE household_id=?6 AND ${dueRuleSql}
 		)`;
 		const monthIndex = year * 12 + monthNumber;
 		const [count, rows] = await db.batch([
@@ -165,11 +161,10 @@ export function listExpectedExpenses(
 		for (const row of rows.results as MatchRow[]) {
 			let expectation = grouped.get(row.id);
 			if (!expectation) {
-				const day = row.due_day ? Math.min(row.due_day, lastDay) : null;
 				expectation = {
 					id: row.id,
 					label: row.label,
-					dueDate: day ? input.month + "-" + String(day).padStart(2, "0") : null,
+					dueDate: expectedDueDate(input.month, row.due_day),
 					expectedAmountMinor: row.expected_amount_minor,
 					matchCount: row.matchCount,
 					status:
