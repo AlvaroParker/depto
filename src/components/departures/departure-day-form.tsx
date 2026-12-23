@@ -69,6 +69,7 @@ export function DepartureDayForm({
 				) : null}
 				{/* Uncontrolled, so a day chosen before the page finishes loading is not lost. */}
 				<Field
+					key={current ? `${current.id}:${current.version}` : "new"}
 					defaultValue={current?.departureOn}
 					disabled={pending}
 					error={fieldError}

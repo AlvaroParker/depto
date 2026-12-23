@@ -28,7 +28,7 @@ const bill: DepartureCharge = {
 	departureId: "salida",
 	departureOn: "2026-12-10",
 	expenseId: null,
-	expenseOn: "2026-12-31",
+	expenseOn: "2027-01-01",
 	id: "agua",
 	kind: "bill",
 	label: "Agua de diciembre",
@@ -112,6 +112,7 @@ const snapshot = {
 	agreements: [],
 	charges: [
 		bill,
+		{ ...bill, id: "gas", label: "Gas del mes", creditorId: "camila" },
 		{
 			...bill,
 			id: "luz",
@@ -149,6 +150,64 @@ const statement: FinalStatement = {
 afterEach(cleanup);
 
 describe("a saved final statement", () => {
+	it("keeps an intermediary's two reductions separate without assuming no transfer happened", () => {
+		const amount = { amountMinor: 10000, expenseDate: "2026-12-08" };
+		const entry: FinalStatementSnapshot["agreements"][number] = {
+			id: "acuerdo",
+			status: "applied",
+			currency: "CLP",
+			payment: null,
+			undoRequested: false,
+			proposedAt: statement.issuedAt,
+			appliedAt: statement.issuedAt,
+			reversedAt: null,
+			otherDebts: 0,
+			people: [...snapshot.people, { id: "paz", name: "Paz" }].map((p) => ({
+				...p,
+				agreedAt: statement.issuedAt,
+			})),
+			lines: [
+				{
+					...amount,
+					shareId: "s1",
+					expenseName: "Luz",
+					debtorId: "alvaro",
+					creditorId: "camila",
+				},
+				{
+					...amount,
+					shareId: "s2",
+					expenseName: "Gas",
+					debtorId: "camila",
+					creditorId: "paz",
+				},
+			],
+		};
+		const { container } = render(
+			<FinalStatements
+				accounts={{
+					agreements: [],
+					charges: [],
+					lines: [],
+					participantId: "camila",
+					people: [],
+					transfers: [],
+				}}
+				names={{ people: [], subjectId: "camila", viewerId: "camila" }}
+				review={null}
+				scope={{ kind: "former", participantId: "camila" }}
+				statements={[
+					{
+						...statement,
+						snapshot: { ...snapshot, transfers: [], charges: [], agreements: [entry] },
+					},
+				]}
+			/>,
+		);
+		expect(screen.getByText("Rebaja de lo que debías").nextSibling?.textContent).toBe("$10.000");
+		expect(screen.getByText("Rebaja de lo que te debían").nextSibling?.textContent).toBe("$10.000");
+		expect(container.textContent).not.toMatch(/sin transferencias|\$20\.000/i);
+	});
 	it("keeps its money and its proposals apart from debts, as they were saved", () => {
 		const { container } = render(
 			<FinalStatements
@@ -187,6 +246,10 @@ describe("a saved final statement", () => {
 		const water = screen.getByText("Agua de diciembre").closest("li")!;
 		expect(within(water).getByText("Por acordar")).toBeTruthy();
 		expect(within(water).getByText("Tu parte").nextSibling?.textContent).toBe("$3.333");
+		expect(water.textContent).toContain("1 ene 2027");
+		expect(within(water).getByText("A Alvaro").nextSibling?.textContent).toBe("$3.333");
+		const gas = screen.getByText("Gas del mes").closest("li")!;
+		expect(within(gas).getByText("Por recibir").nextSibling?.textContent).toBe("$27.667");
 		const light = screen.getByText("Luz de diciembre").closest("li")!;
 		expect(within(light).getByText("Por llegar")).toBeTruthy();
 		expect(within(light).getByText("Tu parte").nextSibling?.textContent).toBe("Sin definir");

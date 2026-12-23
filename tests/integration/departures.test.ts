@@ -674,6 +674,33 @@ describe("departures", () => {
 		}
 	});
 
+	it("names the proposed counterparty only for that decision without adding a former contact", async () => {
+		const departure = await depart();
+		await leave();
+		const actor = await former();
+		const proposal = {
+			kind: "adjustment",
+			label: "Llaves",
+			amountMinor: 50_000,
+			debtorId: SOL.participantId,
+			creditorId: BETO.participantId,
+			requestKey: "llaves",
+		} as const;
+		expect((await proposeCharge(BETO, departure.id, proposal)).unwrap().kind).toBe("done");
+		const account = await accountsOf(actor);
+		expect(account.people.map((p) => p.id)).not.toContain(BETO.participantId);
+		expect(account.charges[0]).toMatchObject({
+			creditorId: BETO.participantId,
+			counterparty: { id: BETO.participantId, name: "Beto" },
+		});
+		expect(
+			(await proposeCharge(actor, departure.id, { ...proposal, requestKey: "another" })).unwrap()
+				.kind,
+		).toBe("invalid");
+		const current = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		expect((await reviewed(actor, current)).snapshot.charges[0].counterparty?.name).toBe("Beto");
+	});
+
 	it("needs a new agreement after the day, the terms, or the decision change", async () => {
 		const departure = await depart();
 		const first = (await proposeCharge(ANA, departure.id, juneBill("k1"))).unwrap() as {

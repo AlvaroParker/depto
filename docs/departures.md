@@ -144,8 +144,10 @@ se puede guardar otro estado. Deshacer un acuerdo no modifica las copias anterio
 - Los [acuerdos entre varias personas](#acuerdos-entre-varias-personas) en que participa.
 
 No muestra otros gastos, recibos, deudas entre otras personas, datos bancarios ni información de la
-casa. Si una cuenta incluye a alguien con quien nunca compartió un monto, aparece como «Otra
-persona». No hay acceso por MCP ni con aplicaciones conectadas.
+casa. Al decidir sobre una propuesta se ve a quién se le pagaría o quién pagaría el ajuste.
+Ese nombre solo sirve para revisar esa propuesta. No habilita nuevos ajustes ni revela su parte en
+otras cuentas. Las demás personas sin montos compartidos aparecen agrupadas. No hay acceso por MCP
+ni con aplicaciones conectadas.
 
 Puede registrar transferencias que ya hizo en su banco, con fecha y confirmación obligatorias, y
 anular las que registró después de perder el acceso. Las anteriores no se pueden anular desde ahí.

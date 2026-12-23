@@ -146,7 +146,7 @@ export function FinalStatements({
 						) : (
 							<p className="text-ink-muted mt-1">Ninguna deuda pendiente.</p>
 						)}
-						<KeptAgreements agreements={snapshot.agreements} viewerId={names.viewerId} />
+						<KeptAgreements agreements={snapshot.agreements} names={names} />
 						<SavedTransfers names={names} snapshot={snapshot} />
 						<SavedCharges names={names} snapshot={snapshot} />
 						<Month snapshot={snapshot} />
@@ -160,10 +160,10 @@ export function FinalStatements({
 /** The agreements that were in force or open that day. Their amounts are already in the table. */
 function KeptAgreements({
 	agreements,
-	viewerId,
+	names: { viewerId, subjectId },
 }: {
 	agreements: StatementAgreement[];
-	viewerId: string;
+	names: Names;
 }) {
 	if (!agreements.length) return null;
 	return (
@@ -172,15 +172,45 @@ function KeptAgreements({
 			<ul className="text-ink-muted mt-1">
 				{agreements.map(({ id, lines, payment, people, status, undoRequested }) => {
 					const others = joinNames(
-						people.filter((person) => person.id !== viewerId).map(({ name }) => name),
+						people.filter((person) => person.id !== subjectId).map(({ name }) => name),
 					);
-					const settled = lines.reduce((sum, { amountMinor }) => sum + amountMinor, 0);
+					const own = viewerId === subjectId;
+					const reduced = (side: "debtorId" | "creditorId") =>
+						lines.filter((l) => l[side] === subjectId).reduce((sum, l) => sum + l.amountMinor, 0);
+					const owed = reduced("debtorId");
+					const due = reduced("creditorId");
 					return (
 						<li key={id}>
-							Con {others}:{" "}
-							{status === "applied"
-								? `había descontado ${money(settled)} de estas cuentas${payment ? `, con una transferencia de ${money(payment.amountMinor)}` : ", sin transferencias"}${undoRequested ? ". Alguien había pedido deshacerlo" : ""}.`
-								: "no estaba aplicado, así que no cambió nada."}
+							Acuerdo con {others}.
+							{status === "applied" ? (
+								<dl>
+									{owed > 0 && (
+										<Part
+											label={own ? "Rebaja de lo que debías" : "Rebaja de lo que debía"}
+											amount={money(owed)}
+										/>
+									)}
+									{due > 0 && (
+										<Part
+											label={own ? "Rebaja de lo que te debían" : "Rebaja de lo que le debían"}
+											amount={money(due)}
+										/>
+									)}
+									{payment && (
+										<Part
+											label={
+												payment.payerId === subjectId
+													? "Transferencia enviada"
+													: "Transferencia recibida"
+											}
+											amount={money(payment.amountMinor)}
+										/>
+									)}
+								</dl>
+							) : (
+								" No estaba aplicado, así que no cambió nada."
+							)}
+							{undoRequested && " Se había pedido deshacerlo."}
 						</li>
 					);
 				})}
@@ -312,19 +342,31 @@ const chargeStates: Record<
 
 function chargeDay(charge: DepartureCharge): string {
 	if (charge.periodStart && charge.periodEnd)
-		return `Del ${date(charge.periodStart)} al ${date(charge.periodEnd)}`;
+		return `Del ${date(charge.periodStart)} al ${date(charge.periodEnd)}${charge.expenseOn ? `. Fecha del gasto: ${date(charge.expenseOn)}` : ""}`;
 	if (charge.expenseOn) return `Con fecha ${date(charge.expenseOn)}`;
 	return `Propuesta el ${date(santiagoDay(charge.proposedAt))}`;
 }
 
-/** The person's own part, or why it has none. Other people's parts stay out of the copy's summary. */
-function ownPart(charge: DepartureCharge, subjectId: string, own: boolean) {
-	if (charge.kind === "adjustment" && charge.creditorId === subjectId && charge.totalMinor !== null)
-		return { label: own ? "A tu favor" : "A su favor", value: money(charge.totalMinor) };
-	const part = charge.parts.find(({ participantId }) => participantId === subjectId);
+/** Separate consumption from what the person would pay or receive. */
+function savedReimbursement(
+	charge: DepartureCharge,
+	snapshot: FinalStatementSnapshot,
+	names: Names,
+) {
+	const subject = snapshot.participantId;
+	const share = charge.parts.find((p) => p.participantId === subject);
+	if (!share || charge.totalMinor === null || !charge.creditorId) return null;
+	const receives = charge.creditorId === subject;
+	if (receives && charge.kind === "bill")
+		return { label: "Por recibir", amount: money(charge.totalMinor - share.amountMinor) };
+	const otherId = receives
+		? charge.parts.find((p) => p.participantId !== subject)?.participantId
+		: charge.creditorId;
+	if (!otherId) return null;
+	const other = charge.counterparty?.name ?? savedName(snapshot, names, otherId);
 	return {
-		label: own ? "Tu parte" : "Su parte",
-		value: part && charge.totalMinor !== null ? money(part.amountMinor) : "Sin definir",
+		label: receives ? `De ${other}` : `A ${other}`,
+		amount: money(receives ? charge.totalMinor : share.amountMinor),
 	};
 }
 
@@ -342,7 +384,8 @@ function SavedCharges({ names, snapshot }: { names: Names; snapshot: FinalStatem
 			<ul className="divide-line max-w-md divide-y">
 				{charges.map((charge) => {
 					const state = chargeStates[charge.state];
-					const part = ownPart(charge, snapshot.participantId, own);
+					const share = charge.parts.find((p) => p.participantId === snapshot.participantId);
+					const reimbursement = savedReimbursement(charge, snapshot, names);
 					return (
 						<li className="py-3" key={charge.id}>
 							<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -357,7 +400,13 @@ function SavedCharges({ names, snapshot }: { names: Names; snapshot: FinalStatem
 									amount={charge.totalMinor === null ? "Sin monto" : money(charge.totalMinor)}
 									label="Total"
 								/>
-								<Part amount={part.value} className="font-semibold" label={part.label} />
+								{charge.kind === "bill" && (
+									<Part
+										label={own ? "Tu parte" : "Su parte"}
+										amount={share ? money(share.amountMinor) : "Sin definir"}
+									/>
+								)}
+								{reimbursement && <Part {...reimbursement} className="font-semibold" />}
 							</dl>
 						</li>
 					);

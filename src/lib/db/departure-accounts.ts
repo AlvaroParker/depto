@@ -349,17 +349,32 @@ function assembleAccounts(
 			const parts = (JSON.parse(row.parts) as ChargePart[]).sort(
 				(a, b) => position(a, row.departingId) - position(b, row.departingId),
 			);
-			const others = parts.filter((part) => !known.has(part.participantId));
+			// A signer must see who will pay them or whom they will owe. Keep
+			// that identity on this proposal only. Other bill shares stay grouped.
+			const own = parts.find((p) => p.participantId === participantId);
+			const directId = !own
+				? null
+				: row.creditorId !== participantId
+					? row.creditorId
+					: row.kind === "adjustment"
+						? parts.find((p) => p.amountMinor > 0)?.participantId
+						: null;
+			const visible = (id: string) => known.has(id) || id === directId;
+			const others = parts.filter((part) => !visible(part.participantId));
 			return {
 				...row,
+				...(directId &&
+					!known.has(directId) && {
+						counterparty: { id: directId, name: names.get(directId) ?? "Otra persona" },
+					}),
 				proposedBy: row.proposedBy && known.has(row.proposedBy) ? row.proposedBy : null,
-				creditorId: row.creditorId && known.has(row.creditorId) ? row.creditorId : null,
+				creditorId: row.creditorId && visible(row.creditorId) ? row.creditorId : null,
 				otherParts: {
 					amountMinor: others.reduce((sum, { amountMinor }) => sum + amountMinor, 0),
 					count: others.length,
 					pending: others.filter(({ agreedAt }) => agreedAt === null).length,
 				},
-				parts: parts.filter((part) => known.has(part.participantId)),
+				parts: parts.filter((part) => visible(part.participantId)),
 			};
 		}),
 		lines,

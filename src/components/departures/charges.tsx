@@ -138,7 +138,8 @@ function explain(charge: DepartureCharge, names: Names): string {
 		const debt = { creditorId, debtorId: debtor.participantId };
 		return `${debtSentence(names, debt, money(totalMinor!), moment)}.`;
 	}
-	const period = `Cobra del ${date(charge.periodStart!)} al ${date(charge.periodEnd!)}.`;
+	const recordedDate = charge.expenseOn ? ` Fecha del gasto: ${date(charge.expenseOn)}.` : "";
+	const period = `Cobra del ${date(charge.periodStart!)} al ${date(charge.periodEnd!)}.${recordedDate}`;
 	// Whoever noted a bill may have said who will pay it. Until it has a total, nobody has.
 	if (totalMinor === null)
 		return creditorId
@@ -153,7 +154,7 @@ function explain(charge: DepartureCharge, names: Names): string {
 
 function Charge({
 	charge,
-	names,
+	names: contacts,
 	onCorrect,
 	scope,
 	waiting,
@@ -165,6 +166,9 @@ function Charge({
 	waiting: boolean;
 }) {
 	const { error, pending, run } = useRequest();
+	const names = charge.counterparty
+		? { ...contacts, people: [...contacts.people, charge.counterparty] }
+		: contacts;
 	const { creditorId, otherParts, parts, state, totalMinor } = charge;
 	const open = state === "proposed" || state === "outdated" || state === "expected";
 	const own = parts.find(({ participantId }) => participantId === names.viewerId);
@@ -295,7 +299,7 @@ function Charge({
 						</Button>
 					) : null}
 					{/* Someone outside cannot name, or include, people they never shared an amount with. */}
-					{onCorrect && !otherParts.count ? (
+					{onCorrect && !otherParts.count && !charge.counterparty ? (
 						<Button disabled={pending} onClick={onCorrect} variant="secondary">
 							{state === "expected"
 								? "Agregar el total"

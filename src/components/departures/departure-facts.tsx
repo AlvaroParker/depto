@@ -32,7 +32,6 @@ export function DepartureFacts({
 		<DepartureDayForm
 			current={departure ?? undefined}
 			former={former}
-			key={departure?.version ?? 0}
 			people={[person]}
 			viewerId={names.viewerId}
 		/>
