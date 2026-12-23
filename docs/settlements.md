@@ -7,9 +7,21 @@ no genera saldo a favor. La misma regla funciona en una cadena que vuelve a la p
 En **Resumen → Simplificar deudas → Tus acuerdos**, cada participante puede revisar los
 montos originales, las personas que aceptaron y las fechas. El resto de la casa conserva el
 historial de cada gasto. Las respuestas también se incluyen en la exportación completa que
-puede descargar quien administra la casa. Una simulación no registra
-un acuerdo. Esta versión permite consultar acuerdos existentes y conserva sus efectos aunque
-la instalación se encuentre temporalmente sin la opción de responder.
+puede descargar quien administra la casa.
+
+## Proponer y responder
+
+1. Abre **Simplificar deudas** y revisa las compensaciones sin transferir dinero.
+2. Elige **Proponer compensación**. Comprueba quiénes participan, los gastos y los montos.
+   **Proponer y aceptar** registra solo tu respuesta.
+3. Cada persona entra en **Tus acuerdos**, abre la propuesta y revisa el detalle.
+   Al recibir la última aceptación, la casa descuenta el mismo monto de cada deuda.
+   Si alguien rechaza la propuesta o quien la creó la retira, no cambia ningún saldo.
+
+Si se corta la conexión, reintenta en el mismo diálogo o consulta **Tus acuerdos** antes de
+empezar de nuevo. Si la propuesta quedó desactualizada, ciérrala y vuelve a revisar los saldos.
+Para deshacer un acuerdo, ábrelo y elige **Proponer deshacerla**. Hasta que todos vuelvan a
+aceptar, sigue vigente.
 
 ## Qué cambia en los saldos
 

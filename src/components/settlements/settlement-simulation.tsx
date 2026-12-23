@@ -1,9 +1,15 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { SettlementSimulation, SimulationDebt } from "@/lib/db/settlement-simulation";
+import type {
+	OffsetOffer,
+	SettlementSimulation,
+	SimulationDebt,
+} from "@/lib/db/settlement-simulation";
 import type { SettlementPath } from "@/lib/settlement-plan";
 import { cn } from "@/lib/util/cn";
 import { formatExpenseDate as date, formatMoney } from "@/lib/util/format";
+import { ProposeAgreement } from "./agreement-actions";
+import { listNames, participantNames, relationText } from "./agreement-terms";
 import { PlanDisclosure } from "./plan-disclosure";
 
 type Props = { simulation: SettlementSimulation; viewerId: string };
@@ -153,10 +159,12 @@ function Agreement({ context, ids }: { context: Context; ids: string[] }) {
 }
 
 function Path({
+	children,
 	context,
 	intro,
 	path,
 }: {
+	children?: ReactNode;
 	context: Context;
 	intro: ReactNode;
 	path: SettlementPath;
@@ -177,7 +185,58 @@ function Path({
 			{path.requiredAgreementParticipantIds.length > 0 && (
 				<Agreement context={context} ids={path.requiredAgreementParticipantIds} />
 			)}
+			{children}
 		</li>
+	);
+}
+
+/** Propose the exact cycle shown, or go to the proposal that already covers it. */
+function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer }) {
+	const { viewerId } = context;
+	const who = (id: string) => name(context, id);
+	const money = formatMoney(offer.amountMinor);
+	if (offer.agreementId)
+		return (
+			<p className="mt-2 leading-5">
+				Ya hay una propuesta abierta para estas deudas.{" "}
+				<Link
+					className={cn(link, "text-accent-strong inline-flex min-h-11 items-center font-semibold")}
+					href={`/settlements/${encodeURIComponent(offer.agreementId)}`}
+					prefetch={false}
+				>
+					Ver propuesta abierta
+				</Link>
+			</p>
+		);
+	if (offer.blocked)
+		return (
+			<p className="text-ink-muted mt-2 max-w-prose leading-5">
+				Por ahora no se puede proponer: no podemos comprobar todos los pagos registrados en estas
+				deudas.
+			</p>
+		);
+	if (!offer.token) return null;
+	const lines = offer.shareIds.map((id) => context.debts.get(id)!);
+	const ids = offer.requiredAgreementParticipantIds;
+	const participants = participantNames(ids, viewerId, who);
+	return (
+		<div className="mt-3">
+			<ProposeAgreement
+				amountMinor={offer.amountMinor}
+				context={`de ${money} entre ${listNames(participants)}`}
+				kind="offset"
+				others={ids.filter((id) => id !== viewerId).map(who)}
+				participants={participants}
+				terms={lines.map((debt) => ({
+					shareId: debt.shareId,
+					relation: relationText(debt.debtorId, debt.creditorId, viewerId, who),
+					expense: context.labels.get(debt.shareId)!,
+					date: date(debt.expenseDate),
+					change: `De ${formatMoney(debt.remainingMinor)} a ${formatMoney(debt.remainingMinor - offer.amountMinor)}`,
+				}))}
+				token={offer.token}
+			/>
+		</div>
 	);
 }
 
@@ -286,13 +345,17 @@ function Plan({ context }: { context: Context }) {
 						? "Si todos aceptaran, no haría falta transferir dinero."
 						: `Con un acuerdo, la casa podría pasar de ${pairs} transferencias a ${transfers.length}.`}
 			</p>
-			<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
-				<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
-				<p className="mt-1">
-					Este plan requiere el acuerdo de todos los involucrados. Todavía no puedes registrar
-					compensaciones ni pagos a otra persona en la aplicación.
-				</p>
-			</div>
+			{transfers.length > 0 && (
+				<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
+					<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
+					<p className="mt-1">
+						Las transferencias de este plan son solo una simulación y no se pueden registrar como
+						pagos a otra persona.
+						{plan.offsets.length > 0 &&
+							" Las compensaciones sin transferir dinero sí se pueden proponer más abajo."}
+					</p>
+				</div>
+			)}
 			{transfers.length > 0 && (
 				<ul className="divide-line mt-3 divide-y">
 					{transfers.map((t) => (
@@ -334,13 +397,15 @@ function Plan({ context }: { context: Context }) {
 				<PlanDisclosure section="offsets" open>
 					<summary className={cn(disclosure, "mt-3")}>Compensaciones sin transferir dinero</summary>
 					<ul className="divide-line divide-y">
-						{plan.offsets.map((path, index) => (
+						{plan.offsets.map((offer) => (
 							<Path
 								context={context}
-								intro={`Se descontarían ${money(path.amountMinor)} de cada deuda de este grupo.`}
-								key={index}
-								path={path}
-							/>
+								intro={`Se descontarían ${money(offer.amountMinor)} de cada deuda de este grupo.`}
+								key={offer.shareIds.join(" ")}
+								path={offer}
+							>
+								<OfferAction context={context} offer={offer} />
+							</Path>
 						))}
 					</ul>
 				</PlanDisclosure>
