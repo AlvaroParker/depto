@@ -109,7 +109,7 @@ el mismo acuerdo. La página lo advierte antes de confirmar.
 | Un gasto eliminado conservó dinero reservado.                            | El monto retenido.                         | Alguien de la casa puede restaurar el gasto. Mientras tanto, ese dinero no cubre otra deuda.                                                                   |
 | Al eliminar un gasto se conservó saldo a favor.                          | El crédito que queda disponible.           | Depto lo descuenta de los próximos gastos entre las mismas personas, incluidas las cuentas de salida. Una restauración recupera solo el crédito que no se usó. |
 | El pago se anuló o archivó.                                              | El movimiento en su historial.             | Ese monto no se puede volver a usar.                                                                                                                           |
-| Se transfirió por un acuerdo que no llegó a aplicarse.                   | Que el acuerdo no tiene efecto y el monto. | Quien lo recibió lo devuelve, o acuerdan un ajuste en que le deba ese monto a quien pagó. Solo una de las dos cosas.                                           |
+| Se transfirió por un acuerdo que no llegó a aplicarse.                   | Que el acuerdo no tiene efecto y el monto. | Quien pagó identifica la transferencia existente o registra el envío sin aplicarlo. Revisen su estado en Transferencias antes de volver a pagar.               |
 
 Al registrar una transferencia nueva, Depto avisa si la misma persona ya tiene dinero disponible.
 

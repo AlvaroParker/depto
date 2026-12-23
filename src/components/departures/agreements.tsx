@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, TriangleAlert } from "lucide-react";
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import {
@@ -43,9 +43,7 @@ const statuses: Record<
 
 /** Everyone had agreed to a payment that can no longer apply, so the money may already be gone. */
 const mayHavePaid = ({ payment, people, status }: AccountAgreement) =>
-	payment !== null &&
-	(status === "stale" || status === "cancelled") &&
-	people.every(({ agreedAt }) => agreedAt);
+	payment !== null && status === "stale" && people.every(({ agreedAt }) => agreedAt);
 
 interface AgreementsProps {
 	agreements: AccountAgreement[];
@@ -64,9 +62,7 @@ export function Agreements({ agreements, left, names, participantId }: Agreement
 	if (!agreements.length) return null;
 	const open = agreements.filter(
 		(agreement) =>
-			agreement.undo ||
-			agreement.status.startsWith("awaiting") ||
-			(agreement.status === "stale" && mayHavePaid(agreement)),
+			agreement.undo || agreement.status.startsWith("awaiting") || mayHavePaid(agreement),
 	);
 	const applied = agreements.filter(
 		(agreement) => agreement.status === "applied" && !open.includes(agreement),
@@ -90,8 +86,8 @@ export function Agreements({ agreements, left, names, participantId }: Agreement
 				Acuerdos entre varias personas
 			</h2>
 			<p className="text-ink-muted mt-1 max-w-prose">
-				Descuentan deudas sin que quienes se deben se transfieran. Lo que descontaron ya no aparece
-				como pendiente.
+				Con un acuerdo pueden compensar deudas o cambiar a quién le pagan. Aquí ves qué se descontó
+				y qué falta por resolver.
 			</p>
 			{open.length ? <ul className={`${panel} divide-line mt-4 divide-y`}>{list(open)}</ul> : null}
 			{applied.length ? (
@@ -142,7 +138,17 @@ function Agreement({
 							: "No descontó nada. Las deudas siguen como estaban."}
 			</p>
 			{left && payment && mayHavePaid(agreement) && !foreign ? (
-				<SentMoney payment={payment} writer={writer} />
+				<p className="text-warning-strong mt-2 max-w-xl font-semibold">
+					{writer.isReader(payment.payerId)
+						? "Revisa el pago aunque no hayas enviado el dinero. Si ya transferiste, no vuelvas a pagar."
+						: `Falta que ${writer.name(payment.payerId)} confirme si hizo la transferencia. No la cuenten dos veces.`}
+				</p>
+			) : null}
+			{payment && status === "cancelled" ? (
+				<p className="mt-2 max-w-xl">
+					El pago se registró sin descontar estas deudas. Revisa su estado en Transferencias antes
+					de pagar otra vez.
+				</p>
 			) : null}
 			{status === "applied" || undo ? (
 				<>
@@ -206,43 +212,6 @@ const settledDebt = (writer: AgreementNames, debtorId: string, creditorId: strin
 		: writer.isReader(creditorId)
 			? `${writer.name(debtorId)} te debía.`
 			: `${writer.name(debtorId)} debía a ${writer.name(creditorId)}.`;
-
-/** What to do with money that was sent for an agreement that never applied, without paying twice. */
-function SentMoney({
-	payment: { amountMinor, payerId, recipientId },
-	writer,
-}: {
-	payment: NonNullable<AccountAgreement["payment"]>;
-	writer: AgreementNames;
-}) {
-	const amount = formatMoney(amountMinor);
-	const payer = writer.name(payerId);
-	const recipient = writer.name(recipientId);
-	const [sent, next] = writer.isReader(payerId)
-		? [
-				`Si ya transferiste ${amount} a ${recipient} por este acuerdo, no transfieras de nuevo.`,
-				`Pídele que te los devuelva, o propón un ajuste en que ${recipient} te deba ${amount}.`,
-			]
-		: writer.isReader(recipientId)
-			? [
-					`Si ${payer} ya te transfirió ${amount} por este acuerdo, ese dinero no paga ninguna deuda.`,
-					`Devuélveselos, o propón un ajuste en que le debas ${amount}.`,
-				]
-			: [
-					`Si ${payer} ya transfirió ${amount} a ${recipient} por este acuerdo, no tiene que transferir de nuevo.`,
-					`${recipient} puede devolverlos, o pueden acordar un ajuste en que le deba ${amount} a ${payer}.`,
-				];
-	return (
-		<div className="border-warning/25 bg-warning/8 mt-3 grid max-w-xl grid-cols-[auto_minmax(0,1fr)] gap-3 rounded-2xl border p-4 [overflow-wrap:anywhere]">
-			<TriangleAlert aria-hidden className="text-warning-strong mt-1" size={16} />
-			<div>
-				<p className="font-semibold">{sent}</p>
-				<p className="mt-1">{next} Hagan solo una de las dos cosas.</p>
-				<p className="mt-1">Si nadie transfirió, no hay nada que hacer.</p>
-			</div>
-		</div>
-	);
-}
 
 /** Asking to undo an applied agreement, or answering, for someone who cannot open the household. */
 function Undo({
