@@ -53,6 +53,18 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 
 	await page.goto("/settings");
 	await expect(page.getByRole("heading", { name: "Aplicaciones conectadas" })).toBeVisible();
+	// Verify the list itself before testing a replacement while a disconnect is in flight.
+	const listed = await page.request.get("/api/oauth/grants");
+	expect(listed.ok()).toBe(true);
+	const { grants } = await listed.json();
+	expect(grants).toContainEqual(
+		expect.objectContaining({
+			clientId: approved.client_id,
+			scopes: ["drafts:read", "drafts:write", "expenses:read", "offline_access"],
+			status: "awaiting_exchange",
+		}),
+	);
+	expect(grants).not.toContainEqual(expect.objectContaining({ clientId: denied.client_id }));
 	await expectNoHorizontalOverflow(page, "connected applications at 200x700");
 	const application = page.getByRole("listitem").filter({ hasText: approvedName });
 	await expect(application).toContainText("Lectura de gastos");

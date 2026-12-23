@@ -33,6 +33,7 @@ export interface Agreement {
 
 export interface AgreementLine {
 	shareId: string;
+	reserved: number;
 	expenseId: string;
 	expenseName: string;
 	expenseDate: string;
@@ -49,6 +50,13 @@ export interface AgreementParticipant {
 	joinedAt: string | null;
 	active: number;
 }
+
+// A payment changes the whole expense version. Reserve it only while a proposal
+// can still change it. Reversals use the lines of the original agreement.
+export const openAgreementExpenses = `SELECT a.household_id AS householdId, l.expense_id AS expenseId
+	FROM settlements a JOIN settlement_lines l ON l.settlement_id=COALESCE(a.reverses_id,a.id)
+	WHERE a.applied_at IS NULL AND a.closed_at IS NULL
+	AND NOT EXISTS (SELECT 1 FROM settlement_blockers b WHERE b.settlement_id=a.id)`;
 
 // The agreement page is for signatories only. Admins can also export the full household history.
 const visible = `FROM settlements a
@@ -109,7 +117,8 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 				.prepare(
 					`SELECT l.share_id AS shareId,l.expense_id AS expenseId,l.expense_name AS expenseName,
 				l.expense_date AS expenseDate, l.debtor_id AS debtorId,l.creditor_id AS creditorId,
-				l.owed_minor AS owedMinor,l.amount_minor AS amountMinor,e.deleted_at AS deletedAt
+				l.owed_minor AS owedMinor,l.amount_minor AS amountMinor,e.deleted_at AS deletedAt,
+				l.expense_id IN (SELECT expenseId FROM (${openAgreementExpenses}) WHERE householdId=?1) AS reserved
 				FROM settlement_lines l JOIN expenses e ON e.id=l.expense_id AND e.household_id=?1
 				WHERE l.settlement_id IN (SELECT COALESCE(a.reverses_id,a.id) ${visible} AND a.id=?4)
 				ORDER BY l.step`,
@@ -119,15 +128,16 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 		]);
 		if (!summary.results.length) return null;
 		const agreement = summary.results[0] as Agreement;
+		const terms = lines.results as AgreementLine[];
 		const signers = participants.results as AgreementParticipant[];
 		const names = participantRoster(people).participants;
 		// Undo only restores the original adjustment. Later payments stay in place.
 		const reversalToken =
 			agreement.kind === "offset" &&
-			!agreement.payerId &&
 			agreement.appliedAt &&
 			!agreement.reversedAt &&
 			!agreement.reversalId &&
+			!terms.some((line) => line.reserved) &&
 			signers.every((p) => p.active)
 				? await sha256Base64Url(
 						JSON.stringify([
@@ -141,7 +151,7 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 		return {
 			agreement,
 			participants: signers,
-			lines: lines.results as AgreementLine[],
+			lines: terms,
 			names,
 			reversalToken,
 		};

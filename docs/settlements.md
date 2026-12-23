@@ -55,10 +55,29 @@ una versión que lea las compensaciones. Conserva el esquema y los archivos.
 
 ## Registro de pagos por acuerdo
 
+Cada pago que cambia de destinatario se confirma por separado. Si aparecen dos montos
+para la misma persona, no los sumes en una sola transferencia. Si comparten un gasto,
+resuelve la primera propuesta y vuelve a revisar los saldos antes de hacer la siguiente.
+
 Un pago redirigido usa una transferencia real. Si Ana le debe a Beto y Beto le debe a Carla,
 los tres pueden acordar que Ana le pague a Carla. La última aceptación deja los saldos intactos.
 La casa descuenta el monto de las dos deudas solo cuando Ana confirma el pago. Beto ve el
 ajuste en ambas deudas. El pago y sus comprobantes quedan entre Ana y Carla.
+
+1. En **Simplificar deudas**, Ana abre **Ver de qué deudas sale** y elige **Proponer pago**.
+   Cada propuesta cubre un solo grupo de gastos por el monto indicado. Aunque varias
+   propuestas tengan el mismo destinatario, cada una necesita su propia transferencia.
+2. Beto y Carla revisan a quién se pagaría y cómo quedaría cada deuda. Si ambos aceptan,
+   Ana encuentra **Revisar pago acordado** en su resumen. Depto no envía dinero.
+3. Ana comprueba si ya hizo la transferencia. Si la hizo, indica la fecha real y confirma.
+   Si ya la había registrado antes, identifica el pago existente. Depto cierra la propuesta
+   sin aplicarlo por segunda vez. Si no va a pagar, elige **No envié el dinero**.
+4. Si cambiaron las deudas después de la aceptación y Ana ya pagó, puede guardar la
+   transferencia sin aplicarla. Podrá revisarla con Carla desde **Transferencias**.
+
+Mientras falte la confirmación, no se puede registrar un nuevo pago a ninguno de los dos
+destinatarios posibles. Si la conexión se corta, revisa el acuerdo antes de volver a
+transferir dinero. Para agregar un comprobante, abre **Ver transferencia**.
 
 La migración `0033_settlement_redirects.sql` conserva las compensaciones existentes. Amplía
 la vista de totales con el monto aplicado a la cadena, sin crear pagos ficticios en sus tramos.

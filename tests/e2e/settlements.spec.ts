@@ -47,12 +47,12 @@ async function createHousehold(page: Page, request: APIRequestContext, browser: 
 	const beto = await invite("Beto");
 	const caro = await invite("Carolina");
 	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
-	const owe = async (name: string, from: string, to: string) => {
+	const owe = async (name: string, from: string, to: string, amountMinor = 30000) => {
 		const expense = await page.request.post("/api/expenses", {
 			data: {
 				name,
 				expenseDate: "2026-07-10",
-				amountMinor: 30000,
+				amountMinor,
 				kindId: kinds[0].id,
 				paidByParticipantId: to,
 				participantIds: [from],
@@ -76,7 +76,7 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	await page.goto("/");
 	await page.getByRole("link", { name: "Simplificar deudas" }).press("Enter");
 	const plan = page.getByRole("region", { name: "Transferencias sugeridas" });
-	await expect(plan).toContainText("Por ahora, paga solo a quien le debes");
+	await expect(plan).toContainText("Espera el acuerdo antes de pagarle a otra persona");
 	await expect(page.getByRole("region", { name: "Tus deudas de hoy" })).toContainText(
 		"Le debes a Beto",
 	);
@@ -159,5 +159,96 @@ test("an offset needs every answer and losing the proposal response cannot repea
 		await expect(page.getByText(/No hay deudas pendientes en la casa/)).toBeVisible();
 	} finally {
 		await other.close();
+	}
+});
+
+test("a redirected payment needs everyone and only the sender can confirm it", async ({
+	page,
+	browser,
+	request,
+}) => {
+	const { ana, beto, caro, owe } = await createHousehold(page, request, browser);
+	await owe("Luz", ana.participantId, beto.participantId, 50_000);
+	await owe("Gas", beto.participantId, caro.participantId);
+	await owe("Agua", beto.participantId, caro.participantId, 20_000);
+	await page.goto("/settlements");
+	const plan = page.getByRole("region", { name: "Transferencias sugeridas" });
+	await expect(plan).toContainText("Seguirían siendo 2 transferencias");
+	const breakdowns = plan.getByText(/Ver de qué deudas sale/);
+	await expect(breakdowns).toHaveCount(2);
+	await expect(breakdowns.filter({ hasText: "$30.000" })).toHaveCount(1);
+	await expect(breakdowns.filter({ hasText: "$20.000" })).toHaveCount(1);
+	const firstAmount = (await breakdowns.first().textContent())!.includes("$30.000")
+		? "$30.000"
+		: "$20.000";
+	await breakdowns.first().press("Enter");
+	await breakdowns.last().press("Enter");
+	await expect(plan.getByText(/elige cuál proponer primero/)).toBeVisible();
+	const choices = plan.getByRole("button", { name: /Proponer pago/ });
+	await expect(choices).toHaveCount(2);
+	await choices.first().click();
+	const dialog = page.getByRole("dialog");
+	await expect(dialog).toContainText("Carolina");
+	await dialog.getByRole("button", { name: "Proponer y aceptar" }).click();
+	await expect(page.getByRole("heading", { name: "Faltan respuestas" })).toBeVisible();
+	const path = new URL(page.url()).pathname;
+	await page.goto("/settlements");
+	await breakdowns.last().press("Enter");
+	await expect(plan.getByText(/tiene una propuesta en curso/)).toBeVisible();
+	await expect(choices).toHaveCount(0);
+	const middle = await browser.newPage();
+	const last = await browser.newPage();
+	try {
+		for (const [actor, other] of [
+			[beto, middle],
+			[caro, last],
+		] as const) {
+			await signIn(other, actor.username);
+			await other.goto(path);
+			await other.getByRole("button", { name: "Revisar y aceptar" }).click();
+			await other.getByRole("dialog").getByRole("button", { name: "Aceptar propuesta" }).click();
+			await expect(other.getByRole("status")).toBeFocused();
+			await expect(other.getByLabel("Fecha de la transferencia")).toHaveCount(0);
+		}
+		await page.goto("/");
+		await page.getByRole("link", { name: "Revisar pago acordado" }).click();
+		await expect(page.getByRole("heading", { name: "Falta revisar el pago" })).toBeVisible();
+		await page.getByLabel("Fecha de la transferencia").fill("2026-07-12");
+		await page.getByRole("button", { name: "Revisar pago" }).click();
+		await expect(dialog).toContainText(`${firstAmount} a Carolina`);
+		await expectNoHorizontalOverflow(page, "redirect payment");
+		await expectNoAccessibilityViolations(page, "redirect payment");
+		await page.route(
+			"**/api/settlements/*/payment",
+			async (route) => {
+				expect((await route.fetch()).ok()).toBe(true);
+				await route.abort();
+			},
+			{ times: 1 },
+		);
+		const confirm = dialog.getByRole("button", { name: "Registrar y aplicar" });
+		await confirm.click();
+		await expect(dialog.getByRole("alert")).toBeVisible();
+		await confirm.press("Enter");
+		await expect(page.getByRole("heading", { name: "Pago por acuerdo registrado" })).toBeVisible();
+		await page.getByRole("link", { name: "Ver transferencia", exact: true }).click();
+		await expect(page.getByText(/Este pago redujo varias deudas/)).toBeVisible();
+		await expect(page.getByRole("button", { name: "Anular transferencia" })).toHaveCount(0);
+		await middle.reload();
+		await expect(
+			middle.getByRole("heading", { name: "Pago por acuerdo registrado" }),
+		).toBeVisible();
+		await expect(middle.getByRole("link", { name: "Ver transferencia", exact: true })).toHaveCount(
+			0,
+		);
+		await last.reload();
+		await expect(last.getByRole("link", { name: "Ver transferencia", exact: true })).toBeVisible();
+		await page.goto("/settlements");
+		await expect(breakdowns).toHaveCount(1);
+		await expect(breakdowns).toContainText(firstAmount === "$30.000" ? "$20.000" : "$30.000");
+		await breakdowns.press("Enter");
+		await expect(plan.getByRole("button", { name: /Proponer pago/ })).toBeVisible();
+	} finally {
+		await Promise.all([middle.close(), last.close()]);
 	}
 });

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type {
-	OffsetOffer,
+	SettlementOffer,
 	SettlementSimulation,
 	SimulationDebt,
 } from "@/lib/db/settlement-simulation";
@@ -190,8 +190,8 @@ function Path({
 	);
 }
 
-/** Propose the exact cycle shown, or go to the proposal that already covers it. */
-function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer }) {
+/** The proposed amount is the amount of one transfer or one cycle. */
+function OfferAction({ context, offer }: { context: Context; offer: SettlementOffer }) {
 	const { viewerId } = context;
 	const who = (id: string) => name(context, id);
 	const money = formatMoney(offer.amountMinor);
@@ -211,12 +211,15 @@ function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer 
 	if (offer.blocked)
 		return (
 			<p className="text-ink-muted mt-2 max-w-prose leading-5">
-				Por ahora no se puede proponer: no podemos comprobar todos los pagos registrados en estas
-				deudas.
+				{offer.blocked === "unverified"
+					? "No podemos comprobar todos los pagos registrados en estas deudas."
+					: "Uno de estos gastos tiene una propuesta en curso. Revisa los saldos cuando se resuelva."}
 			</p>
 		);
 	if (!offer.token) return null;
 	const lines = offer.shareIds.map((id) => context.debts.get(id)!);
+	const recipient = lines.at(-1)!.creditorId;
+	const redirect = lines[0].debtorId !== recipient;
 	const ids = offer.requiredAgreementParticipantIds;
 	const participants = participantNames(ids, viewerId, who);
 	return (
@@ -224,7 +227,8 @@ function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer 
 			<ProposeAgreement
 				amountMinor={offer.amountMinor}
 				context={`de ${money} entre ${listNames(participants)}`}
-				kind="offset"
+				kind={redirect ? "redirect" : "offset"}
+				recipient={redirect ? who(recipient) : undefined}
 				others={ids.filter((id) => id !== viewerId).map(who)}
 				participants={participants}
 				terms={lines.map((debt) => ({
@@ -343,35 +347,36 @@ function Plan({ context }: { context: Context }) {
 					? `Seguirían siendo ${pairs} transferencias. Quien debe y a la vez tiene que cobrar podría pagar o recibir solo la diferencia.`
 					: transfers.length === 0
 						? "Si todos aceptaran, no haría falta transferir dinero."
-						: `Con un acuerdo, la casa podría pasar de ${pairs} transferencias a ${transfers.length}.`}
+						: transfers.length > pairs
+							? `Esta opción necesita ${transfers.length} transferencias por separado. Pagar las deudas actuales requiere ${pairs}.`
+							: `Con un acuerdo, la casa podría pasar de ${pairs} transferencias a ${transfers.length}.`}
 			</p>
 			{transfers.length > 0 && (
 				<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
-					<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
+					<p className="font-semibold">Espera el acuerdo antes de pagarle a otra persona.</p>
 					<p className="mt-1">
-						Las transferencias de este plan son solo una simulación y no se pueden registrar como
-						pagos a otra persona.
-						{plan.offsets.length > 0 &&
-							" Las compensaciones sin transferir dinero sí se pueden proponer más abajo."}
+						Revisa cada pago por separado, aunque vaya a la misma persona. Si cambia el
+						destinatario, abre el detalle y espera a que todos acepten. Si dos pagos comparten un
+						gasto, elige cuál proponer primero. Depto no mueve dinero.
 					</p>
 				</div>
 			)}
 			{transfers.length > 0 && (
 				<ul className="divide-line mt-3 divide-y">
 					{transfers.map((t) => (
-						<li className="py-3" key={t.debtorId + " " + t.creditorId}>
+						<li className="py-3" key={JSON.stringify(t.paths[0].shareIds)}>
 							<dl>
 								<Amount className="text-base sm:text-lg" value={money(t.amountMinor)}>
 									{relation(context, t.debtorId, t.creditorId, "pagaría")}
 								</Amount>
 							</dl>
 							<PlanDisclosure
-								section={`plan-${encodeURIComponent(t.debtorId)}:${encodeURIComponent(t.creditorId)}`}
+								section={`plan-${t.paths[0].shareIds.map(encodeURIComponent).join(":")}`}
 							>
 								<summary className={disclosure}>
 									Ver de qué deudas sale
 									<span className="sr-only">
-										{` esta transferencia de ${t.debtorId === viewerId ? "ti" : name(context, t.debtorId)} a ${t.creditorId === viewerId ? "ti" : name(context, t.creditorId)}`}
+										{` esta transferencia de ${t.debtorId === viewerId ? "ti" : name(context, t.debtorId)} a ${t.creditorId === viewerId ? "ti" : name(context, t.creditorId)} por ${money(t.amountMinor)}`}
 									</span>
 								</summary>
 								<ul className="divide-line divide-y">
@@ -385,7 +390,9 @@ function Plan({ context }: { context: Context }) {
 											}
 											key={index}
 											path={path}
-										/>
+										>
+											{path.shareIds.length > 1 && <OfferAction context={context} offer={path} />}
+										</Path>
 									))}
 								</ul>
 							</PlanDisclosure>

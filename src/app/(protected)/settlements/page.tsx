@@ -33,8 +33,8 @@ export default async function SettlementsPage() {
 				Simplificar deudas
 			</h1>
 			<p className="text-ink-muted mt-4 max-w-prose">
-				Revisa cómo podrían pagar las deudas de hoy. La simulación no cambia los saldos. Una
-				compensación se aplica cuando todas las personas involucradas aceptan.
+				Revisa cómo podrían pagar las deudas de hoy. La simulación no cambia los saldos. Para
+				cambiar a quién le pagas o compensar deudas, todos los involucrados tienen que aceptar.
 			</p>
 			<AgreementHistory agreements={result.val.agreements} />
 			<StatementContents label="Detalle de la simulación">

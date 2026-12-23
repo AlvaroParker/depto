@@ -6,6 +6,7 @@ import {
 	type SettlementObligation,
 	type SettlementPath,
 	type SettlementPlan,
+	type SuggestedTransfer,
 } from "@/lib/settlement-plan";
 import type { MemberActor } from "@/lib/types/actor";
 import type { Participant } from "@/lib/types/participant";
@@ -14,7 +15,7 @@ import { getDatabase } from "./bindings";
 import { activeMembershipSql } from "./membership-sql";
 import { type DbError, safeDbCall } from "./safe-db-call";
 import { paymentCreditsStatement } from "./transfer-history";
-import { type Agreement, agreementsStatement } from "./settlements";
+import { type Agreement, agreementsStatement, openAgreementExpenses } from "./settlements";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 
 export interface SimulationDebt extends SettlementObligation {
@@ -29,7 +30,12 @@ export interface SettlementSimulation {
 	names: Map<string, string>;
 	debts: SimulationDebt[];
 	credits: { creditorId: string; amountMinor: number }[];
-	plan: (Omit<SettlementPlan, "offsets"> & { offsets: OffsetOffer[] }) | null;
+	plan:
+		| (Pick<SettlementPlan, "obligations"> & {
+				offsets: SettlementOffer[];
+				transfers: (Omit<SuggestedTransfer, "paths"> & { paths: SettlementOffer[] })[];
+		  })
+		| null;
 	problems: ("currency" | "creditor" | "membership")[];
 }
 
@@ -39,9 +45,9 @@ type Member = Participant & {
 	viewer: number;
 	joinedAt: string | null;
 };
-export interface OffsetOffer extends SettlementPath {
+export interface SettlementOffer extends SettlementPath {
 	token?: string;
-	blocked?: boolean;
+	blocked?: "unverified" | "open";
 	agreementId?: string;
 }
 
@@ -51,7 +57,7 @@ export function getSettlementSimulation(
 	db: D1Database = getDatabase(),
 ): Promise<Result<SettlementSimulation | null, DbError>> {
 	return safeDbCall(async () => {
-		const [roster, pending, credit, agreements] = await db.batch([
+		const [roster, pending, credit, agreements, reserved] = await db.batch([
 			db
 				.prepare(
 					`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active, p.joined_at AS joinedAt,
@@ -81,6 +87,9 @@ export function getSettlementSimulation(
 				.bind(actor.householdId),
 			paymentCreditsStatement(actor, db),
 			agreementsStatement(db, actor),
+			db
+				.prepare(`SELECT expenseId FROM (${openAgreementExpenses}) WHERE householdId=?`)
+				.bind(actor.householdId),
 		]);
 
 		const members = roster.results as Member[];
@@ -104,6 +113,7 @@ export function getSettlementSimulation(
 			({ id, amountMinor }) => ({ creditorId: id, amountMinor }),
 		);
 		const history = agreements.results as Agreement[];
+		const busy = new Set((reserved.results as { expenseId: string }[]).map((row) => row.expenseId));
 		const plan = problems.size ? null : calculateSettlementPlan(debts);
 		const byId = new Map(debts.map((d) => [d.shareId, d]));
 		const open = new Map(
@@ -111,25 +121,37 @@ export function getSettlementSimulation(
 				.filter((a) => !a.closedAt && !a.appliedAt && !a.blocker)
 				.map((a) => [a.requestHash, a.id]),
 		);
-		const offsets = await Promise.all(
-			(plan?.offsets ?? []).map(async (path): Promise<OffsetOffer> => {
-				if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
-				if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: true };
-				// Consent covers this exact path. A corrected expense or a new membership
-				// must be reviewed even when the total number of pesos didn't change.
-				const token = await sha256Base64Url(
-					JSON.stringify([
-						"offset",
-						actor.householdId,
-						path.amountMinor,
-						path.shareIds.map((id) => byId.get(id)),
-						// A profile rename does not change who signed or create a new offer.
-						path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id)]),
-					]),
-				);
-				const agreementId = open.get(token);
-				return agreementId ? { ...path, agreementId } : { ...path, token };
-			}),
+		async function offer(
+			path: SettlementPath,
+			kind: "offset" | "redirect",
+		): Promise<SettlementOffer> {
+			if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
+			if (kind === "redirect" && byId.get(path.shareIds[0])?.debtorId !== actor.participantId)
+				return path;
+			if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: "unverified" };
+			// Consent covers this exact path. A corrected expense or a new membership
+			// must be reviewed even when the total number of pesos didn't change.
+			const token = await sha256Base64Url(
+				JSON.stringify([
+					kind,
+					actor.householdId,
+					path.amountMinor,
+					path.shareIds.map((id) => byId.get(id)),
+					// A profile rename does not change who signed or create a new offer.
+					path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id)]),
+				]),
+			);
+			const agreementId = open.get(token);
+			if (agreementId) return { ...path, agreementId };
+			const occupied = path.shareIds.some((id) => busy.has(byId.get(id)!.expenseId));
+			return occupied ? { ...path, blocked: "open" } : { ...path, token };
+		}
+		const offsets = await Promise.all((plan?.offsets ?? []).map((path) => offer(path, "offset")));
+		const transfers = await Promise.all(
+			(plan?.transfers ?? []).map(async (transfer) => ({
+				...transfer,
+				paths: await Promise.all(transfer.paths.map((path) => offer(path, "redirect"))),
+			})),
 		);
 		return {
 			agreements: history,
@@ -138,7 +160,7 @@ export function getSettlementSimulation(
 			debts,
 			credits,
 			problems: [...problems],
-			plan: plan ? { ...plan, offsets } : null,
+			plan: plan ? { ...plan, offsets, transfers } : null,
 		};
 	});
 }

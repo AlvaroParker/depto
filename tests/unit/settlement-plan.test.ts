@@ -42,7 +42,7 @@ describe("calculateSettlementPlan", () => {
 		]);
 	});
 
-	it("keeps direct and redirected portions of one transfer independently reviewable", () => {
+	it("keeps direct and redirected payments to the same person separately confirmable", () => {
 		const plan = calculateSettlementPlan([
 			share("ab", "A", "B", 10),
 			share("bc", "B", "C", 8),
@@ -52,9 +52,14 @@ describe("calculateSettlementPlan", () => {
 		expect(plan.transfers).toContainEqual({
 			debtorId: "A",
 			creditorId: "C",
-			amountMinor: 9,
+			amountMinor: 4,
+			paths: [{ amountMinor: 4, shareIds: ["ac"], requiredAgreementParticipantIds: [] }],
+		});
+		expect(plan.transfers).toContainEqual({
+			debtorId: "A",
+			creditorId: "C",
+			amountMinor: 5,
 			paths: [
-				{ amountMinor: 4, shareIds: ["ac"], requiredAgreementParticipantIds: [] },
 				{
 					amountMinor: 5,
 					shareIds: ["ab", "bc"],

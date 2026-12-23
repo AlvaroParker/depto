@@ -147,7 +147,9 @@ export function calculateSettlementPlan(input: readonly SettlementObligation[]):
 		net.set(creditorId, due - part.amountMinor);
 		if (part.amountMinor === owed) debtors.delete(debtorId);
 
-		const key = JSON.stringify([debtorId, creditorId]);
+		// Direct debts can be paid together. A redirected chain needs its own
+		// signatures and one exact transfer, even for the same two endpoints.
+		const key = JSON.stringify([debtorId, creditorId, path.length > 1 ? part.shareIds : null]);
 		const transfer = transfers.get(key) ?? { debtorId, creditorId, amountMinor: 0, paths: [] };
 		transfer.amountMinor += part.amountMinor;
 		transfer.paths.push(part);

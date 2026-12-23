@@ -101,8 +101,7 @@ export default async function AgreementPage({
 		participants.map((p) => [p.participantId, p.agreedAt]),
 		reversalToken ?? null,
 	]);
-	const undoable =
-		!a.payerId && a.kind === "offset" && !!a.appliedAt && !a.reversedAt && !a.reversalId;
+	const undoable = a.kind === "offset" && !!a.appliedAt && !a.reversedAt && !a.reversalId;
 
 	// A query string can request focus, but only the current membership's saved action
 	// can produce a confirmation, including after someone else's later response.
@@ -201,12 +200,17 @@ export default async function AgreementPage({
 					today={santiagoDate()}
 				/>
 			)}
-			{!a.payerId && (
+			{!needsPayment && (
 				<AgreementResponse
 					agreementId={a.id}
 					amountMinor={a.amountMinor}
 					decisions={decisions}
 					kind={a.kind}
+					payment={
+						a.payerId && a.recipientId
+							? `${who(a.payerId)} transferiría ${money} a ${who(a.recipientId)}. Ese pago reduciría cada una de estas deudas.`
+							: undefined
+					}
 					staleReason={staleReason}
 					terms={terms}
 					version={version}
@@ -216,14 +220,15 @@ export default async function AgreementPage({
 			{undoable && (
 				<div className="mt-4 max-w-prose">
 					<p className="text-ink-muted">
-						Para deshacerla, todas las personas tienen que volver a aceptar. Los pagos reales
-						registrados se mantienen.
+						Para deshacer el acuerdo, todas las personas tienen que volver a aceptar. Los pagos
+						reales registrados se mantienen.
 					</p>
 					{reversalToken ? (
 						<div className="mt-3">
 							<ProposeAgreement
 								amountMinor={a.amountMinor}
 								kind="reversal"
+								recipient={a.recipientId ? who(a.recipientId) : undefined}
 								others={participants
 									.filter((p) => p.participantId !== me)
 									.map((p) => who(p.participantId))}
@@ -238,7 +243,11 @@ export default async function AgreementPage({
 							/>
 						</div>
 					) : (
-						<p className="text-ink-muted mt-1">Por ahora no se puede proponer deshacerla.</p>
+						<p className="text-ink-muted mt-1">
+							{lines.some((line) => line.reserved)
+								? "Uno de estos gastos tiene otra propuesta en curso. Cuando se resuelva podrás volver a revisar el acuerdo."
+								: "Por ahora no se puede proponer deshacer este acuerdo."}
+						</p>
 					)}
 				</div>
 			)}
