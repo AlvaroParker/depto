@@ -146,7 +146,7 @@ const AGREEMENTS = `SELECT a.id, a.proposed_at AS proposedAt, a.applied_at AS ap
 const PEOPLE = `SELECT p.id, p.name, u.id IS NOT NULL AS canAgree,
 	CASE WHEN p.active = 0 THEN COALESCE(p.left_at, h.archived_at) ELSE h.archived_at END AS endedAt,
 	EXISTS (SELECT 1 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
-	  WHERE e.household_id = ?1 AND (
+	  WHERE e.household_id = ?1 AND s.share_amount_minor > 0 AND (
 	    (s.participant_id = ?2 AND s.paid_to_participant_id = p.id)
 	    OR (s.participant_id = p.id AND s.paid_to_participant_id = ?2)))
 	OR EXISTS (SELECT 1 FROM reimbursements r WHERE r.household_id=?1

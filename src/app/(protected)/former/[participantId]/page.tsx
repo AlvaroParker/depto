@@ -55,7 +55,7 @@ export default async function FormerPage({ params }: FormerPageProps) {
 			const payment = await getRedirectReview(actor, a.id);
 			if (!payment) return null;
 			const recipient =
-				people.find((p) => p.id === a.payment!.recipientId)?.name ?? "quien recibía el pago";
+				a.people.find((p) => p.id === a.payment!.recipientId)?.name ?? "quien recibía el pago";
 			return (
 				<RedirectPayment
 					key={a.id}
