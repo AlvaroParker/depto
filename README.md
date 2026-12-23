@@ -229,6 +229,11 @@ conectar la aplicación y acéptalo.
 
 [Guía de MCP](specs/002-mcp-expense-integration/quickstart.md)
 
+Si solo quieres recibir avisos de boletas, registra y autoriza la aplicación con el permiso
+`bills:observe`. En **Casa → Cuentas del mes** puedes revisar cada aviso, elegir la cuenta y el
+mes o descartarlo. Depto funciona sin conectar un asistente.
+[Avisos y revisión de cuentas](docs/household-bills.md)
+
 ## Contribuciones y licencia
 
 Consulta la [guía de contribución](CONTRIBUTING.md) para ejecutar y probar el proyecto en local.

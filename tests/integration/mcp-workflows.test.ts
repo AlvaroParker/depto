@@ -79,6 +79,7 @@ describe("Authenticated MCP SDK workflows", () => {
 	) {
 		const registered = await createOAuthClient({
 			name: "SDK",
+			scopes,
 			clientSecretHash: null,
 			grantTypes: ["authorization_code"],
 			redirectUris: ["https://client.example/callback"],
@@ -173,6 +174,64 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 		const corrected = await call(client, "create_expense", { ...input, amountMinor: 2 });
 		expect(corrected.structuredContent).toMatchObject({ replayed: false });
+	});
+
+	it("accepts only scoped, idempotent bill notices without exposing household data", async () => {
+		const client = await connect(["bills:observe"]);
+		const name = "record_bill_observation";
+		const tool = (await client.listTools()).tools.find((t) => t.name === name)!;
+		expect(tool._meta?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["bills:observe"] }]);
+		expect(tool.annotations).toMatchObject({
+			readOnlyHint: false,
+			idempotentHint: true,
+			destructiveHint: false,
+		});
+		const input = { idempotencyKey: "water/001", providerName: "Agua", amountMinor: 9000 };
+		const denied = await (await connect()).callTool({ name, arguments: input });
+		expect(denied).toMatchObject({
+			isError: true,
+			structuredContent: { code: "INSUFFICIENT_SCOPE" },
+		});
+		expect(denied._meta?.["mcp/www_authenticate"]).toEqual([
+			expect.stringContaining(
+				'scope="bills:observe expenses:read expenses:write reimbursements:write"',
+			),
+		]);
+		for (const request of [
+			{ name: "list_expenses", arguments: {} },
+			{ name: "create_expense", arguments: expenseInput() },
+			{ name: "set_my_payment_status", arguments: { expenseId: "a", status: "paid" } },
+		])
+			expect(await client.callTool(request)).toMatchObject({
+				isError: true,
+				structuredContent: { code: "INSUFFICIENT_SCOPE" },
+			});
+		expect(
+			await client.callTool({
+				name,
+				arguments: { ...input, householdId: "other", download_url: "https://example.com" },
+			}),
+		).toMatchObject({ isError: true });
+		const attempts = await Promise.all([call(client, name, input), call(client, name, input)]);
+		const first = z
+			.strictObject({ observationId: z.uuid(), version: z.literal(1), replayed: z.boolean() })
+			.parse(attempts[0].structuredContent);
+		expect(attempts[1].structuredContent).toEqual({ ...first, replayed: !first.replayed });
+		const correction = { ...input, amountMinor: 0 };
+		expect(await client.callTool({ name, arguments: correction })).toMatchObject({
+			isError: true,
+			structuredContent: { code: "OBSERVATION_CONFLICT" },
+		});
+		expect(
+			(await call(client, name, { ...correction, version: 2 })).structuredContent,
+		).toMatchObject({ version: 2, replayed: false });
+		const db = bindings.database;
+		expect(
+			await db.prepare("SELECT count(*) FROM pending_bill_observations").first("count(*)"),
+		).toBe(1);
+		expect(await db.prepare("SELECT count(*) FROM household_bills").first("count(*)")).toBe(0);
+		expect(await db.prepare("SELECT count(*) FROM expenses").first("count(*)")).toBe(0);
+		expect((await bindings.receipts.list()).objects).toHaveLength(0);
 	});
 
 	it("previews, persists and corrects discounted itemized receipts", async () => {
@@ -1362,7 +1421,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(36);
+		expect((await client.listTools()).tools).toHaveLength(37);
 		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
 			capabilities: {
 				canReadExpenses: true,

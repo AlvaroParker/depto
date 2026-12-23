@@ -201,14 +201,14 @@ export function proposeBillCharge(
 			!bill.departures.some(({ id }) => id === departureId)
 		)
 			return null;
-		const write = await prepareBillChange(
+		const writes = await prepareBillChange(
 			actor,
 			{ ...target, action: "charge", chargeId },
 			database,
 		);
-		if (!write) return null;
+		if (!writes) return null;
 		return [
-			write,
+			...writes,
 			// Without this the proposal would stay when the bill changed right before the write.
 			database
 				.prepare(

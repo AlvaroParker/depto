@@ -8,6 +8,7 @@ import { billDepartures, proposeBillSplit } from "@/lib/bill-split";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { SplitPresetInputSchema } from "@/lib/split-presets";
 import type { MemberActor } from "@/lib/types/actor";
+import type { BillObservationReview } from "@/lib/types/bill-observations";
 import type {
 	BillCandidates,
 	BillChange,
@@ -372,6 +373,7 @@ export function findBillInvoice(householdId: string, target: BillTarget, db = ge
 
 type Change =
 	| BillChange
+	| Extract<BillObservationReview, { action: "apply" }>
 	| (BillTarget & { action: "file"; file: ReceiptMetadata })
 	| (BillTarget & { action: "removeFile" })
 	| (BillTarget & { action: "draft"; draftId: string })
@@ -408,17 +410,19 @@ function nextRoute(change: Change, bill: MonthlyBill, prior: SavedRow | undefine
 /** Compare-and-swap. A stale tab or retry can never overwrite a newer action. */
 export function changeHouseholdBill(actor: MemberActor, change: Change, db = getDatabase()) {
 	return safeDbCall(async () => {
-		const statement = await prepareBillChange(actor, change, db);
-		return statement !== null && (await statement.run()).meta.changes === 1;
+		const statements = await prepareBillChange(actor, change, db);
+		if (!statements) return false;
+		const results = await db.batch(statements);
+		return results.every(({ meta }) => meta.changes === 1);
 	});
 }
 
-/** The write of `changeHouseholdBill`, for a batch that has to happen with it. */
+/** The writes of `changeHouseholdBill`, for a batch that has to happen with them. */
 export async function prepareBillChange(
 	actor: MemberActor,
 	change: Change,
 	db: D1Database,
-): Promise<D1PreparedStatement | null> {
+): Promise<D1PreparedStatement[] | null> {
 	const { householdId, userId } = actor;
 	const { month, ruleId, revision } = change;
 	const { inbox, rows, existing } = await loadMonth(householdId, month, db);
@@ -426,6 +430,8 @@ export async function prepareBillChange(
 	const rule = rows.find((r) => r.id === ruleId);
 	if (!bill || !rule || bill.revision !== revision) return null;
 	const prior = existing.get(ruleId);
+	const review = change.action === "apply" ? change : null;
+	if (review && review.replaceInvoice !== (bill.actualAmountMinor !== null)) return null;
 	if (change.action === "file" && bill.actualAmountMinor === null) return null;
 	if (change.action === "removeFile" && !bill.invoice) return null;
 	if (change.action === "payment" && !change.paidOn && !bill.paidOn) return null;
@@ -445,17 +451,21 @@ export async function prepareBillChange(
 		division: bill.division,
 		criteria: bill.criteria,
 	};
-	return db
+	const nextRevision = createId();
+	const now = new Date().toISOString();
+	// Take the immutable values from the pending notice, never from the browser.
+	const write = db
 		.prepare(
 			`INSERT INTO household_bills
  (household_id,period,rule_key,snapshot,revision,actual_minor,due_date,paid_on,expense_id,expense_version,
  invoice_key,invoice_name,invoice_type,invoice_size,updated_by,updated_at,draft_id,charge_id,expense_event_id)
- SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?23,?24,
+ SELECT ?1,?2,?3,?4,?5,${review ? "o.amount_minor,COALESCE(o.due_date,?7)" : "?6,?7"},?8,?9,?10,?11,?12,?13,?14,?15,?16,?23,?24,
  CASE WHEN ?20 THEN (SELECT COALESCE(MAX(h.id),0) FROM expense_history h WHERE h.expense_id=?9) ELSE ?25 END
  FROM expense_expectations r LEFT JOIN household_information_items i
  ON i.id=r.provider_id AND i.household_id=r.household_id AND i.archived_at IS NULL
+ ${review ? "JOIN pending_bill_observations o ON o.household_id=r.household_id AND o.id=?27" : ""}
  WHERE r.household_id=?1 AND r.rule_key=?3
- AND EXISTS (${activeParticipantIdSql("?1", "?15")})
+ AND ?28 IN (${activeParticipantIdSql("?1", "?15")})
  AND (?17 OR (r.updated_at=?18 AND i.updated_at IS ?19 AND (${divisionSql}) IS ?26))
  AND (?20=0 OR EXISTS(SELECT 1 FROM expenses WHERE household_id=?1 AND id=?9 AND deleted_at IS NULL
   AND version=?10 AND currency='CLP'))
@@ -476,7 +486,7 @@ export async function prepareBillChange(
 			month,
 			ruleId,
 			JSON.stringify(snapshot),
-			createId(),
+			nextRevision,
 			change.action === "invoice" ? change.actualAmountMinor : bill.actualAmountMinor,
 			change.action === "invoice" ? change.dueDate : bill.dueDate,
 			change.action === "payment" ? change.paidOn : bill.paidOn,
@@ -487,7 +497,7 @@ export async function prepareBillChange(
 			file?.contentType ?? null,
 			file?.sizeBytes ?? null,
 			userId,
-			new Date().toISOString(),
+			now,
 			Number(Boolean(prior)),
 			rule.updatedAt,
 			rule.providerUpdatedAt,
@@ -498,5 +508,20 @@ export async function prepareBillChange(
 			route.chargeId,
 			route.expenseId ? (prior?.expenseEventId ?? null) : null,
 			bill.division ? `${bill.division.presetId}:${bill.division.version}` : null,
+			review?.observationId ?? null,
+			actor.participantId,
 		);
+	if (!review) return [write];
+	// D1 batches are atomic. Only the winner of both checks can produce this revision.
+	return [
+		write,
+		db
+			.prepare(
+				`UPDATE bill_observations SET reviewed_by=?1,reviewed_at=?2,
+ period=?3,rule_key=?4,bill_revision=?5
+ WHERE household_id=?6 AND id=?7 AND EXISTS (
+ SELECT 1 FROM household_bills WHERE household_id=?6 AND period=?3 AND rule_key=?4 AND revision=?5)`,
+			)
+			.bind(userId, now, month, ruleId, nextRevision, householdId, review.observationId),
+	];
 }

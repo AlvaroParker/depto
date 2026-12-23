@@ -62,7 +62,9 @@ import {
 	setActorPaymentStatus,
 	updateActorOpenShareAmount,
 } from "@/lib/services/reimbursements";
+import { recordBillObservation } from "@/lib/db/bill-observations";
 import type { OAuthActor } from "@/lib/types/actor";
+import type { BillObservationInput } from "@/lib/types/bill-observations";
 import { ExpenseCreateInputSchema, ExpenseListQueryWithStateSchema } from "@/lib/types/expense";
 import { mcpBusinessError, mcpSuccess, mcpValidationError } from "./results";
 import {
@@ -134,6 +136,26 @@ function writeError(
 	return mcpBusinessError(
 		`No pudimos confirmar si ${action}. ${advice}`,
 		"TEMPORARILY_UNAVAILABLE",
+	);
+}
+
+export async function recordBillObservationTool(input: BillObservationInput, actor: OAuthActor) {
+	const denied = requireScope(actor, "bills:observe");
+	if (denied) return denied;
+	const result = await recordBillObservation(actor, input);
+	if (result.err)
+		return mcpBusinessError(
+			"No pudimos guardar el aviso. Reintenta con la misma clave y versión.",
+			"TEMPORARILY_UNAVAILABLE",
+		);
+	if (!result.val)
+		return mcpBusinessError(
+			"Revisa la conexión, la clave y la versión. Para corregir un aviso, aumenta su versión en uno.",
+			"OBSERVATION_CONFLICT",
+		);
+	return mcpSuccess(
+		result.val.replayed ? "Este aviso ya se recibió." : "Aviso enviado a Casa para revisión.",
+		result.val,
 	);
 }
 

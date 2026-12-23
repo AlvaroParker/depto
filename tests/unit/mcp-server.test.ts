@@ -69,7 +69,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.3.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.4.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -85,6 +85,7 @@ describe("MCP server definition", () => {
 			"get_my_balance",
 			"list_expenses",
 			"configure_expense_expectation",
+			"record_bill_observation",
 			"list_expected_expenses",
 			"get_expense_history",
 			"get_expense",
@@ -171,18 +172,19 @@ describe("MCP server definition", () => {
 		};
 		for (const tool of body.result.tools) {
 			expect(tool.securitySchemes, tool.name).toEqual(tool._meta.securitySchemes);
-			const draftScopes: Record<string, string[]> = {
+			const explicitScopes: Record<string, string[]> = {
 				create_expense_draft: ["drafts:read", "drafts:write"],
 				discard_expense_draft: ["drafts:read", "drafts:write"],
 				get_expense_draft: ["drafts:read"],
 				list_expense_drafts: ["drafts:read"],
 				publish_expense_draft: ["drafts:read", "drafts:write", "expenses:write"],
+				record_bill_observation: ["bills:observe"],
 				update_expense_draft: ["drafts:read", "drafts:write"],
 			};
 			expect(tool.securitySchemes, tool.name).toEqual([
 				{
 					type: "oauth2",
-					scopes: draftScopes[tool.name] ?? [
+					scopes: explicitScopes[tool.name] ?? [
 						expect.stringMatching(/^(expenses|reimbursements):(read|write)$/),
 					],
 				},

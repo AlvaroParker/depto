@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
+import { BillObservationInput } from "@/lib/types/bill-observations";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
 import {
@@ -99,7 +100,7 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 ]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.3.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.4.0" });
 	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
@@ -116,6 +117,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			fileParams?: string[];
 			/** Extra fields a business error may carry beyond code, message, and issues. */
 			errorDetails?: z.ZodRawShape;
+			strict?: boolean;
 		} = {},
 	) {
 		const securitySchemes = [
@@ -131,7 +133,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			securitySchemes,
 			...(options.fileParams ? { "openai/fileParams": options.fileParams } : {}),
 		};
-		const inputSchema = z.object(input);
+		const inputSchema = options.strict ? z.strictObject(input) : z.object(input);
 		const outputSchema = z.object(output);
 		const wireOutputSchema = z.union([
 			outputSchema,
@@ -279,6 +281,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ expectation: ExpectationInput },
 		(input) => handlers.configureExpenseExpectationTool(input, actor),
 		write,
+	);
+	register(
+		"record_bill_observation",
+		"bills:observe",
+		"Envía un aviso de boleta a Casa para revisión. No crea gastos ni registra pagos. Reutiliza la misma clave por boleta y versión en cada reintento. No envíes archivos, enlaces ni datos de acceso.",
+		BillObservationInput.shape,
+		{ observationId: z.uuid(), version: z.number().int().positive(), replayed: z.boolean() },
+		(input) => handlers.recordBillObservationTool(input, actor),
+		{ ...write, strict: true },
 	);
 	register(
 		"list_expected_expenses",
