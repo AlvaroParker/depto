@@ -5,7 +5,8 @@ import {
 	isExpenseActorForbidden,
 	prepareItemDetailHistory,
 } from "./expense-history";
-import { paymentEffect, paymentStateSql } from "./payment-review";
+import { paymentEffect, paymentStateSql, shareSettlementSql } from "./payment-review";
+import { isSettlementLinked } from "@/lib/const/settlements";
 import { applyPaymentCredit, previewIncreaseCredits } from "./payment-credit";
 
 import type { Result } from "ts-results";
@@ -77,6 +78,7 @@ interface ExpenseRow {
 }
 
 interface ShareRow {
+	settled_minor: number;
 	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
@@ -193,6 +195,7 @@ function mapParticipant(id: string, name: string, slug: string, sortOrder: numbe
 
 function mapShare(row: ShareRow): ExpenseShare {
 	return {
+		...(row.settled_minor && { settledMinor: row.settled_minor }),
 		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
@@ -315,6 +318,7 @@ function sharesStatement(
 	return database
 		.prepare(
 			`SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status,
+			        ${shareSettlementSql} AS settled_minor,
 			        ${paymentStateSql("s", reviewerId ? "participant" : "shared")} AS payment_state,
 			        s.paid_to_participant_id, s.paid_at, s.marked_by_user_id,
 			        p.id AS participant_id, p.name AS participant_name,
@@ -811,6 +815,7 @@ export async function listExpenses(
 
 export type ExpenseMutation =
 	| { kind: "updated"; expense: ExpenseDetail }
+	| { kind: "settlement_linked" }
 	| { kind: "unsupported_currency" }
 	| { kind: "not_found" }
 	| { kind: "itemization_required" }
@@ -882,6 +887,11 @@ async function prepareExpenseUpdate(
 		existing.shares.some(
 			(share) => requestedAmountByParticipant.get(share.participant.id) !== share.shareAmountMinor,
 		);
+	if (
+		(financialChange || input.expenseDate !== existing.expenseDate) &&
+		existing.shares.some((s) => s.settledMinor)
+	)
+		return { kind: "settlement_linked" } as const;
 	if (
 		existing.itemization &&
 		!receipt &&
@@ -1163,6 +1173,7 @@ export async function updateExpense(
 			);
 		} catch (cause) {
 			if (isExpenseActorForbidden(cause)) return { kind: "forbidden" };
+			if (isSettlementLinked(cause)) return { kind: "settlement_linked" };
 			if (!String(cause).includes("valid_expense_version")) throw cause;
 			// The version check also fails when the expense was deleted concurrently.
 			if (!(await findExpense(database, householdId, id))) return { kind: "not_found" };
@@ -1177,6 +1188,7 @@ export async function updateExpense(
 export type ExpenseDeletion = {
 	kind:
 		| "deleted"
+		| "settlement_linked"
 		| "not_found"
 		| "unsupported_currency"
 		| "version_conflict"
@@ -1206,7 +1218,7 @@ export async function softDeleteExpense(
 					 WHERE household_id = ?2 AND id = ?3 AND currency = ?4 AND version = COALESCE(?5, version)
 					   AND deleted_at IS NULL AND NOT EXISTS (
 					     SELECT 1 FROM expense_shares s JOIN expense_share_coverage c ON c.share_id = s.id
-					     WHERE s.expense_id = ?3 AND (c.uncovered_minor <> 0 OR
+					     WHERE s.expense_id = ?3 AND (${shareSettlementSql} > 0 OR c.uncovered_minor <> 0 OR
 					       (s.reimbursed_minor > 0 AND (?6 IS NULL OR ?5 IS NULL)))
 					   )`,
 				)
@@ -1232,13 +1244,21 @@ export async function softDeleteExpense(
 		const current = await database
 			.prepare(
 				`SELECT currency, deleted_at, version,
+				   EXISTS (SELECT 1 FROM expense_shares s JOIN expense_share_settlements x ON x.share_id = s.id
+				     WHERE s.expense_id = expenses.id AND x.settled_minor > 0) AS linked,
 				   EXISTS (SELECT 1 FROM payment_decisions d JOIN reimbursement_allocations a
 				     ON a.id = d.allocation_id WHERE a.expense_id = expenses.id
 				     AND d.reviewed_version = ? AND d.decision = ? AND d.decided_at = expenses.deleted_at) AS repeated
 				 FROM expenses WHERE household_id = ? AND id = ?`,
 			)
 			.bind(expectedVersion ?? null, payments ?? null, householdId, id)
-			.first<{ currency: string; deleted_at: string | null; version: number; repeated: number }>();
+			.first<{
+				currency: string;
+				deleted_at: string | null;
+				version: number;
+				repeated: number;
+				linked: number;
+			}>();
 		if (!current) return { kind: "not_found" };
 		// Detaching a paid share and its proof also advance the expense version.
 		if (current.deleted_at)
@@ -1249,6 +1269,7 @@ export async function softDeleteExpense(
 						? "deleted"
 						: "not_found",
 			};
+		if (current.linked) return { kind: "settlement_linked" };
 		if (
 			current.currency === DEFAULT_CURRENCY &&
 			(expectedVersion === undefined || (current.version === expectedVersion && !payments))

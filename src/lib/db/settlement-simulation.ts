@@ -13,6 +13,7 @@ import { getDatabase } from "./bindings";
 import { activeMembershipSql } from "./membership-sql";
 import { type DbError, safeDbCall } from "./safe-db-call";
 import { paymentCreditsStatement } from "./transfer-history";
+import { type Agreement, agreementsStatement } from "./settlements";
 
 export interface SimulationDebt extends SettlementObligation {
 	expenseName: string;
@@ -21,6 +22,7 @@ export interface SimulationDebt extends SettlementObligation {
 }
 
 export interface SettlementSimulation {
+	agreements: Agreement[];
 	names: Map<string, string>;
 	debts: SimulationDebt[];
 	credits: { creditorId: string; amountMinor: number }[];
@@ -36,7 +38,7 @@ export function getSettlementSimulation(
 	db: D1Database = getDatabase(),
 ): Promise<Result<SettlementSimulation | null, DbError>> {
 	return safeDbCall(async () => {
-		const [roster, pending, credit] = await db.batch([
+		const [roster, pending, credit, agreements] = await db.batch([
 			db
 				.prepare(
 					`SELECT p.id, p.name, p.slug, p.sort_order AS sortOrder, p.active,
@@ -64,6 +66,7 @@ export function getSettlementSimulation(
 				)
 				.bind(actor.householdId),
 			paymentCreditsStatement(actor, db),
+			agreementsStatement(db, actor),
 		]);
 
 		const members = roster.results as Member[];
@@ -85,6 +88,7 @@ export function getSettlementSimulation(
 			({ id, amountMinor }) => ({ creditorId: id, amountMinor }),
 		);
 		return {
+			agreements: agreements.results as Agreement[],
 			names,
 			debts,
 			credits,

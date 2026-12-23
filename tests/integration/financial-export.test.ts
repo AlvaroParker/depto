@@ -20,6 +20,7 @@ import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
 
 const member = { householdId, userId: "camila", participantId: "participant_camila" };
 const admin = { householdId, userId: "alvaro", participantId: "participant_alvaro" };
@@ -134,6 +135,134 @@ describe("financial export snapshot", () => {
 			}),
 		);
 		expect(JSON.stringify(full?.data)).not.toContain("private-hash");
+	});
+
+	it("separates offsets from cash and limits personal adjustment history to the affected shares", async () => {
+		const trini = { householdId, participantId: "participant_trinidad", userId: "trinidad" };
+		const jose = { householdId, participantId: "participant_jose", userId: "jose" };
+		for (const actor of [trini, jose]) {
+			await insertTestUser(db, { id: actor.userId, participantId: actor.participantId });
+		}
+		async function debt(
+			name: string,
+			debtor: typeof member,
+			creditor: typeof member,
+			shareMinor: number,
+			others: string[] = [],
+		) {
+			const participantIds = [debtor.participantId, creditor.participantId, ...others];
+			const expense = (
+				await createExpense(
+					householdId,
+					{
+						name,
+						expenseDate: "2026-12-01",
+						amountMinor: shareMinor * participantIds.length,
+						currency: "CLP",
+						kindId: "kind-other",
+						paidByParticipantId: creditor.participantId,
+						participantIds,
+					},
+					creditor.userId,
+					db,
+				)
+			).unwrap();
+			return expense.shares.find((s) => s.participant.id === debtor.participantId)!.id;
+		}
+		const first = await debt("Feria", member, trini, 3000, [admin.participantId]);
+		const second = await debt("Agua", trini, jose, 1000);
+		const third = await debt("Gas", jose, member, 2500);
+		const applied = new Date().toISOString();
+		const offset = await applyTestOffset(db, [first, second, third], 1000, applied);
+		const payment = await recordReimbursement(
+			{ paidToParticipantId: trini.participantId, amountMinor: 500, idempotencyKey: "partial" },
+			member,
+			"hash",
+			null,
+			db,
+		);
+		expect(payment.kind).toBe("recorded");
+
+		const personal = (await read(member, "personal"))!;
+		expect(personal.data.resumen).toMatchObject([
+			{
+				enviado_clp: 500,
+				recibido_clp: 0,
+				compensado_por_pagar_clp: 1000,
+				compensado_por_cobrar_clp: 1000,
+				por_pagar_clp: 1500,
+				por_cobrar_clp: 1500,
+			},
+		]);
+		expect(personal.data.cuotas.find((row) => row.id === first)).toMatchObject({
+			monto_clp: 3000,
+			reembolsado_clp: 500,
+			compensado_clp: 1000,
+			pendiente_clp: 1500,
+		});
+		expect(personal.data.lineas_ajuste).toMatchObject([
+			{ cuota_id: first, monto_clp: 1000, pendiente_previo_clp: 3000 },
+			{ cuota_id: third, monto_clp: 1000, pendiente_previo_clp: 2500 },
+		]);
+		expect(personal.data.acuerdos_ajuste).toMatchObject([
+			{ ajuste_id: offset, participante_id: member.participantId, aceptado: expect.any(String) },
+		]);
+		const files = await archiveContents(financialExportFiles(personal));
+		expect(files.get("ajustes.csv")).toContain('"offset"');
+		expect(files.get("lineas_ajuste.csv")).toContain(first);
+		expect(files.get("lineas_ajuste.csv")).not.toContain(second);
+		expect(files.get("acuerdos_ajuste.csv")).toContain(member.participantId);
+		expect(JSON.parse(files.get("datos.json")!).lineas_ajuste).toEqual(personal.data.lineas_ajuste);
+
+		const household = (await read(admin, "household"))!.data;
+		expect(household.transferencias).toMatchObject([{ monto_clp: 500, aplicado_clp: 500 }]);
+		expect(household.cuotas.find((row) => row.id === second)).toMatchObject({
+			reembolsado_clp: 0,
+			compensado_clp: 1000,
+			pendiente_clp: 0,
+		});
+		expect(
+			household.resumen.find((row) => row.participante_id === trini.participantId),
+		).toMatchObject({
+			recibido_clp: 500,
+			enviado_clp: 0,
+		});
+		expect(household.lineas_ajuste.map((row) => row.cuota_id)).toEqual([first, second, third]);
+		expect(household.acuerdos_ajuste).toHaveLength(3);
+
+		const reversed = new Date().toISOString();
+		const reversal = await reverseTestOffset(db, offset, reversed);
+		const after = (await read(member, "personal"))!.data;
+		expect(after.ajustes).toMatchObject([
+			{ id: offset, tipo: "offset", aplicado: applied, revertido: reversed },
+			{ id: reversal, tipo: "reversal", revierte_id: offset, aplicado: reversed },
+		]);
+		expect(after.lineas_ajuste).toEqual(personal.data.lineas_ajuste);
+		expect(after.acuerdos_ajuste.map((row) => row.ajuste_id).sort()).toEqual(
+			[offset, reversal].sort(),
+		);
+		expect(after.resumen).toMatchObject([
+			{
+				enviado_clp: 500,
+				recibido_clp: 0,
+				compensado_por_pagar_clp: 0,
+				compensado_por_cobrar_clp: 0,
+				por_pagar_clp: 2500,
+				por_cobrar_clp: 2500,
+			},
+		]);
+		expect(after.historial.filter((row) => row.accion === "settlement_reversed")).toHaveLength(2);
+
+		// Sharing the first purchase does not make the admin a party to the adjustment.
+		const bystander = (await read(admin, "personal"))!.data;
+		expect(bystander.cuotas.find((row) => row.id === first)).toMatchObject({
+			compensado_clp: null,
+		});
+		expect(bystander.ajustes).toEqual([]);
+		expect(bystander.lineas_ajuste).toEqual([]);
+		expect(bystander.acuerdos_ajuste).toEqual([]);
+		expect(JSON.stringify(bystander)).not.toContain(offset);
+		expect(JSON.stringify(bystander)).not.toContain(reversal);
 	});
 
 	it("refuses to label legacy amounts in another currency as Chilean pesos", async () => {

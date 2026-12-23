@@ -14,6 +14,7 @@ import {
 	calculateMonthlyStatement,
 	type ExpenseChange,
 	StatementMonth,
+	type StatementOffset,
 	type StatementPayment,
 	type StatementShare,
 } from "@/lib/util/monthly-statement";
@@ -50,6 +51,17 @@ const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id A
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY a.id`;
 
+// Read only this member's debts, but date them using every purchase in the cycle.
+// Keep the original snapshots after reversal, even if the shares are later replaced.
+const OFFSETS = `SELECT s.id AS settlementId, s.applied_at AS appliedAt, s.reversed_at AS reversedAt,
+	(SELECT max(expense_date) FROM settlement_lines WHERE settlement_id = s.id) AS latestExpenseDate,
+	l.share_id AS shareId, l.expense_id AS expenseId, l.expense_name AS expenseName,
+	l.debtor_id AS debtorId, l.creditor_id AS creditorId, l.amount_minor AS amountMinor
+	FROM settlements s JOIN settlement_lines l ON l.settlement_id = s.id
+	WHERE s.household_id = ?1 AND s.kind = 'offset' AND s.applied_at IS NOT NULL
+	  AND ?2 IN (l.debtor_id, l.creditor_id)
+	ORDER BY coalesce(s.reversed_at, s.applied_at) DESC, s.id, l.step`;
+
 // The first subsequent split change for this person tells us whether they were
 // involved at the time. The expense header precedes the split in a correction,
 // so include people added in that same edit too. Without another change the
@@ -60,6 +72,8 @@ const CHANGES = `WITH events AS (
 		-- A legacy mark could disappear on reopening or correction without a transfer.
 		-- Subtract any allocations already reported by that same operation.
 		CASE WHEN h.action IN ('participant_removed','share_updated')
+			-- A settlement reversal reduces coverage without canceling a payment.
+			AND (h.after_json ->> 'settlementId') IS NULL
 			AND (h.before_json ->> 'reimbursedMinor') > coalesce(h.after_json ->> 'reimbursedMinor', 0)
 		THEN max(0, (h.before_json ->> 'reimbursedMinor') - coalesce(h.after_json ->> 'reimbursedMinor', 0)
 			- coalesce((
@@ -165,7 +179,7 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 	return safeDbCall(async () => {
 		StatementMonth.parse(month);
 		const { householdId, participantId, userId } = actor;
-		const [members, shares, transfers, allocations, changes] = await db.batch<unknown>([
+		const [members, shares, transfers, allocations, offsets, changes] = await db.batch<unknown>([
 			db
 				.prepare(
 					`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
@@ -176,6 +190,7 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			db.prepare(SHARES).bind(householdId, participantId, month),
 			db.prepare(PAYMENTS).bind(householdId, participantId),
 			db.prepare(ALLOCATIONS).bind(householdId, participantId),
+			db.prepare(OFFSETS).bind(householdId, participantId),
 			db.prepare(CHANGES).bind(householdId, participantId, month),
 		]);
 		if (!members.results.length) return null;
@@ -211,6 +226,7 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			participantId,
 			people,
 			payments,
+			offsets: offsets.results as StatementOffset[],
 			shares: clpRows<StatementShare & { creditorId: string | null }>(shares.results).map(
 				({ creditorId, ...share }) => {
 					// Current writes keep these identities aligned. An older import may not.

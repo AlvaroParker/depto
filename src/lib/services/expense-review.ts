@@ -416,6 +416,8 @@ function factsAfter(
 			household.find(({ id }) => id === input.paidByParticipantId)?.name ?? before.payerName,
 		people: household.flatMap(({ id, name }) => {
 			const change = changes.get(id);
+			// A correction can only keep an active offset, never release it as a payment.
+			const prior = recorded.get(id);
 			return change?.shareAfterMinor === null || !change
 				? []
 				: [
@@ -425,8 +427,11 @@ function factsAfter(
 							paidMinor:
 								id === input.paidByParticipantId
 									? 0
-									: change.shareAfterMinor - change.remainingAfterMinor,
-							proof: change.proofRemoved ? null : recorded.get(id)?.proof,
+									: change.shareAfterMinor -
+										change.remainingAfterMinor -
+										(prior?.settledMinor ?? 0),
+							settledMinor: prior?.settledMinor,
+							proof: change.proofRemoved ? null : prior?.proof,
 							shareMinor: change.shareAfterMinor,
 						},
 					];
@@ -450,7 +455,7 @@ type CorrectionRefusal = InvalidSelection | { kind: "forbidden" | "itemization_r
 type PlannedCorrection =
 	| CorrectionRefusal
 	| StorageError
-	| { kind: "not_found" | "unsupported_currency" }
+	| { kind: "not_found" | "settlement_linked" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseCorrectionReview };
 
 export type CorrectionReviewResult =
@@ -611,7 +616,7 @@ async function planCorrection(
 
 export type DeletionReviewResult =
 	| StorageError
-	| { kind: "not_found" | "unsupported_currency" }
+	| { kind: "not_found" | "settlement_linked" | "unsupported_currency" }
 	| { kind: "review"; review: ExpenseDeletionReview };
 
 /** Shows who stops owing, or being owed, when an expense no longer counts. */
@@ -625,6 +630,8 @@ export async function reviewExpenseDeletion(
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };
 	if (expense.currency !== DEFAULT_CURRENCY) return { kind: "unsupported_currency" };
+	if (expense.shares.some((share) => (share.settledMinor ?? 0) > 0))
+		return { kind: "settlement_linked" };
 	let household: HouseholdBalance[];
 	try {
 		household = await listHouseholdBalances(actor.householdId, expense, database);

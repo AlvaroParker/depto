@@ -340,6 +340,9 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 
 ### `get_my_spending_report`
 
+- Refresh cached tool definitions after installing the support for agreements in `0032`.
+  During rollback an earlier Worker can omit both offset fields from the report and its
+  categories. Refresh the connection before interpreting missing values.
 - Input: `dateFrom`, `dateTo`, optional `kind`. Report identity always comes from the OAuth
   actor, never from a supplied participant ID.
 - Output: `{household, report}`. The report includes period metadata, `participantId`, `currency`, `filters`, totals,
@@ -347,8 +350,11 @@ Example: «Muéstrame la evolución de los gastos comunes de abril a septiembre�
 - `allocatedAmountMinor`: all of the caller's current shares, including settled and unpaid.
 - `paidUpfrontAmountMinor`: full expenses initially paid by the caller, including expenses
   where the payer has no allocated share. Each expense is counted once.
-- `reimbursedAmountMinor` / `receivedReimbursementsAmountMinor`: shares currently marked paid
-  by the caller to others / by others to the caller.
+- `reimbursedAmountMinor` and `receivedReimbursementsAmountMinor` count money currently
+  applied to the caller's debts and receivables, including partial payments.
+- `offsetToPayAmountMinor` and `offsetToReceiveAmountMinor` count how much active agreements
+  reduced what the caller owed and was owed without moving money. The two amounts may differ
+  within a category or date range. Reversing an offset removes it from these totals.
 - `pendingToPayAmountMinor` / `pendingToReceiveAmountMinor`: currently pending shares in
   those directions. Zero-value shares do not add debt.
 - `expenseCount`: expenses with a caller share or paid upfront by the caller, counted once.

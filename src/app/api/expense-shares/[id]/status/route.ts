@@ -6,6 +6,7 @@ import {
 	forbiddenResponse,
 	shareChangedResponse,
 	shareNotFoundResponse,
+	settlementLinkedResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
@@ -53,6 +54,7 @@ export async function PATCH(request: Request, { params }: ShareRouteContext) {
 			? forbiddenResponse()
 			: databaseErrorResponse();
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
+	if (result.val.kind === "settlement_linked") return settlementLinkedResponse();
 	if (result.val.kind === "not_found") return shareNotFoundResponse();
 	if (result.val.kind === "payer_immutable")
 		return NextResponse.json(

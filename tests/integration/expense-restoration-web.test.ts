@@ -479,7 +479,7 @@ describe("web expense history and restoration", () => {
 		const firstCorrection = entries[corrections - 1];
 		expect(firstCorrection.changes[2]).toEqual({
 			after: "$3.100, quedan $100 por pagar a Alvaro",
-			before: "$3.000, reembolsada a Alvaro",
+			before: "$3.000, saldada con Alvaro",
 			label: "Parte de Camila",
 		});
 		for (const edit of entries.slice(0, corrections)) expect(edit.changes).toHaveLength(4);

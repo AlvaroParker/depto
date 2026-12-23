@@ -169,6 +169,11 @@ La simulación no registra acuerdos ni cambia los saldos. Por ahora, paga solo a
 Si hay deudas en otra moneda, personas sin acceso activo o diferencias entre las personas del
 reparto y las de los pagos, revisa las deudas originales antes de intentar simplificarlas.
 
+En esa misma pantalla, **Tus acuerdos** permite consultar las compensaciones en las que participaste.
+Una compensación reduce por igual las deudas de un grupo, sin transferir dinero. Aparece por separado
+en los estados de cuenta, el historial y las exportaciones. Consulta la [guía de acuerdos](docs/settlements.md)
+antes de actualizar una instalación con datos.
+
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
 cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.

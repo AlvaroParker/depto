@@ -126,8 +126,13 @@ export function DeleteExpenseButton({
 		startTransition(async () => {
 			const result = await deleteExpenseVersion(expenseId, reviewed.version, decision);
 			if (result.err) {
-				if (result.val.code === "VERSION_CONFLICT") await load(reviewed);
-				else fail(result.val);
+				if (result.val.code === "VERSION_CONFLICT") return load(reviewed);
+				if (result.val.code === "SETTLEMENT_LINKED") {
+					// The agreement invalidates both the old balances and any payment choice.
+					setReview(null);
+					setOutside(null);
+				}
+				fail(result.val);
 				return;
 			}
 			router.replace("/expenses");

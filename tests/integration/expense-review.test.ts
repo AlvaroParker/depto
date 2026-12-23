@@ -38,6 +38,7 @@ import {
 	prepareTestMembership,
 } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
+import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
 
 const state = vi.hoisted(() => ({
 	database: undefined as D1Database | undefined,
@@ -460,6 +461,113 @@ describe("expense reviews", () => {
 			expect(await findPossibleDuplicates(HOME, { ...FAIR, ...invoice })).toMatchObject([
 				{ confidence: "high", currency: "USD", different: ["amount"], expenseId: dollars.id },
 			]);
+		});
+	});
+
+	describe("expenses with a non-cash offset", () => {
+		async function offsetFair(expense: ExpenseDetail) {
+			const share = expense.shares.find(({ participant }) => participant.id === CAMILA)!;
+			const water = await record({
+				name: "Agua",
+				amountMinor: 1000,
+				paidByParticipantId: TRINIDAD,
+				participantIds: [ALVARO],
+			});
+			const gas = await record({
+				name: "Gas",
+				amountMinor: 2500,
+				paidByParticipantId: CAMILA,
+				participantIds: [TRINIDAD],
+			});
+			return applyTestOffset(
+				bindings.database,
+				[share.id, water.shares[0].id, gas.shares[0].id],
+				1000,
+				new Date().toISOString(),
+			);
+		}
+
+		it("blocks incompatible reviews and direct writes until the offset is reversed", async () => {
+			const expense = await record();
+			const offset = await offsetFair(expense);
+			const linked = await read(expense.id);
+			const refused = {
+				code: "SETTLEMENT_LINKED",
+				message: expect.stringContaining("Simplificar deudas"),
+			};
+			const newDate = { expenseDate: "2026-07-10" };
+			const changes: Partial<ExpenseInput>[] = [
+				newDate,
+				{ amountMinor: 12_000 },
+				{ paidByParticipantId: CAMILA },
+				{ participantIds: [ALVARO, CAMILA] },
+				{
+					splitMode: "custom",
+					shareAllocations: [
+						{ participantId: ALVARO, shareAmountMinor: 2000 },
+						{ participantId: CAMILA, shareAmountMinor: 3000 },
+						{ participantId: TRINIDAD, shareAmountMinor: 4000 },
+					],
+				},
+			];
+			for (const change of changes)
+				expect(await reviewCorrection(linked, change)).toMatchObject({
+					status: 409,
+					body: refused,
+				});
+
+			const ask = () => reviewExpense(call("POST", { action: "delete" }), at(expense.id));
+			const remove = (version: number) =>
+				deleteExpense(
+					call("DELETE", undefined, `?version=${version}&payments=credit`),
+					at(expense.id),
+				);
+			for (const response of [
+				await ask(),
+				await remove(linked.version!),
+				await patchExpense(call("PATCH", { ...FAIR, ...newDate }), at(expense.id)),
+			]) {
+				expect(response.status).toBe(409);
+				expect(await response.json()).toMatchObject(refused);
+			}
+			expect((await read(expense.id)).version).toBe(linked.version);
+
+			await reverseTestOffset(bindings.database, offset, new Date().toISOString());
+			const correction = await reviewCorrection(linked, newDate);
+			expect(correction.status).toBe(200);
+			expect((await save(expense.id, correction.body)).status).toBe(200);
+			const reviewed = await ask();
+			expect(reviewed.status).toBe(200);
+			const { version } = (await reviewed.json()) as ExpenseDeletionReview;
+			expect((await remove(version)).status).toBe(204);
+			expect((await remove(version)).status).toBe(204);
+		});
+
+		it("keeps the offset distinct from a payment through a safe edit and a lost response", async () => {
+			const expense = await record();
+			await pay("camila", expense.id, 500);
+			const opened = await read(expense.id);
+			await offsetFair(opened);
+			const rename = { name: "Feria del sábado" };
+			const { status, body: review } = await reviewCorrection(opened, rename);
+			expect(status).toBe(200);
+			expect(review.people).toEqual([]);
+			expect(review.resetsPayments).toBe(false);
+			for (const facts of [review.before, review.after])
+				expect(facts.people.find(({ id }) => id === CAMILA)).toMatchObject({
+					paidMinor: 500,
+					settledMinor: 1000,
+				});
+			expect(describeOutsideChanges(expenseFacts(opened), review.before)).toMatchObject([
+				{ key: `settled:${CAMILA}`, before: "$0", after: "$1.000" },
+			]);
+			expect((await save(expense.id, review)).status).toBe(200);
+			const retry = await reviewCorrection(opened, rename);
+			expect(retry.body.unchanged).toBe(true);
+			expect(retry.body.before.people.find(({ id }) => id === CAMILA)).toMatchObject({
+				paidMinor: 500,
+				settledMinor: 1000,
+			});
 		});
 	});
 

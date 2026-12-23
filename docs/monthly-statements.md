@@ -16,10 +16,14 @@ No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
   vez, aunque cubra varios gastos. El registro (`created_at`) y los cambios se muestran en horario
   de Santiago. Nunca se usan para adivinar la fecha de pago.
 - **Saldos** separa lo que debes de lo que te deben, por persona y en total. En cada sentido, al
-  saldo inicial se le suman las partes nuevas y se le restan los abonos aplicados del mes. Un abono
-  cuenta desde el día del pago o, si se reasignó, desde la reasignación. Nunca antes del gasto.
+  saldo inicial se le suman las partes nuevas y se le restan los abonos y las compensaciones del mes.
+  Un abono cuenta desde el día del pago o, si se reasignó, desde la reasignación. Nunca antes del gasto.
   Si no se conoce el día del pago, el registro confirma que ya se había hecho a esa fecha.
   El saldo final de un mes abre el siguiente si los datos no cambian.
+- **Compensado** muestra cuánto se descontó por acuerdo de lo que debes y de lo que te deben,
+  sin transferir dinero. El acuerdo cuenta desde el día en que se aplicó en Santiago o desde la
+  fecha del último gasto incluido, si es posterior. Todas las deudas se rebajan el mismo día.
+  En el detalle por gasto puedes abrir el acuerdo.
 
 Por ejemplo, si te correspondían $10.001 de una compra de noviembre y transferiste $7.000 el 1 de
 diciembre, noviembre cierra con $10.001 por pagar. Diciembre abre con esos $10.001, registra $7.000
@@ -27,8 +31,8 @@ enviados y cierra con $3.001. Si te deben $3.001 en sentido contrario, ambas deu
 
 ### De dónde sale cada monto
 
-Bajo la tabla se explican por separado **Lo que debes** y **Lo que te deben** cuando los abonos no
-coinciden con las transferencias del mes o falta una fecha:
+Bajo la tabla se explican por separado **Lo que debes** y **Lo que te deben** cuando hay
+compensaciones, los abonos no coinciden con las transferencias del mes o falta una fecha:
 
 - Los abonos se dividen según cuándo se movió el dinero: este mes, antes, después o sin fecha. Un pago
   sin fecha que se volvió a aplicar cuenta desde ese día, porque ese cambio sí tiene fecha.
@@ -39,10 +43,10 @@ coinciden con las transferencias del mes o falta una fecha:
 - El monto sin fecha conocida es la diferencia entre el mínimo y el máximo del saldo final. El detalle
   indica los gastos y, si existe, la transferencia que respalda cada uno.
 
-El saldo por persona muestra primero lo pendiente al cierre, luego los abonos posteriores y al final lo
-pendiente hoy. Cada pago aparece con su destino actual. En **Ajustes y reversas** verás los
-cambios anotados en el mes seleccionado. Puedes desplegar el historial completo para saber qué
-pasó antes o después.
+El saldo por persona muestra primero lo pendiente al cierre, luego los abonos y compensaciones
+posteriores y al final lo pendiente hoy. Cada pago aparece con su destino actual.
+En **Ajustes y reversas** verás los cambios anotados en el mes seleccionado. Puedes desplegar
+el historial completo para saber qué pasó antes o después.
 
 ## Correcciones y datos incompletos
 
@@ -54,6 +58,11 @@ reflejados en los datos vigentes. No se suman de nuevo. Las correcciones figuran
 participaban en el gasto antes o después de esa edición, aunque el reparto vuelva a cambiar.
 Si una corrección reemplazó una parte, se muestran juntos el valor anterior y el nuevo.
 El nombre del gasto abre su historial incluso si el gasto se eliminó.
+
+Si se deshace una compensación, se recalculan los saldos sin ese descuento, incluso en los meses
+anteriores. Los pagos reales se conservan. En **Ajustes y reversas** puedes ver las dos deudas
+que te correspondían al momento del acuerdo, tanto en el mes en que se aplicó como en el que
+se deshizo. Si ambos cambios ocurrieron el mismo mes, el acuerdo aparece una sola vez.
 
 Los pagos sin fecha aparecen aparte, en el mes en que se registraron según la hora de Santiago.
 Los totales suman los montos documentados. Si un pago se liberó antes de que Depto guardara el
@@ -101,5 +110,10 @@ compartir una misma transferencia. Usa su `id` para identificarla.
 `appliedMinor`. `paid.thisMonthMinor` más `cashElsewhere` es lo transferido en el mes. Para cada
 sentido, `explanation` incluye en `undated` las líneas cuyo `closing.undatedMinor` forma el intervalo.
 En cada línea, `later` son los abonos con efecto posterior al mes.
+`explanation.owed.offsets` y `explanation.due.offsets` detallan las compensaciones vigentes
+que suman `offsetMinor` del mes en cada sentido. Las líneas separan las compensaciones al
+cierre (`offsets`) de las posteriores (`laterOffsets`). `offsetChanges` conserva las partes del
+integrante con aplicación o reversa registrada ese mes. Se agrupan por `settlementId` y no se
+suman al flujo de dinero.
 Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo
 del intervalo como deuda efectiva.

@@ -88,9 +88,12 @@ describe("reimbursement actions", () => {
 	it("keeps the proof dialog only while it still refers to the same payment", async () => {
 		const user = userEvent.setup();
 		const payment = (paidAt: string) =>
-			reimbursement({ status: "paid", remainingMinor: 0, paidAt });
+			reimbursement({ status: "paid", remainingMinor: 0, settledMinor: 3_000, paidAt });
 		const { rerender } = render(payment("2026-12-01T10:00:00Z"));
 		await user.click(screen.getByRole("button", { name: "Agregar comprobante: Camila" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent(
+			"$2.000 pagados a Alvaro y $3.000 por acuerdo",
+		);
 		rerender(payment("2026-12-01T10:00:00Z"));
 		expect(screen.getByRole("dialog")).toBeVisible();
 		rerender(payment("2026-12-01T10:03:00Z"));

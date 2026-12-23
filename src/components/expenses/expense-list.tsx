@@ -135,7 +135,11 @@ export function ExpenseList({
 									<div className="mt-1">
 										<Badge tone="paid">
 											<CheckCircle2 aria-hidden size={13} />{" "}
-											{paidByPersonalParticipant ? "Pagaste tú" : "Tu parte pagada"}
+											{paidByPersonalParticipant
+												? "Pagaste tú"
+												: personalShare.settledMinor
+													? "Tu parte saldada"
+													: "Tu parte pagada"}
 										</Badge>
 									</div>
 								</div>

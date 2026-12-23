@@ -91,6 +91,21 @@ pueden no tener una transferencia separada. Los gastos eliminados se conservan p
 consulta y no se suman al resumen. Para obtener los saldos vigentes de cuotas.csv,
 suma solo las filas donde gasto_eliminado esté vacío.
 
+Las compensaciones reducen las deudas sin mover dinero. En resumen.csv,
+compensado_por_pagar_clp indica cuánto bajó lo que debías y compensado_por_cobrar_clp
+cuánto bajó lo que te debían. En cuotas.csv, si hay acreedor, el monto se reparte
+entre reembolsado_clp (dinero), compensado_clp y pendiente_clp. El estado paid y la
+fecha en pagado indican que la cuota quedó cubierta, incluso por compensación.
+En historial.csv, reimbursedMinor es el total cubierto en ese momento. Las acciones
+settlement_applied y settlement_reversed identifican las compensaciones y sus reversiones.
+
+En ajustes.csv, cada propuesta de compensación (offset) tiene un id. Busca ese id
+en ajuste_id de lineas_ajuste.csv para ver las deudas revisadas y en acuerdos_ajuste.csv
+para saber cuándo se aceptó. Solo cuentan las compensaciones con fecha en aplicado
+y sin fecha en revertido. Una reversión (reversal) apunta al ajuste original en
+revierte_id y usa sus mismas líneas. La copia personal incluye solo las líneas en que
+debías o te debían y tus propias aceptaciones.
+
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala
 por shareId en los valores anteriores. Los números de pago grupal solo sirven para

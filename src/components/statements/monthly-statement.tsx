@@ -16,6 +16,7 @@ type Props = { statement: MonthlyStatement };
 type Balance = MonthlyStatement["owed"]["opening"];
 type Line = MonthlyStatement["counterparties"][number]["lines"][number];
 type Application = Line["applications"][number];
+type Offset = MonthlyStatement["offsetChanges"][number];
 
 const heading = "font-display text-2xl font-semibold leading-tight";
 const personHeading = "pt-3 font-semibold leading-5";
@@ -101,6 +102,29 @@ function AppliedPayment({
 			{a.effectiveOn &&
 				a.effectiveOn !== a.paidOn &&
 				" · Rebaja la deuda desde el " + date(a.effectiveOn)}
+		</>
+	);
+}
+
+function OffsetLink({ offset }: { offset: Offset }) {
+	const day = santiagoDay(offset.appliedAt);
+	return (
+		<>
+			<Link
+				className={link}
+				data-statement-line={offset.shareId}
+				href={"/settlements/" + encodeURIComponent(offset.settlementId)}
+				prefetch={false}
+			>
+				Compensación del <span className="whitespace-nowrap">{date(day)}</span>
+				<span className="sr-only">
+					{" "}
+					por {money(offset.amountMinor)} para {offset.expenseName}
+				</span>
+			</Link>
+			{!offset.reversedAt &&
+				day !== offset.effectiveOn &&
+				" · Rebaja la deuda desde el " + date(offset.effectiveOn)}
 		</>
 	);
 }
@@ -194,6 +218,19 @@ function BalanceTable({ statement }: Props) {
 						{money(due.appliedMinor)}
 					</td>
 				</tr>
+				{(owed.offsetMinor > 0 || due.offsetMinor > 0) && (
+					<tr>
+						<th scope="row">Compensado</th>
+						<td>
+							{owed.offsetMinor > 0 && "−"}
+							{money(owed.offsetMinor)}
+						</td>
+						<td>
+							{due.offsetMinor > 0 && "−"}
+							{money(due.offsetMinor)}
+						</td>
+					</tr>
+				)}
 			</tbody>
 			<tfoot>
 				<tr className="border-line-strong border-t font-bold sm:text-lg">
@@ -233,8 +270,9 @@ function UndatedSources({ line }: { line: Line }) {
 
 /** Why the payments of the month differ from its transfers, and what makes a closing uncertain. */
 function Explanation({ direction, statement }: Props & { direction: "owed" | "due" }) {
-	const { applied, cashElsewhere, paid, undated } = statement.explanation[direction];
-	const { appliedMinor, closing } = statement[direction];
+	const { applied, cashElsewhere, offsets, paid, undated } = statement.explanation[direction];
+	const { appliedMinor, closing, offsetMinor } = statement[direction];
+	const count = applied.length + offsets.length + undated.length;
 	const owed = direction === "owed";
 	const moved = owed ? "Enviado" : "Recibido";
 	const sources = [
@@ -272,6 +310,9 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 						))}
 					</>
 				)}
+				{offsetMinor > 0 && (
+					<Amount value={"−" + money(offsetMinor)}>Compensado sin transferir dinero</Amount>
+				)}
 				{elsewhere.length > 0 && (
 					<>
 						<Amount value={money(elsewhere.reduce((sum, { value }) => sum + value, 0))}>
@@ -296,12 +337,12 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 					</p>
 				</div>
 			)}
-			{(applied.length > 0 || undated.length > 0) && (
+			{count > 0 && (
 				<details data-statement={direction}>
 					<summary className={disclosure}>
 						Ver detalle por gasto
 						<span className="sr-only"> de {owed ? "lo que debes" : "lo que te deben"}</span> (
-						{applied.length + undated.length})
+						{count})
 					</summary>
 					{undated.length > 0 && (
 						<>
@@ -349,6 +390,29 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 							</dl>
 						</>
 					)}
+					{offsets.length > 0 && (
+						<>
+							<h3 className="font-semibold">Compensaciones</h3>
+							<dl className="divide-line mb-3 divide-y">
+								{offsets.map((offset) => (
+									<Amount
+										className="py-2"
+										key={offset.settlementId}
+										value={"−" + money(offset.amountMinor)}
+									>
+										<ExpenseLink
+											id={offset.expenseId}
+											name={offset.expenseName}
+											line={offset.settlementId}
+										/>
+										<span className="text-ink-muted block">
+											<OffsetLink offset={offset} />
+										</span>
+									</Amount>
+								))}
+							</dl>
+						</>
+					)}
 				</details>
 			)}
 		</section>
@@ -357,8 +421,9 @@ function Explanation({ direction, statement }: Props & { direction: "owed" | "du
 
 /** One expense between two people: what the month closed with, and then what changed until today. */
 function ExpenseBalance({ line, statement }: Props & { line: Line }) {
-	const { applications, closing, later, share } = line;
-	const settled = closing.amountMinor === share.remainingMinor && !later.length;
+	const { applications, closing, later, laterOffsets, offsets, share } = line;
+	const settled =
+		closing.amountMinor === share.remainingMinor && !later.length && !laterOffsets.length;
 	return (
 		<li className="py-3">
 			<ExpenseLink id={share.expenseId} name={share.name} line={share.shareId} /> ·{" "}
@@ -381,6 +446,12 @@ function ExpenseBalance({ line, statement }: Props & { line: Line }) {
 									<span className="whitespace-nowrap">−{money(a.amountMinor)}</span>
 								</span>
 							))}
+						{offsets.map((offset) => (
+							<span key={offset.settlementId}>
+								<OffsetLink offset={offset} />{" "}
+								<span className="whitespace-nowrap">−{money(offset.amountMinor)}</span>
+							</span>
+						))}
 						{closing.undatedMinor > 0 && (
 							<span className="text-pending-strong basis-full">
 								<UndatedSources line={line} />
@@ -393,6 +464,11 @@ function ExpenseBalance({ line, statement }: Props & { line: Line }) {
 						Después del cierre · <AppliedPayment application={a} expense={share.name} />
 					</Amount>
 				))}
+				{laterOffsets.map((offset) => (
+					<Amount key={offset.settlementId} value={"−" + money(offset.amountMinor)}>
+						Después del cierre · <OffsetLink offset={offset} />
+					</Amount>
+				))}
 				{!settled && <Amount value={money(share.remainingMinor)}>Pendiente hoy</Amount>}
 			</dl>
 		</li>
@@ -403,8 +479,9 @@ export function StatementBalances({ statement }: Props) {
 	const { counterparties, explanation } = statement;
 	// When every transfer of the month paid a debt of the same size that month, the table says it all.
 	const explained = (["owed", "due"] as const).filter((direction) => {
-		const { cashElsewhere, paid, undated } = explanation[direction];
+		const { cashElsewhere, offsets, paid, undated } = explanation[direction];
 		return (
+			offsets.length > 0 ||
 			undated.length > 0 ||
 			statement[direction].appliedMinor !== paid.thisMonthMinor ||
 			Object.values(cashElsewhere).some(Boolean)
@@ -667,12 +744,39 @@ function Change({ statement, change: c }: Props & { change: ExpenseChange }) {
 	);
 }
 
+function OffsetChange({ lines, statement }: Props & { lines: Offset[] }) {
+	const [offset] = lines;
+	return (
+		<li className="py-3">
+			<strong>
+				<OffsetLink offset={offset} />
+			</strong>
+			<dl>
+				{lines.map((line) => (
+					<Amount key={line.shareId} value={money(line.amountMinor)}>
+						{line.debtorId === statement.participantId
+							? "Tu deuda con " + person(statement, line.creditorId)
+							: "Lo que te debía " + person(statement, line.debtorId)}{" "}
+						· {line.expenseName}
+					</Amount>
+				))}
+			</dl>
+			<p className={hint}>
+				{offset.reversedAt
+					? `Se deshizo el ${date(santiagoDay(offset.reversedAt))}. Ya no se descuenta del saldo.`
+					: "No hubo transferencia de dinero."}
+			</p>
+		</li>
+	);
+}
+
 function atLeast(value: number, incomplete: boolean) {
 	return (incomplete ? "Al menos " : "") + money(value);
 }
 
 export function StatementMovements({ statement: s }: Props) {
 	const purchases = Map.groupBy(s.purchases, ({ payerId }) => payerId);
+	const offsets = Map.groupBy(s.offsetChanges, ({ settlementId }) => settlementId);
 	return (
 		<>
 			<div className="mt-8 grid gap-7 md:grid-cols-2 md:gap-10">
@@ -743,12 +847,15 @@ export function StatementMovements({ statement: s }: Props) {
 				<p className="text-ink-muted mt-1 max-w-prose">
 					Corregir un gasto o usar saldo a favor cambia la deuda sin mover dinero otra vez.
 				</p>
-				{!s.adjustments.length && !s.changes.length ? (
+				{!s.adjustments.length && !s.changes.length && !offsets.size ? (
 					<p className="mt-2">Sin ajustes registrados este mes.</p>
 				) : (
 					<details data-statement="changes">
 						<summary className={disclosure}>Ver cambios registrados este mes</summary>
 						<ul className="divide-line divide-y">
+							{[...offsets].map(([id, lines]) => (
+								<OffsetChange key={id} lines={lines} statement={s} />
+							))}
 							{s.changes.map((c) => (
 								<Change key={c.eventId} statement={s} change={c} />
 							))}

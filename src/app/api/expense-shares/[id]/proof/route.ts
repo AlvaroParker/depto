@@ -6,6 +6,7 @@ import {
 	forbiddenResponse,
 	shareChangedResponse,
 	shareNotFoundResponse,
+	settlementLinkedResponse,
 	validationErrorResponse,
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
@@ -34,6 +35,7 @@ interface ProofRouteContext {
 
 function accessErrorResponse(access: Exclude<ShareMutationAccess, { kind: "allowed" }>): Response {
 	if (access.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
+	if (access.kind === "settlement_linked") return settlementLinkedResponse();
 	if (access.kind === "not_found") return shareNotFoundResponse();
 	if (access.kind === "forbidden") return forbiddenResponse();
 	if (access.kind === "zero_amount") {

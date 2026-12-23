@@ -172,17 +172,22 @@ export function getMySpendingReport(
 				`SELECT e.kind_id AS kindId, k.name AS kindName, COUNT(*) AS expenseCount,
 				 SUM(COALESCE(own.share_amount_minor, 0)) AS allocatedAmountMinor,
 				 SUM(CASE WHEN e.paid_by_participant_id = ? THEN e.amount_minor ELSE 0 END) AS paidUpfrontAmountMinor,
-				 SUM(COALESCE(own.reimbursed_minor,0)) AS reimbursedAmountMinor,
+				 SUM(COALESCE(own.reimbursed_minor, 0) - COALESCE(own_offset.settled_minor, 0)) AS reimbursedAmountMinor,
+				 SUM(COALESCE(own_offset.settled_minor, 0)) AS offsetToPayAmountMinor,
 				 SUM(COALESCE(own.remaining_minor,0)) AS pendingToPayAmountMinor,
 				 SUM(COALESCE(incoming.received, 0)) AS receivedReimbursementsAmountMinor,
+				 SUM(COALESCE(incoming.settled, 0)) AS offsetToReceiveAmountMinor,
 				 SUM(COALESCE(incoming.pending, 0)) AS pendingToReceiveAmountMinor
 				 FROM expenses e JOIN expense_kinds k ON k.id = e.kind_id
 				 LEFT JOIN expense_shares own ON own.expense_id = e.id AND own.participant_id = ?
+				 LEFT JOIN expense_share_settlements own_offset ON own_offset.share_id = own.id
 				 LEFT JOIN (
-				   SELECT expense_id,
-				     SUM(reimbursed_minor) AS received,
-				     SUM(remaining_minor) AS pending
-				   FROM expense_shares WHERE paid_to_participant_id = ? GROUP BY expense_id
+				   SELECT s.expense_id,
+				     SUM(s.reimbursed_minor - COALESCE(t.settled_minor, 0)) AS received,
+				     SUM(t.settled_minor) AS settled,
+				     SUM(s.remaining_minor) AS pending
+				   FROM expense_shares s LEFT JOIN expense_share_settlements t ON t.share_id = s.id
+				   WHERE s.paid_to_participant_id = ? GROUP BY s.expense_id
 				 ) incoming ON incoming.expense_id = e.id
 				 WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.currency = 'CLP'
 				 AND e.expense_date >= ? AND e.expense_date <= ?
@@ -214,6 +219,10 @@ export function getMySpendingReport(
 			reimbursedAmountMinor: checkedTotal(categories.map((row) => row.reimbursedAmountMinor)),
 			receivedReimbursementsAmountMinor: checkedTotal(
 				categories.map((row) => row.receivedReimbursementsAmountMinor),
+			),
+			offsetToPayAmountMinor: checkedTotal(categories.map((row) => row.offsetToPayAmountMinor)),
+			offsetToReceiveAmountMinor: checkedTotal(
+				categories.map((row) => row.offsetToReceiveAmountMinor),
 			),
 			pendingToPayAmountMinor: checkedTotal(categories.map((row) => row.pendingToPayAmountMinor)),
 			pendingToReceiveAmountMinor: checkedTotal(

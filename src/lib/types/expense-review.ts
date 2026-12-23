@@ -170,7 +170,9 @@ export interface ExpenseFacts {
 	people: Array<{
 		id: string;
 		name: string;
+		/** Payments alone, excluding any non-cash offset. */
 		paidMinor: number;
+		settledMinor?: number;
 		/** Only the file on this share, never the proof of a separate transfer. */
 		proof?: StoredReceipt | null;
 		shareMinor: number;

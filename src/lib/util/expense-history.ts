@@ -33,9 +33,12 @@ function amount(snapshot: Snapshot, key: string): number {
 	return typeof value === "number" ? value : 0;
 }
 
-/** Triggers stamp every row of one transaction with the same actor and time. */
+/** Settlements name the exact share event, even if another action has the same actor and time. */
 export function isSameOperation(a: Event, b: Event): boolean {
-	return a.at === b.at && a.actorUserId === b.actorUserId;
+	if (a.at !== b.at || a.actorUserId !== b.actorUserId) return false;
+	const id = text(a.after, "settlementId");
+	if (id !== text(b.after, "settlementId")) return false;
+	return !id || (a.after?.shareEventId ?? a.eventId) === (b.after?.shareEventId ?? b.eventId);
 }
 
 export function buildHistoryEntries(
@@ -56,16 +59,49 @@ export function buildHistoryEntries(
 function buildEntry(events: Event[], names: HistoryNames, currency: string): HistoryEntry {
 	const money = (minor: number) => formatMoney(minor, currency);
 	const person = (id: string | null) => (id && names.participants.get(id)) || UNKNOWN_PERSON;
-	const { kind, title } = describeOperation(events);
-	const entry: HistoryEntry = {
+	const base = {
 		actorName: names.actors.get(events[0].actorUserId ?? "") ?? events[0].actorName,
 		at: events[0].at,
-		changes: [],
 		id: events[0].eventId,
 		items: [],
-		kind,
-		title,
 	};
+	const decision = events.find(
+		({ action }) => action === "settlement_applied" || action === "settlement_reversed",
+	);
+	const share = events.find(
+		({ action, after }) => action === "share_updated" && text(after, "settlementId"),
+	);
+	if (decision || share) {
+		// The paid status includes noncash coverage. Read the recorded balances, including any
+		// money transferred between the original agreement and its reversal.
+		const reversed = decision?.action === "settlement_reversed" || share?.after?.reversed === true;
+		const minor = decision?.after?.amountMinor;
+		const movement = reversed ? "aumentó" : "bajó";
+		const changes: HistoryChange[] = [];
+		const before = share?.before?.remainingMinor;
+		const after = share?.after?.remainingMinor;
+		if (share && typeof before === "number" && typeof after === "number") {
+			const debtor = person(text(share.after, "participantId"));
+			const creditor = person(text(share.after, "paidToParticipantId"));
+			changes.push({
+				label: `Deuda de ${debtor} con ${creditor}`,
+				before: money(before),
+				after: money(after),
+			});
+		}
+		return {
+			...base,
+			changes,
+			kind: "settlement",
+			title: reversed ? "Compensación deshecha" : "Compensación aplicada",
+			note:
+				typeof minor === "number"
+					? `La deuda ${movement} en ${money(minor)}. No hubo transferencia.`
+					: "No hubo transferencia de dinero.",
+		};
+	}
+	const { kind, title } = describeOperation(events);
+	const entry: HistoryEntry = { ...base, changes: [], kind, title };
 	const shares = new Map<string, { after: Snapshot; before: Snapshot }>();
 	const reversedByShare = new Map<string, number>();
 	const payments: HistoryChange[] = [];
@@ -265,7 +301,8 @@ function describeShareState(
 	if (status === "settled") return "pagó el gasto";
 	if (amount(share, "shareAmountMinor") === 0) return "sin monto asignado";
 	const creditor = person(text(share, "paidToParticipantId"));
-	if (status === "paid") return `reembolsada a ${creditor}`;
+	// Historical share snapshots cannot distinguish transfers from agreements.
+	if (status === "paid") return `saldada con ${creditor}`;
 	if (amount(share, "reimbursedMinor") > 0)
 		return `quedan ${money(amount(share, "remainingMinor"))} por pagar a ${creditor}`;
 	return `por pagar a ${creditor}`;

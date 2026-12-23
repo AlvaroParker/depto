@@ -65,7 +65,8 @@ export function expenseFacts(
 		people: expense.shares.map((share) => ({
 			id: share.participant.id,
 			name: names.get(share.participant.id) ?? share.participant.name,
-			paidMinor: share.reimbursedMinor ?? 0,
+			paidMinor: (share.reimbursedMinor ?? 0) - (share.settledMinor ?? 0),
+			settledMinor: share.settledMinor,
 			proof: share.paymentProof?.uploadId
 				? {
 						filename: share.paymentProof.filename,
@@ -427,6 +428,13 @@ export function describeOutsideChanges(
 					before: money(was?.paidMinor ?? 0),
 					key: `paid:${id}`,
 					label: `Pagado por ${name}`,
+				});
+			if ((was?.settledMinor ?? 0) !== (is?.settledMinor ?? 0))
+				rows.push({
+					after: money(is?.settledMinor ?? 0),
+					before: money(was?.settledMinor ?? 0),
+					key: `settled:${id}`,
+					label: `Compensado en la parte de ${name}`,
 				});
 			if (was?.proof?.id !== is?.proof?.id)
 				rows.push({

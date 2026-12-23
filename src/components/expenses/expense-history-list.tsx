@@ -7,6 +7,7 @@ import {
 	Pencil,
 	Plus,
 	RotateCcw,
+	Scale,
 	Trash2,
 	Undo2,
 	WalletCards,
@@ -23,6 +24,7 @@ const KIND_ICONS: Record<HistoryEntryKind, LucideIcon> = {
 	registered: Plus,
 	restored: RotateCcw,
 	reversal: Undo2,
+	settlement: Scale,
 	share: Pencil,
 };
 
