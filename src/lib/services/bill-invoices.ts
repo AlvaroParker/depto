@@ -44,15 +44,11 @@ export async function replaceBillInvoice(
 		database,
 	);
 	if (result.err) {
-		// A timed-out write can have committed and replaced the revision in the link.
-		// Only delete our upload if it is unreferenced. A confirmed upload is a success.
+		// A timeout can arrive before or after the commit. A missing reference now
+		// cannot rule out a later commit. Only a definite refusal permits deletion.
 		if (!file) return "failed";
 		const stored = await billHasInvoice(file.objectKey, database);
-		if (stored.err) return "failed";
-		if (!stored.val) {
-			await receipts.delete(file.objectKey).catch(() => undefined);
-			return "failed";
-		}
+		if (stored.err || !stored.val) return "failed";
 	} else if (!result.val) {
 		if (file) await receipts.delete(file.objectKey).catch(() => undefined);
 		return "conflict";

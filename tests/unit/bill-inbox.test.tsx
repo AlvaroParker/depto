@@ -186,12 +186,38 @@ describe("bills inbox", () => {
 			"false",
 		);
 
-		await userEvent.click(within(dialog).getByRole("button", { name: "Reintentar" }));
+		within(dialog).getByRole("button", { name: "Reintentar" }).focus();
+		await userEvent.keyboard("{Enter}");
 		await within(dialog).findByText("Agua página 3 · $18.000");
-		expect(within(dialog).getByText("Página 3")).toBeInTheDocument();
+		expect(within(dialog).getByText("Página 3")).toHaveFocus();
 		expect(next).toHaveAttribute("aria-disabled", "true");
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
 		expect(String(fetchMock.mock.calls[3][0])).toContain("page=3");
+	});
+
+	it.each([true, false])("keeps focus returning from the last page (empty: %s)", async (empty) => {
+		render(<BillsInbox inbox={inbox()} {...props} />);
+		const dialog = await openBill();
+		let finish!: (response: Response) => void;
+		fetchMock
+			.mockResolvedValueOnce(json(200, candidates(1, true)))
+			.mockResolvedValueOnce(
+				json(200, empty ? { expenses: [], more: false } : candidates(2, false)),
+			)
+			.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		await userEvent.click(within(dialog).getByText("Buscar gasto ya registrado"));
+		await userEvent.click(await within(dialog).findByRole("button", { name: "Siguiente" }));
+		await within(dialog).findByText(empty ? "No quedan gastos en esta página." : "Página 2");
+		const back = within(dialog).getByRole("button", { name: "Anterior" });
+		back.focus();
+		await userEvent.keyboard("{Enter}");
+		expect(within(dialog).getByText("Buscando gastos…")).toBeInTheDocument();
+		expect(back).toHaveFocus();
+		// Even if the list has shrunk, the pressed button keeps focus.
+		finish(json(200, candidates(1, !empty)));
+		await within(dialog).findByText("Agua página 1 · $18.000");
+		expect(back).toHaveFocus();
+		expect(back).toHaveAttribute("aria-disabled", "true");
 	});
 
 	it("keeps a rule edit on its version and names namesakes", async () => {

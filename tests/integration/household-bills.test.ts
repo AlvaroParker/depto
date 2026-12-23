@@ -717,6 +717,49 @@ describe("household bills", () => {
 		});
 	});
 
+	it("keeps the invoice readable if the bill write completes after a timeout", async () => {
+		await changeHouseholdBill(
+			member,
+			{ ...target(await bill()), action: "invoice", actualAmountMinor: 9600, dueDate: null },
+			db,
+		);
+		let commit!: () => Promise<unknown>;
+		const database = new Proxy(db, {
+			get(target, key) {
+				if (key === "prepare")
+					return (sql: string) => {
+						const statement = target.prepare(sql);
+						if (!sql.includes("INSERT INTO household_bills")) return statement;
+						return {
+							bind: (...values: unknown[]) => {
+								const bound = statement.bind(...values);
+								commit = () => bound.run();
+								return {
+									run: async () => {
+										throw new Error("Timeout before the write completed");
+									},
+								};
+							},
+						};
+					};
+				const value = Reflect.get(target, key) as unknown;
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const upload = {
+			input: { contentType: "image/png", filename: "agua.png", sizeBytes: PNG_BYTES.length },
+			stream: new Blob([new Uint8Array(PNG_BYTES)]).stream(),
+		};
+		expect(
+			await replaceBillInvoice(member, target(await bill()), upload, { ...bindings, database }),
+		).toBe("failed");
+		await commit();
+		const stored = (await findBillInvoice(home, target(await bill()), db)).unwrap()!;
+		const object = await bindings.receipts.get(stored.objectKey);
+		expect(object).not.toBeNull();
+		expect(new Uint8Array(await object!.arrayBuffer())).toEqual(PNG_BYTES);
+	});
+
 	it("validates invoice bytes and releases discarded R2 objects without exposing keys", async () => {
 		(
 			await changeHouseholdBill(

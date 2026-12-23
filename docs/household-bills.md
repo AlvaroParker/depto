@@ -137,3 +137,12 @@ Necesita las tablas de borradores y de salidas, que crean migraciones anteriores
 creada con una versión previa de este mismo archivo, sin `draft_id`, hay que volver a crearla.
 El lector anterior puede seguir consultando las expectativas. La migración no crea gastos ni
 modifica pagos, comprobantes o reembolsos.
+
+Mientras no haya cuentas guardadas se puede volver al Worker anterior manteniendo la migración.
+Una vez guardadas, corrige hacia adelante con una versión que mantenga los vínculos de la cuenta.
+El Worker anterior puede publicar un borrador o aceptar un reparto sin vincular el gasto, y no
+comprueba si cambió el monto de la boleta. Antes de corregir un vínculo, revisa el gasto existente.
+
+Si se interrumpe una carga y no se conoce el resultado, vuelve a abrir la cuenta. El archivo
+puede quedar guardado aunque la aplicación haya recibido un error. Se conserva la carga ante la
+duda porque la base de datos todavía puede completar la escritura.

@@ -34,7 +34,12 @@ function Candidates({
 	names: ReadonlyMap<string, string>;
 	link: (id: string, version: number) => void;
 }) {
-	const [query, setQuery] = useState({ month: bill.paidOn?.slice(0, 7) ?? bill.month, page: 1 });
+	const [query, setQuery] = useState({
+		month: bill.paidOn?.slice(0, 7) ?? bill.month,
+		page: 1,
+		paging: false,
+	});
+	const status = useRef<HTMLParagraphElement>(null);
 	const [attempt, setAttempt] = useState(0);
 	const [loaded, setLoaded] = useState<{
 		month: string;
@@ -62,13 +67,15 @@ function Candidates({
 	}, [month, page, attempt, bill.month, bill.ruleId]);
 	// The previous page stays in place while the next one loads, so the pagination buttons
 	// and keyboard focus keep their place, and a failure can still go back or retry.
-	const ready = loaded?.month === month && loaded.page === page ? loaded.result : null;
+	const ready = !error && loaded?.month === month && loaded.page === page ? loaded.result : null;
 	const loading = !error && !ready;
 	const shown = error ? null : (ready ?? loaded?.result);
 	function move(value: string, nextPage: number) {
 		if (!value || nextPage < 1 || (month === value && page === nextPage)) return;
 		setError("");
-		setQuery({ month: value, page: nextPage });
+		// Keep both buttons until the person changes month. Returning to a shorter first
+		// page should not remove the focused button, even while the response is pending.
+		setQuery({ month: value, page: nextPage, paging: value === month });
 	}
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -91,14 +98,14 @@ function Candidates({
 				Elige el gasto que corresponde a esta cuenta. Puede ser de otro mes.
 			</p>
 			<div aria-busy={loading} className="grid min-w-0 gap-3">
-				<p role="status">
+				<p role="status" ref={status} tabIndex={-1}>
 					{loading
 						? "Buscando gastos…"
 						: ready && !ready.expenses.length
 							? page > 1
 								? "No quedan gastos en esta página."
 								: "No hay gastos en ese mes."
-							: ready && (page > 1 || ready.more)
+							: ready && (query.paging || ready.more || attempt > 0)
 								? "Página " + page
 								: ""}
 				</p>
@@ -111,6 +118,7 @@ function Candidates({
 							variant="secondary"
 							className="justify-self-start"
 							onClick={() => {
+								status.current?.focus();
 								setError("");
 								setAttempt((n) => n + 1);
 							}}
@@ -162,7 +170,7 @@ function Candidates({
 						))}
 					</fieldset>
 				)}
-				{(page > 1 || loaded?.result.more) && (
+				{(query.paging || ready?.more) && (
 					// aria-disabled keeps a focused button focused when its page has no neighbour.
 					<div className="flex flex-wrap gap-2">
 						<Button
