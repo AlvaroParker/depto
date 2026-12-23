@@ -123,7 +123,8 @@ export function getSettlementSimulation(
 						actor.householdId,
 						path.amountMinor,
 						path.shareIds.map((id) => byId.get(id)),
-						path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id), names.get(id)]),
+						// A profile rename does not change who signed or create a new offer.
+						path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id)]),
 					]),
 				);
 				const agreementId = open.get(token);

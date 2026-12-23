@@ -4,6 +4,7 @@ import { recordReimbursement } from "@/lib/db/reimbursements";
 import { decideAgreement, proposeAgreement } from "@/lib/db/settlement-actions";
 import { getSettlementSimulation } from "@/lib/db/settlement-simulation";
 import { findAgreement } from "@/lib/db/settlements";
+import { updateOwnProfile } from "@/lib/db/users";
 import type { MemberActor } from "@/lib/types/actor";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
@@ -82,7 +83,14 @@ describe("settlement actions", () => {
 		const request = await offset();
 		// The proposer lost the response. Camila can still find and accept the proposal.
 		await propose(request);
+		// Renaming an account cannot make the same debts eligible for a second open proposal.
+		expect(
+			(
+				await updateOwnProfile(trinidad.userId, { displayName: "Trini", username: "trinidad" }, db)
+			).unwrap(),
+		).toBe("updated");
 		const pending = await read(camila);
+		expect(pending.names.get(trinidad.participantId)).toBe("Trini");
 		expect(pending.agreements).toMatchObject([
 			{ amountMinor: 2_000, agreedAt: null, appliedAt: null },
 		]);
