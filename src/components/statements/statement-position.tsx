@@ -27,7 +27,13 @@ export function StatementPositionScope({ children }: { children: ReactNode }) {
 }
 
 /** Back from an expense or payment should return to the explanation the member was reading. */
-export function StatementContents({ children }: { children: ReactNode }) {
+export function StatementContents({
+	children,
+	label = "Detalle del estado de cuenta",
+}: {
+	children: ReactNode;
+	label?: string;
+}) {
 	const positionRef = useContext(ReadingPosition);
 	const root = useRef<HTMLDivElement>(null);
 
@@ -91,13 +97,7 @@ export function StatementContents({ children }: { children: ReactNode }) {
 	}, [positionRef]);
 
 	return (
-		<div
-			aria-label="Detalle del estado de cuenta"
-			onClickCapture={remember}
-			ref={root}
-			role="group"
-			tabIndex={-1}
-		>
+		<div aria-label={label} onClickCapture={remember} ref={root} role="group" tabIndex={-1}>
 			{children}
 		</div>
 	);

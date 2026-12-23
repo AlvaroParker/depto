@@ -204,6 +204,12 @@ test("records a partial transfer once when the answer to the first attempt is lo
 	await page.goBack();
 	await expect(page).toHaveURL("/");
 	await page.goForward();
+	await expect(page.getByRole("button", { name: "Reintentar registro" })).toBeVisible();
+	// Reading the plan in the same household must not discard the proof or the retry key.
+	await page.goBack();
+	await page.getByRole("link", { name: "Simplificar deudas" }).click();
+	await page.getByRole("main").getByRole("link", { name: "Resumen", exact: true }).click();
+	await page.getByRole("link", { name: "Registrar otro monto a Trinidad" }).click();
 	await page.getByRole("button", { name: "Reintentar registro" }).click();
 
 	await expect(page.getByRole("heading", { name: /Transferiste a Trinidad/ })).toContainText(

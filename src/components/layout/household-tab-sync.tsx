@@ -1,9 +1,44 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useTransition,
+} from "react";
 
 const CHANNEL_NAME = "depto-household";
+
+type Identity = { accountId: string; householdId: string | null };
+const MountedHousehold = createContext<Identity | null>(null);
+
+/** Client navigation retains the shell and unanswered payments. If a membership ended
+ * in another session, the server may select a different house for the next page. */
+export function HouseholdMain({
+	accountId,
+	householdId,
+	children,
+	className,
+}: Identity & {
+	children: ReactNode;
+	className: string;
+}) {
+	const mounted = useContext(MountedHousehold);
+	const changed = mounted?.accountId !== accountId || mounted.householdId !== householdId;
+	useEffect(() => {
+		if (changed) window.location.reload();
+	}, [changed]);
+	return (
+		<main className={className}>
+			{changed ? <p role="status">Actualizando la casa…</p> : children}
+		</main>
+	);
+}
 
 function openChannel() {
 	try {
@@ -113,7 +148,7 @@ export function HouseholdTabSync({
 		</main>
 	) : (
 		<>
-			{children}
+			<MountedHousehold value={{ accountId, householdId }}>{children}</MountedHousehold>
 			{checking ? <SessionCheck /> : null}
 		</>
 	);

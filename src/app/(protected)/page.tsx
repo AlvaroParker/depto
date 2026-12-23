@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { CalendarDays } from "lucide-react";
 import { cookies } from "next/headers";
 import { EmailReminder } from "@/components/dashboard/email-reminder";
@@ -79,7 +80,11 @@ export default async function DashboardPage() {
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
 	if (unapplied.err) throw new Error("Could not load payments.");
 	return (
-		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11"
+		>
 			<div className="mx-auto max-w-6xl">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 					Tu resumen
@@ -91,13 +96,22 @@ export default async function DashboardPage() {
 					<p className="text-ink-muted max-w-xl text-sm leading-6">
 						Lo que debes, lo que te deben y cuánto has gastado hasta ahora.
 					</p>
-					<Link
-						href="/statements"
-						prefetch={false}
-						className="border-line-strong bg-paper text-accent-strong hover:border-accent focus-visible:outline-accent inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
-					>
-						<CalendarDays aria-hidden size={17} /> Estado de cuenta
-					</Link>
+					<div className="flex flex-wrap items-center gap-x-4">
+						<Link
+							href="/statements"
+							prefetch={false}
+							className="border-line-strong bg-paper text-accent-strong hover:border-accent focus-visible:outline-accent inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold"
+						>
+							<CalendarDays aria-hidden size={17} /> Estado de cuenta
+						</Link>
+						<Link
+							href="/settlements"
+							prefetch={false}
+							className="text-accent-strong decoration-line-strong hover:decoration-accent inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
+						>
+							Simplificar deudas
+						</Link>
+					</div>
 				</div>
 				{firstMembers?.ok && firstMembers.val.length === 1 ? (
 					<Link
@@ -148,6 +162,6 @@ export default async function DashboardPage() {
 					participantId={dashboard.participantId}
 				/>
 			</div>
-		</main>
+		</HouseholdMain>
 	);
 }
