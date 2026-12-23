@@ -151,7 +151,7 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 		</Button>
 	);
 	return (
-		<main className="mx-auto max-w-6xl px-4 py-5 sm:px-7 lg:px-12 lg:py-9">
+		<>
 			<Link
 				href="/household"
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2 text-sm hover:underline"
@@ -362,6 +362,6 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 					/>
 				)
 			)}
-		</main>
+		</>
 	);
 }
