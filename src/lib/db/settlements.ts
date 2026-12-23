@@ -12,6 +12,7 @@ export interface Agreement {
 	payerId: string | null;
 	recipientId: string | null;
 	approvedAt: string | null;
+	paymentDecision: "applied" | "unapplied" | "not_sent" | "recorded" | null;
 	/** Only the actual sender and recipient see the linked payment. */
 	paymentId: string | null;
 	requestHash: string;
@@ -58,8 +59,8 @@ const visible = `FROM settlements a
 
 const agreements = `SELECT a.id, a.kind,a.request_hash AS requestHash, a.reverses_id AS reversesId, a.proposed_by AS proposedBy,
 	d.payer_id AS payerId, d.recipient_id AS recipientId, d.approved_at AS approvedAt,
-	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) AND d.resolution IN ('applied','unapplied')
-	  THEN d.reimbursement_id END AS paymentId,
+	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) THEN d.resolution END AS paymentDecision,
+	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) THEN d.reimbursement_id END AS paymentId,
 	a.proposed_at AS proposedAt, a.applied_at AS appliedAt, a.reversed_at AS reversedAt,
 	a.closed_by AS closedBy, a.closed_at AS closedAt, a.close_reason AS closeReason,
 	me.agreed_at AS agreedAt, (SELECT id FROM settlements r

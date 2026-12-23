@@ -52,3 +52,21 @@ Antes de habilitar las decisiones, verifica saldos, estados de cuenta y exportac
 Si falla la primera publicación y no se han registrado acuerdos, el Worker de `0031`
 puede seguir atendiendo con la migración instalada. Desde el primer acuerdo, vuelve solo a
 una versión que lea las compensaciones. Conserva el esquema y los archivos.
+
+## Registro de pagos por acuerdo
+
+Un pago redirigido usa una transferencia real. Si Ana le debe a Beto y Beto le debe a Carla,
+los tres pueden acordar que Ana le pague a Carla. La última aceptación deja los saldos intactos.
+La casa descuenta el monto de las dos deudas solo cuando Ana confirma el pago. Beto ve el
+ajuste en ambas deudas. El pago y sus comprobantes quedan entre Ana y Carla.
+
+La migración `0033_settlement_redirects.sql` conserva las compensaciones existentes. Amplía
+la vista de totales con el monto aplicado a la cadena, sin crear pagos ficticios en sus tramos.
+Una reversa recupera las deudas y deja el pago en el historial, disponible para corregirlo.
+Un pago guardado sin aplicar nunca se descuenta automáticamente de otros gastos.
+
+Antes de migrar, guarda un nuevo marcador de Time Travel. Actualiza primero la versión que
+muestra estos pagos. Mientras nadie haya propuesto uno, la versión anterior puede seguir
+registrando compensaciones. Una vez habilitados los pagos por acuerdo, vuelve solo a una
+versión compatible con su historial y sus restricciones. Si queda un pago por revisar,
+recupera la versión que permite confirmar el resultado antes de registrar otro.
