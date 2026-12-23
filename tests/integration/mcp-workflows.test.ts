@@ -179,7 +179,7 @@ describe("Authenticated MCP SDK workflows", () => {
 			).unwrap(),
 		).toBe(true);
 		const name = "get_monthly_budget";
-		const unrelated = await connect([
+		const previouslyApproved: OAuthScope[] = [
 			"expenses:read",
 			"expenses:write",
 			"reimbursements:write",
@@ -187,11 +187,14 @@ describe("Authenticated MCP SDK workflows", () => {
 			"drafts:write",
 			"bills:read",
 			"bills:observe",
-		]);
+		];
+		const unrelated = await connect(previouslyApproved);
 		const denied = await unrelated.callTool({ name, arguments: args });
 		expect(denied.isError).toBe(true);
 		expect(denied._meta?.["mcp/www_authenticate"]).toEqual([
-			expect.stringContaining('scope="budgets:read"'),
+			expect.stringContaining(
+				`scope="${[...previouslyApproved, "budgets:read"].sort().join(" ")}"`,
+			),
 		]);
 		const first = await connect(["budgets:read"]);
 		const second = await connect(["budgets:read"], actor.userId, actor.householdId);
