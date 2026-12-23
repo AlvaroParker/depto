@@ -9,6 +9,11 @@ import { sha256Base64Url } from "@/lib/oauth/crypto";
 
 export interface Agreement {
 	id: string;
+	payerId: string | null;
+	recipientId: string | null;
+	approvedAt: string | null;
+	/** Only the actual sender and recipient see the linked payment. */
+	paymentId: string | null;
 	requestHash: string;
 	kind: "offset" | "reversal";
 	reversesId: string | null;
@@ -47,10 +52,14 @@ export interface AgreementParticipant {
 // The agreement page is for signatories only. Admins can also export the full household history.
 const visible = `FROM settlements a
 	JOIN settlement_participants me ON me.settlement_id=a.id
+	LEFT JOIN settlement_redirects d ON d.settlement_id=COALESCE(a.reverses_id,a.id)
 	WHERE a.household_id=?1 AND me.participant_id=?2
 	  AND me.participant_id=(${activeParticipantIdSql("?1", "?3")})`;
 
 const agreements = `SELECT a.id, a.kind,a.request_hash AS requestHash, a.reverses_id AS reversesId, a.proposed_by AS proposedBy,
+	d.payer_id AS payerId, d.recipient_id AS recipientId, d.approved_at AS approvedAt,
+	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) AND d.resolution IN ('applied','unapplied')
+	  THEN d.reimbursement_id END AS paymentId,
 	a.proposed_at AS proposedAt, a.applied_at AS appliedAt, a.reversed_at AS reversedAt,
 	a.closed_by AS closedBy, a.closed_at AS closedAt, a.close_reason AS closeReason,
 	me.agreed_at AS agreedAt, (SELECT id FROM settlements r
@@ -59,6 +68,18 @@ const agreements = `SELECT a.id, a.kind,a.request_hash AS requestHash, a.reverse
 		AND step=1) AS amountMinor,
 	(SELECT reason FROM settlement_blockers WHERE settlement_id=a.id LIMIT 1) AS blocker
 	${visible}`;
+
+/** Only the payer must reconcile an approved transfer, even when the debts have changed. */
+export function pendingRedirect(actor: MemberActor, db = getDatabase()) {
+	return db
+		.prepare(
+			`SELECT settlement_id AS id FROM pending_redirects
+		WHERE household_id=?1 AND payer_id=?2 AND payer_id=(${activeParticipantIdSql("?1", "?3")})
+		ORDER BY settlement_id LIMIT 1`,
+		)
+		.bind(actor.householdId, actor.participantId, actor.userId)
+		.first<{ id: string }>();
+}
 
 export function agreementsStatement(db: D1Database, actor: MemberActor) {
 	return db
@@ -102,6 +123,7 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 		// Undo only restores the original adjustment. Later payments stay in place.
 		const reversalToken =
 			agreement.kind === "offset" &&
+			!agreement.payerId &&
 			agreement.appliedAt &&
 			!agreement.reversedAt &&
 			!agreement.reversalId &&

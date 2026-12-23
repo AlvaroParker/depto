@@ -7,7 +7,8 @@ import { cn } from "@/lib/util/cn";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { withoutDepartureNote } from "@/lib/util/participant-names";
 
-function expensesLabel({ expenseCount, expenseNames }: TransferSummary): string {
+function expensesLabel({ expenseCount, expenseNames, redirectedMinor }: TransferSummary): string {
+	if (redirectedMinor) return "Pago por acuerdo";
 	if (!expenseCount) return "No paga ningún gasto";
 	const others = expenseCount - expenseNames.length;
 	return `${expenseNames.join(", ")}${others ? ` y ${others} más` : ""}`;
