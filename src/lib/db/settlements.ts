@@ -124,7 +124,6 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 		// Undo only restores the original adjustment. Later payments stay in place.
 		const reversalToken =
 			agreement.kind === "offset" &&
-			!agreement.payerId &&
 			agreement.appliedAt &&
 			!agreement.reversedAt &&
 			!agreement.reversalId &&

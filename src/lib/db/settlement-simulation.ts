@@ -6,6 +6,7 @@ import {
 	type SettlementObligation,
 	type SettlementPath,
 	type SettlementPlan,
+	type SuggestedTransfer,
 } from "@/lib/settlement-plan";
 import type { MemberActor } from "@/lib/types/actor";
 import type { Participant } from "@/lib/types/participant";
@@ -29,7 +30,12 @@ export interface SettlementSimulation {
 	names: Map<string, string>;
 	debts: SimulationDebt[];
 	credits: { creditorId: string; amountMinor: number }[];
-	plan: (Omit<SettlementPlan, "offsets"> & { offsets: OffsetOffer[] }) | null;
+	plan:
+		| (Pick<SettlementPlan, "obligations"> & {
+				offsets: SettlementOffer[];
+				transfers: (Omit<SuggestedTransfer, "paths"> & { paths: SettlementOffer[] })[];
+		  })
+		| null;
 	problems: ("currency" | "creditor" | "membership")[];
 }
 
@@ -39,7 +45,7 @@ type Member = Participant & {
 	viewer: number;
 	joinedAt: string | null;
 };
-export interface OffsetOffer extends SettlementPath {
+export interface SettlementOffer extends SettlementPath {
 	token?: string;
 	blocked?: boolean;
 	agreementId?: string;
@@ -111,25 +117,35 @@ export function getSettlementSimulation(
 				.filter((a) => !a.closedAt && !a.appliedAt && !a.blocker)
 				.map((a) => [a.requestHash, a.id]),
 		);
-		const offsets = await Promise.all(
-			(plan?.offsets ?? []).map(async (path): Promise<OffsetOffer> => {
-				if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
-				if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: true };
-				// Consent covers this exact path. A corrected expense or a new membership
-				// must be reviewed even when the total number of pesos didn't change.
-				const token = await sha256Base64Url(
-					JSON.stringify([
-						"offset",
-						actor.householdId,
-						path.amountMinor,
-						path.shareIds.map((id) => byId.get(id)),
-						// A profile rename does not change who signed or create a new offer.
-						path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id)]),
-					]),
-				);
-				const agreementId = open.get(token);
-				return agreementId ? { ...path, agreementId } : { ...path, token };
-			}),
+		async function offer(
+			path: SettlementPath,
+			kind: "offset" | "redirect",
+		): Promise<SettlementOffer> {
+			if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
+			if (kind === "redirect" && byId.get(path.shareIds[0])?.debtorId !== actor.participantId)
+				return path;
+			if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: true };
+			// Consent covers this exact path. A corrected expense or a new membership
+			// must be reviewed even when the total number of pesos didn't change.
+			const token = await sha256Base64Url(
+				JSON.stringify([
+					kind,
+					actor.householdId,
+					path.amountMinor,
+					path.shareIds.map((id) => byId.get(id)),
+					// A profile rename does not change who signed or create a new offer.
+					path.requiredAgreementParticipantIds.map((id) => [id, eligible.get(id)]),
+				]),
+			);
+			const agreementId = open.get(token);
+			return agreementId ? { ...path, agreementId } : { ...path, token };
+		}
+		const offsets = await Promise.all((plan?.offsets ?? []).map((path) => offer(path, "offset")));
+		const transfers = await Promise.all(
+			(plan?.transfers ?? []).map(async (transfer) => ({
+				...transfer,
+				paths: await Promise.all(transfer.paths.map((path) => offer(path, "redirect"))),
+			})),
 		);
 		return {
 			agreements: history,
@@ -138,7 +154,7 @@ export function getSettlementSimulation(
 			debts,
 			credits,
 			problems: [...problems],
-			plan: plan ? { ...plan, offsets } : null,
+			plan: plan ? { ...plan, offsets, transfers } : null,
 		};
 	});
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type {
-	OffsetOffer,
+	SettlementOffer,
 	SettlementSimulation,
 	SimulationDebt,
 } from "@/lib/db/settlement-simulation";
@@ -191,7 +191,7 @@ function Path({
 }
 
 /** Propose the exact cycle shown, or go to the proposal that already covers it. */
-function OfferAction({ context, offer }: { context: Context; offer: OffsetOffer }) {
+function OfferAction({ context, offer }: { context: Context; offer: SettlementOffer }) {
 	const { viewerId } = context;
 	const who = (id: string) => name(context, id);
 	const money = formatMoney(offer.amountMinor);
