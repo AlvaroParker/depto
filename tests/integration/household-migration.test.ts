@@ -274,6 +274,7 @@ describe("household migrations from a legacy installation", () => {
 		await applyMigrations(database, [
 			"0030_reimbursement_ledger.sql",
 			"0031_payment_decisions.sql",
+			"0032_debt_offsets.sql",
 		]);
 
 		// The historical participant's paid share is the only one that had no transfer.

@@ -3,6 +3,7 @@ import "server-only";
 import type { Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { availableCreditSql } from "./payment-credit";
+import { shareSettlementSql } from "./payment-review";
 import { expenseActorBatch } from "@/lib/db/expense-history";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import {
@@ -132,7 +133,7 @@ export async function readTransferSnapshot(
 				        a.reversed_at AS releasedAt, a.reversed_by_user_id AS releasedByUserId,
 				        a.release_reason AS releaseReason, d.decision, e.deleted_at IS NOT NULL AS held,
 				        e.expense_date AS expenseDate, s.reimbursed_minor AS reimbursedMinor,
-				        s.remaining_minor AS remainingMinor
+				        s.remaining_minor AS remainingMinor, ${shareSettlementSql} AS settledMinor
 				 FROM reimbursement_allocations a JOIN expenses e ON e.id = a.expense_id
 				 LEFT JOIN payment_decisions d ON d.allocation_id=a.id
 				 LEFT JOIN expense_shares s ON s.id = a.share_id AND s.expense_id = e.id AND a.reversed_at IS NULL
@@ -156,13 +157,19 @@ export async function readTransferSnapshot(
 		held: number;
 		expenseDate: string;
 		remainingMinor: number | null;
+		settledMinor: number;
 		reimbursedMinor: number | null;
 	};
 	const shares: TransferDetail["shares"] = {};
 	const applications = (allocations.results as unknown as Row[]).map(
-		({ expenseDate, remainingMinor, reimbursedMinor, held, ...allocation }) => {
+		({ expenseDate, remainingMinor, reimbursedMinor, settledMinor, held, ...allocation }) => {
 			if (remainingMinor !== null && reimbursedMinor !== null)
-				shares[allocation.shareId] = { expenseDate, remainingMinor, reimbursedMinor };
+				shares[allocation.shareId] = {
+					expenseDate,
+					remainingMinor,
+					reimbursedMinor,
+					...(settledMinor && { settledMinor }),
+				};
 			return { ...allocation, held: allocation.releasedAt === null && Boolean(held) };
 		},
 	);
@@ -376,7 +383,7 @@ export async function applyTransfer(
 }
 
 /**
- * Leaves the shares that lost money at `at` owing exactly what their remaining transfers do not
+ * Leaves the shares that lost money at `at` owing what their remaining transfers and offsets do not
  * cover. Run it right after releasing their allocations, in the same batch. It does nothing to a
  * share whose transfers already cover what it shows as paid.
  */
@@ -402,7 +409,8 @@ function settleReleasedShares(database: D1Database, transferId: string, at: stri
 				 SET partial_paid_minor = (
 				       SELECT COALESCE(SUM(a.amount_minor), 0) FROM reimbursement_allocations a
 				       WHERE a.share_id = expense_shares.id AND a.reversed_at IS NULL
-				     ),
+				     ) + COALESCE((SELECT settled_minor FROM expense_share_settlements
+				                   WHERE share_id = expense_shares.id), 0),
 				     status = 'pending', paid_at = NULL, marked_by_user_id = NULL, bulk_payment_id = NULL,
 				     updated_at = ?
 				 WHERE id IN (${affected})`,

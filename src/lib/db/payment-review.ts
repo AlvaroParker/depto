@@ -3,6 +3,9 @@ import "server-only";
 import type { ExpenseShare } from "@/lib/types/expense";
 import { unappliedAmountSql } from "./transfer-warnings";
 
+export const shareSettlementSql = `COALESCE((SELECT settled_minor FROM expense_share_settlements
+	WHERE share_id=s.id),0)`;
+
 /**
  * Allocations and proofs are retained, and an allocation can be released only once.
  * Their counts advance even when a correction restores the very same balance.
@@ -39,6 +42,7 @@ export function paymentStateSql(
 		     ELSE 'record' END,
 		CASE WHEN ${share}.status <> 'paid' THEN ${share}.remaining_minor
 		     WHEN ${share}.partial_paid_minor = ${share}.share_amount_minor THEN ${share}.share_amount_minor
+		       - COALESCE((SELECT settled_minor FROM expense_share_settlements WHERE share_id=${share}.id),0)
 		     ELSE ${share}.share_amount_minor - ${share}.partial_paid_minor END,
 		EXISTS (
 			SELECT 1 FROM expense_history h
@@ -55,17 +59,31 @@ export function paymentStateSql(
 			  AND json_extract(h.before_json, '$.shareAmountMinor') > 0
 			  AND json_extract(h.before_json, '$.shareAmountMinor') <> json_extract(h.after_json, '$.shareAmountMinor')
 		),
-		${unapplied}
+		${unapplied},
+		(SELECT COUNT(*) + COUNT(t.reversed_at) FROM settlement_lines l JOIN settlements t ON t.id = l.settlement_id
+		  WHERE l.share_id = ${share}.id AND t.applied_at IS NOT NULL)
 	)`;
 }
 
 export function paymentEffect(row: {
 	payment_state: string;
 	share_amount_minor: number;
+	settled_minor: number;
 	status: ExpenseShare["status"];
 }): ExpenseShare["paymentEffect"] {
 	if (row.status === "settled" || !row.share_amount_minor) return undefined;
-	const [allocations, releases, proofs, kind, amountMinor, corrected, amountEdited, unapplied]: [
+	if (row.settled_minor === row.share_amount_minor) return undefined;
+	const [
+		allocations,
+		releases,
+		proofs,
+		kind,
+		amountMinor,
+		corrected,
+		amountEdited,
+		unapplied,
+		adjustments,
+	]: [
 		number,
 		number,
 		number,
@@ -74,13 +92,19 @@ export function paymentEffect(row: {
 		number,
 		number,
 		number | null,
+		number,
 	] = JSON.parse(row.payment_state);
 	const recording = kind === "record";
 	return {
 		kind,
 		amountMinor,
-		revision: allocations + releases + proofs,
-		requiresReview: releases > 0 || proofs > 0 || corrected === 1 || (recording && !!unapplied),
+		revision: allocations + releases + proofs + adjustments,
+		requiresReview:
+			adjustments > 0 ||
+			releases > 0 ||
+			proofs > 0 ||
+			corrected === 1 ||
+			(recording && !!unapplied),
 		...(recording && (amountEdited || amountMinor !== row.share_amount_minor)
 			? { requiresAmount: true }
 			: {}),

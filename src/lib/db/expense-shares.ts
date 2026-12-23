@@ -2,7 +2,7 @@ import "server-only";
 
 import { expenseActorBatch } from "./expense-history";
 import { activeParticipantIdSql } from "./membership-sql";
-import { paymentEffect, paymentStateSql } from "./payment-review";
+import { paymentEffect, paymentStateSql, shareSettlementSql } from "./payment-review";
 import { applyPaymentCredit } from "./payment-credit";
 
 import type { Result } from "ts-results";
@@ -14,6 +14,7 @@ import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/ex
 import type { PaymentProofStorageMetadata, StoredPaymentProof } from "@/lib/types/payment-proof";
 
 interface ShareRow {
+	settled_minor: number;
 	payment_state: string;
 	reimbursed_minor: number;
 	remaining_minor: number;
@@ -47,6 +48,7 @@ export interface ShareMutationActor {
 }
 
 type ShareMutationDenial =
+	| { kind: "settlement_linked" }
 	| { kind: "not_found" }
 	| { kind: "payer_immutable" }
 	| { kind: "zero_amount" }
@@ -83,6 +85,7 @@ export type OpenShareAmountMutation =
 function shareSelect(viewer: "shared" | "owner") {
 	return `
 	SELECT s.id, s.expense_id, s.share_amount_minor,s.reimbursed_minor,s.remaining_minor, s.status, s.paid_to_participant_id,
+	       ${shareSettlementSql} AS settled_minor,
 	       ${paymentStateSql("s", viewer)} AS payment_state,
 	       s.paid_at, s.marked_by_user_id, p.id AS participant_id,
 	       p.name AS participant_name, p.slug AS participant_slug,
@@ -147,6 +150,7 @@ function mapStoredProof(row: ShareRow): StoredPaymentProof | null {
 function mapShare(row: ShareRow): ExpenseShare {
 	const proof = mapStoredProof(row);
 	return {
+		...(row.settled_minor && { settledMinor: row.settled_minor }),
 		paymentEffect: paymentEffect(row),
 		id: row.id,
 		markedByUserId: row.marked_by_user_id,
@@ -184,6 +188,7 @@ function accessFor(row: ShareRow | null, actor: ShareMutationActor): ShareMutati
 	if (!canMutateShare(row, actor)) return { kind: "forbidden" };
 	if (row.expense_currency !== "CLP") return { kind: "unsupported_currency" };
 	if (row.share_amount_minor === 0) return { kind: "zero_amount" };
+	if (row.settled_minor === row.share_amount_minor) return { kind: "settlement_linked" };
 	return {
 		kind: "allowed",
 		target: {
@@ -389,9 +394,8 @@ export async function updateShareStatus(
 								   AND NOT EXISTS (SELECT 1 FROM expense_shares WHERE ${REVIEWED_SHARE})`,
 							)
 							.bind(existing.expense_id, householdId, ...reviewed),
-						// Reopening a share undoes whatever completed it. When recorded transfers alone
-						// paid it, release them. When a manual or bulk mark completed a partial balance,
-						// keep the transfers that had paid part of it and only reopen the rest.
+						// Reopen the cash that completed the share. Keep any offset and, when
+						// a mark completed a partial balance, the transfers before that mark.
 						database
 							.prepare(
 								`UPDATE reimbursement_allocations
@@ -414,7 +418,8 @@ export async function updateShareStatus(
 							.prepare(
 								`UPDATE expense_shares
 								 SET partial_paid_minor = CASE WHEN partial_paid_minor = share_amount_minor
-								       THEN 0 ELSE partial_paid_minor END,
+								       THEN COALESCE((SELECT settled_minor FROM expense_share_settlements
+								                       WHERE share_id=expense_shares.id),0) ELSE partial_paid_minor END,
 								     status = 'pending', paid_at = NULL, marked_by_user_id = NULL, updated_at = ?,
 								     bulk_payment_id = NULL
 								 WHERE ${OWN_LIVE_SHARE} AND status = 'paid'`,

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import { SETTLEMENT_LINKED_MESSAGE } from "@/lib/const/settlements";
 import {
 	SHARE_CHANGED_CODE,
 	SHARE_CHANGED_MESSAGE,
@@ -13,6 +14,13 @@ import type { PossibleDuplicate, PossibleDuplicateApiError } from "@/lib/types/e
 
 export function unauthorizedResponse() {
 	return NextResponse.json({ message: "Debes iniciar sesión." }, { status: 401 });
+}
+
+export function settlementLinkedResponse() {
+	return NextResponse.json(
+		{ code: "SETTLEMENT_LINKED", message: SETTLEMENT_LINKED_MESSAGE },
+		{ status: 409, headers: { "Cache-Control": "private, no-store" } },
+	);
 }
 
 export function forbiddenResponse() {

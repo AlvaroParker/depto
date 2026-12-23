@@ -255,7 +255,10 @@ export interface ExpenseShare {
 		/** Only in the debtor's own review of a new payment. */
 		unappliedMinor?: number;
 	};
+	/** Total coverage, including the portion adjusted by an agreement. */
 	reimbursedMinor?: number;
+	/** Coverage without a transfer between this share's two participants. */
+	settledMinor?: number;
 	remainingMinor?: number;
 	id: string;
 	participant: Participant;

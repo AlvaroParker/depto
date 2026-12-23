@@ -178,7 +178,10 @@ export interface TransferDetail extends Transfer {
 	creditor: TransferPerson;
 	debtor: TransferPerson;
 	/** Each expense it pays now, by share ID, as it stands today. */
-	shares: Record<string, { expenseDate: string; reimbursedMinor: number; remainingMinor: number }>;
+	shares: Record<
+		string,
+		{ expenseDate: string; reimbursedMinor: number; remainingMinor: number; settledMinor?: number }
+	>;
 	/** Names of everyone who recorded, released, voided, or attached something, by user ID. */
 	userNames: Record<string, string>;
 }
