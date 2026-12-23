@@ -8,6 +8,7 @@ import { Charges } from "@/components/departures/charges";
 import { DepartureFacts } from "@/components/departures/departure-facts";
 import { FinalStatements } from "@/components/departures/final-statements";
 import { Transfers } from "@/components/departures/transfers";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { canManageHousehold } from "@/lib/const/roles";
 import { getAccountsForMembers, getDepartureDetails } from "@/lib/db/departure-accounts";
@@ -51,7 +52,11 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 	const names = { people, subjectId: participantId, viewerId: actor.participantId };
 	const scope = { departureId: departure.id, kind: "member" } as const;
 	return (
-		<main className="mx-auto max-w-4xl px-4 pt-3 pb-12 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="mx-auto max-w-4xl px-4 pt-3 pb-12 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10"
+		>
 			<Link
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2"
 				href="/departures"
@@ -112,6 +117,6 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 					/>
 				</>
 			) : null}
-		</main>
+		</HouseholdMain>
 	);
 }

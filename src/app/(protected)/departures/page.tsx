@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DepartureDayForm } from "@/components/departures/departure-day-form";
 import { heading, panel } from "@/components/departures/parts";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { canManageHousehold } from "@/lib/const/roles";
 import { listDeparturePeople, listDepartures } from "@/lib/db/departures";
@@ -27,7 +28,11 @@ export default async function DeparturesPage() {
 		// Your own departure is the likeliest one, so it starts selected.
 		.sort((a, b) => Number(b.id === actor.participantId) - Number(a.id === actor.participantId));
 	return (
-		<main className="mx-auto max-w-4xl px-4 pt-3 pb-12 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="mx-auto max-w-4xl px-4 pt-3 pb-12 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10"
+		>
 			<Link
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2"
 				href="/settings"
@@ -88,6 +93,6 @@ export default async function DeparturesPage() {
 					</div>
 				</section>
 			) : null}
-		</main>
+		</HouseholdMain>
 	);
 }

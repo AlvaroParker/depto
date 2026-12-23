@@ -33,6 +33,7 @@ async function join(browser: Browser, admin: Page, name: string) {
 	return {
 		context,
 		displayName,
+		householdId: (await registered.json()).household.householdId as string,
 		page,
 		participantId: participants.find((participant) => participant.name === displayName)!.id,
 	};
@@ -50,6 +51,35 @@ async function leave(page: Page) {
 		page.getByRole("heading", { level: 1, name: /Lo que te quedó pendiente/ }),
 	).toBeVisible();
 }
+
+test("after removal, the departure list and the household header change together", async ({
+	browser,
+	page,
+}) => {
+	await signIn(page);
+	const guest = await join(browser, page, "Ana");
+	const other = await guest.page.request.post("/api/households", {
+		data: { name: "Casa del sur" },
+	});
+	expect(other.status()).toBe(201);
+	const selected = await guest.page.request.put("/api/households/current", {
+		data: { householdId: guest.householdId },
+	});
+	expect(selected.ok()).toBe(true);
+	await guest.page.goto("/settings");
+	await expect(guest.page.getByRole("link", { name: /Casa actual: Casa E2E/ })).toBeVisible();
+
+	// This navigation retains the current layout while the server selects the remaining home.
+	const { users } = await (await page.request.get("/api/admin/users")).json();
+	const member = users.find(
+		(user: { participantId: string }) => user.participantId === guest.participantId,
+	);
+	expect((await page.request.delete("/api/admin/users/" + member.id)).status()).toBe(204);
+	await guest.page.getByRole("link", { name: /Salidas de la casa/ }).click();
+	await expect(guest.page.getByRole("heading", { name: "Salidas de la casa" })).toBeVisible();
+	await expect(guest.page.getByRole("link", { name: /Casa actual: Casa del sur/ })).toBeVisible();
+	await guest.context.close();
+});
 
 test("a departure bill stays in place, survives accidents, and is sent once", async ({
 	browser,
