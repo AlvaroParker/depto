@@ -8,6 +8,7 @@ import { actorParticipantIdSql } from "@/lib/db/membership-sql";
 import { prepareMonthlyStatement, UnsupportedStatementCurrency } from "@/lib/db/monthly-statement";
 import { participantNamesStatement, participantRoster } from "@/lib/db/participants";
 import { safeDbCall } from "@/lib/db/safe-db-call";
+import { openAgreementExpenses } from "@/lib/db/settlements";
 import { availableCreditSql } from "@/lib/db/payment-credit";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { MemberActor } from "@/lib/types/actor";
@@ -110,6 +111,9 @@ const CHARGES = `SELECT c.id, c.departure_id AS departureId, d.participant_id AS
 const AGREEMENTS = `SELECT a.id, a.proposed_at AS proposedAt, a.applied_at AS appliedAt,
 	a.reversed_at AS reversedAt, a.closed_at AS closedAt, d.last_signature_at AS approvedAt,
 	EXISTS (SELECT 1 FROM settlement_blockers WHERE settlement_id=a.id) AS blocked,
+	EXISTS (SELECT 1 FROM settlement_lines original
+	  JOIN (${openAgreementExpenses}) busy ON busy.expenseId=original.expense_id
+	  WHERE busy.householdId=?1 AND original.settlement_id=a.id) AS reserved,
 	CASE WHEN ?2 IN (d.payer_id,d.recipient_id) THEN d.payer_id END AS payerId,
 	CASE WHEN ?2 IN (d.payer_id,d.recipient_id) THEN d.recipient_id END AS recipientId,
 	(SELECT r.paid_on FROM reimbursements r WHERE r.id=d.reimbursement_id
@@ -167,6 +171,7 @@ interface AgreementRow {
 	closedAt: string | null;
 	approvedAt: string | null;
 	blocked: number;
+	reserved: number;
 	payerId: string | null;
 	recipientId: string | null;
 	paidOn: string | null;
@@ -230,7 +235,8 @@ function describeAgreements(
 				lines: JSON.parse(row.lines),
 				people: signers,
 				payment: payerId && recipientId ? { amountMinor, paidOn, payerId, recipientId } : null,
-				canUndo: status === "applied" && !row.undoId && signers.every((p) => p.canAgree),
+				canUndo:
+					status === "applied" && !row.undoId && !row.reserved && signers.every((p) => p.canAgree),
 				undo:
 					row.undoId && row.proposedBy
 						? {

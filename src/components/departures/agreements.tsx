@@ -237,6 +237,13 @@ function Undo({
 		joinNames(people.filter((person) => ids.includes(person.id)).map(({ name }) => name));
 	if (!undo && !canUndo) {
 		const unable = people.filter(({ canAgree }) => !canAgree).map((person) => person.id);
+		if (!unable.length)
+			return (
+				<p className="text-ink-muted mt-2">
+					Hay otra propuesta en curso que incluye uno de estos gastos. Cuando se resuelva podrás
+					volver a revisar este acuerdo.
+				</p>
+			);
 		return (
 			<p className="text-ink-muted mt-2">
 				No se puede deshacer por ahora: {others(unable)} no{" "}
