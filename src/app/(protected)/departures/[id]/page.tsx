@@ -14,19 +14,24 @@ import { canManageHousehold } from "@/lib/const/roles";
 import { getAccountsForMembers, getDepartureDetails } from "@/lib/db/departure-accounts";
 import { findDeparture, listDepartureEvents } from "@/lib/db/departures";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
+import { getDatabase } from "@/lib/db/bindings";
 import { findActiveParticipants } from "@/lib/db/participants";
+import { findDepartureBill } from "@/lib/services/bill-expenses";
+import { BillMonth } from "@/lib/types/household-bills";
 
 export const metadata: Metadata = { title: "Salida de la casa" };
 
 interface DeparturePageProps {
 	params: Promise<{ id: string }>;
+	/** The monthly bill someone came to prorate. */
+	searchParams: Promise<{ month?: string; rule?: string }>;
 }
 
 /**
  * A departure as current members see it. Everyone can propose and answer; only the person who
  * leaves and the admins see all their remaining accounts and keep final statements.
  */
-export default async function DeparturePage({ params }: DeparturePageProps) {
+export default async function DeparturePage({ params, searchParams }: DeparturePageProps) {
 	const { actor } = await requireHouseholdPage();
 	const { householdId } = actor;
 	const found = await findDeparture(householdId, (await params).id);
@@ -49,6 +54,11 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 	const accounts = details?.val?.accounts ?? shared?.val;
 	if (!accounts) notFound();
 	const { charges, people } = accounts;
+	const query = await searchParams;
+	const billMonth = BillMonth.safeParse(query.month).data;
+	const bill = standing
+		? await findDepartureBill(actor, departure, query, charges, getDatabase())
+		: null;
 	const names = { people, subjectId: participantId, viewerId: actor.participantId };
 	const scope = { departureId: departure.id, kind: "member" } as const;
 	return (
@@ -59,9 +69,9 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 		>
 			<Link
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2"
-				href="/departures"
+				href={billMonth ? `/household/bills?month=${billMonth}` : "/departures"}
 			>
-				<ArrowLeft aria-hidden size={16} /> Salidas
+				<ArrowLeft aria-hidden size={16} /> {billMonth ? "Cuentas del mes" : "Salidas"}
 			</Link>
 			<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em] text-balance sm:text-5xl">
 				{own
@@ -95,6 +105,7 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 				</>
 			) : null}
 			<Charges
+				bill={bill ?? undefined}
 				charges={charges.filter(({ departureId }) => departureId === departure.id)}
 				defaultOthers={members.val.map(({ id }) => id)}
 				departure={standing ? departure : null}

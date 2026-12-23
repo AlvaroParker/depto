@@ -10,11 +10,13 @@ import {
 import { useDialogGuard } from "@/components/departures/use-dialog-guard";
 import { useRequest } from "@/components/departures/use-request";
 import { Dialog } from "@/components/ui/dialog";
-import { type DepartureScope, proposeCharge } from "@/lib/api/departures";
+import { type DepartureScope, proposeBillCharge, proposeCharge } from "@/lib/api/departures";
 import { ChargeInputSchema, type DepartureCharge } from "@/lib/types/departure";
+import type { DepartureBill } from "@/lib/types/household-bills";
 
 /** What is being written: a new proposal, or one that corrects another. */
 export interface ChargeDraft {
+	bill?: DepartureBill;
 	correcting?: DepartureCharge;
 	kind: DepartureCharge["kind"];
 }
@@ -23,6 +25,7 @@ type ChargeDialogProps = Pick<
 	ChargeFormProps,
 	"defaultOthers" | "departureOn" | "kinds" | "names" | "people"
 > & {
+	bill?: DepartureBill;
 	charges: DepartureCharge[];
 	draft: ChargeDraft | null;
 	onClose: () => void;
@@ -65,7 +68,14 @@ function describeOriginal(charge: DepartureCharge): ChargeFormProps["original"] 
 	}
 }
 
-export function ChargeDialog({ charges, draft, onClose, scope, ...context }: ChargeDialogProps) {
+export function ChargeDialog({
+	bill,
+	charges,
+	draft,
+	onClose,
+	scope,
+	...context
+}: ChargeDialogProps) {
 	const { clear, error, pending, run } = useRequest();
 	const guard = useDialogGuard({
 		onClose: () => {
@@ -79,19 +89,45 @@ export function ChargeDialog({ charges, draft, onClose, scope, ...context }: Cha
 	const [request, setRequest] = useState({ body: "", key: "" });
 	const correcting = draft?.correcting;
 	const latest = correcting && (charges.find(({ id }) => id === correcting.id) ?? correcting);
+	// Refreshing the page must never retarget an open draft or turn it into a standalone charge.
+	const linked = draft?.bill;
+	const stale =
+		linked &&
+		(scope.kind !== "member" ||
+			!bill ||
+			linked.target.ruleId !== bill.target.ruleId ||
+			linked.target.month !== bill.target.month ||
+			linked.target.revision !== bill.target.revision ||
+			linked.chargeId !== bill.chargeId);
+	const original = stale
+		? {
+				blocked: true,
+				message:
+					"La cuenta cambió o ya no está disponible. Lo que escribiste sigue aquí. Cierra y revisa la cuenta antes de volver a proponer el reparto.",
+			}
+		: latest
+			? describeOriginal(latest)
+			: null;
 
 	function send(terms: object) {
+		if (original?.blocked) return;
 		const closed = latest?.state === "declined" || latest?.state === "withdrawn";
 		const proposal = { ...terms, ...(latest && !closed ? { replacesId: latest.id } : {}) };
-		const body = JSON.stringify(proposal);
+		const body = JSON.stringify({ scope, target: linked?.target, proposal });
 		const key = request.body === body ? request.key : crypto.randomUUID();
 		setRequest({ body, key });
 		const input = ChargeInputSchema.safeParse({ ...proposal, requestKey: key });
 		run(
-			async () =>
-				input.success
-					? proposeCharge(scope, input.data)
-					: Err({ message: input.error.issues[0].message }),
+			async () => {
+				if (!input.success) return Err({ message: input.error.issues[0].message });
+				if (!linked) return proposeCharge(scope, input.data);
+				if (scope.kind !== "member") return Err({ message: "Revisa la cuenta antes de enviar." });
+				return proposeBillCharge({
+					...linked.target,
+					charge: input.data,
+					departureId: scope.departureId,
+				});
+			},
 			() => {
 				setRequest({ body: "", key: "" });
 				guard.discard();
@@ -102,11 +138,12 @@ export function ChargeDialog({ charges, draft, onClose, scope, ...context }: Cha
 
 	const form = {
 		...context,
+		bill: linked,
 		correcting,
 		error: error?.message ?? null,
 		guard,
 		onSend: send,
-		original: latest ? describeOriginal(latest) : null,
+		original,
 		pending,
 	};
 	return (

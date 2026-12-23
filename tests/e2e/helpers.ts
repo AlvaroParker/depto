@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
 
 export async function signIn(page: Page, username = "alvaro", passwordOverride?: string) {
 	const password = passwordOverride ?? process.env.E2E_PASSWORD;
@@ -8,6 +8,56 @@ export async function signIn(page: Page, username = "alvaro", passwordOverride?:
 	await page.getByLabel("Contraseña").fill(password);
 	await page.getByRole("button", { name: "Ingresar" }).click();
 	await page.waitForURL("/");
+}
+
+/** Joins the household that `admin` runs with a new account, already signed in. */
+export async function joinHousehold(browser: Browser, admin: Page, name: string) {
+	const password = process.env.E2E_PASSWORD!;
+	const displayName = uniqueName(name);
+	const username = `salida-${crypto.randomUUID().slice(0, 12)}`;
+	const { invitation } = (await (
+		await admin.request.post("/api/admin/invitations", { data: { role: "member" } })
+	).json()) as { invitation: { token: string } };
+	const context = await browser.newContext({
+		reducedMotion: "reduce",
+		viewport: admin.viewportSize(),
+	});
+	const page = await context.newPage();
+	const registered = await page.request.post("/api/invitations/register", {
+		data: {
+			displayName,
+			email: `${username}@example.com`,
+			password,
+			passwordConfirmation: password,
+			token: invitation.token,
+			username,
+		},
+	});
+	expect(registered.ok()).toBe(true);
+	await signIn(page, username, password);
+	const { participants } = (await (await admin.request.get("/api/participants")).json()) as {
+		participants: { id: string; name: string }[];
+	};
+	return {
+		context,
+		displayName,
+		householdId: (await registered.json()).household.householdId as string,
+		page,
+		participantId: participants.find((participant) => participant.name === displayName)!.id,
+	};
+}
+
+export async function leaveHousehold(page: Page) {
+	await page.goto("/households");
+	await page.getByRole("button", { name: /^Salir de / }).click();
+	await page
+		.getByRole("dialog", { name: "Salir de la casa" })
+		.getByRole("button", { name: "Salir de la casa" })
+		.click();
+	await page.getByRole("link", { name: /Sin acceso desde el/ }).click();
+	await expect(
+		page.getByRole("heading", { level: 1, name: /Lo que te quedó pendiente/ }),
+	).toBeVisible();
 }
 
 /** The browser's own buttons. `page.goBack()` would wait forever for a navigation that is refused. */

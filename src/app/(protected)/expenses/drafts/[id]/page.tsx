@@ -3,12 +3,14 @@ import { FileX2, Pencil } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { DraftActions } from "@/components/expenses/draft-actions";
+import { DraftBillNote } from "@/components/expenses/draft-bill-note";
 import { draftEditedLabel, UNNAMED_DRAFT } from "@/components/expenses/draft-labels";
 import { DraftVisibilityBadge } from "@/components/expenses/draft-list";
 import { DraftSummary } from "@/components/expenses/draft-summary";
 import { ExpenseKindIcon } from "@/components/expenses/expense-kind-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requireHouseholdPage } from "@/lib/auth/page";
+import { findDraftBill } from "@/lib/db/bill-links";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findExpenseById } from "@/lib/db/expenses";
@@ -71,8 +73,11 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 			</main>
 		);
 
-	const review = await reviewExpenseDraft(draft, actor.householdId);
-	if ("kind" in review) throw new Error("Could not review expense draft.");
+	const [review, bill] = await Promise.all([
+		reviewExpenseDraft(draft, actor.householdId),
+		findDraftBill(actor.householdId, draft.id),
+	]);
+	if ("kind" in review || bill.err) throw new Error("Could not review expense draft.");
 	const { content } = draft;
 	const kind = expenseKinds.val.find((candidate) => candidate.id === content.kindId);
 	const names = participantNames([...draft.participants, ...members.val]);
@@ -127,6 +132,7 @@ export default async function ExpenseDraftPage({ params }: { params: Promise<{ i
 					{draftEditedLabel(draft)}. Aún no afecta saldos ni pagos.
 				</p>
 			</div>
+			{bill.val ? <DraftBillNote amountMinor={content.amountMinor} bill={bill.val} /> : null}
 
 			<div className="mt-9 grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1fr)_20rem]">
 				<DraftSummary draft={draft} names={names} review={review} />

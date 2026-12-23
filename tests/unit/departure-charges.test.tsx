@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Charges } from "@/components/departures/charges";
 import type { AccountPerson, DepartureCharge } from "@/lib/types/departure";
+import type { DepartureBill } from "@/lib/types/household-bills";
 
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
@@ -72,8 +73,9 @@ describe("bills and adjustments of a departure", () => {
 		vi.unstubAllGlobals();
 	});
 
-	const page = (charges: DepartureCharge[] = [], people = everyone) => (
+	const page = (charges: DepartureCharge[] = [], people = everyone, bill?: DepartureBill) => (
 		<Charges
+			bill={bill}
 			charges={charges}
 			defaultOthers={["alvaro", "camila"]}
 			departure={{ departureOn: "2026-12-18", id: "salida" }}
@@ -97,6 +99,48 @@ describe("bills and adjustments of a departure", () => {
 		await write(user, "Total de la cuenta", "31.000");
 		return user;
 	}
+
+	it("keeps an edited bill attached to the reviewed month and stops when the link changes", async () => {
+		const bill: DepartureBill = {
+			actualAmountMinor: 31_000,
+			chargeId: null,
+			creditorId: "camila",
+			divisionName: null,
+			expenseOn: "2026-12-31",
+			kindId: "kind-other",
+			label: "Luz",
+			others: everyone.slice(0, 2),
+			periodEnd: "2026-12-31",
+			periodStart: "2026-12-01",
+			target: { ruleId: "electricidad", month: "2026-12", revision: "r1" },
+		};
+		const user = userEvent.setup();
+		const { rerender } = render(page([], everyone, bill));
+		await user.selectOptions(field("¿Quién la pagó?"), "alvaro");
+		fetcher.mockImplementationOnce(async () =>
+			answer(409, { code: "DEPARTURE_CHANGED", message: "Revisa la cuenta." }),
+		);
+		await user.click(button("Enviar propuesta"));
+		await waitFor(() => expect(refresh).toHaveBeenCalled());
+		expect(fetcher.mock.lastCall![0]).toBe("/api/household-bills/departure");
+		expect(sent()).toMatchObject({
+			...bill.target,
+			departureId: "salida",
+			charge: { creditorId: "alvaro", kind: "bill", totalMinor: 31_000 },
+		});
+		for (const current of [
+			{ ...bill, target: { ...bill.target, revision: "r2" }, actualAmountMinor: 41_000 },
+			{ ...bill, chargeId: "otra" },
+			undefined,
+		]) {
+			rerender(page([], everyone, current));
+			expect(screen.getByRole("dialog")).toHaveTextContent("La cuenta cambió");
+			expect(field("¿Quién la pagó?")).toHaveValue("alvaro");
+			expect(field("Total de la cuenta")).toHaveValue("31.000");
+			expect(button("Enviar propuesta")).toBeDisabled();
+		}
+		expect(fetcher).toHaveBeenCalledTimes(1);
+	});
 
 	it("notes a bill that has not arrived without the amounts or the payer written before", async () => {
 		const user = await openBill();

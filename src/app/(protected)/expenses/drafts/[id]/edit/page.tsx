@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { DraftBillNote } from "@/components/expenses/draft-bill-note";
 import { DraftEditor } from "@/components/expenses/draft-form";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { FORM_COLUMN } from "@/lib/const/layout";
+import { findDraftBill } from "@/lib/db/bill-links";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { listExpenseKinds } from "@/lib/db/expense-kinds";
 import { findActiveParticipants } from "@/lib/db/participants";
@@ -18,13 +20,15 @@ export default async function EditExpenseDraftPage({
 	params: Promise<{ id: string }>;
 }) {
 	const { actor } = await requireHouseholdPage();
-	const [found, participants, expenseKinds, presets] = await Promise.all([
-		findExpenseDraft(actor, (await params).id),
+	const { id } = await params;
+	const [found, bill, participants, expenseKinds, presets] = await Promise.all([
+		findExpenseDraft(actor, id),
+		findDraftBill(actor.householdId, id),
 		findActiveParticipants(actor.householdId),
 		listExpenseKinds(actor.householdId),
 		readPresetCatalog(actor),
 	]);
-	if (found.err || participants.err || expenseKinds.err)
+	if (found.err || bill.err || participants.err || expenseKinds.err)
 		throw new Error("Could not load draft editor.");
 	if (!found.val) notFound();
 	const { draft } = found.val;
@@ -38,6 +42,9 @@ export default async function EditExpenseDraftPage({
 				>
 					← Volver al borrador
 				</Link>
+				{bill.val ? (
+					<DraftBillNote amountMinor={draft.content.amountMinor} bill={bill.val} />
+				) : null}
 			</div>
 			<DraftEditor
 				draft={draft}

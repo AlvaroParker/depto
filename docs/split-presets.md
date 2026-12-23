@@ -24,6 +24,10 @@ Si aplicas una división a una cuenta abierta, el reparto pasa a montos manuales
 persona deja de poder ajustar su propia parte. Si desactivas una regla recurrente, puedes
 seguir usando la división. Al editarla, selecciona otra regla o **Ninguna**.
 
+Las [cuentas del mes](household-bills.md) de una regla proponen la división que la tiene como criterio.
+Cada cuenta guarda una copia con la primera acción, así que cambiar o eliminar la división solo
+afecta a las cuentas que nadie ha tocado.
+
 La exportación de la casa incluye las divisiones actuales en `divisiones.csv` y en
 `datos.json`. La copia personal conserva el reparto de los gastos sin incluir estas
 preferencias de la casa.

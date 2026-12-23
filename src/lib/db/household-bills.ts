@@ -119,7 +119,7 @@ async function loadMonth(householdId: string, month: string, db: D1Database) {
  d.visibility AS draftVisibility,a.id AS draftAuthorId,a.name AS draftAuthor,
  c.total_minor AS chargeMinor,c.departure_id AS departureId,l.participant_id AS departingId,
  CASE WHEN c.id IS NULL THEN NULL
-  WHEN l.cancelled_at IS NOT NULL OR c.departure_on<>l.departure_on THEN 'outdated'
+  WHEN l.cancelled_at IS NOT NULL OR c.departure_version<>l.version THEN 'outdated'
   WHEN c.total_minor IS NULL THEN 'expected' ELSE 'proposed' END AS chargeState,
  (SELECT count(*) FROM departure_charge_parts s WHERE s.charge_id=c.id AND s.agreed_at IS NULL) AS chargePending
  FROM household_bills b LEFT JOIN expenses e ON e.id=b.expense_id AND e.household_id=b.household_id AND e.deleted_at IS NULL
