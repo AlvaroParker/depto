@@ -318,7 +318,7 @@ function Plan({ context }: { context: Context }) {
 											intro={
 												path.shareIds.length === 1
 													? `De esta transferencia, ${money(path.amountMinor)} se aplicarían a la siguiente deuda.`
-													: `Un solo pago de ${money(path.amountMinor)} reduciría cada una de estas deudas.`
+													: `De esta transferencia, ${money(path.amountMinor)} reducirían cada una de estas deudas.`
 											}
 											key={index}
 											path={path}

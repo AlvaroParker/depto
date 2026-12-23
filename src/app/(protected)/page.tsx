@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { CalendarDays } from "lucide-react";
 import { cookies } from "next/headers";
 import { EmailReminder } from "@/components/dashboard/email-reminder";
@@ -79,7 +80,11 @@ export default async function DashboardPage() {
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
 	if (unapplied.err) throw new Error("Could not load payments.");
 	return (
-		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11"
+		>
 			<div className="mx-auto max-w-6xl">
 				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 					Tu resumen
@@ -99,13 +104,13 @@ export default async function DashboardPage() {
 						>
 							<CalendarDays aria-hidden size={17} /> Estado de cuenta
 						</Link>
-						{/* A removed membership can switch the selected household. Resolve the shell again too. */}
-						<a
+						<Link
 							href="/settlements"
+							prefetch={false}
 							className="text-accent-strong decoration-line-strong hover:decoration-accent inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
 						>
 							Simplificar deudas
-						</a>
+						</Link>
 					</div>
 				</div>
 				{firstMembers?.ok && firstMembers.val.length === 1 ? (
@@ -157,6 +162,6 @@ export default async function DashboardPage() {
 					participantId={dashboard.participantId}
 				/>
 			</div>
-		</main>
+		</HouseholdMain>
 	);
 }

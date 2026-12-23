@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { SettlementSimulationView } from "@/components/settlements/settlement-simulation";
 import { StatementContents } from "@/components/statements/statement-position";
 import { requireHouseholdPage } from "@/lib/auth/page";
@@ -15,7 +16,11 @@ export default async function SettlementsPage() {
 	if (result.err) throw new Error("Could not load settlement simulation.");
 	if (!result.val) redirect("/households");
 	return (
-		<main className="mx-auto max-w-3xl px-4 pt-3 pb-10 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10 max-lg:[&_a]:scroll-mb-28 max-lg:[&_summary]:scroll-mb-28">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="mx-auto max-w-3xl px-4 pt-3 pb-10 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10 max-lg:[&_a]:scroll-mb-28 max-lg:[&_summary]:scroll-mb-28"
+		>
 			<Link
 				className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2"
 				href="/"
@@ -33,6 +38,6 @@ export default async function SettlementsPage() {
 			<StatementContents label="Detalle de la simulación">
 				<SettlementSimulationView simulation={result.val} viewerId={actor.participantId} />
 			</StatementContents>
-		</main>
+		</HouseholdMain>
 	);
 }
