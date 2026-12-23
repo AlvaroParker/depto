@@ -12,7 +12,8 @@ vi.mock("@/lib/db/bindings", () => ({
 
 import { paymentReview } from "@/lib/const/payment-proofs";
 import { createExpense, softDeleteExpense } from "@/lib/db/expenses";
-import { findAgreement, listAgreements } from "@/lib/db/settlements";
+import { findAgreement } from "@/lib/db/settlements";
+import { getSettlementSimulation } from "@/lib/db/settlement-simulation";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { releaseAllocation } from "@/lib/db/transfers";
 import { resolveActorShare, setActorPaymentStatus } from "@/lib/services/reimbursements";
@@ -216,7 +217,7 @@ describe("debt offsets", () => {
 		const detail = (await findAgreement(ALVARO, "offset")).unwrap()!;
 		expect(detail.lines.map((line) => line.shareId)).toEqual(shareIds());
 		expect(detail.participants.every((p) => p.agreedAt)).toBe(true);
-		expect((await listAgreements(CAMILA)).unwrap()).toMatchObject([
+		expect((await getSettlementSimulation(CAMILA)).unwrap()?.agreements).toMatchObject([
 			{ id: "offset", amountMinor: 2000 },
 		]);
 		expect(

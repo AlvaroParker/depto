@@ -56,17 +56,13 @@ const agreements = `SELECT a.id, a.kind, a.reverses_id AS reversesId, a.proposed
 	(SELECT reason FROM settlement_blockers WHERE settlement_id=a.id LIMIT 1) AS blocker
 	${visible}`;
 
-export function listAgreements(actor: MemberActor, db = getDatabase()) {
-	return safeDbCall(async () => {
-		const rows = await db
-			.prepare(
-				`${agreements}
+export function agreementsStatement(db: D1Database, actor: MemberActor) {
+	return db
+		.prepare(
+			`${agreements}
 			ORDER BY (a.closed_at IS NULL AND a.applied_at IS NULL) DESC, a.proposed_at DESC,a.id`,
-			)
-			.bind(actor.householdId, actor.participantId, actor.userId)
-			.all<Agreement>();
-		return rows.results;
-	});
+		)
+		.bind(actor.householdId, actor.participantId, actor.userId);
 }
 
 /** Read the terms as signed, regardless of later changes to a released purchase. */
