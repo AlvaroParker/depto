@@ -3,21 +3,15 @@
 import Link from "next/link";
 import { ExternalLink, Paperclip } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
-import type {
-	BillCandidates,
-	BillChange,
-	BillInbox,
-	MonthlyBill,
-} from "@/lib/types/household-bills";
+import type { BillCandidates, BillChange, MonthlyBill } from "@/lib/types/household-bills";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
-import { participantName } from "@/lib/types/household-bills";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import {
 	BillChargeDetail,
@@ -29,17 +23,26 @@ import {
 
 const path = "/api/household-bills";
 
+const pageButton = "aria-disabled:cursor-not-allowed aria-disabled:opacity-55";
+
 function Candidates({
 	bill,
+	names,
 	link,
 }: {
 	bill: MonthlyBill;
+	names: ReadonlyMap<string, string>;
 	link: (id: string, version: number) => void;
 }) {
-	const [month, setMonth] = useState(bill.paidOn?.slice(0, 7) ?? bill.month);
-	const [page, setPage] = useState(1);
-	const [result, setResult] = useState<BillCandidates | null>(null);
+	const [query, setQuery] = useState({ month: bill.paidOn?.slice(0, 7) ?? bill.month, page: 1 });
+	const [attempt, setAttempt] = useState(0);
+	const [loaded, setLoaded] = useState<{
+		month: string;
+		page: number;
+		result: BillCandidates;
+	} | null>(null);
 	const [error, setError] = useState("");
+	const { month, page } = query;
 	useEffect(() => {
 		const controller = new AbortController();
 		const params = new URLSearchParams({
@@ -52,22 +55,25 @@ function Candidates({
 			(response) => {
 				if (controller.signal.aborted) return;
 				if (response.err) setError(response.val.message);
-				else setResult(response.val);
+				else setLoaded({ month, page, result: response.val });
 			},
 		);
 		return () => controller.abort();
-	}, [month, page, bill.month, bill.ruleId]);
+	}, [month, page, attempt, bill.month, bill.ruleId]);
+	// The previous page stays in place while the next one loads, so the pagination buttons
+	// and keyboard focus keep their place, and a failure can still go back or retry.
+	const ready = loaded?.month === month && loaded.page === page ? loaded.result : null;
+	const loading = !error && !ready;
+	const shown = error ? null : (ready ?? loaded?.result);
 	function move(value: string, nextPage: number) {
-		if (!value || (month === value && page === nextPage)) return;
-		setResult(null);
+		if (!value || nextPage < 1 || (month === value && page === nextPage)) return;
 		setError("");
-		setMonth(value);
-		setPage(nextPage);
+		setQuery({ month: value, page: nextPage });
 	}
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const expenseId = new FormData(event.currentTarget).get("expense");
-		const selected = result?.expenses.find((e) => e.id === expenseId);
+		const selected = ready?.expenses.find((e) => e.id === expenseId);
 		if (selected) link(selected.id, selected.version);
 	}
 	return (
@@ -84,18 +90,42 @@ function Candidates({
 			<p className="text-ink-muted">
 				Elige el gasto que corresponde a esta cuenta. Puede ser de otro mes.
 			</p>
-			{error ? (
-				<p className="text-danger" role="alert">
-					{error}
+			<div aria-busy={loading} className="grid min-w-0 gap-3">
+				<p role="status">
+					{loading
+						? "Buscando gastos…"
+						: ready && !ready.expenses.length
+							? page > 1
+								? "No quedan gastos en esta página."
+								: "No hay gastos en ese mes."
+							: ready && (page > 1 || ready.more)
+								? "Página " + page
+								: ""}
 				</p>
-			) : !result ? (
-				<p role="status">Buscando gastos…</p>
-			) : result.expenses.length === 0 ? (
-				<p>No hay gastos en ese mes.</p>
-			) : (
-				<>
-					<fieldset aria-label="Gastos disponibles" className="divide-line min-w-0 divide-y">
-						{result.expenses.map((e) => (
+				{error && (
+					<div className="grid gap-2">
+						<p className="text-danger" role="alert">
+							{error}
+						</p>
+						<Button
+							variant="secondary"
+							className="justify-self-start"
+							onClick={() => {
+								setError("");
+								setAttempt((n) => n + 1);
+							}}
+						>
+							Reintentar
+						</Button>
+					</div>
+				)}
+				{shown && shown.expenses.length > 0 && (
+					<fieldset
+						aria-label="Gastos disponibles"
+						className={"divide-line min-w-0 divide-y" + (ready ? "" : " opacity-55")}
+						disabled={!ready}
+					>
+						{shown.expenses.map((e) => (
 							<label key={e.id} className="flex items-center gap-3 py-3">
 								<input
 									type="radio"
@@ -110,7 +140,7 @@ function Candidates({
 										{e.name} · {formatMoney(e.amountMinor, e.currency)}
 									</span>
 									<span className="text-ink-muted">
-										{formatExpenseDate(e.expenseDate)} · {e.payer}
+										{formatExpenseDate(e.expenseDate)} · {names.get(e.payerId) ?? e.payer}
 									</span>
 									{e.linked ? (
 										<span>Ya vinculado</span>
@@ -131,56 +161,98 @@ function Candidates({
 							</label>
 						))}
 					</fieldset>
-					{(page > 1 || result.more) && (
-						<div className="flex flex-wrap gap-2">
-							<Button
-								variant="secondary"
-								disabled={page === 1}
-								onClick={() => move(month, page - 1)}
-							>
-								Anterior
-							</Button>
-							<Button
-								variant="secondary"
-								disabled={!result.more}
-								onClick={() => move(month, page + 1)}
-							>
-								Siguiente
-							</Button>
-						</div>
-					)}
+				)}
+				{(page > 1 || loaded?.result.more) && (
+					// aria-disabled keeps a focused button focused when its page has no neighbour.
+					<div className="flex flex-wrap gap-2">
+						<Button
+							variant="secondary"
+							className={pageButton}
+							aria-disabled={page === 1}
+							onClick={() => move(month, page - 1)}
+						>
+							Anterior
+						</Button>
+						<Button
+							variant="secondary"
+							className={pageButton}
+							aria-disabled={!ready?.more}
+							onClick={() => {
+								if (ready?.more) move(month, page + 1);
+							}}
+						>
+							Siguiente
+						</Button>
+					</div>
+				)}
+				{ready && ready.expenses.length > 0 && (
 					<Button
 						type="submit"
-						disabled={result.expenses.every((e) => e.linked || e.currency !== "CLP")}
+						disabled={ready.expenses.every((e) => e.linked || e.currency !== "CLP")}
 					>
 						Vincular gasto
 					</Button>
-				</>
-			)}
+				)}
+			</div>
 		</form>
 	);
 }
 
 export function BillDetail({
-	bill,
-	inbox,
+	opened,
+	latest,
+	names,
 	today,
 	viewerId,
 	close,
 	saved,
 }: {
-	bill: MonthlyBill;
-	inbox: BillInbox;
+	/** The bill as the person opened it. Every write names this revision. */
+	opened: MonthlyBill;
+	/** The same bill in the newest page data, or null when the month no longer has it. */
+	latest: MonthlyBill | null;
+	names: ReadonlyMap<string, string>;
 	today: string;
 	viewerId: string;
 	close: () => void;
 	saved: (message: string) => void;
 }) {
 	const router = useRouter();
+	const [pinned, setPinned] = useState(opened);
+	// Reimbursements and expense links can change without a new revision. Show them, but
+	// keep the opened bill, its edits and selections once someone else changes the bill.
+	const bill = latest && latest.revision === pinned.revision ? latest : pinned;
+	const changed = bill !== latest;
+	const [generation, setGeneration] = useState(0);
 	const [file, setFile] = useState<File | null>(null);
 	const [matching, setMatching] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const footerRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (generation) headingRef.current?.focus();
+	}, [generation]);
+	function reload() {
+		if (!latest) return close();
+		setPinned(latest);
+		setFile(null);
+		setMatching(false);
+		setError("");
+		setGeneration((n) => n + 1);
+	}
+	function failed(message: string, status?: number) {
+		setError(message);
+		setBusy(false);
+		// Show the other person's change instead of asking for a manual reload.
+		if (status === 409) router.refresh();
+	}
+	/** Work begun on an older revision must not be saved under the new one. */
+	function blocked() {
+		if (!changed) return false;
+		footerRef.current?.querySelector<HTMLButtonElement>("[data-bill-recover]")?.focus();
+		return true;
+	}
 	const {
 		month,
 		ruleId,
@@ -194,22 +266,18 @@ export function BillDetail({
 	const ref = { month, ruleId, revision };
 	const fileUrl = path + "/invoice?" + new URLSearchParams(ref);
 	async function save(url: string, init: RequestInit, message: string) {
-		if (busy) return;
+		if (busy || blocked()) return;
 		setBusy(true);
 		setError("");
 		const response = await apiRequest(url, init);
-		if (response.err) {
-			setError(response.val.message);
-			setBusy(false);
-			return;
-		}
+		if (response.err) return failed(response.val.message, response.val.httpStatus);
 		saved(message);
 	}
 	function change(input: BillChange, message: string) {
 		return save(path, { method: "PATCH", body: JSON.stringify(input) }, message);
 	}
 	async function prepare() {
-		if (busy) return;
+		if (busy || blocked()) return;
 		setBusy(true);
 		setError("");
 		const response = await apiRequest<{ draftId: string }>(path + "/draft", {
@@ -217,8 +285,7 @@ export function BillDetail({
 			body: JSON.stringify(ref),
 		});
 		if (response.ok) return router.push(expenseDraftPath(response.val.draftId) + "/edit");
-		setError(response.val.message);
-		setBusy(false);
+		failed(response.val.message, response.val.httpStatus);
 	}
 	function receive(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -271,12 +338,17 @@ export function BillDetail({
 			<fieldset
 				className="divide-line grid min-w-0 divide-y text-sm leading-6 [overflow-wrap:anywhere]"
 				disabled={busy}
+				key={generation}
 			>
 				<div className="pb-4">
-					<h3 className="text-xl font-semibold">{bill.label}</h3>
+					<h3 className="text-xl font-semibold" ref={headingRef} tabIndex={-1}>
+						{bill.label}
+					</h3>
 					{bill.providerName && <p>{bill.providerName}</p>}
 					{bill.customerReference && <p>N.º de cliente · {bill.customerReference}</p>}
-					{bill.responsibleId && <p>Responsable · {participantName(inbox, bill.responsibleId)}</p>}
+					{bill.responsibleId && (
+						<p>Responsable · {names.get(bill.responsibleId) ?? "Integrante (ya salió)"}</p>
+					)}
 					{bill.paymentUrl && (
 						<a
 							className={textLink}
@@ -422,7 +494,8 @@ export function BillDetail({
 								{expense.name} · {formatMoney(expense.amountMinor, expense.currency)}
 							</Link>
 							<p>
-								{formatExpenseDate(expense.expenseDate)} · Pagó {expense.payer}
+								{formatExpenseDate(expense.expenseDate)} · Pagó{" "}
+								{names.get(expense.payerId) ?? expense.payer}
 							</p>
 							{expense.changed && (
 								<p className="text-pending-strong">
@@ -464,13 +537,14 @@ export function BillDetail({
 					) : bill.draft ? (
 						<BillDraftDetail
 							bill={bill}
+							names={names}
 							release={() => change({ ...ref, action: "unlink" }, "Borrador separado.")}
 							viewerId={viewerId}
 						/>
 					) : bill.charge ? (
-						<BillChargeDetail bill={bill} inbox={inbox} />
+						<BillChargeDetail bill={bill} names={names} />
 					) : (
-						<BillProposalDetail bill={bill} inbox={inbox} prepare={prepare} />
+						<BillProposalDetail bill={bill} names={names} prepare={prepare} />
 					)}
 					{bill.draft || bill.charge ? null : expense || bill.deletedExpenseId ? (
 						<details>
@@ -494,6 +568,7 @@ export function BillDetail({
 							{matching && (
 								<Candidates
 									bill={bill}
+									names={names}
 									link={(expenseId, version) =>
 										change({ ...ref, action: "link", expenseId, version }, "Gasto vinculado.")
 									}
@@ -503,17 +578,38 @@ export function BillDetail({
 					)}
 				</section>
 			</fieldset>
-			{(busy || error) && (
-				<div className="bg-paper sticky bottom-0 py-3 text-sm">
-					{busy ? (
-						<p role="status">Guardando…</p>
-					) : (
-						<p role="alert" className="text-danger">
-							{error}
-						</p>
-					)}
-				</div>
-			)}
+			<div
+				ref={footerRef}
+				className={
+					"bg-paper sticky bottom-0 grid gap-2 text-sm" + (busy || error || changed ? " py-3" : "")
+				}
+			>
+				<p role="status" className={changed && !busy ? "text-pending-strong" : undefined}>
+					{busy
+						? "Guardando…"
+						: !changed
+							? ""
+							: latest
+								? "Alguien cambió esta cuenta. Lo que no guardaste no se aplicará a la versión nueva."
+								: "Esta cuenta ya no está en este mes."}
+				</p>
+				{!busy && error && (
+					<p role="alert" className="text-danger">
+						{error}
+					</p>
+				)}
+				{changed && (
+					<Button
+						variant="secondary"
+						className="justify-self-start"
+						disabled={busy}
+						onClick={reload}
+						data-bill-recover
+					>
+						{latest ? "Ver la versión actual" : "Cerrar"}
+					</Button>
+				)}
+			</div>
 		</Dialog>
 	);
 }

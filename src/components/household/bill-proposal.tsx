@@ -1,12 +1,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
-import {
-	type BillDeparture,
-	type BillInbox,
-	type MonthlyBill,
-	participantName,
-} from "@/lib/types/household-bills";
+import { type BillDeparture, type MonthlyBill } from "@/lib/types/household-bills";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 
 export const textLink =
@@ -15,7 +10,7 @@ export const disclosure = "cursor-pointer py-3 font-semibold hover:underline und
 
 interface BillRouteProps {
 	bill: MonthlyBill;
-	inbox: BillInbox;
+	names: ReadonlyMap<string, string>;
 }
 
 /** The page of a departure, ready to prorate this bill there. */
@@ -27,7 +22,7 @@ function departureHref({ month, ruleId }: MonthlyBill, departureId: string) {
 /** How the bill would be divided, and the two ways of turning it into an expense. */
 export function BillProposalDetail({
 	bill,
-	inbox,
+	names,
 	prepare,
 }: BillRouteProps & { prepare: () => void }) {
 	const { actualAmountMinor, departures, division, proposal } = bill;
@@ -40,11 +35,10 @@ export function BillProposalDetail({
 	const others = offered.filter((d) => !included.includes(d));
 	const departureLink = ({ departureOn, id, participantId }: BillDeparture) => (
 		<p key={id}>
-			El último día de {participantName(inbox, participantId)} es el{" "}
-			{formatExpenseDate(departureOn)}.{" "}
+			El último día de {names.get(participantId)} es el {formatExpenseDate(departureOn)}.{" "}
 			<Link className={textLink} href={departureHref(bill, id)}>
 				{ready ? "Repartir por días" : "Anotar como cuenta por llegar"} en la salida de{" "}
-				{inbox.participants.find((p) => p.id === participantId)?.name}
+				{names.get(participantId)}
 			</Link>
 		</p>
 	);
@@ -65,7 +59,7 @@ export function BillProposalDetail({
 				<ul className="my-1">
 					{shares.map(({ participantId, shareAmountMinor }) => (
 						<li className="flex items-baseline justify-between gap-4" key={participantId}>
-							<span className="min-w-0">{participantName(inbox, participantId)}</span>
+							<span className="min-w-0">{names.get(participantId)}</span>
 							<span className="shrink-0 font-semibold whitespace-nowrap">
 								{formatMoney(shareAmountMinor)}
 							</span>
@@ -73,7 +67,7 @@ export function BillProposalDetail({
 					))}
 				</ul>
 			) : (
-				<p>{participantIds.map((id) => participantName(inbox, id)).join(", ")}</p>
+				<p>{participantIds.map((id) => names.get(id) ?? "Integrante").join(", ")}</p>
 			)}
 			{problem && (
 				<p className="text-pending-strong">
@@ -114,16 +108,17 @@ export function BillProposalDetail({
 /** Someone is already preparing the expense, so nobody else has to. */
 export function BillDraftDetail({
 	bill,
+	names,
 	release,
 	viewerId,
-}: Pick<BillRouteProps, "bill"> & { release: () => void; viewerId: string }) {
+}: BillRouteProps & { release: () => void; viewerId: string }) {
 	const draft = bill.draft!;
 	const own = draft.createdBy.id === viewerId;
 	return (
 		<>
 			<p>
-				{own ? "Estás" : `${draft.createdBy.name} está`} preparando el gasto en un borrador. Se
-				vinculará a esta cuenta al publicarlo.
+				{own ? "Estás" : `${names.get(draft.createdBy.id) ?? draft.createdBy.name} está`} preparando
+				el gasto en un borrador. Se vinculará a esta cuenta al publicarlo.
 			</p>
 			{own || draft.visibility === "household" ? (
 				<Link className={textLink} href={`${expenseDraftPath(draft.id)}${own ? "/edit" : ""}`}>
@@ -147,7 +142,7 @@ export function BillDraftDetail({
 }
 
 /** People are agreeing on the bill in a departure. The agreement creates the expense. */
-export function BillChargeDetail({ bill, inbox }: BillRouteProps) {
+export function BillChargeDetail({ bill, names }: BillRouteProps) {
 	const { departureId, departingId, pendingCount, state, totalMinor } = bill.charge!;
 	const { actualAmountMinor } = bill;
 	const different = totalMinor !== null && totalMinor !== actualAmountMinor;
@@ -178,7 +173,7 @@ export function BillChargeDetail({ bill, inbox }: BillRouteProps) {
 				gasto, retiren primero la propuesta.
 			</p>
 			<Link className={textLink} href={departureHref(bill, departureId)}>
-				Ver la salida de {participantName(inbox, departingId)}
+				Ver la salida de {names.get(departingId)}
 			</Link>
 		</>
 	);

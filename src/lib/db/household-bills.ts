@@ -63,6 +63,7 @@ interface SavedRow {
 	amountMinor: number;
 	currency: string;
 	payer: string;
+	payerId: string;
 	changed: number;
 	reimbursedMinor: number;
 	settledMinor: number;
@@ -70,7 +71,7 @@ interface SavedRow {
 }
 
 const expenseFields = `e.name,e.expense_date AS expenseDate,e.amount_minor AS amountMinor,e.currency,
- p.name AS payer,e.version`;
+ p.name AS payer,p.id AS payerId,e.version`;
 
 // Payments and proofs raise the version of an expense too. Only these entries correct what it says.
 const correctedSql = `EXISTS (SELECT 1 FROM expense_history h
@@ -275,6 +276,7 @@ async function loadMonth(householdId: string, month: string, db: D1Database) {
 							amountMinor: b.amountMinor,
 							currency: b.currency,
 							payer: b.payer,
+							payerId: b.payerId,
 							version: b.version,
 							changed: Boolean(b.changed),
 							remainingMinor: b.remainingMinor,

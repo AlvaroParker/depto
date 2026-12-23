@@ -18,11 +18,14 @@ export interface RuleSettings {
 
 export function BillRules({
 	inbox,
+	names,
 	settings,
 	saved,
 	close,
 }: {
 	inbox: BillInbox;
+	/** Labels that tell namesakes apart. */
+	names: ReadonlyMap<string, string>;
 	settings: RuleSettings;
 	saved: (message: string) => void;
 	close: () => void;
@@ -40,7 +43,20 @@ export function BillRules({
 	}, [router]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	const [generation, setGeneration] = useState(0);
+	// The form keeps the version it was opened with, and saves compare its `updatedAt`.
 	const rule = selection === "new" ? null : selection;
+	const latest = rule && (inbox.rules.find((r) => r.id === rule.id) ?? null);
+	const changed = rule !== null && latest?.updatedAt !== rule.updatedAt;
+	useEffect(() => {
+		// The recovery button leaves with the old version. Continue at the top of the form.
+		if (generation) document.getElementById("label")?.focus();
+	}, [generation]);
+	function reload() {
+		setSelection(latest);
+		setError("");
+		setGeneration((n) => n + 1);
+	}
 	const members = inbox.participants.filter((p) => p.active);
 	const inactive =
 		rule &&
@@ -50,6 +66,10 @@ export function BillRules({
 	const archived = rule?.providerId && !settings.providers.some((p) => p.id === rule.providerId);
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (changed) {
+			event.currentTarget.querySelector<HTMLButtonElement>("[data-rule-recover]")?.focus();
+			return;
+		}
 		const data = new FormData(event.currentTarget);
 		const value = (name: string) => String(data.get(name) ?? "").trim() || undefined;
 		const label = value("label");
@@ -85,6 +105,8 @@ export function BillRules({
 		if (response.err) {
 			setBusy(false);
 			setError(response.val.message);
+			// Bring in the other change, so the form can offer its current version.
+			if (response.val.httpStatus === 409) router.refresh();
 			return;
 		}
 		saved(result.data.enabled ? "Regla guardada." : "Regla pausada.");
@@ -127,7 +149,7 @@ export function BillRules({
 				if (!busy) close();
 			}}
 		>
-			<form onSubmit={submit}>
+			<form onSubmit={submit} key={generation}>
 				<fieldset className="grid min-w-0 gap-4" disabled={busy}>
 					{inactive && (
 						<p className="text-pending-strong text-sm">
@@ -234,7 +256,7 @@ export function BillRules({
 							<option value="">Sin asignar</option>
 							{members.map((m) => (
 								<option key={m.id} value={m.id}>
-									{m.name}
+									{names.get(m.id)}
 								</option>
 							))}
 						</SelectField>
@@ -259,7 +281,7 @@ export function BillRules({
 									value={m.id}
 									defaultChecked={!rule || rule.participantIds.includes(m.id)}
 								/>
-								{m.name}
+								{names.get(m.id)}
 							</label>
 						))}
 					</fieldset>
@@ -308,7 +330,7 @@ export function BillRules({
 								<option value="">Cualquier integrante</option>
 								{members.map((m) => (
 									<option key={m.id} value={m.id}>
-										{m.name}
+										{names.get(m.id)}
 									</option>
 								))}
 							</SelectField>
@@ -327,9 +349,26 @@ export function BillRules({
 						Los cambios se aplican a los meses sin movimientos. Se conservan las cuentas que ya
 						gestionaste.
 					</p>
-					<p role="alert" className="text-danger min-h-10 text-sm">
-						{error}
-					</p>
+					<div className="grid min-h-10 text-sm">
+						<p role="status" className="text-pending-strong">
+							{changed
+								? "Alguien cambió esta regla. Lo que no guardaste no se aplicará a la versión nueva."
+								: ""}
+						</p>
+						<p role="alert" className="text-danger">
+							{error}
+						</p>
+						{changed && (
+							<Button
+								variant="secondary"
+								className="mt-2 justify-self-start"
+								onClick={reload}
+								data-rule-recover
+							>
+								{latest ? "Ver la versión actual" : "Volver a las reglas"}
+							</Button>
+						)}
+					</div>
 					<Button type="submit">{busy ? "Guardando…" : "Guardar regla"}</Button>
 				</fieldset>
 			</form>

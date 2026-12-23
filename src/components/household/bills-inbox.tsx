@@ -17,8 +17,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { participantName, type BillInbox, type MonthlyBill } from "@/lib/types/household-bills";
+import type { BillInbox, MonthlyBill } from "@/lib/types/household-bills";
 import { formatExpenseDate, formatMoney, formatMonth } from "@/lib/util/format";
+import { participantNames, withoutDepartureNote } from "@/lib/util/participant-names";
 import { BillDetail } from "./bill-detail";
 import { BillRules, type RuleSettings } from "./bill-rules";
 
@@ -28,14 +29,27 @@ function offsetMonth(month: string, step: number) {
 	return date.toISOString().slice(0, 7);
 }
 
+/** Number namesakes as elsewhere in Depto, keeping the inbox wording for people who left. */
+function billNames(inbox: BillInbox): ReadonlyMap<string, string> {
+	const labels = participantNames(
+		inbox.participants.map((p, sortOrder) => ({ ...p, slug: p.id, sortOrder })),
+	);
+	return new Map(
+		inbox.participants.map(({ id, active }) => {
+			const label = labels.get(id)!;
+			return [id, active ? label : withoutDepartureNote(label) + " (ya salió)"];
+		}),
+	);
+}
+
 function BillRow({
 	bill,
-	inbox,
+	names,
 	today,
 	open,
 }: {
 	bill: MonthlyBill;
-	inbox: BillInbox;
+	names: ReadonlyMap<string, string>;
 	today: string;
 	open: () => void;
 }) {
@@ -60,7 +74,7 @@ function BillRow({
 					</span>
 					{bill.responsibleId && (
 						<span className="text-ink-muted text-sm">
-							{participantName(inbox, bill.responsibleId)}
+							{names.get(bill.responsibleId) ?? "Integrante (ya salió)"}
 						</span>
 					)}
 				</span>
@@ -140,12 +154,14 @@ export function BillsInbox({
 }) {
 	const router = useRouter();
 	const [pending, startTransition] = useTransition();
+	// An open bill keeps the revision it was opened with, so a refresh cannot apply its
+	// edits, file or chosen expense to a version the person has not seen.
 	const [view, setView] = useState<
-		{ type: "month" | "rules" } | { type: "bill"; id: string } | null
+		{ type: "month" | "rules" } | { type: "bill"; bill: MonthlyBill } | null
 	>(null);
 	const [notice, setNotice] = useState("");
 	const { bills, month } = inbox;
-	const current = view?.type === "bill" ? bills.find((b) => b.ruleId === view.id) : null;
+	const names = billNames(inbox);
 	const monthName = formatMonth(month);
 	const outstanding = bills.filter((b) => !b.paidOn).length;
 	function navigate(value: string) {
@@ -163,7 +179,7 @@ export function BillsInbox({
 		</Button>
 	);
 	return (
-		<main className="mx-auto max-w-6xl px-4 py-5 sm:px-7 lg:px-12 lg:py-9">
+		<>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<Link
 					href="/household"
@@ -224,10 +240,10 @@ export function BillsInbox({
 						{bills.map((b) => (
 							<BillRow
 								bill={b}
-								inbox={inbox}
+								names={names}
 								key={b.ruleId}
 								today={today}
-								open={() => setView({ type: "bill", id: b.ruleId })}
+								open={() => setView({ type: "bill", bill: b })}
 							/>
 						))}
 					</ul>
@@ -272,18 +288,25 @@ export function BillsInbox({
 				</Dialog>
 			)}
 			{view?.type === "rules" && settings && (
-				<BillRules inbox={inbox} settings={settings} close={() => setView(null)} saved={saved} />
-			)}
-			{current && (
-				<BillDetail
-					bill={current}
+				<BillRules
 					inbox={inbox}
+					names={names}
+					settings={settings}
+					close={() => setView(null)}
+					saved={saved}
+				/>
+			)}
+			{view?.type === "bill" && (
+				<BillDetail
+					opened={view.bill}
+					latest={bills.find((b) => b.ruleId === view.bill.ruleId) ?? null}
+					names={names}
 					today={today}
 					viewerId={viewerId}
 					close={() => setView(null)}
 					saved={saved}
 				/>
 			)}
-		</main>
+		</>
 	);
 }

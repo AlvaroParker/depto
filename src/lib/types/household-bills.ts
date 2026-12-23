@@ -108,6 +108,7 @@ export interface BillExpense {
 	/** Anything but CLP is an old expense that cannot be compared with a bill nor linked to it. */
 	currency: string;
 	payer: string;
+	payerId: string;
 	version: number;
 }
 
@@ -207,9 +208,4 @@ export interface DepartureBill {
 export interface BillCandidates {
 	expenses: (BillExpense & { suggested: boolean; linked: boolean })[];
 	more: boolean;
-}
-
-export function participantName(inbox: BillInbox, id: string) {
-	const person = inbox.participants.find((p) => p.id === id);
-	return person?.active ? person.name : (person?.name ?? "Integrante") + " (ya salió)";
 }
