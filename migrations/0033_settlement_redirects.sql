@@ -227,9 +227,13 @@ WHEN NOT EXISTS (SELECT 1 FROM pending_redirects WHERE settlement_id = OLD.settl
     WHERE r.id = NEW.reimbursement_id AND r.debtor_id = OLD.payer_id AND r.creditor_id = OLD.recipient_id
       AND r.user_id = (SELECT user_id FROM expense_history_actor WHERE singleton = 1)
       AND r.amount_minor = l.amount_minor AND r.voided_at IS NULL
-      AND r.source = 'exact' AND r.evidence = 'recorded' AND r.original_currency_uncertain = 0
+      AND r.evidence = 'recorded' AND r.original_currency_uncertain = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM reimbursement_allocations x JOIN expenses e ON e.id = x.expense_id
+        WHERE x.reimbursement_id = r.id AND e.currency <> 'CLP'
+      )
       AND (NEW.resolution = 'recorded' OR (
-        r.idempotency_key = ' redirect:' || OLD.settlement_id
+        r.source = 'exact' AND r.idempotency_key = ' redirect:' || OLD.settlement_id
         AND date(r.paid_on, '+0 days') = r.paid_on
         AND NOT EXISTS (SELECT 1 FROM reimbursement_allocations WHERE reimbursement_id = r.id)
         AND NOT EXISTS (SELECT 1 FROM settlement_redirects WHERE reimbursement_id = r.id)

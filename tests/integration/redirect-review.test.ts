@@ -4,7 +4,7 @@ import { POST as confirm } from "@/app/api/settlements/[id]/payment/route";
 import { POST as record } from "@/app/api/transfers/route";
 import { findExpenseDraft } from "@/lib/db/expense-drafts";
 import { createExpense } from "@/lib/db/expenses";
-import { getRedirectReview } from "@/lib/db/redirect-payment";
+import { getRedirectReview, resolveRedirect } from "@/lib/db/redirect-payment";
 import { pendingRedirect } from "@/lib/db/settlements";
 import { attachTransferProof } from "@/lib/db/transfer-history";
 import { applyTransfer, previewTransferApplication, voidTransfer } from "@/lib/db/transfers";
@@ -111,6 +111,50 @@ describe("reviewing a pending redirected payment", () => {
 	});
 	afterEach(async () => bindings.dispose());
 
+	it.each(["mark", "bulk"] as const)(
+		"acknowledges an existing %s without paying twice",
+		async (source) => {
+			const db = bindings.database;
+			const { expenseId } = await owe(payer, recipient);
+			if (source === "mark") {
+				await setMyPaymentStatusTool(expenseId, "paid", payer);
+				await setMyPaymentStatusTool(expenseId, "pending", payer);
+			} else {
+				await payAllMyDebtTool(await bulk(recipient), undefined, payer);
+			}
+			const transfer = (await db
+				.prepare("SELECT id,amount_minor FROM reimbursements WHERE source=?")
+				.bind(source)
+				.first<{ id: string; amount_minor: number }>())!;
+			expect(transfer.amount_minor).toBe(3000);
+			const id = await approveTestRedirect(db, path, 3000, new Date().toISOString());
+			const review = (await getRedirectReview(payer, id))!;
+			expect(review.matches).toMatchObject([{ id: transfer.id, canLink: 1 }]);
+			const decision = {
+				resolution: "recorded" as const,
+				transferId: transfer.id,
+				token: review.token,
+			};
+			for (const replayed of [false, true])
+				expect((await resolveRedirect(payer, id, decision)).unwrap()).toEqual({
+					kind: "saved",
+					id,
+					replayed,
+				});
+			expect(await pendingRedirect(payer)).toBeNull();
+			const rows = await db
+				.prepare("SELECT applied_minor,unapplied_minor,settled_minor FROM reimbursement_totals")
+				.all();
+			expect(rows.results).toEqual([
+				{
+					applied_minor: source === "bulk" ? 3000 : 0,
+					unapplied_minor: source === "bulk" ? 0 : 3000,
+					settled_minor: 0,
+				},
+			]);
+		},
+	);
+
 	it("lets the payer resolve an already signed chain even when proposals are unavailable", async () => {
 		const id = await approve();
 		expect(await getRedirectReview(original, id)).toBeNull();
@@ -139,7 +183,9 @@ describe("reviewing a pending redirected payment", () => {
 				.prepare("SELECT settled_minor FROM reimbursement_totals")
 				.first("settled_minor"),
 		).toBe(2000);
-		expect((await recordReimbursementTool(exact, undefined, payer)).structuredContent).toMatchObject({
+		expect(
+			(await recordReimbursementTool(exact, undefined, payer)).structuredContent,
+		).toMatchObject({
 			payment: { amountMinor: 500 },
 		});
 	});

@@ -32,7 +32,7 @@ const matches = `(SELECT json_group_array(json_object(
 	'id',id,'paidOn',paid_on,'recordedAt',created_at,'canLink',can_link))
 	FROM (
 		SELECT r.id,r.paid_on,r.created_at,
-			r.user_id=?3 AND r.source='exact' AND r.evidence='recorded'
+			r.user_id=?3 AND r.evidence='recorded'
 				AND NOT r.original_currency_uncertain AS can_link
 		FROM reimbursements r
 		WHERE r.household_id=?1 AND r.debtor_id=?2 AND r.creditor_id=d.recipient_id
