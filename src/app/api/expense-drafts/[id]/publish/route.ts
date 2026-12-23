@@ -20,6 +20,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 		undefined,
 		body.data.acknowledgedDuplicates,
 	);
+	// The publish screen only displays the top-level message, without the editor's field errors.
+	if (result.kind === "invalid" && result.errors.initialPaidParticipantIds?.[0])
+		return draftResponse(
+			{
+				code: "VALIDATION_ERROR",
+				errors: result.errors,
+				message: result.errors.initialPaidParticipantIds[0],
+			},
+			400,
+		);
 	if (result.kind !== "published") return draftFailureResponse(result);
 	const { expense, expenseId, replayed } = result;
 	return draftResponse({ expense, expenseId, replayed }, replayed ? 200 : 201);

@@ -75,6 +75,7 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 		// The paid status includes noncash coverage. Read the recorded balances, including any
 		// money transferred between the original agreement and its reversal.
 		const reversed = decision?.action === "settlement_reversed" || share?.after?.reversed === true;
+		const redirect = (decision ?? share)?.after?.redirect === true;
 		const minor = decision?.after?.amountMinor;
 		const movement = reversed ? "aumentó" : "bajó";
 		const changes: HistoryChange[] = [];
@@ -93,9 +94,18 @@ function buildEntry(events: Event[], names: HistoryNames, currency: string): His
 			...base,
 			changes,
 			kind: "settlement",
-			title: reversed ? "Compensación deshecha" : "Compensación aplicada",
-			note:
-				typeof minor === "number"
+			title: redirect
+				? reversed
+					? "Acuerdo de pago deshecho"
+					: "Pago por acuerdo aplicado"
+				: reversed
+					? "Compensación deshecha"
+					: "Compensación aplicada",
+			note: redirect
+				? reversed
+					? "La deuda volvió a aumentar. Se conserva el registro de la transferencia."
+					: "Un solo pago entre las personas indicadas en el acuerdo redujo varias deudas."
+				: typeof minor === "number"
 					? `La deuda ${movement} en ${money(minor)}. No hubo transferencia.`
 					: "No hubo transferencia de dinero.",
 		};

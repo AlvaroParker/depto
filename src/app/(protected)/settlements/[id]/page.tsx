@@ -8,8 +8,15 @@ import {
 	type Decision,
 	ProposeAgreement,
 } from "@/components/settlements/agreement-actions";
-import { agreementStatus, isStale } from "@/components/settlements/agreement-history";
+import {
+	agreementStatus,
+	isStale,
+	RedirectSummary,
+} from "@/components/settlements/agreement-history";
 import { AgreementNotice } from "@/components/settlements/agreement-notice";
+import { RedirectPayment } from "@/components/settlements/redirect-payment";
+import { getRedirectReview } from "@/lib/db/redirect-payment";
+import { santiagoDate } from "@/lib/util/calendar";
 import {
 	listNames,
 	participantNames,
@@ -56,6 +63,8 @@ export default async function AgreementPage({
 	const reversal = a.kind === "reversal";
 	const related = a.reversesId ?? a.reversalId;
 	const open = !a.appliedAt && !a.closedAt;
+	const needsPayment = open && !reversal && !!a.approvedAt;
+	const review = needsPayment && a.payerId === me ? await getRedirectReview(actor, id) : null;
 	const stale = isStale(a);
 	const money = formatMoney(a.amountMinor);
 	const applies = reversal ? "deshará" : "aplicará";
@@ -92,18 +101,25 @@ export default async function AgreementPage({
 		participants.map((p) => [p.participantId, p.agreedAt]),
 		reversalToken ?? null,
 	]);
-	const undoable = a.kind === "offset" && !!a.appliedAt && !a.reversedAt && !a.reversalId;
+	const undoable =
+		!a.payerId && a.kind === "offset" && !!a.appliedAt && !a.reversedAt && !a.reversalId;
 
 	// A query string can request focus, but only the current membership's saved action
 	// can produce a confirmation, including after someone else's later response.
 	const recorded =
-		a.closedBy === me && a.closeReason
-			? `Tú ${CLOSED[a.closeReason][1]} la propuesta. Ningún saldo cambió.`
-			: a.agreedAt
-				? a.proposedBy === me
-					? "Propusiste y aceptaste este acuerdo."
-					: "Tu aceptación quedó registrada."
-				: null;
+		a.payerId === me && !reversal && a.paymentDecision
+			? a.paymentDecision === "applied"
+				? "Pago registrado y aplicado."
+				: a.paymentDecision === "unapplied"
+					? "Transferencia registrada sin aplicar."
+					: "Acuerdo cerrado sin registrar otra transferencia."
+			: a.closedBy === me && a.closeReason
+				? `Tú ${CLOSED[a.closeReason][1]} la propuesta. Ningún saldo cambió.`
+				: a.agreedAt
+					? a.proposedBy === me
+						? "Propusiste y aceptaste este acuerdo."
+						: "Tu aceptación quedó registrada."
+					: null;
 	const notice = aviso === "guardado" || aviso === "repetido" ? recorded : null;
 
 	return (
@@ -123,8 +139,12 @@ export default async function AgreementPage({
 			</h1>
 			<p className="text-ink-muted mt-3">
 				{a.proposedBy === me ? "Propusiste" : `${who(a.proposedBy)} propuso`}{" "}
-				{reversal ? "deshacer la compensación" : "compensar las deudas"} el{" "}
-				{formatDateTime(a.proposedAt)}
+				{reversal
+					? "deshacer el acuerdo"
+					: a.payerId
+						? "un pago entre dos personas"
+						: "compensar las deudas"}{" "}
+				el {formatDateTime(a.proposedAt)}
 			</p>
 			{notice && (
 				<AgreementNotice
@@ -133,48 +153,66 @@ export default async function AgreementPage({
 					message={aviso === "repetido" ? `Esta respuesta ya estaba registrada. ${notice}` : notice}
 				/>
 			)}
-			<p className="mt-4 font-semibold tabular-nums">
-				{money} por deuda · Sin transferencia de dinero
-			</p>
-			{a.appliedAt ? (
-				<p>
-					{reversal ? "Las deudas volvieron a aumentar" : "Se descontó el monto de cada deuda"} el{" "}
-					{formatDateTime(a.appliedAt)}
-				</p>
-			) : a.closedAt && a.closedBy && a.closeReason ? (
-				<p>
-					{a.closedBy === me
-						? `Tú ${CLOSED[a.closeReason][1]}`
-						: `${who(a.closedBy)} ${CLOSED[a.closeReason][0]}`}{" "}
-					la propuesta el {formatDateTime(a.closedAt)}
-					<span className="block">Esta propuesta no cambió ningún saldo.</span>
-				</p>
-			) : stale ? (
-				<p className="text-pending-strong max-w-prose">
-					{staleReason} Ya no se puede aceptar y ningún saldo cambió. Cualquier persona de la
-					propuesta puede cerrarla.
-				</p>
+			{a.payerId ? (
+				<RedirectSummary agreement={a} viewerId={me} who={who} />
 			) : (
-				<p className="max-w-prose">
-					Todavía no cambia ningún saldo. Se {applies} automáticamente cuando acepten todas las
-					personas.{a.agreedAt && waiting.length ? ` Ya aceptaste. ${waitingText}` : ""}
-				</p>
+				<>
+					<p className="mt-4 font-semibold tabular-nums">
+						{money} por deuda · Sin transferencia de dinero
+					</p>
+					{a.appliedAt ? (
+						<p>
+							{reversal ? "Las deudas volvieron a aumentar" : "Se descontó el monto de cada deuda"}{" "}
+							el {formatDateTime(a.appliedAt)}
+						</p>
+					) : a.closedAt && a.closedBy && a.closeReason ? (
+						<p>
+							{a.closedBy === me
+								? `Tú ${CLOSED[a.closeReason][1]}`
+								: `${who(a.closedBy)} ${CLOSED[a.closeReason][0]}`}{" "}
+							la propuesta el {formatDateTime(a.closedAt)}
+							<span className="block">Esta propuesta no cambió ningún saldo.</span>
+						</p>
+					) : stale ? (
+						<p className="text-pending-strong max-w-prose">
+							{staleReason} Ya no se puede aceptar y ningún saldo cambió. Cualquier persona de la
+							propuesta puede cerrarla.
+						</p>
+					) : (
+						<p className="max-w-prose">
+							Todavía no cambia ningún saldo. Se {applies} automáticamente cuando acepten todas las
+							personas.{a.agreedAt && waiting.length ? ` Ya aceptaste. ${waitingText}` : ""}
+						</p>
+					)}
+				</>
 			)}
 			{a.reversedAt && (
 				<p>
 					Los pagos reales se conservaron al revertir el acuerdo el {formatDateTime(a.reversedAt)}
 				</p>
 			)}
-			<AgreementResponse
-				agreementId={a.id}
-				amountMinor={a.amountMinor}
-				decisions={decisions}
-				kind={a.kind}
-				staleReason={staleReason}
-				terms={terms}
-				version={version}
-				waiting={waiting}
-			/>
+			{review && a.recipientId && (
+				<RedirectPayment
+					id={a.id}
+					amountMinor={a.amountMinor}
+					recipient={who(a.recipientId)}
+					review={review}
+					terms={terms}
+					today={santiagoDate()}
+				/>
+			)}
+			{!a.payerId && (
+				<AgreementResponse
+					agreementId={a.id}
+					amountMinor={a.amountMinor}
+					decisions={decisions}
+					kind={a.kind}
+					staleReason={staleReason}
+					terms={terms}
+					version={version}
+					waiting={waiting}
+				/>
+			)}
 			{undoable && (
 				<div className="mt-4 max-w-prose">
 					<p className="text-ink-muted">
@@ -210,7 +248,7 @@ export default async function AgreementPage({
 					className="text-accent-strong mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
 				>
 					{reversal
-						? "Ver compensación original"
+						? "Ver acuerdo original"
 						: a.reversedAt
 							? "Ver reversa"
 							: "Ver solicitud de reversa"}

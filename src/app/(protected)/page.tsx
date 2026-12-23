@@ -11,6 +11,7 @@ import { PersonalSummaryCards } from "@/components/dashboard/personal-summary-ca
 import { ExpenseList } from "@/components/expenses/expense-list";
 import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { pendingRedirect } from "@/lib/db/settlements";
 import { canManageHousehold } from "@/lib/const/roles";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { findBankTransferDetailsByParticipantIds } from "@/lib/db/bank-accounts";
@@ -62,7 +63,7 @@ export default async function DashboardPage() {
 	});
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
-	const [bankTransferDetails, unapplied, credits, firstMembers] = await Promise.all([
+	const [bankTransferDetails, unapplied, credits, firstMembers, review] = await Promise.all([
 		findBankTransferDetailsByParticipantIds(
 			actor.householdId,
 			dashboard.debtsByParticipant
@@ -76,6 +77,7 @@ export default async function DashboardPage() {
 		!dashboard.recentExpenses.length && canManageHousehold(actor.householdRole)
 			? findActiveParticipants(actor.householdId)
 			: null,
+		pendingRedirect(actor),
 	]);
 	if (bankTransferDetails.err) throw new Error("Could not load bank transfer details.");
 	if (unapplied.err) throw new Error("Could not load payments.");
@@ -122,6 +124,18 @@ export default async function DashboardPage() {
 					</Link>
 				) : null}
 				{remindAboutEmail ? <EmailReminder accountId={account.id} /> : null}
+				{review && (
+					<p className="border-pending/30 bg-pending/10 text-pending-strong mt-5 rounded-2xl border px-4 py-3 text-sm leading-6">
+						Antes de volver a pagar, comprueba si ya hiciste la transferencia acordada.{" "}
+						<Link
+							href={`/settlements/${encodeURIComponent(review.id)}`}
+							prefetch={false}
+							className="font-semibold underline underline-offset-4"
+						>
+							Revisar pago acordado
+						</Link>
+					</p>
+				)}
 				{dashboard.debtsByParticipant.some((debt) => debt.unsupportedCurrency) ? (
 					<div className="mt-5">
 						<UnsupportedCurrencyNotice />

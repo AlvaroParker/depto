@@ -243,6 +243,7 @@ describe("backfill of payments made before the transfer ledger", () => {
 			LEDGER,
 			"0031_payment_decisions.sql",
 			"0032_debt_offsets.sql",
+			"0033_settlement_redirects.sql",
 		]);
 	}
 

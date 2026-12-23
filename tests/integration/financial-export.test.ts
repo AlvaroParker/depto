@@ -10,6 +10,7 @@ import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expens
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { changeSplitPreset } from "@/lib/db/split-presets";
+import { attachTransferProof } from "@/lib/db/transfer-history";
 import {
 	applyTransfer,
 	previewTransferApplication,
@@ -21,6 +22,7 @@ import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
+import { applyTestRedirect, reverseTestRedirect } from "../fixtures/redirects";
 
 const member = { householdId, userId: "camila", participantId: "participant_camila" };
 const admin = { householdId, userId: "alvaro", participantId: "participant_alvaro" };
@@ -137,7 +139,7 @@ describe("financial export snapshot", () => {
 		expect(JSON.stringify(full?.data)).not.toContain("private-hash");
 	});
 
-	it("separates offsets from cash and limits personal adjustment history to the affected shares", async () => {
+	async function chain() {
 		const trini = { householdId, participantId: "participant_trinidad", userId: "trinidad" };
 		const jose = { householdId, participantId: "participant_jose", userId: "jose" };
 		for (const actor of [trini, jose]) {
@@ -171,6 +173,11 @@ describe("financial export snapshot", () => {
 		}
 		const first = await debt("Feria", member, trini, 3000, [admin.participantId]);
 		const second = await debt("Agua", trini, jose, 1000);
+		return { first, second, trini, jose, debt };
+	}
+
+	it("separates offsets from cash and limits personal adjustment history to the affected shares", async () => {
+		const { first, second, trini, jose, debt } = await chain();
 		const third = await debt("Gas", jose, member, 2500);
 		const applied = new Date().toISOString();
 		const offset = await applyTestOffset(db, [first, second, third], 1000, applied);
@@ -263,6 +270,96 @@ describe("financial export snapshot", () => {
 		expect(bystander.acuerdos_ajuste).toEqual([]);
 		expect(JSON.stringify(bystander)).not.toContain(offset);
 		expect(JSON.stringify(bystander)).not.toContain(reversal);
+	});
+
+	it("counts a redirected payment once and keeps its details between the two parties", async () => {
+		const { first, second, trini, jose } = await chain();
+		const paidOn = "2026-12-05";
+		const { settlementId, transferId } = await applyTestRedirect(
+			db,
+			[first, second],
+			1000,
+			new Date().toISOString(),
+			paidOn,
+		);
+		const proof = {
+			contentType: "image/png" as const,
+			filename: "banco.png",
+			objectKey: "private-proof",
+			sizeBytes: 3,
+		};
+		expect((await attachTransferProof(member, transferId, proof, db)).unwrap()).toBe("attached");
+
+		const full = (await read(admin, "household"))!;
+		expect(full.data.transferencias).toMatchObject([
+			{
+				id: transferId,
+				monto_clp: 1000,
+				aplicado_clp: 1000,
+				redirigido_clp: 1000,
+				sin_aplicar_clp: 0,
+			},
+		]);
+		expect(full.data.aplicaciones).toEqual([]);
+		expect(full.files).toEqual([]);
+		for (const id of [first, second]) {
+			expect(full.data.cuotas.find((row) => row.id === id)).toMatchObject({
+				reembolsado_clp: 0,
+				compensado_clp: 0,
+				redirigido_clp: 1000,
+			});
+		}
+		for (const actor of [member, jose]) {
+			const copy = (await read(actor, "personal"))!;
+			expect(copy.data.resumen).toMatchObject([
+				{
+					enviado_clp: actor === member ? 1000 : 0,
+					recibido_clp: actor === jose ? 1000 : 0,
+					compensado_por_pagar_clp: 0,
+					compensado_por_cobrar_clp: 0,
+				},
+			]);
+			expect(copy.data.ajustes).toMatchObject([
+				{ id: settlementId, tipo: "redirect", transferencia_id: transferId, resolucion: "applied" },
+			]);
+			expect(copy.data.transferencias).toMatchObject([{ id: transferId, fecha_pago: paidOn }]);
+			expect(copy.files).toMatchObject([{ nombre: proof.filename }]);
+		}
+		const middle = (await read(trini, "personal"))!;
+		expect(middle.data.resumen).toMatchObject([
+			{
+				enviado_clp: 0,
+				recibido_clp: 0,
+				compensado_por_pagar_clp: 1000,
+				compensado_por_cobrar_clp: 1000,
+			},
+		]);
+		expect(middle.data.ajustes).toMatchObject([
+			{ tipo: "redirect", transferencia_id: null, resolucion: null, resuelto: null },
+		]);
+		const bystander = await read(admin, "personal");
+		expect(bystander?.data.ajustes).toEqual([]);
+		const privateCopies = JSON.stringify([middle, bystander]);
+		for (const value of [transferId, JSON.stringify(paidOn), proof.filename, proof.objectKey]) {
+			expect(privateCopies).not.toContain(value);
+		}
+
+		const reversal = await reverseTestRedirect(db, settlementId, new Date().toISOString());
+		const after = (await read(member, "personal"))!.data;
+		expect(after.ajustes).toMatchObject([
+			{ id: settlementId, transferencia_id: transferId, revertido: expect.any(String) },
+			{ id: reversal, revierte_id: settlementId },
+		]);
+		expect(after.transferencias).toMatchObject([
+			{
+				id: transferId,
+				fecha_pago: paidOn,
+				aplicado_clp: 0,
+				redirigido_clp: 0,
+				sin_aplicar_clp: 1000,
+			},
+		]);
+		expect(after.resumen).toMatchObject([{ enviado_clp: 0, por_pagar_clp: 3000 }]);
 	});
 
 	it("refuses to label legacy amounts in another currency as Chilean pesos", async () => {

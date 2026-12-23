@@ -16,6 +16,7 @@ import { TEST_HOUSEHOLD_ID } from "../fixtures/constants";
 import { insertTestUser } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
+import { applyTestRedirect, reverseTestRedirect } from "../fixtures/redirects";
 
 const HOUSEHOLD = TEST_HOUSEHOLD_ID;
 const alvaro = "participant_alvaro";
@@ -351,6 +352,64 @@ describe("spending insight database reports", () => {
 			offsetToReceiveAmountMinor: 0,
 			pendingToPayAmountMinor: 4000,
 			pendingToReceiveAmountMinor: 3000,
+		});
+	});
+
+	it("attributes redirected money to each endpoint's expense and only offsets to intermediaries", async () => {
+		const db = bindings.database;
+		await insertTestUser(db, { id: "camila", participantId: camila });
+		await insertTestUser(db, { id: "trinidad", participantId: trinidad });
+		const first = await expense(6000, {
+			expenseDate: august.dateTo,
+			kindId: "kind-water",
+			paidByParticipantId: camila,
+			participantIds: [alvaro, camila],
+		});
+		const last = await expense(4000, {
+			kindId: "kind-internet",
+			paidByParticipantId: trinidad,
+			participantIds: [camila, trinidad],
+		});
+		const { settlementId } = await applyTestRedirect(
+			db,
+			[
+				first.shares.find((s) => s.participant.id === alvaro)!.id,
+				last.shares.find((s) => s.participant.id === camila)!.id,
+			],
+			2000,
+			"2026-10-02T12:00:00Z",
+			"2026-10-01",
+		);
+		async function report(actor: string, period: typeof august) {
+			return (await getMySpendingReport(HOUSEHOLD, period, actor, db)).unwrap();
+		}
+		expect(await report(alvaro, august)).toMatchObject({
+			reimbursedAmountMinor: 2000,
+			pendingToPayAmountMinor: 1000,
+			offsetToPayAmountMinor: 0,
+			categories: [{ kindId: "kind-water", reimbursedAmountMinor: 2000 }],
+		});
+		expect(await report(trinidad, september)).toMatchObject({
+			receivedReimbursementsAmountMinor: 2000,
+			pendingToReceiveAmountMinor: 0,
+			offsetToReceiveAmountMinor: 0,
+			categories: [{ kindId: "kind-internet", receivedReimbursementsAmountMinor: 2000 }],
+		});
+		expect(
+			await report(camila, { dateFrom: august.dateFrom, dateTo: september.dateTo }),
+		).toMatchObject({
+			reimbursedAmountMinor: 0,
+			receivedReimbursementsAmountMinor: 0,
+			categories: [
+				{ kindId: "kind-water", offsetToReceiveAmountMinor: 2000, offsetToPayAmountMinor: 0 },
+				{ kindId: "kind-internet", offsetToReceiveAmountMinor: 0, offsetToPayAmountMinor: 2000 },
+			],
+		});
+		await reverseTestRedirect(db, settlementId, "2026-10-03T12:00:00Z");
+		expect(await report(alvaro, august)).toMatchObject({
+			reimbursedAmountMinor: 0,
+			pendingToPayAmountMinor: 3000,
+			offsetToPayAmountMinor: 0,
 		});
 	});
 

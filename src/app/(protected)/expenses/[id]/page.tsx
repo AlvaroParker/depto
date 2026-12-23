@@ -30,7 +30,12 @@ export async function generateMetadata({ params }: ExpenseDetailPageProps): Prom
 
 export default async function ExpenseDetailPage({ params }: ExpenseDetailPageProps) {
 	const { actor } = await requireHouseholdPage();
-	const result = await findExpenseForReview(actor.householdId, (await params).id);
+	const result = await findExpenseForReview(
+		actor.householdId,
+		(await params).id,
+		undefined,
+		actor.participantId,
+	);
 	if (result.err) throw new Error("Could not load expense.");
 	if (!result.val) notFound();
 	const expense = result.val;

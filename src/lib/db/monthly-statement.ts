@@ -36,6 +36,10 @@ const PAYMENTS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS credito
 	r.source, r.evidence, r.voided_at AS voidedAt,
 	${CLP_CONFIRMATION_KEY} AS idempotencyKey, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency,
 	t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, t.unapplied_minor AS unappliedMinor,
+	t.settled_minor AS redirectedMinor,
+	(SELECT s.id FROM settlement_redirects d JOIN settlements s ON s.id = d.settlement_id
+	 WHERE d.reimbursement_id = r.id AND s.household_id = r.household_id
+	   AND d.resolution = 'applied' AND s.applied_at IS NOT NULL AND s.reversed_at IS NULL) AS redirectId,
 	${availableCreditSql} AS creditMinor
 	FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
@@ -51,13 +55,17 @@ const ALLOCATIONS = `SELECT a.id, a.reimbursement_id AS transferId, a.share_id A
 	WHERE r.household_id = ?1 AND ?2 IN (r.debtor_id, r.creditor_id)
 	ORDER BY a.id`;
 
-// Read only this member's debts, but date them using every purchase in the cycle.
+// Date the member's debts using every purchase in the agreement. Only the endpoint
+// query above reads the actual transfer, never the intermediate participants' lines.
 // Keep the original snapshots after reversal, even if the shares are later replaced.
 const OFFSETS = `SELECT s.id AS settlementId, s.applied_at AS appliedAt, s.reversed_at AS reversedAt,
+	CASE WHEN d.payer_id = ?2 THEN 'payer' WHEN d.recipient_id = ?2 THEN 'recipient'
+	     WHEN d.settlement_id IS NOT NULL THEN 'intermediary' END AS redirectRole,
 	(SELECT max(expense_date) FROM settlement_lines WHERE settlement_id = s.id) AS latestExpenseDate,
 	l.share_id AS shareId, l.expense_id AS expenseId, l.expense_name AS expenseName,
 	l.debtor_id AS debtorId, l.creditor_id AS creditorId, l.amount_minor AS amountMinor
 	FROM settlements s JOIN settlement_lines l ON l.settlement_id = s.id
+	LEFT JOIN settlement_redirects d ON d.settlement_id = s.id
 	WHERE s.household_id = ?1 AND s.kind = 'offset' AND s.applied_at IS NOT NULL
 	  AND ?2 IN (l.debtor_id, l.creditor_id)
 	ORDER BY coalesce(s.reversed_at, s.applied_at) DESC, s.id, l.step`;

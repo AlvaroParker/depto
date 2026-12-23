@@ -11,6 +11,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import { paymentProofFileResponse } from "@/lib/api/payment-proof-response";
+import { redirectReviewResponse } from "@/lib/api/transfer-responses";
 import { EXPECTED_REMAINING_HEADER } from "@/lib/const/payment-proofs";
 import {
 	PAYMENT_CHANGED,
@@ -122,6 +123,7 @@ export async function PUT(request: Request, { params }: ProofRouteContext): Prom
 		expectedRemaining.data,
 	);
 	if (attached.kind === "forbidden") return forbiddenResponse();
+	if (attached.kind === "redirect_review_required") return redirectReviewResponse();
 	if (attached.kind === "changed")
 		return reviewed === null
 			? shareChangedResponse()

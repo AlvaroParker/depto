@@ -5,9 +5,10 @@ import { activeParticipantIdSql } from "./membership-sql";
 import { paymentEffect, paymentStateSql, shareSettlementSql } from "./payment-review";
 import { applyPaymentCredit } from "./payment-credit";
 
-import type { Result } from "ts-results";
+import { Ok, type Result } from "ts-results";
 import { getDatabase } from "@/lib/db/bindings";
 import { matchesPaymentReview } from "@/lib/const/payment-proofs";
+import { isRedirectReviewRequired } from "@/lib/const/redirect-review";
 import { type DbError, safeDbCall } from "@/lib/db/safe-db-call";
 import type { MemberActor } from "@/lib/types/actor";
 import type { ExpenseShare, ExpenseSplitMode, ShareStatus } from "@/lib/types/expense";
@@ -57,9 +58,20 @@ type ShareMutationDenial =
 
 export type ShareMutation =
 	| { kind: "updated"; share: ExpenseShare }
+	| { kind: "redirect_review_required" }
 	/** The share no longer owes what was reviewed, for example because it was reopened. */
 	| { kind: "changed" }
 	| ShareMutationDenial;
+
+/** Both a status change and adding a proof can create a new payment in the ledger. */
+async function writeSharePayment(
+	operation: () => Promise<ShareMutation>,
+): Promise<Result<ShareMutation, DbError>> {
+	const result = await safeDbCall(operation);
+	return result.err && isRedirectReviewRequired(result.val.cause)
+		? Ok({ kind: "redirect_review_required" })
+		: result;
+}
 
 /** Server-side snapshot taken before reading the file. The R2 key stays on the server. */
 export interface PaymentProofTarget {
@@ -361,7 +373,7 @@ export async function updateShareStatus(
 	expectedRemainingMinor?: number,
 	review?: string,
 ): Promise<Result<ShareMutation, DbError>> {
-	return safeDbCall(async () => {
+	return writeSharePayment(async () => {
 		const existing = await readShare(database, householdId, id);
 		const access = accessFor(existing, actor);
 		if (access.kind !== "allowed") return access;
@@ -564,7 +576,7 @@ export async function attachSharePaymentProof(
 	now: Date = new Date(),
 	expectedRemainingMinor?: number,
 ): Promise<Result<ShareMutation, DbError>> {
-	return safeDbCall(async () => {
+	return writeSharePayment(async () => {
 		const access =
 			typeof reviewed === "string"
 				? accessFor(await readShare(database, householdId, reviewed), actor)

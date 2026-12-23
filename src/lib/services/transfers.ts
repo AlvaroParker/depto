@@ -52,6 +52,7 @@ export type TransferReviewOutcome =
 
 export type TransferRecordOutcome =
 	| InvalidTarget
+	| { kind: "redirect_review_required" }
 	/** Nothing was written. `current` is what recording the same request would do now. */
 	| { current: Exclude<TransferReviewOutcome, InvalidTarget>; kind: "changed" }
 	/** The key already recorded something else. Null when it belongs to another household. */
@@ -255,7 +256,11 @@ export async function recordActorTransfer(
 	)
 		await deletePaymentProofObjectIfUnreferenced(proof.objectKey);
 	if (recorded.err) return Err(databaseError(recorded.val));
-	if (recorded.val.kind === "recorded" || recorded.val.kind === "unsupported_currency")
+	if (
+		recorded.val.kind === "recorded" ||
+		recorded.val.kind === "unsupported_currency" ||
+		recorded.val.kind === "redirect_review_required"
+	)
 		return Ok(recorded.val);
 	if (recorded.val.kind === "conflict") return conflict();
 	const changed = await reviewActorTransfer(actor, input);

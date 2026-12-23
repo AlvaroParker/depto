@@ -105,6 +105,9 @@ export interface TransferAllocation {
 
 /** A transfer between two people, everything it was ever applied to, and where its money is now. */
 export interface Transfer {
+	/** Only visible to the two people who sent or received the linked transfer. */
+	redirectId?: string | null;
+	redirectedMinor?: number;
 	creditMinor?: number;
 	allocations: TransferAllocation[];
 	/** Documented payment amount, including any portion later cancelled or archived. */
@@ -144,6 +147,8 @@ export interface TransferPerson {
 
 /** One row of a person's history. `direction` is theirs. */
 export interface TransferSummary {
+	/** Amount currently covering an agreement instead of ordinary expense allocations. */
+	redirectedMinor?: number;
 	creditMinor?: number;
 	retiredMinor?: number;
 	unsupportedCurrency: boolean;

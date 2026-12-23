@@ -94,17 +94,29 @@ suma solo las filas donde gasto_eliminado esté vacío.
 Las compensaciones reducen las deudas sin mover dinero. En resumen.csv,
 compensado_por_pagar_clp indica cuánto bajó lo que debías y compensado_por_cobrar_clp
 cuánto bajó lo que te debían. En cuotas.csv, si hay acreedor, el monto se reparte
-entre reembolsado_clp (dinero), compensado_clp y pendiente_clp. El estado paid y la
-fecha en pagado indican que la cuota quedó cubierta, incluso por compensación.
+entre reembolsado_clp (pago directo), compensado_clp, redirigido_clp y pendiente_clp.
+El estado paid y la fecha en pagado indican que la cuota quedó cubierta, incluso
+por compensación.
 En historial.csv, reimbursedMinor es el total cubierto en ese momento. Las acciones
-settlement_applied y settlement_reversed identifican las compensaciones y sus reversiones.
+settlement_applied y settlement_reversed identifican los ajustes y sus reversiones.
 
-En ajustes.csv, cada propuesta de compensación (offset) tiene un id. Busca ese id
+En ajustes.csv, cada compensación (offset) o pago redirigido (redirect) tiene un id. Búscalo
 en ajuste_id de lineas_ajuste.csv para ver las deudas revisadas y en acuerdos_ajuste.csv
-para saber cuándo se aceptó. Solo cuentan las compensaciones con fecha en aplicado
+para saber cuándo se aceptó. Solo cuentan los ajustes con fecha en aplicado
 y sin fecha en revertido. Una reversión (reversal) apunta al ajuste original en
 revierte_id y usa sus mismas líneas. La copia personal incluye solo las líneas en que
 debías o te debían y tus propias aceptaciones.
+
+En un pago redirigido, una sola transferencia rebaja varias cuotas. En resumen.csv,
+solo quien pagó registra un envío y solo el destinatario registra un ingreso. A las
+personas intermedias se les compensa lo que debían y lo que les debían. En la copia
+personal, solo las dos partes ven la transferencia. Usa transferencia_id para buscarla
+en transferencias.csv, donde redirigido_clp ya forma parte de aplicado_clp. No sumes
+lo redirigido en cada cuota como si fueran varias transferencias. Al revertir el
+ajuste, el dinero vuelve a quedar sin aplicar y conserva su fecha de pago.
+Para comparar con el informe de gastos, usa la fecha y categoría del primer gasto de
+la cadena para el envío y del último para la recepción. Para consultar cuándo se
+movió el dinero, usa fecha_pago.
 
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala

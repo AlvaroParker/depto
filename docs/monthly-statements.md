@@ -16,7 +16,8 @@ No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
   vez, aunque cubra varios gastos. El registro (`created_at`) y los cambios se muestran en horario
   de Santiago. Nunca se usan para adivinar la fecha de pago.
 - **Saldos** separa lo que debes de lo que te deben, por persona y en total. En cada sentido, al
-  saldo inicial se le suman las partes nuevas y se le restan los abonos y las compensaciones del mes.
+  saldo inicial se le suman las partes nuevas y se le restan los abonos, las compensaciones y las
+  rebajas por pago directo del mes.
   Un abono cuenta desde el día del pago o, si se reasignó, desde la reasignación. Nunca antes del gasto.
   Si no se conoce el día del pago, el registro confirma que ya se había hecho a esa fecha.
   El saldo final de un mes abre el siguiente si los datos no cambian.
@@ -24,15 +25,23 @@ No se convierten montos ni se omiten movimientos para hacerlos cuadrar.
   sin transferir dinero. El acuerdo cuenta desde el día en que se aplicó en Santiago o desde la
   fecha del último gasto incluido, si es posterior. Todas las deudas se rebajan el mismo día.
   En el detalle por gasto puedes abrir el acuerdo.
+- **Por pago directo** muestra cuánto bajaron las deudas gracias a una sola transferencia.
+  La rebaja sigue la misma regla de fechas que una compensación. Solo quienes enviaron o
+  recibieron el dinero ven la transferencia en **Pagos del mes**, según su fecha de pago.
+  Los demás participantes ven las rebajas de sus deudas y la fecha del acuerdo.
 
 Por ejemplo, si te correspondían $10.001 de una compra de noviembre y transferiste $7.000 el 1 de
 diciembre, noviembre cierra con $10.001 por pagar. Diciembre abre con esos $10.001, registra $7.000
 enviados y cierra con $3.001. Si te deben $3.001 en sentido contrario, ambas deudas siguen visibles.
 
+Si le debes $6.000 a Ana y ella le debe $6.000 a Beto, pueden acordar que le pagues directamente
+a Beto. Si transferiste el 31 de octubre y el acuerdo se aplicó el 1 de noviembre, el dinero figura
+en octubre para ti y Beto. En noviembre bajan ambas deudas. Ana no envió ni recibió dinero.
+
 ### De dónde sale cada monto
 
 Bajo la tabla se explican por separado **Lo que debes** y **Lo que te deben** cuando hay
-compensaciones, los abonos no coinciden con las transferencias del mes o falta una fecha:
+acuerdos, los abonos no coinciden con las transferencias del mes o falta una fecha:
 
 - Los abonos se dividen según cuándo se movió el dinero: este mes, antes, después o sin fecha. Un pago
   sin fecha que se volvió a aplicar cuenta desde ese día, porque ese cambio sí tiene fecha.
@@ -43,7 +52,7 @@ compensaciones, los abonos no coinciden con las transferencias del mes o falta u
 - El monto sin fecha conocida es la diferencia entre el mínimo y el máximo del saldo final. El detalle
   indica los gastos y, si existe, la transferencia que respalda cada uno.
 
-El saldo por persona muestra primero lo pendiente al cierre, luego los abonos y compensaciones
+El saldo por persona muestra primero lo pendiente al cierre, luego los abonos y acuerdos
 posteriores y al final lo pendiente hoy. Cada pago aparece con su destino actual.
 En **Ajustes y reversas** verás los cambios anotados en el mes seleccionado. Puedes desplegar
 el historial completo para saber qué pasó antes o después.
@@ -59,10 +68,11 @@ participaban en el gasto antes o después de esa edición, aunque el reparto vue
 Si una corrección reemplazó una parte, se muestran juntos el valor anterior y el nuevo.
 El nombre del gasto abre su historial incluso si el gasto se eliminó.
 
-Si se deshace una compensación, se recalculan los saldos sin ese descuento, incluso en los meses
-anteriores. Los pagos reales se conservan. En **Ajustes y reversas** puedes ver las dos deudas
-que te correspondían al momento del acuerdo, tanto en el mes en que se aplicó como en el que
-se deshizo. Si ambos cambios ocurrieron el mismo mes, el acuerdo aparece una sola vez.
+Si se deshace un acuerdo, se recalculan los saldos sin ese descuento, incluso en los meses
+anteriores. Si hubo un pago directo, la transferencia queda registrada sin aplicar y conserva su
+fecha original. En **Ajustes y reversas** puedes ver las deudas que te correspondían al momento
+del acuerdo, tanto en el mes en que se aplicó como en el que se deshizo. Si ambos cambios
+ocurrieron el mismo mes, el acuerdo aparece una sola vez.
 
 Los pagos sin fecha aparecen aparte, en el mes en que se registraron según la hora de Santiago.
 Los totales suman los montos documentados. Si un pago se liberó antes de que Depto guardara el
@@ -107,13 +117,17 @@ y los datos de los archivos no se incluyen.
 historial y `adjustments` identifica las transferencias con cambios ese mes. Estas listas pueden
 compartir una misma transferencia. Usa su `id` para identificarla.
 `explanation` deriva de las mismas líneas que `owed` y `due`. En cada sentido, la suma de `paid` es
-`appliedMinor`. `paid.thisMonthMinor` más `cashElsewhere` es lo transferido en el mes. Para cada
-sentido, `explanation` incluye en `undated` las líneas cuyo `closing.undatedMinor` forma el intervalo.
+`appliedMinor`. Lo transferido en el mes suma `paid.thisMonthMinor`, `redirectCashMinor` y
+los montos de `cashElsewhere`. Para cada sentido, `explanation` incluye en `undated` las líneas
+cuyo `closing.undatedMinor` forma el intervalo.
 En cada línea, `later` son los abonos con efecto posterior al mes.
-`explanation.owed.offsets` y `explanation.due.offsets` detallan las compensaciones vigentes
-que suman `offsetMinor` del mes en cada sentido. Las líneas separan las compensaciones al
-cierre (`offsets`) de las posteriores (`laterOffsets`). `offsetChanges` conserva las partes del
-integrante con aplicación o reversa registrada ese mes. Se agrupan por `settlementId` y no se
-suman al flujo de dinero.
+`explanation` separa en cada sentido las compensaciones sin transferencia (`offsets`, que
+suman `offsetMinor`) de las rebajas por pago directo (`redirects`, que suman `redirectedMinor`).
+En las líneas por persona, `offsets` y `laterOffsets` agrupan ambos tipos de acuerdo según
+si surtieron efecto al cierre o después. `redirectRole` distingue a quien envió, recibió o
+participó sin mover dinero y es nulo para las compensaciones. En cada transferencia vigente
+por pago directo, `redirectedMinor` ya forma parte de `appliedMinor` y no genera aplicaciones
+adicionales por gasto. `offsetChanges` conserva las partes del integrante con aplicación o
+reversa registrada ese mes. Se agrupan por `settlementId` y no se suman al flujo de dinero.
 Para liquidar deudas actuales consulta las partes vigentes, sin compensar saldos ni usar el máximo
 del intervalo como deuda efectiva.

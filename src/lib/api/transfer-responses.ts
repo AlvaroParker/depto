@@ -8,6 +8,7 @@ import {
 	unsupportedPaymentCurrencyResponse,
 } from "@/lib/api/server";
 import { MAX_PAYMENT_PROOF_SIZE_BYTES } from "@/lib/const/payment-proofs";
+import { REDIRECT_REVIEW_REQUIRED } from "@/lib/const/redirect-review";
 import {
 	INSUFFICIENT_BALANCE_CODE,
 	SELECTION_UNAVAILABLE_CODE,
@@ -16,6 +17,7 @@ import {
 	TRANSFER_HELD_CODE,
 } from "@/lib/const/transfers";
 import { isExpenseActorForbidden } from "@/lib/db/expense-history";
+import { isSettlementLinked } from "@/lib/const/settlements";
 import type { DbError } from "@/lib/db/safe-db-call";
 import type { TransferChange } from "@/lib/db/transfers";
 import type {
@@ -32,6 +34,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
 function transferError(status: number, error: TransferError) {
 	return NextResponse.json(error, { headers: NO_STORE, status });
 }
+
+export const redirectReviewResponse = () => transferError(409, REDIRECT_REVIEW_REQUIRED);
 
 export const invalidTransferRequestResponse = () =>
 	transferError(400, { message: "El cuerpo de la solicitud no es válido." });
@@ -84,6 +88,8 @@ export function transferReviewErrorResponse(outcome: Unreviewable, status = 422)
 
 export function transferRecordResponse(outcome: TransferRecordOutcome) {
 	switch (outcome.kind) {
+		case "redirect_review_required":
+			return redirectReviewResponse();
 		case "recorded":
 			return NextResponse.json(
 				{ payment: outcome.payment, replayed: outcome.replayed },
@@ -113,6 +119,11 @@ export function transferRecordResponse(outcome: TransferRecordOutcome) {
 /** Applying, releasing, and voiding all end the same way. */
 export function transferChangeResponse(result: Result<TransferChange, DbError>) {
 	if (result.err) {
+		if (isSettlementLinked(result.val.cause))
+			return transferError(409, {
+				message:
+					"Este pago está vinculado a un acuerdo vigente. Revisa el acuerdo antes de anularlo.",
+			});
 		return isExpenseActorForbidden(result.val.cause)
 			? forbiddenResponse()
 			: databaseErrorResponse();

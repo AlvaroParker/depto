@@ -21,6 +21,7 @@ import { TEST_HOUSEHOLD_ID as home } from "../fixtures/constants";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
+import { applyTestRedirect, reverseTestRedirect } from "../fixtures/redirects";
 
 const member = { householdId: home, participantId: "participant_alvaro", userId: "alvaro" };
 const payer = { householdId: home, participantId: "participant_camila", userId: "camila" };
@@ -49,6 +50,25 @@ describe("monthly statements", () => {
 		(await getMonthlyStatement(actor, month, db)).unwrap()!;
 	const buy = async () =>
 		(await createExpense(home, fields, payer.userId, db, new Date("2025-12-01T01:00Z"))).unwrap();
+	const debt = async (
+		debtor: typeof member,
+		creditor: typeof member,
+		name: string,
+		amountMinor: number,
+		expenseDate: string,
+	) => {
+		const input = {
+			...fields,
+			name,
+			amountMinor,
+			expenseDate,
+			participantIds: [debtor.participantId],
+			paidByParticipantId: creditor.participantId,
+		};
+		return (
+			await createExpense(home, input, creditor.userId, db, new Date("2026-10-20T15:00Z"))
+		).unwrap();
+	};
 	async function pay(
 		amountMinor: number,
 		details: { expenseIds?: string[]; paidOn?: string } = {},
@@ -125,25 +145,6 @@ describe("monthly statements", () => {
 		for (const { userId, participantId } of [third, other])
 			await insertTestUser(db, { id: userId, participantId });
 
-		const debt = async (
-			debtor: typeof member,
-			creditor: typeof member,
-			name: string,
-			amountMinor: number,
-			expenseDate: string,
-		) => {
-			const input = {
-				...fields,
-				name,
-				amountMinor,
-				expenseDate,
-				participantIds: [debtor.participantId],
-				paidByParticipantId: creditor.participantId,
-			};
-			return (
-				await createExpense(home, input, creditor.userId, db, new Date("2026-10-20T15:00Z"))
-			).unwrap();
-		};
 		const gas = await debt(member, payer, "Gas", 10001, "2026-10-12");
 		const water = await debt(payer, third, "Agua", 6000, "2026-11-02");
 		const bread = await debt(third, member, "Pan", 9000, "2026-10-17");
@@ -221,6 +222,106 @@ describe("monthly statements", () => {
 			changes: [],
 			cash: [],
 			undated: [],
+		});
+	});
+
+	it("keeps direct cash between the endpoints and restates the whole chain after reversal", async () => {
+		const recipient = {
+			householdId: home,
+			userId: "trinidad",
+			participantId: "participant_trinidad",
+		};
+		await insertTestUser(db, { id: recipient.userId, participantId: recipient.participantId });
+		const gas = await debt(member, payer, "Gas", 10001, "2026-10-12");
+		const water = await debt(payer, recipient, "Agua", 6000, "2026-11-04");
+		const paidOn = "2026-10-31";
+		const { settlementId, transferId } = await applyTestRedirect(
+			db,
+			[gas.shares[0].id, water.shares[0].id],
+			6000,
+			"2026-11-01T15:00:00.000Z",
+			paidOn,
+		);
+		const october = await statement("2026-10");
+		expect(october).toMatchObject({
+			sent: { datedMinor: 6000, undatedMinor: 0 },
+			cash: [
+				{
+					id: transferId,
+					paidOn,
+					redirectId: settlementId,
+					redirectedMinor: 6000,
+					allocations: [],
+				},
+			],
+			owed: { redirectedMinor: 0, closing: { amountMinor: 10001 } },
+			explanation: {
+				owed: {
+					redirectCashMinor: 6000,
+					redirects: [],
+					cashElsewhere: { otherMonthsMinor: 0, retiredMinor: 0, unappliedMinor: 0 },
+				},
+			},
+			undated: [],
+			reserved: [],
+			offsetChanges: [],
+		});
+		expect(await statement("2026-10", recipient)).toMatchObject({
+			received: { datedMinor: 6000 },
+			cash: october.cash,
+			explanation: { due: { redirectCashMinor: 6000 } },
+		});
+		const november = await statement("2026-11");
+		expect(november).toMatchObject({
+			owed: {
+				opening: october.owed.closing,
+				appliedMinor: 0,
+				offsetMinor: 0,
+				redirectedMinor: 6000,
+				closing: { amountMinor: 4001 },
+			},
+			cash: [],
+			offsetChanges: [{ settlementId, redirectRole: "payer", effectiveOn: "2026-11-04" }],
+			explanation: { owed: { redirectCashMinor: 0, redirects: [{ expenseId: gas.id }] } },
+		});
+		const final = await statement("2026-11", recipient);
+		expect(final).toMatchObject({
+			due: { redirectedMinor: 6000, closing: { amountMinor: 0 } },
+			cash: [],
+			offsetChanges: [{ settlementId, redirectRole: "recipient" }],
+		});
+		const middle = await statement("2026-11", payer);
+		expect(middle).toMatchObject({
+			due: november.owed,
+			owed: final.due,
+			cash: [],
+			undated: [],
+			reserved: [],
+			offsetChanges: [{ redirectRole: "intermediary" }, { redirectRole: "intermediary" }],
+		});
+		const privateView = JSON.stringify([await statement("2026-10", payer), middle]);
+		expect(privateView).not.toContain(transferId);
+		expect(privateView).not.toContain(paidOn);
+
+		const reversedAt = "2026-12-03T17:00:00.000Z";
+		await reverseTestRedirect(db, settlementId, reversedAt);
+		expect(await statement("2026-10")).toMatchObject({
+			sent: { datedMinor: 6000, unappliedMinor: 6000 },
+			cash: [{ id: transferId, paidOn, redirectedMinor: 0, redirectId: null }],
+			explanation: { owed: { redirectCashMinor: 0, cashElsewhere: { unappliedMinor: 6000 } } },
+		});
+		expect(await statement("2026-11", payer)).toMatchObject({
+			owed: { redirectedMinor: 0, closing: { amountMinor: 6000 } },
+			due: { redirectedMinor: 0, closing: { amountMinor: 10001 } },
+			cash: [],
+			changes: [],
+			offsetChanges: [{ reversedAt }, { reversedAt }],
+		});
+		expect(await statement("2026-12", recipient)).toMatchObject({
+			cash: [],
+			changes: [],
+			offsetChanges: [{ settlementId, reversedAt }],
+			reserved: [{ id: transferId, unappliedMinor: 6000 }],
 		});
 	});
 

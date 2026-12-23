@@ -15,6 +15,7 @@ import { type HouseholdBalance, listHouseholdBalances } from "@/lib/db/expense-r
 import {
 	type ExpenseCreationExtras,
 	findExpenseForReview,
+	findExpenseForCalculation,
 	previewExpenseUpdate,
 	UnavailableExpenseParticipant,
 } from "@/lib/db/expenses";
@@ -191,7 +192,7 @@ export type ReviewedCreationResult =
  */
 export async function createReviewedExpenseForActor(
 	input: ExpenseCreateInput,
-	actor: Pick<AuthenticatedActor, "displayName" | "householdId" | "userId">,
+	actor: Parameters<typeof createIdempotentExpenseForActor>[1],
 	idempotency: Parameters<typeof createIdempotentExpenseForActor>[2],
 	acknowledgedDuplicates: AcknowledgedDuplicate[],
 	dependencies: ExpenseServiceDependencies = {},
@@ -474,7 +475,7 @@ export async function reviewExpenseCorrection(
 	database: D1Database = getDatabase(),
 	openedVersion?: number,
 ): Promise<CorrectionReviewResult> {
-	const found = await findExpenseForReview(actor.householdId, expenseId, database);
+	const found = await findExpenseForCalculation(actor.householdId, expenseId, database);
 	if (found.err) return { kind: "storage_error" };
 	const expense = found.val;
 	if (!expense) return { kind: "not_found" };

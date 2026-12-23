@@ -4,6 +4,7 @@ import { getDatabase } from "@/lib/db/bindings";
 import { activeParticipantIdSql } from "@/lib/db/membership-sql";
 import { CLP_CONFIRMATION_KEY } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
+import { activeRedirectsSql } from "@/lib/db/spending-insights";
 import type { MemberActor } from "@/lib/types/actor";
 import { confirmedBulkTransferAmount } from "@/lib/util/bulk-payments";
 
@@ -20,6 +21,7 @@ export interface FinancialExport {
 
 const visiblePayment = "(?4 OR ?3 IN (s.participant_id, s.paid_to_participant_id))";
 const visibleBulkPayment = `s.bulk_payment_id IS NOT NULL AND ${visiblePayment}`;
+const visibleRedirect = "(?4 OR ?3 IN (d.payer_id, d.recipient_id))";
 
 // Keep the split that explains a shared purchase, even when the payment is private.
 function personalShare(snapshot: ExportRow[string], participantId: string) {
@@ -88,7 +90,12 @@ function personalParticipants(data: FinancialExport["data"]) {
 		ids.add(row.deudor_id).add(row.acreedor_id).add(row.registrada_por).add(row.anulada_por);
 	for (const row of data.aplicaciones) ids.add(row.aplicada_por).add(row.revertida_por);
 	for (const row of data.ajustes)
-		ids.add(row.propuesto_por).add(row.aplicado_por).add(row.cerrado_por);
+		ids
+			.add(row.propuesto_por)
+			.add(row.aplicado_por)
+			.add(row.cerrado_por)
+			.add(row.pagador_id)
+			.add(row.destinatario_id);
 	for (const row of data.lineas_ajuste) ids.add(row.deudor_id).add(row.acreedor_id);
 	for (const row of data.comprobantes) ids.add(row.subido_por);
 	for (const row of data.reglas) ids.add(row.pagador_id);
@@ -129,10 +136,12 @@ const tables = {
 				0 AS enviado, 0 AS recibido, 0 AS debe, 0 AS cobra, 0 AS compensado_deuda, 0 AS compensado_cobro
 			FROM selected_expenses WHERE deleted_at IS NULL
 			UNION ALL
-			SELECT participant_id, share_amount_minor, 0, cash_minor, 0, remaining_minor, 0, settled_minor, 0
+			SELECT participant_id, share_amount_minor, 0, cash_minor + sent_minor, 0, remaining_minor, 0,
+				settled_minor - sent_minor, 0
 			FROM selected_shares WHERE deleted_at IS NULL
 			UNION ALL
-			SELECT paid_to_participant_id, 0, 0, 0, cash_minor, 0, remaining_minor, 0, settled_minor
+			SELECT paid_to_participant_id, 0, 0, 0, cash_minor + received_minor, 0, remaining_minor, 0,
+				settled_minor - received_minor
 			FROM selected_shares WHERE deleted_at IS NULL
 		) m ON m.id = p.id
 		WHERE ?4 OR p.id = a.id GROUP BY p.id ORDER BY p.sort_order`,
@@ -155,15 +164,24 @@ const tables = {
 			DENSE_RANK() OVER (ORDER BY CASE WHEN ${visibleBulkPayment} THEN s.bulk_payment_id END)
 		END AS pago_grupal_id,
 		CASE WHEN ${visibleBulkPayment} THEN COALESCE(s.bulk_paid_minor, s.cash_minor) END AS pago_grupal_clp,
-		CASE WHEN ${visiblePayment} THEN s.settled_minor END AS compensado_clp
+		CASE WHEN ${visiblePayment} THEN s.settled_minor - s.redirected_minor END AS compensado_clp,
+		CASE WHEN ${visiblePayment} THEN s.redirected_minor END AS redirigido_clp
 		FROM selected_shares s
 		LEFT JOIN participants marker ON marker.household_id = s.household_id AND marker.user_id = s.marked_by_user_id
 		ORDER BY s.expense_id, s.id`,
-	ajustes: `SELECT id, kind AS tipo, reverses_id AS revierte_id,
+	ajustes: `SELECT id, CASE WHEN d.settlement_id IS NULL THEN kind ELSE 'redirect' END AS tipo,
+		reverses_id AS revierte_id,
 		proposed_at AS propuesto, proposed_by AS propuesto_por,
 		applied_at AS aplicado, applied_by AS aplicado_por, reversed_at AS revertido,
-		closed_at AS cerrado, closed_by AS cerrado_por, close_reason AS motivo_cierre
-		FROM selected_settlements ORDER BY proposed_at, id`,
+		closed_at AS cerrado, closed_by AS cerrado_por, close_reason AS motivo_cierre,
+		d.last_signature_at AS ultima_aceptacion,
+		CASE WHEN ${visibleRedirect} THEN d.payer_id END AS pagador_id,
+		CASE WHEN ${visibleRedirect} THEN d.recipient_id END AS destinatario_id,
+		CASE WHEN ${visibleRedirect} THEN d.reimbursement_id END AS transferencia_id,
+		CASE WHEN ${visibleRedirect} THEN d.resolved_at END AS resuelto,
+		CASE WHEN ${visibleRedirect} THEN d.resolution END AS resolucion
+		FROM selected_settlements t LEFT JOIN redirect_status d ON d.settlement_id = t.id
+		ORDER BY proposed_at, id`,
 	lineas_ajuste: `SELECT settlement_id AS ajuste_id, step AS paso, share_id AS cuota_id,
 		expense_id AS gasto_id, expense_version AS version_gasto, expense_name AS nombre,
 		expense_date AS fecha_gasto, debtor_id AS deudor_id, creditor_id AS acreedor_id,
@@ -178,6 +196,7 @@ const tables = {
 		r.source AS origen, r.evidence AS evidencia, recorder.id AS registrada_por,
 		t.applied_minor AS aplicado_clp, t.held_minor AS retenido_clp, t.unapplied_minor AS sin_aplicar_clp,
 		r.voided_at AS anulada, voider.id AS anulada_por,
+		t.settled_minor AS redirigido_clp,
 		${CLP_CONFIRMATION_KEY} AS confirmationKey
 		FROM selected_transfers r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 		LEFT JOIN participants recorder ON recorder.household_id = r.household_id AND recorder.user_id = r.user_id
@@ -287,11 +306,14 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 			      AND h.action IN ('participant_removed', 'expense_updated')
 			      AND a.id IN (json_extract(h.before_json, '$.participantId'), json_extract(h.before_json, '$.paidByParticipantId'))
 			  ))
-		), selected_shares AS (
+		), redirects AS (${activeRedirectsSql}), selected_shares AS (
 			SELECT s.*, e.household_id, e.deleted_at, COALESCE(t.settled_minor, 0) AS settled_minor,
-				s.reimbursed_minor - COALESCE(t.settled_minor, 0) AS cash_minor
+				s.reimbursed_minor - COALESCE(t.settled_minor, 0) AS cash_minor,
+				COALESCE(r.redirected_minor, 0) AS redirected_minor,
+				COALESCE(r.sent_minor, 0) AS sent_minor, COALESCE(r.received_minor, 0) AS received_minor
 			FROM selected_expenses e JOIN expense_shares s ON s.expense_id = e.id
 			LEFT JOIN expense_share_settlements t ON t.share_id = s.id
+			LEFT JOIN redirects r ON r.share_id = s.id
 		), selected_lines AS (
 			SELECT l.* FROM actor a JOIN settlements t ON t.household_id = a.household_id
 			JOIN settlement_lines l ON l.settlement_id = t.id

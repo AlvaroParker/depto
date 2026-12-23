@@ -50,6 +50,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const counterparty = sent ? creditor : debtor;
 	const name = counterparty.member ? counterparty.name : withoutDepartureNote(counterparty.name);
 	const voided = transfer.voidedAt !== null;
+	const byAgreement = !!transfer.redirectedMinor;
 	const retired =
 		allocations.some((a) => a.decision === "archive" || a.decision === "cancel") &&
 		!transfer.appliedMinor &&
@@ -70,6 +71,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 	const review = JSON.stringify([
 		transfer.id,
 		voided,
+		byAgreement,
 		unsupportedCurrency,
 		unappliedMinor,
 		active.map(({ id, shareId, held }) => [
@@ -191,6 +193,19 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					<h2 className="font-display text-2xl font-semibold" id="transfer-pays">
 						Qué paga
 					</h2>
+					{transfer.redirectId && (
+						<p className="mt-2 text-sm leading-6">
+							{byAgreement
+								? "Este pago redujo varias deudas. Para anularlo, el grupo debe deshacer el acuerdo primero."
+								: "El pago se registró para un acuerdo y no está aplicado a ese grupo de deudas."}{" "}
+							<Link
+								href={`/settlements/${encodeURIComponent(transfer.redirectId)}`}
+								className="text-accent-strong font-semibold underline underline-offset-4"
+							>
+								Ver acuerdo
+							</Link>
+						</p>
+					)}
 					{missingBalance && !unsupportedCurrency ? (
 						<div className="mt-2 text-sm leading-6" role="alert">
 							No pudimos comprobar todos los saldos. Actualiza antes de corregir la transferencia.
@@ -249,7 +264,7 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 								);
 							})}
 						</ul>
-					) : (
+					) : byAgreement ? null : (
 						<p className="text-ink-muted mt-2 text-sm leading-6">Ahora no paga ningún gasto.</p>
 					)}
 					{released.length ? (
@@ -303,7 +318,13 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					onAdded={() => finish("Comprobante guardado.")}
 					transfer={transfer}
 				/>
-				{sent && !voided && !retired && !heldMinor && !unsupportedCurrency && !missingBalance ? (
+				{sent &&
+				!byAgreement &&
+				!voided &&
+				!retired &&
+				!heldMinor &&
+				!unsupportedCurrency &&
+				!missingBalance ? (
 					<section aria-labelledby="transfer-void" className="border-line border-t py-6">
 						<h2 className="text-sm font-semibold" id="transfer-void">
 							¿La registraste por error?
@@ -346,7 +367,12 @@ export function TransferDetailView({ initialStatus, sent, transfer }: TransferDe
 					onClose={() => setCorrection(null)}
 					onDone={finish}
 					open={
-						correction !== null && !voided && !heldMinor && !unsupportedCurrency && !missingBalance
+						correction !== null &&
+						!byAgreement &&
+						!voided &&
+						!heldMinor &&
+						!unsupportedCurrency &&
+						!missingBalance
 					}
 					transfer={transfer}
 				/>

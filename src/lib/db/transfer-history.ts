@@ -81,7 +81,7 @@ export async function listTransfers(
 			database
 				.prepare(
 					`WITH listed AS (
-					   SELECT r.*, t.held_minor, t.unapplied_minor, ${availableCreditSql} AS creditMinor,
+					   SELECT r.*, t.held_minor, t.unapplied_minor, t.settled_minor, ${availableCreditSql} AS creditMinor,
 					          r.amount_minor-t.applied_minor-t.held_minor-t.unapplied_minor AS retiredMinor,
 					          ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
 					          ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency ${LISTED_TRANSFERS}
@@ -90,7 +90,7 @@ export async function listTransfers(
 					 SELECT l.id, l.amount_minor AS amountMinor, l.source, l.paid_on AS paidOn,
 					        l.created_at AS recordedAt, l.voided_at AS voidedAt, l.unsupportedCurrency,
 					        l.evidence, l.idempotencyKey, l.creditMinor,l.retiredMinor,
-					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor,
+					        l.held_minor AS heldMinor, l.unapplied_minor AS unappliedMinor, l.settled_minor AS redirectedMinor,
 					        l.debtor_id = ?2 AS sent,
 					        CASE WHEN l.debtor_id = ?2 THEN l.creditor_id ELSE l.debtor_id END AS counterpartyId,
 					        EXISTS (SELECT 1 FROM reimbursement_proofs f WHERE f.reimbursement_id = l.id)

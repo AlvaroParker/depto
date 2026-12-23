@@ -20,7 +20,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
 	const { actor, membership } = await requireHouseholdPage();
 	const id = (await params).id;
 	const [expense, participants, payers, expenseKinds, presets] = await Promise.all([
-		findExpenseForReview(actor.householdId, id),
+		findExpenseForReview(actor.householdId, id, undefined, actor.participantId),
 		findParticipantsForExpense(actor.householdId, id),
 		findAvailablePayersForExpense(actor.householdId, id),
 		listExpenseKinds(actor.householdId),

@@ -67,6 +67,8 @@ async function eligibleLines(
 }
 
 interface TransferRow {
+	redirectId: string | null;
+	redirectedMinor: number;
 	creditMinor: number;
 	amountMinor: number;
 	appliedMinor: number;
@@ -121,6 +123,9 @@ export async function readTransferSnapshot(
 				        r.created_at AS recordedAt, r.user_id AS recordedByUserId,
 				        r.voided_at AS voidedAt, r.voided_by_user_id AS voidedByUserId,
 				        t.applied_minor AS appliedMinor, t.held_minor AS heldMinor, ${availableCreditSql} AS creditMinor,
+				        t.settled_minor AS redirectedMinor,
+				        (SELECT d.settlement_id FROM settlement_redirects d WHERE d.reimbursement_id=r.id
+				          AND d.resolution IN ('applied','unapplied')) AS redirectId,
 				        t.unapplied_minor AS unappliedMinor, ${HAS_FOREIGN_ALLOCATION} AS unsupportedCurrency
 				 FROM reimbursements r JOIN reimbursement_totals t ON t.reimbursement_id = r.id
 				 WHERE r.household_id = ? AND r.id = ?`,

@@ -17,9 +17,11 @@ export interface StatementShare {
 	remainingMinor: number;
 }
 
-/** One of the caller's two lines in an agreed cycle, as recorded at the time. */
+/** One of the caller's obligations in the agreement, as recorded at the time. */
 export interface StatementOffset {
 	settlementId: string;
+	/** Null for a cycle with no transfer. */
+	redirectRole: "payer" | "recipient" | "intermediary" | null;
 	appliedAt: string;
 	reversedAt: string | null;
 	latestExpenseDate: string;
@@ -105,6 +107,7 @@ function emptyDirection() {
 		incurredMinor: 0,
 		appliedMinor: 0,
 		offsetMinor: 0,
+		redirectedMinor: 0,
 		closing: balance(),
 	};
 }
@@ -116,6 +119,7 @@ function accumulate(total: Direction, line: Direction) {
 	total.incurredMinor = add(total.incurredMinor, line.incurredMinor);
 	total.appliedMinor = add(total.appliedMinor, line.appliedMinor);
 	total.offsetMinor = add(total.offsetMinor, line.offsetMinor);
+	total.redirectedMinor = add(total.redirectedMinor, line.redirectedMinor);
 	total.closing = combine(total.closing, line.closing);
 }
 
@@ -159,13 +163,17 @@ function shareBalance(
 			}
 		}
 	}
-	// An offset covers the share without contributing to payments or their date ranges.
+	// Count each debt reduction here. Only the endpoints have a transfer in cash flow.
 	let offsetMinor = 0;
-	for (const { amountMinor, effectiveOn } of offsets) {
+	let redirectedMinor = 0;
+	for (const { amountMinor, effectiveOn, redirectRole } of offsets) {
 		uncoveredMinor = add(uncoveredMinor, -amountMinor);
 		const byMonth = effectiveOn.slice(0, 7);
 		if (byMonth < month) before = add(before, -amountMinor);
-		else if (byMonth === month) offsetMinor = add(offsetMinor, amountMinor);
+		else if (byMonth === month) {
+			if (redirectRole) redirectedMinor = add(redirectedMinor, amountMinor);
+			else offsetMinor = add(offsetMinor, amountMinor);
+		}
 	}
 	if (uncoveredMinor < 0) throw new Error("Allocations exceed share coverage");
 	const incurredMinor = opening ? 0 : share.shareMinor;
@@ -174,8 +182,9 @@ function shareBalance(
 		incurredMinor,
 		appliedMinor,
 		offsetMinor,
+		redirectedMinor,
 		closing: balance(
-			add(before, incurredMinor) - appliedMinor - offsetMinor,
+			add(before, incurredMinor) - appliedMinor - offsetMinor - redirectedMinor,
 			add(uncertainAtClose, uncoveredMinor),
 		),
 		uncoveredMinor,
@@ -214,10 +223,12 @@ function explainDirection(lines: Line[], cash: StatementPayment[], month: string
 		paid[key] = add(paid[key], amountMinor);
 	}
 	// Money can move in one month and lower a debt in another, or none at all.
-	const total = (key: "appliedMinor" | "heldMinor" | "unappliedMinor") =>
-		cash.reduce((sum, payment) => add(sum, payment[key]), 0);
+	const total = (key: "appliedMinor" | "heldMinor" | "unappliedMinor" | "redirectedMinor") =>
+		cash.reduce((sum, payment) => add(sum, payment[key] ?? 0), 0);
+	// The ledger includes linked direct payments in appliedMinor without allocating them.
+	const redirectCashMinor = total("redirectedMinor");
 	const cashElsewhere = {
-		otherMonthsMinor: add(total("appliedMinor"), -paid.thisMonthMinor),
+		otherMonthsMinor: add(total("appliedMinor") - redirectCashMinor, -paid.thisMonthMinor),
 		retiredMinor: cash.reduce(
 			(sum, p) => add(sum, p.amountMinor - p.appliedMinor - p.unappliedMinor - p.heldMinor),
 			0,
@@ -225,15 +236,19 @@ function explainDirection(lines: Line[], cash: StatementPayment[], month: string
 		heldMinor: total("heldMinor"),
 		unappliedMinor: total("unappliedMinor"),
 	};
+	const agreements = lines.flatMap(({ offsets }) =>
+		offsets.filter((o) => o.effectiveOn.startsWith(month)),
+	);
 	return {
-		/** Active offsets are independent of transfers, even when both cover the same share. */
-		offsets: lines.flatMap(({ offsets }) => offsets.filter((o) => o.effectiveOn.startsWith(month))),
+		offsets: agreements.filter((o) => !o.redirectRole),
+		redirects: agreements.filter((o) => o.redirectRole),
+		redirectCashMinor,
 		/** Each payment that lowered a debt this month. */
 		applied,
 		/** The same amounts, by when their money moved. */
 		paid,
-		/** This month's transfers that did not lower a debt this month. Adding
-		 * `paid.thisMonthMinor` gives everything transferred this month. */
+		/** Together with paid.thisMonthMinor and redirectCashMinor this accounts for
+		 * every transfer in this direction this month. */
 		cashElsewhere,
 		/** Expenses with an amount that may have been paid before or after the close. */
 		undated: lines.filter(({ closing }) => closing.undatedMinor > 0),
@@ -316,7 +331,7 @@ export function calculateMonthlyStatement(input: {
 		}
 	}
 
-	// Give the whole cycle one day, even if the last expense is between two other people.
+	// Give every obligation one day, even if the last expense is between two other people.
 	// As with released allocations, a reversal only leaves an entry in the change history.
 	const offsets = input.offsets.map(({ latestExpenseDate, ...line }) => {
 		const day = santiagoDay(line.appliedAt);

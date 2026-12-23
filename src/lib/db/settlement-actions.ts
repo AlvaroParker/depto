@@ -111,6 +111,7 @@ export function proposeAgreement(
 		} else {
 			const original = (await findAgreement(actor, input.reversesId, db)).unwrap();
 			if (!original) return { kind: "not_found" };
+			if (original.agreement.payerId) return changed;
 			if (original.reversalToken !== input.token)
 				return (await replay(db, actor, input)) ?? changed;
 			for (const person of original.participants)
@@ -162,6 +163,9 @@ export function decideAgreement(
 				? !!a.agreedAt
 				: a.closedBy === actor.participantId && a.closeReason === reason;
 		if (repeated(current)) return saved(id, true);
+		// This reader release can show a redirect after a rollback. A response
+		// requires the version that explains and confirms the actual payment.
+		if (current.payerId) return changed;
 		if (current.appliedAt || current.closedAt) return changed;
 		if (decision === "withdraw" && current.proposedBy !== actor.participantId)
 			return { kind: "forbidden" };
