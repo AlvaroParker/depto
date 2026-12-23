@@ -99,13 +99,13 @@ export default async function DashboardPage() {
 						>
 							<CalendarDays aria-hidden size={17} /> Estado de cuenta
 						</Link>
-						<Link
+						{/* A removed membership can switch the selected household. Resolve the shell again too. */}
+						<a
 							href="/settlements"
-							prefetch={false}
 							className="text-accent-strong decoration-line-strong hover:decoration-accent inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
 						>
 							Simplificar deudas
-						</Link>
+						</a>
 					</div>
 				</div>
 				{firstMembers?.ok && firstMembers.val.length === 1 ? (

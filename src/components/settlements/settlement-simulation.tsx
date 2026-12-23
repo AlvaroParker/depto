@@ -280,12 +280,11 @@ function Plan({ context }: { context: Context }) {
 				Transferencias sugeridas
 			</h2>
 			<p className={cn(hint, "mt-1")}>
-				Hoy se necesitan {pairs} transferencias entre las personas de la casa.{" "}
-				{transfers.length
-					? transfers.length === 1
-						? "Con un acuerdo bastaría una."
-						: `Con un acuerdo serían ${transfers.length}.`
-					: "Si todos aceptaran, no haría falta transferir dinero."}
+				{transfers.length === pairs
+					? `Seguirían siendo ${pairs} transferencias. Quien debe y a la vez tiene que cobrar podría pagar o recibir solo la diferencia.`
+					: transfers.length === 0
+						? "Si todos aceptaran, no haría falta transferir dinero."
+						: `Con un acuerdo, la casa podría pasar de ${pairs} transferencias a ${transfers.length}.`}
 			</p>
 			<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
 				<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
@@ -318,7 +317,7 @@ function Plan({ context }: { context: Context }) {
 											context={context}
 											intro={
 												path.shareIds.length === 1
-													? "Este monto cubriría la deuda directa indicada abajo."
+													? `De esta transferencia, ${money(path.amountMinor)} se aplicarían a la siguiente deuda.`
 													: `Un solo pago de ${money(path.amountMinor)} reduciría cada una de estas deudas.`
 											}
 											key={index}
@@ -332,8 +331,8 @@ function Plan({ context }: { context: Context }) {
 				</ul>
 			)}
 			{plan.offsets.length > 0 && (
-				<>
-					<h3 className="mt-5 font-semibold">Compensaciones sin transferir dinero</h3>
+				<PlanDisclosure section="offsets" open>
+					<summary className={cn(disclosure, "mt-3")}>Compensaciones sin transferir dinero</summary>
 					<ul className="divide-line divide-y">
 						{plan.offsets.map((path, index) => (
 							<Path
@@ -344,7 +343,7 @@ function Plan({ context }: { context: Context }) {
 							/>
 						))}
 					</ul>
-				</>
+				</PlanDisclosure>
 			)}
 		</section>
 	);

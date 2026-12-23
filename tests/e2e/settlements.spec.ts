@@ -5,6 +5,7 @@ import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./u
 test("a household can trace a hypothetical payment without changing its debts", async ({
 	page,
 	request,
+	browser,
 }) => {
 	// An isolated household keeps the plan independent of bills left by other tests.
 	const invite = async (displayName: string) => {
@@ -27,15 +28,26 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	};
 	await signIn(page);
 	const owner = await invite("Ana");
+	const admin = await browser.newContext({ storageState: await page.context().storageState() });
 	await page.context().clearCookies();
 	await signIn(page, owner.username);
 	const home = await page.request.post("/api/households", { data: { name: "Casa del sur" } });
 	expect(home.status()).toBe(201);
 	const { household: ana } = await home.json();
-	const left = await page.request.post("/api/households/leave", {
+	// A second session removes Ana from her first home while she has its dashboard open.
+	const select = await page.request.put("/api/households/current", {
 		data: { householdId: owner.householdId },
 	});
-	expect(left.ok()).toBe(true);
+	expect(select.ok()).toBe(true);
+	await page.goto("/");
+	await expect(page.getByRole("link", { name: /Casa actual: Casa E2E/ })).toBeVisible();
+	const { users } = await (await admin.request.get("/api/admin/users")).json();
+	const member = users.find((u: { username: string }) => u.username === owner.username);
+	expect((await admin.request.delete("/api/admin/users/" + member.id)).status()).toBe(204);
+	await admin.close();
+	await page.getByRole("link", { name: "Simplificar deudas" }).click();
+	await expect(page.getByText(/No hay deudas pendientes en la casa/)).toBeVisible();
+	await expect(page.getByRole("link", { name: /Casa actual: Casa del sur/ })).toBeVisible();
 	const beto = await invite("Beto");
 	const caro = await invite("Carolina");
 	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
@@ -82,4 +94,9 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	await page.goBack();
 	await expect(plan.getByRole("link", { name: "Luz" })).toBeFocused();
 	await expect(plan.getByRole("link", { name: "Luz" })).toBeInViewport();
+
+	// A longer chain doesn't always mean fewer transfers.
+	await owe("Agua", ana.participantId, beto.participantId);
+	await page.reload();
+	await expect(plan).toContainText("Seguirían siendo 2 transferencias");
 });
