@@ -15,7 +15,8 @@ Depto es una aplicación privada para llevar los gastos compartidos de un hogar 
 Necesitas una cuenta de Cloudflare con Workers, D1 y R2 habilitados, Node.js 24 y pnpm 11. Workers
 ejecuta la aplicación Next.js mediante OpenNext, D1 guarda los datos del hogar y un bucket privado de
 R2 guarda los comprobantes. Resend es opcional. Envía avisos cuando se registra un gasto y los enlaces
-para verificar el correo y recuperar la contraseña.
+para verificar el correo y recuperar la contraseña. También envía el
+[resumen diario](docs/household-notifications.md) a quienes lo activan en **Ajustes**.
 
 ### 1. Crea los recursos
 

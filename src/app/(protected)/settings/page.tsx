@@ -1,4 +1,5 @@
 import {
+	Bell,
 	Building2,
 	DoorOpen,
 	Download,
@@ -107,6 +108,15 @@ export default async function SettingsPage() {
 								title="Divisiones guardadas"
 							/>
 						</>
+					) : null}
+					{membership ? (
+						<SettingsLink
+							description="Elige si quieres un resumen diario y qué incluye."
+							href="/settings/notifications"
+							icon={Bell}
+							iconClassName="bg-accent/10 text-accent-strong"
+							title="Avisos por correo"
+						/>
 					) : null}
 					<SettingsLink
 						description="Cambia de casa, crea una nueva o sal de una."

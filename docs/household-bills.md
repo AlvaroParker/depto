@@ -167,7 +167,8 @@ hay que abrir la cuenta otra vez para obtener el enlace vigente.
   división. Si ya había un gasto, un borrador o una propuesta en una salida, la cuenta los conserva.
 - Para recordatorios y proyecciones usa `listHouseholdBills`. Un aviso pendiente,
   descartado o reemplazado no cuenta como gasto, compromiso adicional, vencimiento o pago.
-  Al aceptar uno, el monto ya está incluido en `actualAmountMinor`.
+  Al aceptar uno, el monto ya está incluido en `actualAmountMinor`. Los
+  [avisos por correo](household-notifications.md) siguen esta regla.
 - Para consultar el historial separa los avisos de los movimientos financieros. Filtra
   `bill_observations` por casa, identifica las versiones por `id` y conserva la distinción entre
   `suggested_period` y el par confirmado `(period, rule_key)`. Una revisión sin ese par indica
