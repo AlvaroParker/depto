@@ -5,7 +5,6 @@ CREATE TABLE settlement_redirects (
   settlement_id TEXT NOT NULL PRIMARY KEY REFERENCES settlements(id),
   payer_id TEXT NOT NULL REFERENCES participants(id),
   recipient_id TEXT NOT NULL REFERENCES participants(id),
-  approved_at TEXT,
   reimbursement_id TEXT REFERENCES reimbursements(id),
   resolved_at TEXT,
   -- 'unapplied' records money sent before the terms went stale. 'recorded' acknowledges
@@ -13,7 +12,6 @@ CREATE TABLE settlement_redirects (
   resolution TEXT CHECK (resolution IN ('applied', 'unapplied', 'recorded', 'not_sent')),
   CHECK (payer_id <> recipient_id),
   CHECK ((resolution IS NULL) = (resolved_at IS NULL)),
-  CHECK (resolved_at IS NULL OR approved_at IS NOT NULL),
   CHECK ((reimbursement_id IS NOT NULL) = (resolution IS NOT NULL AND resolution <> 'not_sent'))
 );
 
@@ -21,16 +19,28 @@ CREATE INDEX idx_redirects_reimbursement ON settlement_redirects(reimbursement_i
   WHERE reimbursement_id IS NOT NULL;
 
 CREATE INDEX idx_redirects_pending ON settlement_redirects(payer_id, recipient_id)
-  WHERE approved_at IS NOT NULL AND resolved_at IS NULL;
+  WHERE resolved_at IS NULL;
+
+-- The signatures themselves are the source of truth. No signers or even one
+-- missing signature gives NULL. The latest clock time is useful in exports,
+-- but the order in which concurrent requests arrived is immaterial.
+CREATE VIEW redirect_status AS
+SELECT d.*, (
+  SELECT MAX(p.agreed_at) FROM settlement_participants p
+  WHERE p.settlement_id = d.settlement_id
+  HAVING COUNT(p.agreed_at) = COUNT(*)
+) AS last_signature_at
+FROM settlement_redirects d;
 
 -- Until the payer reviews what actually happened, either recipient could be paid twice.
 -- This remains true if the proposed debts have changed in the meantime.
 CREATE VIEW pending_redirects AS
 SELECT d.settlement_id, s.household_id, d.payer_id, d.recipient_id, l.creditor_id
-FROM settlement_redirects d
+FROM redirect_status d
 JOIN settlements s ON s.id = d.settlement_id
 JOIN settlement_lines l ON l.settlement_id = d.settlement_id AND l.step = 1
-WHERE d.approved_at IS NOT NULL AND d.resolved_at IS NULL;
+WHERE d.last_signature_at IS NOT NULL AND d.resolved_at IS NULL
+  AND s.closed_at IS NULL AND s.applied_at IS NULL;
 
 -- All routes to a new transfer, including marks and bulk payments, insert here.
 -- Only the internal key for an actual pending payment can pass. The key starts with a
@@ -58,7 +68,7 @@ END;
 -- Fix the endpoints after the last line and before the first acceptance. A final creditor
 -- who was also a debtor would repeat a person or close the path.
 CREATE TRIGGER redirect_insert_guard BEFORE INSERT ON settlement_redirects
-WHEN NEW.approved_at IS NOT NULL OR NEW.resolution IS NOT NULL
+WHEN NEW.resolution IS NOT NULL
   OR NEW.payer_id IS NOT (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
   OR NOT EXISTS (
     SELECT 1 FROM settlements a
@@ -180,28 +190,6 @@ WHERE a.applied_at IS NULL AND a.closed_at IS NULL AND (
   )
 );
 
--- Last consent enables the payer's review. No debt changes until the payer confirms.
-CREATE TRIGGER redirect_approved AFTER UPDATE OF agreed_at ON settlement_participants
-WHEN NOT EXISTS (
-  SELECT 1 FROM settlement_participants WHERE settlement_id = NEW.settlement_id AND agreed_at IS NULL
-)
-BEGIN
-  UPDATE settlement_redirects SET approved_at = NEW.agreed_at WHERE settlement_id = NEW.settlement_id;
-END;
-
-CREATE TRIGGER redirect_approval_guard BEFORE UPDATE OF approved_at ON settlement_redirects
-WHEN OLD.approved_at IS NOT NULL OR NEW.approved_at IS NULL
-  OR NEW.approved_at IS NOT (SELECT occurred_at FROM expense_history_actor WHERE singleton = 1)
-  OR NOT EXISTS (
-    SELECT 1 FROM settlement_participants WHERE settlement_id = OLD.settlement_id AND agreed_at = NEW.approved_at
-  )
-  OR EXISTS (
-    SELECT 1 FROM settlement_participants WHERE settlement_id = OLD.settlement_id AND agreed_at IS NULL
-  )
-BEGIN
-  SELECT RAISE(ABORT, 'settlement_invalid');
-END;
-
 -- A generic application (including the previous Worker's last-signature write) cannot
 -- lower a chain without the payer's receipt. A generic close cannot hide a pending review.
 CREATE TRIGGER redirect_apply_guard BEFORE UPDATE OF applied_at ON settlements
@@ -215,10 +203,7 @@ BEGIN
 END;
 
 CREATE TRIGGER redirect_close_guard BEFORE UPDATE OF closed_at ON settlements
-WHEN EXISTS (
-  SELECT 1 FROM settlement_redirects d WHERE d.settlement_id = OLD.id
-    AND d.approved_at IS NOT NULL AND d.resolution IS NULL
-)
+WHEN EXISTS (SELECT 1 FROM pending_redirects WHERE settlement_id = OLD.id)
 BEGIN
   SELECT RAISE(ABORT, 'settlement_changed');
 END;
@@ -229,11 +214,11 @@ END;
 -- (even a released one) or earlier redirect can supply it. An acknowledgement consumes no money.
 CREATE TRIGGER redirect_resolution_guard
 BEFORE UPDATE OF reimbursement_id, resolved_at, resolution ON settlement_redirects
-WHEN OLD.approved_at IS NULL OR OLD.resolved_at IS NOT NULL OR NEW.resolved_at IS NULL
+WHEN NOT EXISTS (SELECT 1 FROM pending_redirects WHERE settlement_id = OLD.settlement_id)
+  OR NEW.resolved_at IS NULL
   OR NEW.resolved_at IS NOT (SELECT occurred_at FROM expense_history_actor WHERE singleton = 1)
   OR OLD.payer_id IS NOT (SELECT participant_id FROM expense_history_actor WHERE singleton = 1)
   OR (NEW.resolution = 'unapplied'
-    AND NOT EXISTS (SELECT 1 FROM settlements WHERE id = OLD.settlement_id AND closed_at IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM settlement_blockers WHERE settlement_id = OLD.settlement_id))
   OR (NEW.resolution <> 'not_sent' AND NOT EXISTS (
     SELECT 1 FROM reimbursements r

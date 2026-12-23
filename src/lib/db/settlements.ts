@@ -53,12 +53,12 @@ export interface AgreementParticipant {
 // The agreement page is for signatories only. Admins can also export the full household history.
 const visible = `FROM settlements a
 	JOIN settlement_participants me ON me.settlement_id=a.id
-	LEFT JOIN settlement_redirects d ON d.settlement_id=COALESCE(a.reverses_id,a.id)
+	LEFT JOIN redirect_status d ON d.settlement_id=COALESCE(a.reverses_id,a.id)
 	WHERE a.household_id=?1 AND me.participant_id=?2
 	  AND me.participant_id=(${activeParticipantIdSql("?1", "?3")})`;
 
 const agreements = `SELECT a.id, a.kind,a.request_hash AS requestHash, a.reverses_id AS reversesId, a.proposed_by AS proposedBy,
-	d.payer_id AS payerId, d.recipient_id AS recipientId, d.approved_at AS approvedAt,
+	d.payer_id AS payerId, d.recipient_id AS recipientId, d.last_signature_at AS approvedAt,
 	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) THEN d.resolution END AS paymentDecision,
 	CASE WHEN me.participant_id IN (d.payer_id,d.recipient_id) THEN d.reimbursement_id END AS paymentId,
 	a.proposed_at AS proposedAt, a.applied_at AS appliedAt, a.reversed_at AS reversedAt,

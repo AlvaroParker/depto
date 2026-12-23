@@ -19,6 +19,7 @@ import {
 	approveTestRedirect,
 	prepareRedirectPayment,
 	prepareRedirectResolution,
+	proposeTestRedirect,
 } from "../fixtures/redirects";
 
 const people = ["alvaro", "camila", "trinidad"].map((name) => ({
@@ -104,13 +105,22 @@ describe("redirect ledger", () => {
 		await expect(
 			writeAs(db, payer, at, [prepareAgreement(db, payer, at, "missing")]),
 		).rejects.toThrow(/settlement_changed/);
-		const id = await approveTestRedirect(db, shareIds, 2000, at);
+		const id = await proposeTestRedirect(db, shareIds, 2000, at);
+		await writeAs(db, payer, at, [prepareAgreement(db, payer, at, id)]);
+		await writeAs(db, middle, later, [prepareAgreement(db, middle, later, id)]);
+		expect(await pendingRedirect(payer, db)).toBeNull();
+		await expect(
+			writeAs(db, payer, later, [prepareRedirectResolution(db, id, later, "not_sent", null)]),
+		).rejects.toThrow(/settlement_changed/);
+		// The request with the earlier clock reading happened to commit last.
+		await writeAs(db, recipient, at, [prepareAgreement(db, recipient, at, id)]);
+		expect(await pendingRedirect(payer, db)).toEqual({ id });
 		expect(
 			await db
-				.prepare("SELECT approved_at FROM settlement_redirects WHERE settlement_id = ?")
+				.prepare("SELECT last_signature_at FROM redirect_status WHERE settlement_id = ?")
 				.bind(id)
-				.first("approved_at"),
-		).toBe(at);
+				.first("last_signature_at"),
+		).toBe(later);
 		await expect(writeAs(db, payer, at, [prepareApplication(db, payer, at, id)])).rejects.toThrow(
 			/settlement_changed/,
 		);

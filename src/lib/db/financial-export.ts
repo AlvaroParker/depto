@@ -174,13 +174,13 @@ const tables = {
 		proposed_at AS propuesto, proposed_by AS propuesto_por,
 		applied_at AS aplicado, applied_by AS aplicado_por, reversed_at AS revertido,
 		closed_at AS cerrado, closed_by AS cerrado_por, close_reason AS motivo_cierre,
-		d.approved_at AS aprobado,
+		d.last_signature_at AS ultima_aceptacion,
 		CASE WHEN ${visibleRedirect} THEN d.payer_id END AS pagador_id,
 		CASE WHEN ${visibleRedirect} THEN d.recipient_id END AS destinatario_id,
 		CASE WHEN ${visibleRedirect} THEN d.reimbursement_id END AS transferencia_id,
 		CASE WHEN ${visibleRedirect} THEN d.resolved_at END AS resuelto,
 		CASE WHEN ${visibleRedirect} THEN d.resolution END AS resolucion
-		FROM selected_settlements t LEFT JOIN settlement_redirects d ON d.settlement_id = t.id
+		FROM selected_settlements t LEFT JOIN redirect_status d ON d.settlement_id = t.id
 		ORDER BY proposed_at, id`,
 	lineas_ajuste: `SELECT settlement_id AS ajuste_id, step AS paso, share_id AS cuota_id,
 		expense_id AS gasto_id, expense_version AS version_gasto, expense_name AS nombre,

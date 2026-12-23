@@ -21,8 +21,8 @@ async function signers(db: D1Database, settlementId: string) {
 	).results;
 }
 
-/** Sign one chain as each participant in turn. No payment has been recorded yet. */
-export async function approveTestRedirect(
+/** Create a complete chain of reviewed debts before its first signature. */
+export async function proposeTestRedirect(
 	db: D1Database,
 	shareIds: string[],
 	amountMinor: number,
@@ -60,6 +60,17 @@ export async function approveTestRedirect(
 			)
 			.bind(id),
 	]);
+	return id;
+}
+
+/** Sign one chain as each participant in turn. No payment has been recorded yet. */
+export async function approveTestRedirect(
+	db: D1Database,
+	shareIds: string[],
+	amountMinor: number,
+	at: string,
+) {
+	const id = await proposeTestRedirect(db, shareIds, amountMinor, at);
 	for (const actor of await signers(db, id)) {
 		await writeAs(db, actor, at, [prepareAgreement(db, actor, at, id)]);
 	}
