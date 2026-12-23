@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ApiError } from "./api";
 import { ExpenseFieldsSchema, type ExpensePatch } from "./expense";
 import { ItemizationSchema, ParticipantIdsSchema } from "./itemization";
+import { PRODUCT_PARTS } from "./product";
 import type { StoredReceipt } from "./receipt";
 
 /** What two expenses can have in common. Only facts both of them record are ever compared. */
@@ -86,6 +87,12 @@ const RevisitedFieldsSchema = z.strictObject({
 	/** The base lines came from the unanswered write, rather than the expense as opened. */
 	firstReceipt: z.literal(true).optional(),
 	lineIds: z.array(z.string().trim().min(1).max(100)).max(600),
+	productParts: z
+		.array(
+			z.strictObject({ lineId: z.string().trim().min(1).max(100), part: z.enum(PRODUCT_PARTS) }),
+		)
+		.max(600 * PRODUCT_PARTS.length)
+		.optional(),
 	participants: z.boolean(),
 	payer: z.boolean(),
 });
@@ -145,6 +152,7 @@ export const ExpenseReviewRequestSchema = z.discriminatedUnion("action", [
 
 export interface ReceiptLineFacts {
 	charge: boolean;
+	productDescription?: string;
 	id: string;
 	label: string;
 	/** The line's own offer, already subtracted from what it costs. */
@@ -164,6 +172,7 @@ export interface ExpenseFacts {
 	expenseDate: string;
 	kindName: string;
 	merchantName: string | null;
+	merchantRut: string | null;
 	name: string;
 	payerId: string;
 	payerName: string;

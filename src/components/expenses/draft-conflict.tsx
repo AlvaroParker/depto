@@ -19,15 +19,18 @@ import { ExpenseDateSchema } from "@/lib/types/expense";
 import type { DraftItem, ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { productPart } from "@/lib/types/product";
 import { sameLineContent } from "@/lib/util/draft-lines";
 import { draftShares } from "@/lib/util/expense-shares";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
 import { comparableName, participantNames } from "@/lib/util/participant-names";
+import { describeProduct } from "@/lib/util/product-measure";
 import {
 	isCharge,
 	itemizationProblem,
 	linePrice,
 	lineProblems,
+	type ReceiptLineChoice,
 	withLineIds,
 } from "@/lib/util/receipt-lines";
 
@@ -100,29 +103,39 @@ function describer(
 		return amounts.join(" · ");
 	};
 
-	function line(item: DraftItem, { participantIds }: ExpenseDraftContent): string {
+	/** Choosing a whole line also chooses its details, so then they have to be in sight. */
+	function line(
+		item: DraftItem,
+		{ participantIds }: ExpenseDraftContent,
+		withDetails = true,
+	): string {
 		const detail = [
 			item.label || "Sin nombre",
 			isCharge(item) ? "Cargo" : "Producto",
 			priceOf(item),
 			item.participantIds ? people(item.participantIds) : `Todos (${people(participantIds)})`,
+			withDetails ? describeProduct(item.product) : null,
 		];
 		return detail.filter(Boolean).join(" · ");
 	}
 
 	/** These lines as they are here, and the ones only the other version has. */
 	function lineChanges(
-		ids: string[],
+		choices: ReceiptLineChoice[],
 		content: ExpenseDraftContent,
 		other: ExpenseDraftContent,
 	): Change[] {
 		const own = receiptLines(content);
 		const rest = receiptLines(other);
-		const missing = ids.flatMap((id) => (own.has(id) ? [] : (rest.get(id) ?? [])));
+		const missing = choices.flatMap(({ lineId }) =>
+			own.has(lineId) ? [] : (rest.get(lineId) ?? []),
+		);
 		return [
-			...ids.flatMap((id) => {
-				const item = own.get(id);
-				return item ? [{ label: `Línea ${numbers.get(id)}`, value: line(item, content) }] : [];
+			...choices.flatMap(({ lineId, part }) => {
+				const item = own.get(lineId);
+				return item
+					? [{ label: `Línea ${numbers.get(lineId)}`, value: line(item, content, !part) }]
+					: [];
 			}),
 			...(missing.length
 				? [
@@ -148,7 +161,13 @@ function describer(
 		);
 		const discount = content.itemization?.discountMinor ?? 0;
 		const changes = [
-			...(reordered ? [] : lineChanges(differing, content, other)),
+			...(reordered
+				? []
+				: lineChanges(
+						differing.map((lineId) => ({ lineId })),
+						content,
+						other,
+					)),
 			...(discount === (other.itemization?.discountMinor ?? 0)
 				? []
 				: [{ label: "Descuento global", value: formatMoney(discount) }]),
@@ -240,10 +259,22 @@ function describer(
 		if (group.receipt === "discount") {
 			return [{ label: group.label, value: formatMoney(content.itemization?.discountMinor ?? 0) }];
 		}
-		const lineIds = group.receipt?.lineIds ?? [];
+		const choices = group.receipt?.lines ?? [];
 		if (group.receipt && group.fields.length === 0) {
-			const item = receiptLines(content).get(lineIds[0]);
-			return [{ label: group.label, value: item ? line(item, content) : "Línea eliminada" }];
+			const [{ lineId, part }] = choices;
+			const item = receiptLines(content).get(lineId);
+			if (!item) return [{ label: group.label, value: "Línea eliminada" }];
+			if (part && part !== "amounts") {
+				const details = describeProduct(productPart(item.product, part));
+				// The line is named because its number alone says little in a long receipt.
+				return [
+					{
+						label: group.label,
+						value: `${item.label || "Sin nombre"} · ${details || "Sin ese dato"}`,
+					},
+				];
+			}
+			return [{ label: group.label, value: line(item, content, !part) }];
 		}
 		const combined =
 			Boolean(group.receipt) || new Set(group.fields.map((field) => labels[field])).size > 1;
@@ -278,7 +309,7 @@ function describer(
 		}
 		return [
 			...[...rows].map(([label, text]) => ({ label, value: text })),
-			...lineChanges(lineIds, content, other),
+			...lineChanges(choices, content, other),
 		];
 	};
 }
@@ -343,6 +374,16 @@ function questionKeys(
 		item.id && names.get(item.id) === item.label ? { ...item, label: undefined } : item,
 	);
 	const lines = new Map(items?.map((item) => [item.id, item]));
+	// Only what the choice takes from the line, so writing another detail keeps the answer.
+	const decided = ({ lineId, part }: ReceiptLineChoice) => {
+		const item = lines.get(lineId);
+		if (!item || !part) return [lineId, item];
+		return [
+			lineId,
+			part,
+			part === "amounts" ? { ...item, product: undefined } : productPart(item.product, part),
+		];
+	};
 	const discount = mine.itemization?.discountMinor ?? 0;
 	return groups.map(({ fields, receipt }) =>
 		JSON.stringify([
@@ -350,7 +391,7 @@ function questionKeys(
 				field,
 				field === "itemization" && items ? [discount, items] : mine[field],
 			]),
-			receipt === "discount" ? discount : receipt?.lineIds.map((id) => [id, lines.get(id)]),
+			receipt === "discount" ? discount : receipt?.lines.map(decided),
 			fields.includes("initialPaidParticipantIds") ? payments : undefined,
 		]),
 	);

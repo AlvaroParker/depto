@@ -9,6 +9,7 @@ import { sha256Base64Url } from "@/lib/oauth/crypto";
 import type { AuthenticatedActor } from "@/lib/types/actor";
 import {
 	draftParticipantIds,
+	type DraftItemization,
 	EMPTY_DRAFT_CONTENT,
 	type DraftErrors,
 	type DraftParticipant,
@@ -18,10 +19,10 @@ import {
 	type ExpenseDraftSummary,
 	type ExpenseDraftVisibility,
 } from "@/lib/types/expense-draft";
+import { withStoredProducts } from "@/lib/types/product";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { withLineIds } from "@/lib/util/draft-lines";
 import { createId } from "@/lib/util/ids";
-import { keepStoredProducts } from "@/lib/util/receipt-lines";
 
 export type DraftActor = Pick<AuthenticatedActor, "householdId" | "householdRole" | "userId">;
 
@@ -365,7 +366,10 @@ export function createExpenseDraft(
 				id,
 				creation?.key ?? null,
 				creation?.hash ?? null,
-				JSON.stringify(content),
+				JSON.stringify({
+					...content,
+					itemization: content.itemization && keepProducts(content.itemization),
+				}),
 				now.toISOString(),
 			);
 		const created = await writeAndReadDraft(database, actor, id, insert);
@@ -388,6 +392,14 @@ export function createExpenseDraft(
 }
 
 export type SaveDraftOutcome = DraftRefusal | { draft: ExpenseDraft; kind: "updated" };
+
+/** Product details that a client left out are the ones already in the draft. */
+function keepProducts(
+	itemization: DraftItemization,
+	stored?: DraftItemization | null,
+): DraftItemization {
+	return { ...itemization, items: withStoredProducts(itemization.items, stored?.items) };
+}
 
 /**
  * Replaces only the fields in `patch`, on exactly the version the actor saw.
@@ -412,13 +424,13 @@ export function saveExpenseDraft(
 		const refusal = draftRefusal(stored, expectedVersion);
 		if (refusal) return refusal;
 		const { draft, rawContent } = stored!;
-		const itemization = patch.itemization && {
-			...patch.itemization,
-			items: keepStoredProducts(
-				withLineIds(patch.itemization.items, draft.content.itemization?.items),
-				draft.content.itemization?.items,
-			),
-		};
+		const previous = draft.content.itemization;
+		const itemization =
+			patch.itemization &&
+			keepProducts(
+				{ ...patch.itemization, items: withLineIds(patch.itemization.items, previous?.items) },
+				previous,
+			);
 		const content = JSON.stringify({
 			...rawContent,
 			...patch,

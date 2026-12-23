@@ -38,6 +38,7 @@ import type {
 } from "@/lib/types/expense-draft";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
+import { compactProduct } from "@/lib/types/product";
 import { CLP_INPUT_ERROR, parseClpAmount } from "@/lib/util/clp-input";
 import {
 	equalShares,
@@ -52,6 +53,7 @@ import {
 	blankLine,
 	divisionKey,
 	isBlankLine,
+	isCharge,
 	RECEIPT_DISCOUNT_ID,
 	receiptReadyForPayment,
 	sumReceipt,
@@ -153,6 +155,7 @@ export interface ExpenseFieldValues {
 	itemization?: DraftItemization | null;
 	kindId: string;
 	merchantName: string;
+	merchantRut: string;
 	name: string;
 	participantIds: string[];
 	payerId: string;
@@ -222,6 +225,7 @@ export function useExpenseFields(
 	const [description, setDescription] = useState(initial.description);
 	const [expenseDate, setExpenseDate] = useState(initial.expenseDate);
 	const [kindId, setKindId] = useState(initial.kindId);
+	const [merchantRut, setMerchantRut] = useState(initial.merchantRut);
 	const [sendEmailNotifications, setSendEmailNotifications] = useState(
 		initial.sendEmailNotifications,
 	);
@@ -739,6 +743,7 @@ export function useExpenseFields(
 		kindId,
 		manualAllocationInvalid,
 		merchantName,
+		merchantRut,
 		name,
 		names,
 		paidWithoutAmount,
@@ -757,6 +762,7 @@ export function useExpenseFields(
 		setExpenseDate,
 		setKindId,
 		setMerchantName,
+		setMerchantRut,
 		setName,
 		setPendingPaste,
 		setSendEmailNotifications,
@@ -788,6 +794,7 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 		initialPaidParticipantIds: fields.initialPaidParticipantIds,
 		kindId: fields.kindId || null,
 		merchantName: fields.merchantName.trim() || null,
+		merchantRut: fields.merchantRut.trim() || null,
 		name: fields.name.trim() || null,
 		paidByParticipantId: fields.payerId || null,
 		participantIds: fields.participantIds,
@@ -799,7 +806,11 @@ export function draftContentFromFields(fields: ExpenseFieldState): ExpenseDraftP
 						discountMinor: fields.itemization.discountMinor,
 						items: fields.itemization.items
 							.filter((item) => !isBlankLine(item, fields.unreadableAmounts))
-							.map((item) => ({ ...item, label: item.label.trim() })),
+							.map((item) => ({
+								...item,
+								label: item.label.trim(),
+								product: isCharge(item) ? undefined : compactProduct(item.product),
+							})),
 					},
 				}
 			: {
@@ -1024,7 +1035,7 @@ export function ExpenseFields({
 						) : null}
 					</div>
 
-					<div className="min-w-0 sm:col-span-2">
+					<div className={cn("min-w-0", documentFields && "sm:col-span-2")}>
 						<Field
 							error={errors.merchantName?.[0]}
 							id="merchantName"
@@ -1035,7 +1046,22 @@ export function ExpenseFields({
 							value={fields.merchantName}
 						/>
 					</div>
-					{documentFields}
+					{/* A draft asks for the RUT with the other details of its document. */}
+					{documentFields ?? (
+						<div className="min-w-0">
+							<Field
+								autoComplete="off"
+								error={errors.merchantRut?.[0]}
+								id="merchantRut"
+								label="RUT del comercio (opcional)"
+								maxLength={16}
+								name="merchantRut"
+								onChange={(event) => fields.setMerchantRut(event.target.value)}
+								placeholder="76.543.210-3"
+								value={fields.merchantRut}
+							/>
+						</div>
+					)}
 					{canUsePresets && (presets === null || presets?.presets.length) ? (
 						<SplitPresetPicker
 							applied={fields.appliedPreset}

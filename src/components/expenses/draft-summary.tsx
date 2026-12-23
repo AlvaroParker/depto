@@ -8,6 +8,7 @@ import {
 	expenseDraftPath,
 } from "@/lib/types/expense-draft";
 import { formatMoney } from "@/lib/util/format";
+import { summarizeProduct } from "@/lib/util/product-measure";
 import { isCharge } from "@/lib/util/receipt-lines";
 
 /** Where the editor shows each problem. Anything else opens the editor at the top. */
@@ -115,6 +116,11 @@ function ReceiptLines({
 			<h2 className="font-display text-2xl font-semibold" id="lines-title">
 				Líneas de la boleta
 			</h2>
+			{draft.content.merchantName ? (
+				<p className="text-ink-muted mt-1 text-sm [overflow-wrap:anywhere]">
+					{draft.content.merchantName}
+				</p>
+			) : null}
 			<ul className="divide-line border-line mt-3 divide-y border-y">
 				{itemization.items.map((item, index) => (
 					<li
@@ -141,6 +147,11 @@ function ReceiptLines({
 									{item.lineDiscountMinor == null
 										? "sin indicar"
 										: formatMoney(item.lineDiscountMinor)}
+								</span>
+							) : null}
+							{!isCharge(item) && summarizeProduct(item.product) ? (
+								<span className="text-ink-muted block text-xs leading-5 [overflow-wrap:anywhere]">
+									{summarizeProduct(item.product)}
 								</span>
 							) : null}
 						</span>

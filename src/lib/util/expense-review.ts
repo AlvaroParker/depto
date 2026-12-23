@@ -10,6 +10,8 @@ import type {
 	ReceiptLineFacts,
 	UnavailableSelection,
 } from "@/lib/types/expense-review";
+import { sameProduct } from "@/lib/types/product";
+import { describeProduct } from "@/lib/util/product-measure";
 import { formatCount, formatExpenseDate, formatFileSize, formatMoney } from "@/lib/util/format";
 import {
 	comparableName,
@@ -28,11 +30,19 @@ export function splitLabel(splitMode: ExpenseSplitMode, itemized: boolean): stri
 	return itemized ? "Por líneas del recibo" : SPLIT_LABELS[splitMode];
 }
 
-export function receiptLineFacts(version: ReceiptVersion): ExpenseFacts["receiptLines"] {
+export function receiptLineFacts(
+	version: ReceiptVersion,
+	previous?: ExpenseFacts["receiptLines"],
+): ExpenseFacts["receiptLines"] {
+	const saved = new Map(previous?.lines.map((line) => [line.id, line.productDescription]));
 	return {
 		discountMinor: version.itemization.discountMinor ?? 0,
 		lines: version.itemization.items.map((item) => ({
 			charge: item.type === "charge",
+			productDescription:
+				item.product === undefined && item.type !== "charge"
+					? saved.get(item.id!)
+					: describeProduct(item.product) || undefined,
 			id: item.id!,
 			label: item.label,
 			lineDiscountMinor: item.lineDiscountMinor ?? 0,
@@ -59,6 +69,7 @@ export function expenseFacts(
 		expenseDate: expense.expenseDate,
 		kindName: expense.kind.name,
 		merchantName: expense.merchantName ?? null,
+		merchantRut: expense.merchantRut ?? null,
 		name: expense.name,
 		payerId: expense.payer.id,
 		payerName: names.get(expense.payer.id) ?? expense.payer.name,
@@ -252,13 +263,17 @@ function describeLineChanges(
 		money(line.priceMinor),
 		line.lineDiscountMinor ? `Oferta de ${money(line.lineDiscountMinor)}` : "Sin oferta",
 		line.charge ? "Cargo" : "Producto",
+		line.productDescription || "Sin detalles del producto",
 		line.recipientIds ? people(line.recipientIds) : `Por defecto · ${people(defaults)}`,
 	];
 	/** The name is already the title of the row, and an offer or a charge is the exception. */
 	const summary = (line: ReceiptLineFacts, defaults: string[]) =>
 		parts(line, defaults)
 			.slice(1)
-			.filter((part) => part !== "Sin oferta" && part !== "Producto")
+			.filter(
+				(part) =>
+					part !== "Sin oferta" && part !== "Producto" && part !== "Sin detalles del producto",
+			)
 			.join(" · ");
 	const previous = new Map(was.lines.map((line) => [line.id, line]));
 	const current = new Map(is.lines.map((line) => [line.id, line]));
@@ -381,6 +396,12 @@ export function describeFieldChanges(
 			before: before.merchantName ?? "Sin comercio",
 			key: "merchant",
 			label: "Comercio",
+		},
+		{
+			after: after.merchantRut ?? "Sin RUT",
+			before: before.merchantRut ?? "Sin RUT",
+			key: "merchantRut",
+			label: "RUT del comercio",
 		},
 		{
 			after: after.description ?? "Sin descripción",
@@ -532,7 +553,22 @@ export function correctionChanges(
 		(input.splitMode ?? "equal") !== expense.splitMode ||
 		!sameAllocations(expense, input);
 	if (!divisionChanged) return { details };
-	const { amountMinor, currency, itemization, paidByParticipantId, participantIds } = input;
+	const {
+		amountMinor,
+		currency,
+		itemization: submitted,
+		paidByParticipantId,
+		participantIds,
+	} = input;
+	const previous = new Map(expense.itemization?.items.map((item) => [item.id, item.product]));
+	// Omission keeps the version on file. During recovery, the three-way merge also
+	// needs the original value when a user undoes an unanswered product change.
+	const itemization = submitted && {
+		...submitted,
+		items: submitted.items.map(({ product, ...line }) =>
+			!attempted && sameProduct(product, previous.get(line.id ?? "")) ? line : { ...line, product },
+		),
+	};
 	// If a lost save created the first receipt, keep it as the merge base even after
 	// unanswered attempts to switch back to a plain split.
 	const firstReceipt = expense.itemization

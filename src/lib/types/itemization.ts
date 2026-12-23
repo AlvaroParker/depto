@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compactProduct, ProductInputSchema, ProductSchema } from "./product";
 
 const amount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const ParticipantIdsSchema = z
@@ -29,6 +30,11 @@ export const ExpenseItemSchema = z.object({
 		.describe(
 			"charge para despacho, propina u otro cargo: se reparte como cualquier línea, pero no recibe descuento global. Por defecto, product.",
 		),
+	product: ProductInputSchema.nullable()
+		.optional()
+		.describe(
+			"Detalles opcionales del producto, tal como aparecen en la boleta. No cambian importes ni partes. Solo para productos. Al editar una línea guardada, omitirlo conserva los suyos y null los quita.",
+		),
 	participantIds: ParticipantIdsSchema.optional().describe(
 		"Reemplaza los participantes predeterminados solo para esta línea.",
 	),
@@ -55,6 +61,7 @@ export const AllocatedReceiptSchema = z.object({
 	items: z.array(
 		ExpenseItemSchema.extend({
 			id: z.string(),
+			product: ProductSchema.optional(),
 			discountMinor: amount,
 			finalAmountMinor: amount,
 			shareAllocations: z.array(z.object({ participantId: z.string(), shareAmountMinor: amount })),
@@ -79,6 +86,8 @@ export function allocateReceipt(input: ItemizationInput) {
 		throw new RangeError("Los ID de las líneas deben ser únicos.");
 	for (const item of items) {
 		const { lineDiscountMinor, netAmountMinor, originalAmountMinor } = item;
+		if (item.type === "charge" && item.product)
+			throw new RangeError(`«${item.label}» es un cargo y no lleva detalles de producto.`);
 		if (originalAmountMinor === undefined && lineDiscountMinor === undefined) continue;
 		if (
 			originalAmountMinor === undefined ||
@@ -127,6 +136,8 @@ export function allocateReceipt(input: ItemizationInput) {
 			totals.set(participantId, (totals.get(participantId) ?? 0) + shareAmountMinor);
 			return { participantId, shareAmountMinor };
 		});
+		// The details describe the product. Nothing above reads them, so they never move a peso.
+		const product = compactProduct(item.product);
 		// Keep keys in AllocatedReceiptSchema order. Re-parsing a stored item through Zod
 		// must yield the same JSON text, or the item history logs phantom edits.
 		return {
@@ -140,6 +151,7 @@ export function allocateReceipt(input: ItemizationInput) {
 						lineDiscountMinor: item.lineDiscountMinor,
 					}),
 			...(item.type === "charge" ? { type: item.type } : {}),
+			...(product ? { product } : {}),
 			...(item.participantIds ? { participantIds: item.participantIds } : {}),
 			discountMinor: discounts[index].whole,
 			finalAmountMinor,

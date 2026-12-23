@@ -247,4 +247,39 @@ describe("correction changes", () => {
 			}),
 		).toEqual({ details: {} });
 	});
+
+	it("mentions product details only on the lines where the person changed them", () => {
+		const line = (id: string, product?: { brand: string } | null) => ({
+			id,
+			label: id,
+			netAmountMinor: 500,
+			product,
+		});
+		const itemized = {
+			...stored,
+			itemization: {
+				defaultParticipantIds: ["ana", "beto"],
+				discountMinor: 0,
+				items: [line("pan", { brand: "Uno" }), line("té"), line("sal", { brand: "Uno" })].map(
+					(item) => ({
+						...item,
+						product: item.product ?? undefined,
+						discountMinor: 0,
+						finalAmountMinor: 500,
+						shareAllocations: [],
+					}),
+				),
+			},
+		};
+		const { division } = correctionChanges(itemized, {
+			...untouched,
+			itemization: { items: [line("pan", { brand: "Dos" }), line("té", null), line("sal", null)] },
+		});
+		// Leaving it out keeps what is stored, which someone may have written after this page opened.
+		expect(division?.itemization?.items.map((item) => item.product)).toEqual([
+			{ brand: "Dos" },
+			undefined,
+			null,
+		]);
+	});
 });

@@ -92,11 +92,13 @@ const detailItemFields = [
 	"originalAmountMinor",
 	"lineDiscountMinor",
 	"type",
+	"product",
 ] as const satisfies readonly (keyof StoredItem)[];
 
 /**
- * Records line edits that only touch the original price, the line's own discount, or whether it is a
- * charge. They leave every amount as it was, so the trigger from before those fields misses them.
+ * Records line edits that only touch the original price, the line's own discount, whether it is a
+ * charge, or the details of its product. They leave every amount as it was, so the trigger from
+ * before those fields misses them.
  */
 export function prepareItemDetailHistory(
 	db: D1Database,

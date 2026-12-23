@@ -1,5 +1,6 @@
 import type { ExpenseDetail } from "@/lib/types/expense";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
+import { compactProduct, type Product } from "@/lib/types/product";
 import type { ParticipantRoster } from "@/lib/db/participants";
 import { comparableName, withoutDepartureNote } from "@/lib/util/participant-names";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
@@ -29,6 +30,8 @@ export interface ReceiptLine {
 	label: string;
 	/** The printed price and the product's own discount, when they were recorded. */
 	offer: { discountMinor: number; originalMinor: number } | null;
+	/** What the receipt says about the product itself. Charges have none. */
+	product: Product | null;
 	shares: { amountMinor: number; person: ReceiptPerson }[];
 }
 
@@ -134,6 +137,7 @@ export function buildReceiptBreakdown({
 				item.lineDiscountMinor && item.originalAmountMinor !== undefined
 					? { discountMinor: item.lineDiscountMinor, originalMinor: item.originalAmountMinor }
 					: null,
+			product: isCharge ? null : (compactProduct(item.product) ?? null),
 			shares,
 		};
 	});

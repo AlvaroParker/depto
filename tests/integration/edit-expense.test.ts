@@ -139,7 +139,7 @@ describe("expense corrections", () => {
 		]);
 	});
 
-	it("renames a product of an older receipt without moving its odd peso or its payment", async () => {
+	it("renames and details a product of an older receipt without moving its odd peso or its payment", async () => {
 		const people = ["participant_alvaro", "participant_camila"];
 		const purchase = {
 			amountMinor: 1_001,
@@ -162,7 +162,6 @@ describe("expense corrections", () => {
 			database
 				.prepare(
 					`UPDATE expenses SET itemization = json_remove(json_set(itemization,
-					 '$.items[0].product', json_object('brand','Molino'),
 					 '$.items[0].shareAllocations[0].shareAmountMinor', ?,
 					 '$.items[0].shareAllocations[1].shareAmountMinor', ?), '$.discountMinor') WHERE id = ?`,
 				)
@@ -186,6 +185,7 @@ describe("expense corrections", () => {
 		).unwrap();
 		expect(paid.kind).toBe("updated");
 
+		const product = { quantityMilli: 345, quantityUnit: "kg" as const };
 		async function correct(label: string, netAmountMinor: number, defaults = people) {
 			const result = await updateExpense(
 				TEST_HOUSEHOLD_ID,
@@ -194,7 +194,9 @@ describe("expense corrections", () => {
 					...purchase,
 					amountMinor: netAmountMinor,
 					participantIds: defaults,
-					itemization: { items: [{ id: "pan", label, netAmountMinor, participantIds: people }] },
+					itemization: {
+						items: [{ id: "pan", label, netAmountMinor, product, participantIds: people }],
+					},
 					resetPaidReimbursements: false,
 				},
 				EDITOR,
@@ -209,7 +211,7 @@ describe("expense corrections", () => {
 					items: [
 						{
 							label: "Pan amasado",
-							product: { brand: "Molino" },
+							product,
 							shareAllocations: older.map((shareAmountMinor) => ({ shareAmountMinor })),
 						},
 					],
@@ -244,6 +246,62 @@ describe("expense corrections", () => {
 		});
 		// Another price is another division, so the payment needs a decision again.
 		expect(await correct("Pan amasado", 1_200)).toEqual({ kind: "paid_reset_required" });
+	});
+
+	it("changes product details without moving a share, and keeps them for clients that omit them", async () => {
+		const common = {
+			amountMinor: 2_899,
+			currency: "CLP" as const,
+			expenseDate: "2026-07-09",
+			kindId: "kind-other",
+			name: "Supermercado",
+			paidByParticipantId: "participant_alvaro",
+			participantIds: ["participant_alvaro", "participant_camila", "participant_trinidad"],
+		};
+		const bread = { id: "pan", label: "Pan", netAmountMinor: 1_000 };
+		const milk = { id: "leche", label: "Leche", netAmountMinor: 2_000 };
+		const product = { quantityMilli: 2_000, quantityUnit: "un" as const };
+		const created = await createExpense(
+			TEST_HOUSEHOLD_ID,
+			{ ...common, itemization: { discountMinor: 101, items: [bread, milk] } },
+			"user_alvaro",
+			bindings.database,
+			NOW,
+		);
+		if (created.err) throw new Error("fixture failed");
+		const paid = await updateShareStatus(
+			TEST_HOUSEHOLD_ID,
+			created.val.shares[1].id,
+			"paid",
+			{ id: "user_camila", participantId: "participant_camila" },
+			bindings.database,
+			NOW,
+		);
+		expect(paid.ok && paid.val.kind).toBe("updated");
+		const { shares } = (
+			await findExpenseById(TEST_HOUSEHOLD_ID, created.val.id, bindings.database)
+		).unwrap()!;
+
+		const save = async (
+			items: NonNullable<Parameters<typeof updateExpense>[2]["itemization"]>["items"],
+		) => {
+			const result = await updateExpense(
+				TEST_HOUSEHOLD_ID,
+				created.val.id,
+				{ ...common, itemization: { discountMinor: 101, items }, resetPaidReimbursements: false },
+				EDITOR,
+				bindings.database,
+				NOW,
+			);
+			if (result.err || result.val.kind !== "updated") throw new Error("expected an update");
+			// The payment would be lost if anything about the division had been recorded again.
+			expect(result.val.expense.shares).toEqual(shares);
+			return result.val.expense.itemization!.items.map((item) => item.product);
+		};
+		expect(await save([bread, { ...milk, product }])).toEqual([undefined, product]);
+		// A page opened before the update sends its lines without the field.
+		expect(await save([bread, { ...milk, label: "Leche entera" }])).toEqual([undefined, product]);
+		expect(await save([bread, { ...milk, product: null }])).toEqual([undefined, undefined]);
 	});
 
 	it("soft deletes without removing the row or receipt metadata", async () => {

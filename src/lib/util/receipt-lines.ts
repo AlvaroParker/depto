@@ -6,30 +6,19 @@ import {
 	allocateReceipt,
 	type ItemizationInput,
 } from "@/lib/types/itemization";
+import {
+	compactProduct,
+	PRODUCT_PARTS,
+	productIssues,
+	productPart,
+	type ProductPart,
+	sameProduct,
+	withProductPart,
+} from "@/lib/types/product";
 import { formatMoney } from "@/lib/util/format";
 import { createId } from "@/lib/util/ids";
 
 export const MAX_RECEIPT_LINES = 300;
-
-/**
- * During a rollback the editor cannot see product details written by a newer Worker.
- * Copy only stored details, by stable line ID, after the amounts have been allocated.
- */
-export function keepStoredProducts<T extends { id?: string; type?: string }>(
-	items: T[],
-	stored?: { id?: string }[],
-): T[] {
-	const products = new Map(
-		stored?.flatMap((item) =>
-			item.id && "product" in item && item.product ? [[item.id, item.product] as const] : [],
-		),
-	);
-	if (!products.size) return items;
-	return items.map((item) => {
-		const product = item.id && item.type !== "charge" && products.get(item.id);
-		return product ? { ...item, product } : item;
-	});
-}
 
 export function isCharge(item: DraftItem): boolean {
 	return item.type === "charge";
@@ -79,6 +68,7 @@ export function editableReceipt(receipt: AllocatedReceipt): DraftItemization {
 			originalAmountMinor: item.originalAmountMinor,
 			lineDiscountMinor: item.lineDiscountMinor,
 			type: item.type,
+			product: item.product,
 			participantIds: item.participantIds,
 		})),
 	};
@@ -189,7 +179,7 @@ export function withLineAmounts(
 export const RECEIPT_DISCOUNT_ID = "receipt-discount";
 
 /** The field where an amount of the receipt is written, which also names its unreadable text. */
-export function amountFieldId(lineId: string, amount: "discount" | "price"): string {
+export function amountFieldId(lineId: string, amount: "discount" | "price" | "unitPrice"): string {
 	return `${amount}-${lineId}`;
 }
 
@@ -206,7 +196,11 @@ export function unreadableFields(
 ): string[] {
 	const lines = [...items.filter((item) => !isCharge(item)), ...items.filter(isCharge)];
 	return [
-		...lines.flatMap(({ id }) => [amountFieldId(id!, "price"), amountFieldId(id!, "discount")]),
+		...lines.flatMap((line) => [
+			amountFieldId(line.id!, "price"),
+			amountFieldId(line.id!, "discount"),
+			...(isCharge(line) ? [] : [amountFieldId(line.id!, "unitPrice")]),
+		]),
 		RECEIPT_DISCOUNT_ID,
 	].filter((field) => unreadable[field] !== undefined);
 }
@@ -219,32 +213,38 @@ export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {})
 		item.originalAmountMinor == null &&
 		item.netAmountMinor === null &&
 		item.lineDiscountMinor == null &&
-		!("product" in item && item.product) &&
+		!compactProduct(item.product) &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&
-		unreadable[amountFieldId(item.id!, "discount")] === undefined
+		unreadable[amountFieldId(item.id!, "discount")] === undefined &&
+		(isCharge(item) || unreadable[amountFieldId(item.id!, "unitPrice")] === undefined)
 	);
 }
 
-export type LineProblem = "discount" | "label" | "people" | "price";
+export type LineProblem = "discount" | "label" | "people" | "price" | "product";
 
 const LINE_PROBLEM_MESSAGES: Record<LineProblem, string> = {
 	discount: "el descuento supera el precio",
 	label: "falta el nombre",
 	people: "elige al menos a una persona",
 	price: "falta el precio",
+	product: "revisa los detalles del producto",
 };
 
 const UNREADABLE_MESSAGES: Partial<Record<LineProblem, string>> = {
 	discount: "escribe el descuento en pesos enteros, como 1.290",
 	price: "escribe el precio en pesos enteros, como 1.290",
+	product: "escribe el precio impreso en pesos enteros, como 1.290",
 };
 
 export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts = {}): string {
 	const text = lineProblems(item, unreadable)
 		.map((problem) => {
+			if (problem === "product" && isCharge(item))
+				return "los cargos no llevan detalles de producto";
+			const amount = problem === "product" ? "unitPrice" : problem;
 			if (
-				(problem === "price" || problem === "discount") &&
-				unreadable[amountFieldId(item.id!, problem)] !== undefined
+				(amount === "price" || amount === "discount" || amount === "unitPrice") &&
+				unreadable[amountFieldId(item.id!, amount)] !== undefined
 			)
 				return UNREADABLE_MESSAGES[problem];
 			if (problem === "discount" && item.originalAmountMinor != null) {
@@ -276,11 +276,17 @@ export function lineProblems(item: DraftItem, unreadable: UnreadableAmounts = {}
 	const price = linePrice(item);
 	const unreadableDiscount = unreadable[amountFieldId(item.id!, "discount")] !== undefined;
 	const inconsistentDiscount = item.originalAmountMinor != null && unfinishedDiscount(item);
+	const product = compactProduct(item.product);
+	const invalidProduct = isCharge(item)
+		? Boolean(product)
+		: unreadable[amountFieldId(item.id!, "unitPrice")] !== undefined ||
+			(product && productIssues(product).length > 0);
 	return [
 		...(item.label.trim() ? [] : (["label"] as const)),
 		...(price === null ? (["price"] as const) : []),
 		...(inconsistentDiscount || unreadableDiscount ? (["discount"] as const) : []),
 		...(item.participantIds?.length === 0 ? (["people"] as const) : []),
+		...(invalidProduct ? (["product"] as const) : []),
 	];
 }
 
@@ -297,7 +303,10 @@ export function itemizationProblem({ items }: DraftItemization): string | null {
 	return `${line.label.trim() ? `«${line.label.trim()}»` : "Una línea sin nombre"}: ${problem}`;
 }
 
-/** The finished lines as the expense engine takes them. Call it once they have no problems. */
+/**
+ * The finished lines as the expense engine takes them. Call it once they have no problems. Product
+ * details go as `null` when there are none: leaving them out would keep the ones already stored.
+ */
 export function toItemizationInput({
 	discountMinor,
 	items,
@@ -306,9 +315,10 @@ export function toItemizationInput({
 		discountMinor: discountMinor ?? 0,
 		items: items
 			.filter((item) => !isBlankLine(item))
-			.map(({ lineDiscountMinor, netAmountMinor, originalAmountMinor, ...item }) => ({
+			.map(({ lineDiscountMinor, netAmountMinor, originalAmountMinor, product, ...item }) => ({
 				...item,
 				netAmountMinor: netAmountMinor!,
+				product: item.type === "charge" ? null : (compactProduct(product) ?? null),
 				...(lineDiscountMinor == null ? {} : { lineDiscountMinor }),
 				...(originalAmountMinor == null ? {} : { originalAmountMinor }),
 			})),
@@ -401,21 +411,45 @@ export function receiptReadyForPayment(totals: ReceiptTotals, amountMinor: numbe
 	return totals.sharesComplete && totals.sumMinor === BigInt(amountMinor);
 }
 
+/** A line to take from one version: all of it, only what divides the expense, or one detail. */
+export interface ReceiptLineChoice {
+	lineId: string;
+	part?: "amounts" | ProductPart;
+}
+
 /**
  * Follow the line numbers shown in the comparison. Restored lines get their original place,
  * followed by new lines in the saved receipt and finally the ones added locally.
  */
-export function mergeReceiptLines<Line extends { id?: string }>(
+export function mergeReceiptLines<Line extends Pick<DraftItem, "id" | "product" | "type">>(
 	mine: Line[],
 	theirs: Line[],
-	chosen: Set<string>,
-	order: Iterable<string>,
+	chosen: Set<string> | ReceiptLineChoice[],
+	order?: Iterable<string>,
 ): Line[] {
 	const own = new Map(mine.map((item) => [item.id, item]));
 	const saved = new Map(theirs.map((item) => [item.id, item]));
+	const choices: ReceiptLineChoice[] =
+		chosen instanceof Set ? [...chosen].map((lineId) => ({ lineId })) : chosen;
+	for (const { lineId, part } of choices) {
+		const item = own.get(lineId);
+		const latest = saved.get(lineId);
+		if (!part || part === "amounts") {
+			if (!item) saved.delete(lineId);
+			else if (!part || !latest || item.type === "charge") saved.set(lineId, item);
+			else saved.set(lineId, { ...item, product: latest.product });
+		} else if (item && latest && latest.type !== "charge") {
+			// A detail alone cannot bring back a deleted line or turn a charge into a product.
+			saved.set(lineId, {
+				...latest,
+				product: withProductPart(latest.product, item.product, part),
+			});
+		}
+	}
 	const merged: Line[] = [];
-	for (const id of order) {
-		const item = (chosen.has(id) ? own : saved).get(id);
+	const ids = order ?? new Set([...theirs, ...mine].map((item) => item.id));
+	for (const id of ids) {
+		const item = saved.get(id);
 		if (item) merged.push(item);
 	}
 	return merged;
@@ -437,7 +471,7 @@ export function receiptVersion({
 	};
 }
 
-type ReceiptEdits = Pick<RevisitedFields, "lineIds" | "discount" | "participants">;
+type ReceiptEdits = Pick<RevisitedFields, "lineIds" | "discount" | "participants" | "productParts">;
 
 /** Include earlier edits whose save might have gone through, even if now undone in the editor. */
 export function receiptEdits(
@@ -465,11 +499,25 @@ export function receiptEdits(
 	for (const id of new Set([...original.keys(), ...edited.keys()])) {
 		if (id && original.get(id) !== edited.get(id)) changed.add(id);
 	}
+	// Keep a product edit out of lineIds. Retrying it must not restore an earlier price or split.
+	const products = new Map(opened.itemization.items.map((item) => [item.id, item.product]));
+	const productParts = [...(prior?.productParts ?? [])];
+	for (const { id, product } of mine.itemization.items) {
+		if (!id || product === undefined) continue;
+		const before = products.get(id);
+		if (sameProduct(before, product)) continue;
+		for (const part of PRODUCT_PARTS) {
+			if (sameProduct(productPart(before, part), productPart(product, part))) continue;
+			if (!productParts.some((edit) => edit.lineId === id && edit.part === part))
+				productParts.push({ lineId: id, part });
+		}
+	}
 	return {
 		discount:
 			Boolean(prior?.discount) ||
 			(mine.itemization.discountMinor ?? 0) !== (opened.itemization.discountMinor ?? 0),
 		lineIds: [...changed],
+		...(productParts.length ? { productParts } : {}),
 		participants:
 			Boolean(prior?.participants) ||
 			JSON.stringify(people(mine.participantIds)) !== JSON.stringify(people(opened.participantIds)),
@@ -500,7 +548,21 @@ export function applyReceiptEdits(
 			was < 0 ? undefined : original.slice(was + 1).find((key) => key && order.includes(key));
 		order.splice(next ? order.indexOf(next) : order.length, 0, id);
 	}
-	const items = mergeReceiptLines(mine.itemization.items, stored.itemization.items, changed, order);
+	const products = new Map(opened.itemization.items.map((item) => [item.id, item.product]));
+	// A correction can omit unchanged details. Use the opened value if restoring a deleted line
+	// or undoing a product edit whose response was lost.
+	const own = mine.itemization.items.map((item) =>
+		item.product === undefined && item.type !== "charge"
+			? { ...item, product: products.get(item.id) }
+			: item,
+	);
+	const choices: ReceiptLineChoice[] = edits.lineIds.map((lineId) => ({ lineId, part: "amounts" }));
+	choices.push(...(edits.productParts ?? []));
+	const items = mergeReceiptLines(own, stored.itemization.items, choices, order).map((item) => ({
+		...item,
+		// A removed last detail must not be filled back in from storage.
+		product: item.product ?? null,
+	}));
 	const discountMinor = (edits.discount ? mine : stored).itemization.discountMinor ?? 0;
 	return {
 		amountMinor: Number(

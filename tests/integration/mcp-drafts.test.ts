@@ -182,6 +182,26 @@ describe("MCP expense drafts and split presets", () => {
 	const countExpenses = () =>
 		bindings.database.prepare("SELECT COUNT(*) AS total FROM expenses").first<number>("total");
 
+	it("returns product details, and keeps them and their line when a client sends neither", async () => {
+		const camila = await connect("camila");
+		const product = { brand: "Colún", quantityMilli: 345, quantityUnit: "kg" };
+		const line = { label: "Queso", netAmountMinor: 10_000 };
+		const created = await create(camila, {
+			...COMPLETE,
+			itemization: { items: [{ ...line, product }] },
+		});
+		const [stored] = created.content.itemization!.items;
+		expect(stored.product).toEqual(product);
+		const updated = DraftResult.parse(
+			await call(camila, "update_expense_draft", {
+				content: { itemization: { items: [line] } },
+				draftId: created.id,
+				version: created.version,
+			}),
+		).draft;
+		expect(updated.content.itemization!.items).toEqual([stored]);
+	});
+
 	it("publishes the previewed offers, charges, people, and file exactly once", async () => {
 		const camila = await connect("camila");
 		const created = DraftResult.parse(
