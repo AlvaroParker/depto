@@ -9,6 +9,7 @@ import {
 } from "@/components/expenses/product-history";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { HouseholdMain } from "@/components/layout/household-tab-sync";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { getProductHistory } from "@/lib/db/product-history";
 import { ProductHistoryQuery, type ProductHistory } from "@/lib/types/product-history";
@@ -197,7 +198,11 @@ export default async function ProductsPage({
 	const listPage = Number(value("listPage")) || 1;
 	const pages = report ? Math.ceil(report.total / report.pageSize) : 0;
 	return (
-		<main className="mx-auto max-w-6xl min-w-0 px-4 py-2 [overflow-wrap:anywhere] sm:px-7 sm:py-8 [&_:is(a,summary,input,button)]:scroll-mb-28 lg:[&_:is(a,summary,input,button)]:scroll-mb-4">
+		<HouseholdMain
+			accountId={actor.userId}
+			householdId={actor.householdId}
+			className="mx-auto max-w-6xl min-w-0 px-4 py-2 [overflow-wrap:anywhere] sm:px-7 sm:py-8 [&_:is(a,summary,input,button)]:scroll-mb-28 lg:[&_:is(a,summary,input,button)]:scroll-mb-4"
+		>
 			<Link
 				className="text-ink-muted hover:text-ink mb-1 inline-flex min-h-11 items-center gap-2 text-sm sm:mb-3"
 				href={
@@ -274,6 +279,6 @@ export default async function ProductsPage({
 					)}
 				</>
 			)}
-		</main>
+		</HouseholdMain>
 	);
 }
