@@ -8,8 +8,10 @@ import { Charges } from "@/components/departures/charges";
 import { DepartureFacts } from "@/components/departures/departure-facts";
 import { FinalStatements } from "@/components/departures/final-statements";
 import { Transfers } from "@/components/departures/transfers";
+import { RedirectPayment } from "@/components/settlements/redirect-payment";
 import { requireAccountPage } from "@/lib/auth/page";
 import { getDepartureDetails } from "@/lib/db/departure-accounts";
+import { getRedirectReview } from "@/lib/db/redirect-payment";
 import { findCurrentDeparture, findFormerActor } from "@/lib/db/departures";
 import { canVoidFormerTransfer } from "@/lib/services/former-transfers";
 import { santiagoDay } from "@/lib/util/monthly-statement";
@@ -41,6 +43,34 @@ export default async function FormerPage({ params }: FormerPageProps) {
 	const { agreements, charges, people, transfers } = accounts;
 	const names = { people, subjectId: participantId, viewerId: participantId };
 	const scope = { kind: "former", participantId } as const;
+	// An approved redirect no longer applies after leaving. The sender may already have
+	// sent the money, so they still need to review it before paying either recipient.
+	const pending = await Promise.all(
+		agreements.map(async (a) => {
+			if (
+				a.status !== "stale" ||
+				a.payment?.payerId !== participantId ||
+				a.people.some((p) => !p.agreedAt)
+			)
+				return null;
+			const payment = await getRedirectReview(actor, a.id);
+			if (!payment) return null;
+			const recipient =
+				people.find((p) => p.id === a.payment!.recipientId)?.name ?? "quien recibía el pago";
+			return (
+				<RedirectPayment
+					key={a.id}
+					id={a.id}
+					formerParticipantId={participantId}
+					amountMinor={a.payment.amountMinor}
+					recipient={recipient}
+					review={payment}
+					terms={[]}
+					today={santiagoDay(new Date())}
+				/>
+			);
+		}),
+	);
 	return (
 		<main className="mx-auto max-w-4xl px-4 pt-3 pb-12 text-sm leading-6 [overflow-wrap:anywhere] sm:px-7 sm:pt-6 lg:px-10">
 			<Link
@@ -63,6 +93,7 @@ export default async function FormerPage({ params }: FormerPageProps) {
 				former
 				names={names}
 			/>
+			{pending}
 			<Balances
 				accounts={accounts}
 				departureOn={departure?.departureOn ?? null}

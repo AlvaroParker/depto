@@ -47,7 +47,7 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 		throw new Error("Could not load the departure.");
 	const accounts = details?.val?.accounts ?? shared?.val;
 	if (!accounts) notFound();
-	const { charges, people, transfers } = accounts;
+	const { charges, people } = accounts;
 	const names = { people, subjectId: participantId, viewerId: actor.participantId };
 	const scope = { departureId: departure.id, kind: "member" } as const;
 	return (
@@ -74,16 +74,16 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 				former={false}
 				names={names}
 			/>
-			{canManage ? (
+			{details?.val ? (
 				<>
 					<Balances
-						accounts={accounts}
+						accounts={details.val.accounts}
 						departureOn={departure.departureOn}
 						linksExpenses
 						names={names}
 					/>
 					<Agreements
-						agreements={accounts.agreements}
+						agreements={details.val.accounts.agreements}
 						left={departure.accessEndedAt !== null && !departure.returned}
 						names={names}
 					/>
@@ -102,10 +102,13 @@ export default async function DeparturePage({ params }: DeparturePageProps) {
 				<>
 					<Transfers
 						names={names}
-						transfers={transfers.map((transfer) => ({ ...transfer, canVoid: false }))}
+						transfers={details.val.accounts.transfers.map((transfer) => ({
+							...transfer,
+							canVoid: false,
+						}))}
 					/>
 					<FinalStatements
-						accounts={accounts}
+						accounts={details.val.accounts}
 						names={names}
 						review={details.val.review}
 						scope={scope}

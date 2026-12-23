@@ -86,31 +86,36 @@ transferencia, esta aparece una sola vez, entre quien la hizo y quien la recibi�
 
 Al terminar el acceso:
 
-- Los acuerdos que no se aplicaron quedan sin efecto y no se pueden volver a proponer. Se avisa antes
-  de salir.
+- Los acuerdos que no se aplicaron quedan sin efecto. Si todos habían aceptado una
+  transferencia, quien iba a pagar debe aclarar si la hizo. Puede guardar el pago sin aplicarlo,
+  reconocer una transferencia registrada o indicar que no envió dinero.
 - Los aplicados siguen vigentes. Quien salió ve los suyos, con sus propias deudas y quiénes los
   aceptaron. De las deudas entre otras personas solo ve cuántas son. El pago lo ven solo sus dos partes.
 
 Cualquiera de las personas del acuerdo puede pedir deshacerlo. Vale únicamente si aceptan las mismas
 personas, cada una desde su cuenta, y entonces cada deuda recupera exactamente lo descontado. Pedirlo
-cuenta como aceptar. Cualquiera puede rechazar la solicitud o retirar su respuesta, y el acuerdo sigue
-aplicado. Quien salió no puede proponer ni aceptar ningún otro tipo de acuerdo.
+cuenta como aceptar. Quien propuso puede retirarla y quien todavía no ha aceptado puede rechazarla.
+En ambos casos el acuerdo sigue aplicado. Quien salió puede responder a una solicitud de reversa
+y acordar cuentas de su salida, pero no puede proponer nuevas compensaciones.
 
 Deshacerlo no se puede repetir al revés: como alguien ya no está en la casa, no se puede volver a hacer
 el mismo acuerdo. La página lo advierte antes de confirmar.
 
 ## Dinero que no está pagando nada
 
-| Situación                                                                | Qué muestra Depto                          | Cómo resolverlo                                                                                                                                          |
-| ------------------------------------------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Una transferencia quedó sin aplicar, por ejemplo al deshacer un acuerdo. | El monto disponible y quién lo tiene.      | Quien la hizo la usa en lo que le deba a la misma persona, sin transferir otra vez. Si no le debe nada, quien la recibió devuelve el dinero en su banco. |
-| Pagó un gasto que después se eliminó.                                    | El monto reservado para ese gasto.         | Alguien de la casa restaura el gasto y el pago vuelve a contar. Quien salió no puede restaurarlo ni usar ese dinero en otra deuda.                       |
-| Se transfirió por un acuerdo que no llegó a aplicarse.                   | Que el acuerdo no tiene efecto y el monto. | Quien lo recibió lo devuelve, o acuerdan un ajuste en que le deba ese monto a quien pagó. Solo una de las dos cosas.                                     |
+| Situación                                                                | Qué muestra Depto                          | Cómo resolverlo                                                                                                                                                |
+| ------------------------------------------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Una transferencia quedó sin aplicar, por ejemplo al deshacer un acuerdo. | El monto disponible y quién lo tiene.      | Quien la hizo la usa en lo que le deba a la misma persona, sin transferir otra vez. Si no le debe nada, quien la recibió devuelve el dinero en su banco.       |
+| Un gasto eliminado conservó dinero reservado.                            | El monto retenido.                         | Alguien de la casa puede restaurar el gasto. Mientras tanto, ese dinero no cubre otra deuda.                                                                   |
+| Al eliminar un gasto se conservó saldo a favor.                          | El crédito que queda disponible.           | Depto lo descuenta de los próximos gastos entre las mismas personas, incluidas las cuentas de salida. Una restauración recupera solo el crédito que no se usó. |
+| El pago se anuló o archivó.                                              | El movimiento en su historial.             | Ese monto no se puede volver a usar.                                                                                                                           |
+| Se transfirió por un acuerdo que no llegó a aplicarse.                   | Que el acuerdo no tiene efecto y el monto. | Quien lo recibió lo devuelve, o acuerdan un ajuste en que le deba ese monto a quien pagó. Solo una de las dos cosas.                                           |
 
 Al registrar una transferencia nueva, Depto avisa si la misma persona ya tiene dinero disponible.
 
 Una devolución hecha en el banco no se registra en Depto. La transferencia original sigue apareciendo
-con dinero disponible, aunque ya se haya devuelto. Antes de usarla, confirmen que no se devolvió.
+con dinero disponible, aunque ya se haya devuelto. Revisen el saldo antes de devolver dinero,
+especialmente si hay crédito que Depto aplicará automáticamente.
 
 ## Gastos antiguos en otra moneda
 
@@ -141,8 +146,9 @@ persona». No hay acceso por MCP ni con aplicaciones conectadas.
 Puede registrar transferencias que ya hizo en su banco, con fecha y confirmación obligatorias, y
 anular las que registró después de perder el acceso. Las anteriores no se pueden anular desde ahí.
 
-La revisión avisa de pagos similares, dinero sin aplicar y acuerdos pendientes de revisión que
-podrían cambiar el destinatario. Solo se confirma una transferencia distinta. Si se pierde la
+La revisión avisa de pagos similares y dinero sin aplicar. Cuando un pago acordado quedó sin
+confirmar, resuélvelo al comienzo de la página antes de registrar otro pago a cualquiera de
+los dos destinatarios posibles. Si se pierde la
 respuesta, se puede reintentar el mismo envío con su comprobante mientras siga abierta la página.
 Tras salir de la página, conviene comprobar el registro antes de empezar de nuevo.
 
@@ -182,9 +188,12 @@ Quien salió usa `/api/former/{participantId}/…`, siempre para sí:
 | `GET transfers/{id}/proofs/{proofId}`                         | Descarga un comprobante visible.         |
 | `POST agreements/{id}/reversal`                               | Pide deshacer un acuerdo aplicado.       |
 | `POST agreements/{id}/decision`                               | Responde una solicitud para deshacer.    |
+| `POST agreements/{id}/payment`                                | Aclara un pago acordado antes de salir.  |
 
-`decision` recibe `{ decision: "accept" | "close", termsToken }`. Solo acepta solicitudes para deshacer:
-cualquier otro acuerdo responde 404, aunque la persona participe en él.
+`decision` recibe `{ decision: "agree" | "decline" | "withdraw" | "close" }` para una solicitud
+de reversa específica. Cualquier otro acuerdo responde 404, aunque la persona participe en él.
+`payment` requiere el token de la revisión y una de las opciones `not_sent`, `recorded` con
+`transferId` o `unapplied` con `paidOn`. No admite aplicar el acuerdo después de salir.
 
 `POST transfers` recibe un formulario con `transfer` en JSON y `proof` opcional. Un encabezado
 `Authorization` siempre se rechaza con 401. Una membresía ajena o activa responde 404.
@@ -253,7 +262,7 @@ diferencias:
   finales a los saldos.
 - La copia de la casa incluye todo. La personal incluye completa la salida propia. De las demás trae
   solo el último día y las cuentas compartidas, sin su historial ni sus estados finales.
-- No se exportan `request_key`, `request_hash`, `review_token`, los identificadores de cuenta ni los
-  de comprobantes que guarda un estado final.
+- No se exportan `request_key`, `request_hash` ni `review_token`. El estado final omite los
+  identificadores de cuenta y de comprobantes.
 - Solo exporta quien sigue en la casa. Conviene descargar la copia personal antes de salir. Después
   quedan la página privada y los estados finales.

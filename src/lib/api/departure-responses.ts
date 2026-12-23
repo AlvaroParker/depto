@@ -162,7 +162,7 @@ export function formerRedirectReviewResponse() {
 		{
 			code: "REDIRECT_REVIEW_REQUIRED",
 			message:
-				"Antes de registrar otro pago, revisa la transferencia pendiente en Acuerdos entre varias personas.",
+				"Antes de registrar otro pago, revisa la transferencia pendiente al inicio de esta página.",
 		},
 		{ status: 409, headers: { "Cache-Control": "private, no-store" } },
 	);

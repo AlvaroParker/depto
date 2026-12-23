@@ -336,17 +336,6 @@ function assembleAccounts(
 	};
 }
 
-/** It checks no access, so callers authorize the reader first. */
-async function readAccounts(
-	database: D1Database,
-	householdId: string,
-	participantId: string,
-	everyone = false,
-): Promise<DepartureAccounts> {
-	const rows = await database.batch(accountQueries(database, householdId, participantId));
-	return assembleAccounts(rows, participantId, everyone);
-}
-
 /**
  * Everything open between someone who left and the others, plus what was already documented. It names
  * only people the person already had something in common with; the rest of a bill is just counted.
@@ -367,13 +356,17 @@ export function getAccounts(actor: MemberActor, database = getDatabase()) {
 	});
 }
 
-/** The same for current members, who already see everyone and every expense in the household. */
+/** Other current members need the roster and shared proposals, never private transfers. */
 export function getAccountsForMembers(
 	householdId: string,
 	participantId: string,
 	database = getDatabase(),
 ) {
-	return safeDbCall(() => readAccounts(database, householdId, participantId, true));
+	return safeDbCall(async () => {
+		const rows = await database.batch(accountQueries(database, householdId, participantId));
+		const { people, charges } = assembleAccounts(rows, participantId, true);
+		return { people, charges };
+	});
 }
 
 // Changes whenever anything a final statement shows could have changed in the household. Every
@@ -403,14 +396,33 @@ async function buildReview(
 	const shares = new Set(lines.map(({ shareId }) => shareId));
 	const total = (mine: "creditorId" | "debtorId") =>
 		lines.reduce((sum, line) => sum + (line[mine] === participantId ? line.remainingMinor : 0), 0);
-	const transfers = accounts.transfers.filter(
-		({ heldMinor, settledMinor, unappliedMinor, uses, voidedAt }) =>
-			!voidedAt &&
-			(heldMinor > 0 ||
-				settledMinor > 0 ||
-				unappliedMinor > 0 ||
-				uses.some(({ shareId }) => shares.has(shareId))),
-	);
+	const transfers = accounts.transfers
+		.filter(
+			({ heldMinor, settledMinor, unappliedMinor, uses, voidedAt }) =>
+				!voidedAt &&
+				(heldMinor > 0 ||
+					settledMinor > 0 ||
+					unappliedMinor > 0 ||
+					uses.some(({ shareId }) => shares.has(shareId))),
+		)
+		// Never persist proof or account identifiers in a statement an admin can open.
+		.map((t) => ({
+			id: t.id,
+			debtorId: t.debtorId,
+			creditorId: t.creditorId,
+			recordedAt: t.recordedAt,
+			amountMinor: t.amountMinor,
+			currency: t.currency,
+			paidOn: t.paidOn,
+			heldMinor: t.heldMinor,
+			settledMinor: t.settledMinor,
+			settlementId: t.settlementId,
+			creditMinor: t.creditMinor,
+			retiredMinor: t.retiredMinor,
+			unappliedMinor: t.unappliedMinor,
+			uses: t.uses,
+			voidedAt: t.voidedAt,
+		}));
 	// One that was undone, or closed without effect, changes no amount in the statement.
 	const agreements = accounts.agreements
 		.filter(({ status }) => status !== "cancelled" && status !== "reversed")
@@ -548,11 +560,10 @@ async function readDepartureDetails(
 			: []),
 	]);
 	if (!reader.results.length) return null;
-	const balances = assembleAccounts(
-		rows.splice(0, accounts.length),
-		participantId,
-		page && !actor.former,
-	);
+	const ledger = rows.splice(0, accounts.length);
+	// Both the page and the write must sign the same personal snapshot, even
+	// when a current administrator sees more names in the proposal form.
+	const balances = assembleAccounts(ledger, participantId);
 	let review: StatementReview | null = null;
 	if (monthly && departure) {
 		const [foreign, ...period] = rows.splice(0, 1 + monthly.queries.length);
@@ -568,8 +579,17 @@ async function readDepartureDetails(
 		}
 	}
 	const [saved, changes] = rows;
+	const displayed =
+		page && !actor.former ? assembleAccounts(ledger, participantId, true) : balances;
+	if (!actor.former) {
+		for (const transfer of displayed.transfers) {
+			transfer.recordedByUserId = null;
+			if (actor.participantId !== transfer.creditorId && actor.participantId !== transfer.debtorId)
+				transfer.proofIds = [];
+		}
+	}
 	return {
-		accounts: balances,
+		accounts: displayed,
 		events: (changes?.results ?? []) as DepartureEvent[],
 		review,
 		statements: ((saved?.results ?? []) as StatementRow[]).map(mapStatement),

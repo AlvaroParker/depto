@@ -196,7 +196,7 @@ export interface AccountTransfer {
 	paidOn: string | null;
 	proofIds: number[];
 	recordedAt: string;
-	recordedByUserId: string;
+	recordedByUserId: string | null;
 	/** The part that pays an agreement in force. It cannot be used or voided until it is undone. */
 	settledMinor: number;
 	/** The last agreement it paid, in force or not. */
@@ -334,7 +334,7 @@ export interface FinalStatementSnapshot {
 	owedMinor: number;
 	participantId: string;
 	people: { id: string; name: string }[];
-	transfers: AccountTransfer[];
+	transfers: Omit<AccountTransfer, "proofIds" | "recordedByUserId">[];
 }
 
 export interface FinalStatement {

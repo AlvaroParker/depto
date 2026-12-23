@@ -47,6 +47,8 @@ import {
 	setDepartureDay,
 } from "@/lib/db/departures";
 import { expenseActorBatch } from "@/lib/db/expense-history";
+import { recordReimbursement } from "@/lib/db/reimbursements";
+import { restoreExpense } from "@/lib/db/restore-expense";
 import {
 	createExpense,
 	findExpenseById,
@@ -491,6 +493,60 @@ describe("departures", () => {
 		expect(deleted.unwrap()).toEqual({ kind: "departure_agreed" });
 	});
 
+	it("uses prior credit once when the last signer creates a bill and never restores it twice", async () => {
+		const old = await buy(ANA, [SOL], 3000, "Compra devuelta");
+		const payment = await recordReimbursement(
+			{
+				amountMinor: 3000,
+				expenseIds: [old],
+				paidToParticipantId: ANA.participantId,
+				idempotencyKey: "return",
+			},
+			SOL,
+			"return",
+			null,
+			database,
+		);
+		expect(payment.kind).toBe("recorded");
+		const read = async (id: string) =>
+			(await findExpenseById(TEST_HOUSEHOLD_ID, id, database)).unwrap()!;
+		const remove = async (id: string) =>
+			(
+				await softDeleteExpense(
+					TEST_HOUSEHOLD_ID,
+					id,
+					ANA.userId,
+					database,
+					undefined,
+					(await read(id)).version,
+					"credit",
+				)
+			).unwrap().kind;
+		expect(await remove(old)).toBe("deleted");
+		const departure = await depart();
+		const { chargeId } = (await proposeCharge(ANA, departure.id, juneBill("credit"))).unwrap() as {
+			chargeId: string;
+		};
+		await answerCharge(SOL, chargeId, "agree");
+		await Promise.all([
+			answerCharge(BETO, chargeId, "agree"),
+			answerCharge(BETO, chargeId, "agree"),
+		]);
+		const bill = await database
+			.prepare("SELECT expense_id FROM departure_charges WHERE id=?")
+			.bind(chargeId)
+			.first<string>("expense_id");
+		const share = async (id: string) =>
+			(await read(id)).shares.find((s) => s.participant.id === SOL.participantId)!;
+		expect(await share(bill!)).toMatchObject({ shareAmountMinor: 4000, remainingMinor: 1000 });
+		expect(await remove(bill!)).toBe("departure_agreed");
+		expect(
+			(await restoreExpense(TEST_HOUSEHOLD_ID, old, ANA.userId, false, database)).unwrap()?.status,
+		).toBe("restored");
+		expect((await share(old)).remainingMinor).toBe(3000);
+		expect((await share(bill!)).remainingMinor).toBe(1000);
+	});
+
 	it("needs a new agreement after the day, the terms, or the decision change", async () => {
 		const departure = await depart();
 		const first = (await proposeCharge(ANA, departure.id, juneBill("k1"))).unwrap() as {
@@ -705,6 +761,7 @@ describe("departures", () => {
 			owedMinor: 0,
 		});
 		expect(JSON.stringify([agreements, kept])).not.toMatch(/Regalo|termsToken|user_ana/);
+		expect(JSON.stringify(kept.snapshot)).not.toMatch(/recordedByUserId|proofIds/);
 
 		const idempotencyKey = crypto.randomUUID();
 		const undo = (agreementId: string) => call(requestUndo, { idempotencyKey }, { agreementId });

@@ -217,10 +217,18 @@ test("someone who left agrees on the last bill and settles without household acc
 
 test("an agreement is undone after someone left only when the same people accept", async ({
 	browser,
-	page: admin,
+	page,
 }) => {
 	test.setTimeout(180_000);
-	await signIn(admin);
+	await signIn(page);
+	// A previous run leaves an open debt to someone who has left. The planner
+	// correctly withholds suggestions in that household, so start a separate one.
+	const owner = await join(browser, page, "Titular");
+	const admin = owner.page;
+	const home = await admin.request.post("/api/households", {
+		data: { name: uniqueName("Casa de cierre") },
+	});
+	expect(home.status()).toBe(201);
 	const leaver = await join(browser, admin, "Persona que sale");
 	const middle = await join(browser, admin, "Del medio");
 	const last = await join(browser, admin, "Quien recibe");
@@ -245,26 +253,30 @@ test("an agreement is undone after someone left only when the same people accept
 	}
 	const accept = async ({ page }: typeof leaver, path: string) => {
 		await page.goto(path);
-		await page.getByRole("button", { exact: true, name: "Aceptar" }).click();
+		await page.getByRole("button", { exact: true, name: "Revisar y aceptar" }).click();
 		const dialog = page.getByRole("dialog");
 		await dialog.getByRole("button", { name: /^Aceptar/ }).click();
 		await expect(dialog).toBeHidden();
 	};
 	await leaver.page.goto("/settlements");
 	await leaver.page
-		.getByRole("button", { name: `Proponer: Tu pago directo de $10.000 a ${last.displayName}` })
+		.getByText(/Ver de qué deudas sale/)
+		.filter({ hasText: last.displayName })
 		.click();
-	await leaver.page.getByRole("button", { name: "Proponer acuerdo" }).click();
-	await expect(leaver.page.getByRole("heading", { level: 1 })).toContainText("Tu pago directo");
+	await leaver.page.getByRole("button", { name: /Proponer pago/ }).click();
+	await leaver.page.getByRole("button", { name: "Proponer y aceptar" }).click();
+	await expect(leaver.page.getByRole("heading", { level: 1 })).toContainText("Faltan respuestas");
 	const path = new URL(leaver.page.url()).pathname;
 	for (const person of [middle, last]) await accept(person, path);
 	await leaver.page.reload();
-	await leaver.page.getByRole("button", { name: "Ya transferí" }).click();
+	await leaver.page.getByLabel("Fecha de la transferencia").fill("2026-03-06");
+	await leaver.page.getByRole("button", { name: "Revisar pago" }).click();
 	const payment = leaver.page.getByRole("dialog");
-	await payment.getByLabel("¿Qué día transferiste?").fill("2026-03-06");
-	await payment.getByRole("checkbox").check();
+	await expect(payment).toContainText(`Transferiste $10.000 a ${last.displayName}`);
 	await payment.getByRole("button", { name: "Registrar y aplicar" }).click();
-	await expect(leaver.page.getByText("Transferiste $10.000")).toBeVisible();
+	await expect(
+		leaver.page.getByRole("heading", { name: "Pago por acuerdo registrado" }),
+	).toBeVisible();
 
 	await leave(leaver.page);
 	const agreement = leaver.page.getByRole("listitem", { name: /^Tu pago directo/ });
@@ -283,14 +295,17 @@ test("an agreement is undone after someone left only when the same people accept
 
 	// Running the household does not count as anyone's answer.
 	await admin.goto(path);
-	await admin.getByRole("link", { name: "Ver la propuesta para deshacerlo" }).click();
-	await expect(admin.getByRole("heading", { level: 1 })).toContainText("Deshacer el acuerdo");
-	await expect(admin.getByRole("button", { exact: true, name: "Aceptar" })).toHaveCount(0);
-	const undoPath = new URL(admin.url()).pathname;
+	await expect(admin.getByRole("heading", { level: 1 })).toContainText(
+		"No encontramos lo que buscas",
+	);
+	await middle.page.goto(path);
+	await middle.page.getByRole("link", { name: "Ver solicitud de reversa" }).click();
+	await expect(middle.page.getByRole("heading", { level: 1 })).toContainText("Falta tu respuesta");
+	const undoPath = new URL(middle.page.url()).pathname;
 	for (const person of [middle, last]) await accept(person, undoPath);
 
 	await leaver.page.reload();
 	await expect(leaver.page.getByRole("heading", { name: "Debes $10.000" })).toBeVisible();
 	await expect(leaver.page.getByText(/\$10\.000 no están pagando nada/)).toBeVisible();
-	for (const { context } of [leaver, middle, last]) await context.close();
+	for (const { context } of [leaver, middle, last, owner]) await context.close();
 });

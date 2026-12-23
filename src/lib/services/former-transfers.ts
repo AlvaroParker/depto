@@ -105,7 +105,7 @@ export async function voidFormerTransfer(
 
 export function canVoidFormerTransfer(
 	actor: Pick<FormerActor, "accessEndedAt" | "participantId" | "userId">,
-	transfer: { debtorId: string; recordedAt: string; recordedByUserId: string },
+	transfer: { debtorId: string; recordedAt: string; recordedByUserId: string | null },
 ): boolean {
 	return (
 		transfer.debtorId === actor.participantId &&
