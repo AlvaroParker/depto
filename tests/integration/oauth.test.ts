@@ -61,6 +61,7 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 		);
 		const serverBody = (await server.json()) as Record<string, unknown>;
 		expect(serverBody).toMatchObject({
+			scopes_supported: expect.arrayContaining(["budgets:read"]),
 			authorization_endpoint: "https://expenses.example/oauth/authorize",
 			code_challenge_methods_supported: ["S256"],
 			issuer: "https://expenses.example",
@@ -83,7 +84,8 @@ describe("OAuth discovery, registration, and token lifecycle", () => {
 			}),
 		);
 		expect(registration.status).toBe(201);
-		const client = (await registration.json()) as { client_id: string };
+		const client = (await registration.json()) as { client_id: string; scope: string };
+		expect(client.scope.split(" ")).not.toContain("budgets:read");
 		const verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~";
 		const rawCode = "authorization-code-value";
 		const issued = await createGrantAndAuthorizationCode(

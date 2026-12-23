@@ -15,12 +15,14 @@ const choices = [
 	{
 		scope: "personal",
 		title: "Mis movimientos",
-		description: "Los gastos que pagaste o compartiste y tus reembolsos.",
+		description:
+			"Los gastos que pagaste o compartiste, tus reembolsos y tus presupuestos personales.",
 	},
 	{
 		scope: "household",
 		title: "Toda la casa",
-		description: "Los movimientos de cada integrante y los datos de los servicios.",
+		description:
+			"Los movimientos de cada integrante, los presupuestos de la casa y los datos de los servicios.",
 	},
 ] as const;
 

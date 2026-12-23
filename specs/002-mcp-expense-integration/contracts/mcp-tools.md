@@ -1,5 +1,42 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.6.0
+
+Apply `0038_monthly_budgets.sql` before deploying the Worker. Discovery lists 42 tools.
+`get_monthly_budget` requires the new `budgets:read` scope. The other 41 tools keep their inputs,
+outputs and scopes.
+
+Existing clients and grants keep their permissions. No other scope includes `budgets:read`, and a
+refresh cannot add it. Register a client with it in `scope`, request it at `/oauth/authorize` and
+obtain consent for one household. If the Worker is rolled back, connections that already accepted
+the scope stop working until it is rolled forward. Other connections are unaffected.
+
+### `get_monthly_budget`
+
+Requires only `budgets:read`. Read-only, non-destructive, idempotent. Supply `month` (YYYY-MM) and
+`scope` (`personal` or `household`). The OAuth grant determines both the household and caller.
+No owner selector, mutation, edit revision, file metadata or provider account details are exposed.
+
+Returns the consented `household` and a `report`. The report includes Santiago's `today`,
+`historical`, CLP `totals`, `categories` and `commitments`. `otherCurrencyCount` is the number of
+purchases that month in another currency. No amount includes them, so mention it when it is not
+zero. A category's `remainingMinor` subtracts recorded consumption from `limitMinor`.
+Both are null without a limit. Negative remaining means over budget. `expectedMinor` sums the
+original bill estimates, or null if incomplete. `projectedMinor` adds `additionalMinor` to
+`actualMinor`. Personal amounts use allocated consumption. Reimbursements do not change them.
+
+Commitment `expectedMinor` and `invoiceMinor` are whole-house amounts. `estimatedShareMinor`
+uses the saved bill division and the invoice when available, otherwise the estimate.
+An invalid division leaves the personal share unconfirmed. Only `projection: included` contributes
+to the additional amount. Linked expenses count on their expense date. Historical periods add
+nothing. With `incomplete: true`, explain any `review` (possible unconfirmed matches) or
+`unknown` (missing amount or split) rows before quoting the partial projection. Never describe
+an estimate as a payable balance. See [monthly budgets](../../../docs/monthly-budgets.md).
+
+Errors use `INSUFFICIENT_SCOPE`, `FORBIDDEN` when the connection lost its household while reading,
+and `TEMPORARILY_UNAVAILABLE` when storage failed or a bill changed during the read. Retry the last
+one unchanged.
+
 ## Upgrade to 2.5.0
 
 Adds no migration. Discovery lists 41 tools. The four new ones only read, and each has its own

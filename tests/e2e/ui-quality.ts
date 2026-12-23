@@ -50,8 +50,9 @@ export async function expectNoHorizontalOverflowWithin(
 			.flatMap((element) => {
 				if (!(element instanceof HTMLElement)) return [];
 				if (["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) return [];
-				// Text only for screen readers is clipped to one pixel on purpose.
-				if (element.clientWidth <= 1) return [];
+				// Screen-reader text is clipped to one pixel on purpose.
+				const { overflow: clipping, position, width } = getComputedStyle(element);
+				if (position === "absolute" && clipping === "hidden" && width === "1px") return [];
 				const overflow = element.scrollWidth - element.clientWidth;
 				return overflow > 1
 					? [

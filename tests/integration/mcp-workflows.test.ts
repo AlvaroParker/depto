@@ -26,6 +26,7 @@ import { createOAuthCredential, sha256Base64Url } from "@/lib/oauth/crypto";
 import { configureExpectation } from "@/lib/db/expected-expenses";
 import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
 import { createHouseholdInformation } from "@/lib/db/household-information";
+import { changeMonthlyBudget } from "@/lib/db/monthly-budgets";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { POST, GET, DELETE } from "@/app/mcp/route";
 
@@ -162,6 +163,60 @@ describe("Authenticated MCP SDK workflows", () => {
 		return z.object({ preview: BulkPaymentPreviewSchema }).parse(reviewed.structuredContent)
 			.preview;
 	}
+	it("requires explicit budget access and reads only the active participant in the granted home", async () => {
+		const db = bindings.database;
+		const actor = { userId: "sdk-user", participantId: "other-person", householdId: "second" };
+		await insertTestHousehold(db, actor.householdId, "Otra", "other-");
+		await prepareTestMembership(db, actor).run();
+		const args = { month: "2026-12", scope: "personal" as const };
+		expect(
+			(
+				await changeMonthlyBudget(
+					actor,
+					{ ...args, revision: null, amountMinor: 4567, kindId: "other-kind-water" },
+					db,
+				)
+			).unwrap(),
+		).toBe(true);
+		const name = "get_monthly_budget";
+		const unrelated = await connect([
+			"expenses:read",
+			"expenses:write",
+			"reimbursements:write",
+			"drafts:read",
+			"drafts:write",
+			"bills:read",
+			"bills:observe",
+		]);
+		const denied = await unrelated.callTool({ name, arguments: args });
+		expect(denied.isError).toBe(true);
+		expect(denied._meta?.["mcp/www_authenticate"]).toEqual([
+			expect.stringContaining('scope="budgets:read"'),
+		]);
+		const first = await connect(["budgets:read"]);
+		const second = await connect(["budgets:read"], actor.userId, actor.householdId);
+		expect(JSON.stringify((await call(first, name, args)).structuredContent)).not.toContain(
+			"other-kind-water",
+		);
+		const result = await call(second, name, args);
+		expect(result.structuredContent).toMatchObject({
+			household: { id: actor.householdId, name: "Otra" },
+			report: {
+				categories: expect.arrayContaining([
+					expect.objectContaining({ kindId: "other-kind-water", limitMinor: 4567 }),
+				]),
+			},
+		});
+		expect(JSON.stringify(result.structuredContent)).not.toContain("revision");
+		expect(
+			JSON.stringify((await call(second, name, { ...args, scope: "household" })).structuredContent),
+		).not.toContain("4567");
+		for (const other of ["list_expenses", "list_household_bills"])
+			expect((await second.callTool({ name: other, arguments: {} })).isError, other).toBe(true);
+		await db.prepare("UPDATE participants SET active=0 WHERE id=?").bind(actor.participantId).run();
+		await expect(second.callTool({ name, arguments: args })).rejects.toThrow();
+		await call(first, name, args);
+	});
 	it("rejects a paid $0 share in household order and accepts a correction with the same key", async () => {
 		const client = await connect();
 		const input = {
@@ -1591,7 +1646,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(41);
+		expect((await client.listTools()).tools).toHaveLength(42);
 		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
 			capabilities: {
 				canReadExpenses: true,

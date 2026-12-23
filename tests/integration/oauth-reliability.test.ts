@@ -412,6 +412,7 @@ describe("OAuth reliability", () => {
 			"reimbursements:preview",
 			"settlements:read",
 			"statements:read",
+			"budgets:read",
 		])
 			expect(await (await refresh(scope)).json(), scope).toMatchObject({ error: "invalid_scope" });
 		const reduced = await refresh("expenses:read");

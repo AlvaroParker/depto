@@ -58,6 +58,7 @@ components:
             reimbursements:preview: Calculate through MCP what a payment by the person would cover. Records nothing.
             settlements:read: Read household debts and suggested agreements through MCP. Cannot propose or accept.
             statements:read: Read the person's own monthly statements through MCP.
+            budgets:read: Read monthly budgets through MCP, including the person's private limits in that household.
             offline_access: Receive a rotating refresh token.
             drafts:read: Read the person's drafts and those shared in the household. MCP only.
             drafts:write: Create, edit, share, and discard those drafts. MCP only.

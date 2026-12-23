@@ -16,6 +16,7 @@ import { getMonthlyStatement } from "@/lib/db/monthly-statement";
 import { configureExpectation } from "@/lib/db/expected-expenses";
 import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
 import { createHouseholdInformation } from "@/lib/db/household-information";
+import { changeMonthlyBudget } from "@/lib/db/monthly-budgets";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { changeSplitPreset } from "@/lib/db/split-presets";
 import { attachTransferProof } from "@/lib/db/transfer-history";
@@ -1145,6 +1146,24 @@ describe("financial export snapshot", () => {
 		expect(personal.data.cuentas).toMatchObject([{ ...water, division: null }]);
 		expect(JSON.stringify(personal.data.cuentas)).not.toMatch(/cliente-0004|example\.com/);
 		expect((await read(bystander, "personal"))!.data.cuentas).toEqual([]);
+	});
+
+	it("exports shared limits for the household and only the caller's own limits in a personal copy", async () => {
+		const limit = { month: "2026-12", kindId: "kind-water", revision: null };
+		for (const [actor, scope, amountMinor] of [
+			[admin, "household", 0],
+			[admin, "personal", 1111],
+			[member, "personal", 2222],
+		] as const)
+			expect(
+				(await changeMonthlyBudget(actor, { ...limit, scope, amountMinor }, db)).unwrap(),
+			).toBe(true);
+		const limits = async (actor: typeof member, scope: ExportScope) =>
+			(await read(actor, scope))!.data.presupuestos;
+		const row = { mes: "2026-12", categoria_id: "kind-water", actualizado: expect.any(String) };
+		expect(await limits(admin, "household")).toStrictEqual([{ ...row, limite_clp: 0 }]);
+		expect(await limits(admin, "personal")).toStrictEqual([{ ...row, limite_clp: 1111 }]);
+		expect(await limits(member, "personal")).toStrictEqual([{ ...row, limite_clp: 2222 }]);
 	});
 
 	it("exports an unapplied transfer with its own proof even without an expense", async () => {

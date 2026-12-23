@@ -5,6 +5,8 @@ import {
 } from "@/lib/types/expense-update";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { SETTLEMENT_LINKED_MESSAGE, isSettlementLinked } from "@/lib/const/settlements";
+import { getMonthlyBudget } from "@/lib/db/monthly-budgets";
+import { BudgetReadReport, type BudgetQuery } from "@/lib/types/monthly-budgets";
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
 import {
 	canChangeOpenSplitFinancials,
@@ -203,6 +205,27 @@ function reimbursementError(kind: string) {
 	return mcpBusinessError(
 		messages[kind] ?? "No pudimos aplicar el cambio de reembolso.",
 		kind === "changed" ? SHARE_CHANGED_CODE : kind.toUpperCase(),
+	);
+}
+
+export async function getMonthlyBudgetTool(input: BudgetQuery, actor: OAuthActor) {
+	const denied = requireScope(actor, "budgets:read");
+	if (denied) return denied;
+	const result = await getMonthlyBudget(actor, input);
+	if (result.err)
+		return mcpBusinessError(
+			"No pudimos consultar el presupuesto. Inténtalo nuevamente.",
+			"TEMPORARILY_UNAVAILABLE",
+		);
+	if (!result.val)
+		return mcpBusinessError("Esta conexión ya no tiene acceso a la casa.", "FORBIDDEN");
+	const report = BudgetReadReport.parse(result.val);
+	return mcpSuccess(
+		(report.totals.incomplete
+			? `Proyección parcial de ${actor.householdName}. Revisa las cuentas con posibles coincidencias o datos pendientes.`
+			: `Presupuesto mensual de ${actor.householdName} en CLP. Las proyecciones son estimaciones de consumo.`) +
+			(report.otherCurrencyCount ? " Hay gastos en otra moneda sin incluir en los montos." : ""),
+		{ household: connectedHousehold(actor), report },
 	);
 }
 

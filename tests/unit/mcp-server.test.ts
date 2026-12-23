@@ -69,7 +69,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.5.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.6.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -115,6 +115,7 @@ describe("MCP server definition", () => {
 			"preview_reimbursement",
 			"get_settlement_plan",
 			"get_monthly_statement",
+			"get_monthly_budget",
 			"list_split_presets",
 			"list_expense_drafts",
 			"get_expense_draft",
@@ -152,6 +153,7 @@ describe("MCP server definition", () => {
 			"preview_reimbursement",
 			"get_settlement_plan",
 			"get_monthly_statement",
+			"get_monthly_budget",
 			"get_expense_draft",
 			"list_expense_drafts",
 			"list_split_presets",
@@ -186,6 +188,7 @@ describe("MCP server definition", () => {
 				get_monthly_statement: ["statements:read"],
 				get_settlement_plan: ["settlements:read"],
 				preview_reimbursement: ["reimbursements:preview"],
+				get_monthly_budget: ["budgets:read"],
 				list_household_bills: ["bills:read"],
 				list_expense_drafts: ["drafts:read"],
 				publish_expense_draft: ["drafts:read", "drafts:write", "expenses:write"],

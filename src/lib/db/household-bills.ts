@@ -305,7 +305,19 @@ async function loadMonth(householdId: string, month: string, db: D1Database) {
 		divisions: Object.fromEntries([...divisions].map(([id, division]) => [id, division!.name])),
 		participants: participants.map(({ id, name, active }) => ({ id, name, active })),
 	};
-	return { inbox, rows, existing };
+	return { inbox, rows, existing, participants, gone };
+}
+
+/** Compute the forecast and invoice with the same saved division and roster as the inbox. */
+export async function budgetBills(householdId: string, month: string, db: D1Database) {
+	const { inbox, participants, gone } = await loadMonth(householdId, month, db);
+	return inbox.bills.map((bill) => ({
+		...bill,
+		expectedProposal:
+			bill.actualAmountMinor === null
+				? bill.proposal
+				: proposeBillSplit({ ...bill, actualAmountMinor: null }, participants, gone),
+	}));
 }
 
 /** Household-scoped read model. Callers must authorize the household before reading. */
