@@ -60,7 +60,10 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	await page.getByRole("link", { name: "Simplificar deudas" }).press("Enter");
 	const plan = page.getByRole("region", { name: "Transferencias sugeridas" });
 	await expect(plan).toContainText("Por ahora, paga solo a quien le debes");
-	await expect(plan).toContainText("Le pagas a Carolina");
+	await expect(page.getByRole("region", { name: "Tus deudas de hoy" })).toContainText(
+		"Le debes a Beto",
+	);
+	await expect(plan).toContainText("Le pagarías a Carolina");
 	await plan.getByText(/Ver de qué deudas sale/).press("Enter");
 	await expect(plan.getByRole("link", { name: "Luz" })).toHaveAttribute(
 		"href",
@@ -76,4 +79,7 @@ test("a household can trace a hypothetical payment without changing its debts", 
 	await expectNoAccessibilityViolations(page, "settlement simulation");
 	await plan.getByRole("link", { name: "Luz" }).press("Enter");
 	await expect(page).toHaveURL("/expenses/" + light);
+	await page.goBack();
+	await expect(plan.getByRole("link", { name: "Luz" })).toBeFocused();
+	await expect(plan.getByRole("link", { name: "Luz" })).toBeInViewport();
 });

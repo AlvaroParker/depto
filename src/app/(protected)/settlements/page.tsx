@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SettlementSimulationView } from "@/components/settlements/settlement-simulation";
+import { StatementContents } from "@/components/statements/statement-position";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { getSettlementSimulation } from "@/lib/db/settlement-simulation";
 
@@ -29,7 +30,9 @@ export default async function SettlementsPage() {
 				Una simulación con las deudas pendientes de hoy en la casa. No registra pagos ni cambia lo
 				que cada persona debe.
 			</p>
-			<SettlementSimulationView simulation={result.val} viewerId={actor.participantId} />
+			<StatementContents label="Detalle de la simulación">
+				<SettlementSimulationView simulation={result.val} viewerId={actor.participantId} />
+			</StatementContents>
 		</main>
 	);
 }

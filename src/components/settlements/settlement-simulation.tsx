@@ -4,6 +4,7 @@ import type { SettlementSimulation, SimulationDebt } from "@/lib/db/settlement-s
 import type { SettlementPath } from "@/lib/settlement-plan";
 import { cn } from "@/lib/util/cn";
 import { formatExpenseDate as date, formatMoney } from "@/lib/util/format";
+import { PlanDisclosure } from "./plan-disclosure";
 
 type Props = { simulation: SettlementSimulation; viewerId: string };
 type Context = Props & { debts: Map<string, SimulationDebt>; labels: Map<string, string> };
@@ -30,7 +31,7 @@ function name({ simulation, viewerId }: Props, id: string) {
 }
 
 /** Who owes or pays whom, conjugated for the reader. */
-function relation(props: Props, debtorId: string, creditorId: string, verb: "debe" | "paga") {
+function relation(props: Props, debtorId: string, creditorId: string, verb: "debe" | "pagaría") {
 	const strong = (id: string) => <strong className="font-semibold">{name(props, id)}</strong>;
 	if (debtorId === props.viewerId)
 		return (
@@ -82,9 +83,9 @@ function Amount({
 	value: ReactNode;
 }) {
 	return (
-		<div className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-4", className)}>
-			<dt className="min-w-0">{children}</dt>
-			<dd className="text-right font-semibold tabular-nums">{value}</dd>
+		<div className={cn("flex flex-wrap items-baseline gap-x-4", className)}>
+			<dt className="min-w-0 flex-[1_1_8rem]">{children}</dt>
+			<dd className="ml-auto min-w-0 text-right font-semibold tabular-nums">{value}</dd>
 		</div>
 	);
 }
@@ -93,6 +94,7 @@ function ExpenseLink({ debt, label }: { debt: SimulationDebt; label: string }) {
 	return (
 		<Link
 			className={cn(link, "font-semibold")}
+			data-statement-line={debt.shareId}
 			href={"/expenses/" + encodeURIComponent(debt.expenseId)}
 			prefetch={false}
 		>
@@ -130,7 +132,9 @@ function DebtLine({
 			<span className="block">{relation(context, debt.debtorId, debt.creditorId, "debe")}</span>
 			<span className="text-ink-muted">
 				<ExpenseLink debt={debt} label={context.labels.get(debt.shareId)!} /> ·{" "}
-				<time dateTime={debt.expenseDate}>{date(debt.expenseDate)}</time>
+				<time className="inline-block max-w-full" dateTime={debt.expenseDate}>
+					{date(debt.expenseDate)}
+				</time>
 			</span>
 		</Amount>
 	);
@@ -179,9 +183,12 @@ function Path({
 
 function Position({ context, currency }: { context: Context; currency: string }) {
 	const { viewerId, simulation } = context;
-	const owed = simulation.debts
-		.filter((d) => d.debtorId === viewerId)
-		.reduce((s, d) => s + d.remainingMinor, 0);
+	const creditors = new Map<string, number>();
+	for (const debt of simulation.debts) {
+		if (debt.debtorId === viewerId)
+			creditors.set(debt.creditorId, (creditors.get(debt.creditorId) ?? 0) + debt.remainingMinor);
+	}
+	const owed = [...creditors.values()].reduce((s, n) => s + n, 0);
 	const due = simulation.debts
 		.filter((d) => d.creditorId === viewerId)
 		.reduce((s, d) => s + d.remainingMinor, 0);
@@ -193,12 +200,19 @@ function Position({ context, currency }: { context: Context; currency: string })
 			className="border-line bg-paper mt-5 rounded-2xl border px-4 py-3 sm:px-6 sm:py-4"
 		>
 			<h2 className="font-semibold" id="settlement-position">
-				Tu posición
+				Tus deudas de hoy
 			</h2>
 			<dl className="mt-1">
-				<Amount className="py-1" value={money(owed)}>
-					Debes
-				</Amount>
+				{[...creditors].map(([id, amount]) => (
+					<Amount key={id} className="py-1" value={money(amount)}>
+						Le debes a {name(context, id)}
+					</Amount>
+				))}
+				{creditors.size !== 1 && (
+					<Amount className="py-1" value={money(owed)}>
+						Debes en total
+					</Amount>
+				)}
 				<Amount className="py-1" value={money(due)}>
 					Te deben
 				</Amount>
@@ -210,7 +224,8 @@ function Position({ context, currency }: { context: Context; currency: string })
 					)}
 					value={money(Math.abs(net))}
 				>
-					{net > 0 ? "En neto te deben" : net < 0 ? "En neto debes" : "En neto quedas en cero"}
+					{net > 0 ? "Recibirías en total" : net < 0 ? "Pagarías en total" : "Sin pago neto"}
+					<span className="text-ink-muted block text-xs font-normal">En la simulación</span>
 				</Amount>
 			</dl>
 		</section>
@@ -238,14 +253,14 @@ function CurrentDebts({ context, open }: { context: Context; open: boolean }) {
 			<h2 className={heading} id="current-debts">
 				Deudas actuales
 			</h2>
-			<details className="mt-1" open={open}>
+			<PlanDisclosure section="debts" open={open}>
 				<summary className={disclosure}>Ver deudas actuales ({debts.length})</summary>
 				<dl className="divide-line divide-y">
 					{debts.map((debt) => (
 						<DebtLine context={context} debt={debt} key={debt.shareId} />
 					))}
 				</dl>
-			</details>
+			</PlanDisclosure>
 		</section>
 	);
 }
@@ -272,7 +287,7 @@ function Plan({ context }: { context: Context }) {
 						: `Con un acuerdo serían ${transfers.length}.`
 					: "Si todos aceptaran, no haría falta transferir dinero."}
 			</p>
-			<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5">
+			<div className="border-pending/30 bg-pending/10 text-pending-strong mt-3 max-w-prose rounded-2xl border px-4 py-3 leading-5 text-pretty">
 				<p className="font-semibold">Por ahora, paga solo a quien le debes.</p>
 				<p className="mt-1">
 					Este plan requiere el acuerdo de todos los involucrados. Todavía no puedes registrar
@@ -285,17 +300,16 @@ function Plan({ context }: { context: Context }) {
 						<li className="py-3" key={t.debtorId + " " + t.creditorId}>
 							<dl>
 								<Amount className="text-base sm:text-lg" value={money(t.amountMinor)}>
-									{relation(context, t.debtorId, t.creditorId, "paga")}
+									{relation(context, t.debtorId, t.creditorId, "pagaría")}
 								</Amount>
 							</dl>
-							<details>
+							<PlanDisclosure
+								section={`plan-${encodeURIComponent(t.debtorId)}:${encodeURIComponent(t.creditorId)}`}
+							>
 								<summary className={disclosure}>
 									Ver de qué deudas sale
 									<span className="sr-only">
-										{" "}
-										esta transferencia de{" "}
-										{t.debtorId === viewerId ? "ti" : name(context, t.debtorId)} a{" "}
-										{t.creditorId === viewerId ? "ti" : name(context, t.creditorId)}
+										{` esta transferencia de ${t.debtorId === viewerId ? "ti" : name(context, t.debtorId)} a ${t.creditorId === viewerId ? "ti" : name(context, t.creditorId)}`}
 									</span>
 								</summary>
 								<ul className="divide-line divide-y">
@@ -304,7 +318,7 @@ function Plan({ context }: { context: Context }) {
 											context={context}
 											intro={
 												path.shareIds.length === 1
-													? "Una parte del pago iría a la deuda directa."
+													? "Este monto cubriría la deuda directa indicada abajo."
 													: `Un solo pago de ${money(path.amountMinor)} reduciría cada una de estas deudas.`
 											}
 											key={index}
@@ -312,7 +326,7 @@ function Plan({ context }: { context: Context }) {
 										/>
 									))}
 								</ul>
-							</details>
+							</PlanDisclosure>
 						</li>
 					))}
 				</ul>
