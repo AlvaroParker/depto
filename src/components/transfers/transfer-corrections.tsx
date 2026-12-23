@@ -137,7 +137,8 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 						>
 							{[...byShare].map(([shareId, { expenseName, paidMinor }]) => {
 								const share = transfer.shares[shareId];
-								const kept = (share?.reimbursedMinor ?? paidMinor) - paidMinor;
+								const settled = share?.settledMinor ?? 0;
+								const kept = (share?.reimbursedMinor ?? paidMinor) - paidMinor - settled;
 								return (
 									<li
 										className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-2.5"
@@ -150,6 +151,11 @@ export function VoidDialog({ open, transfer, ...callbacks }: CorrectionProps & {
 											{kept > 0 ? (
 												<p className="text-ink-muted text-xs leading-5 tabular-nums">
 													Se mantienen {formatMoney(kept)} de otros pagos
+												</p>
+											) : null}
+											{settled > 0 ? (
+												<p className="text-ink-muted text-xs leading-5 tabular-nums">
+													Se mantienen {formatMoney(settled)} por acuerdo
 												</p>
 											) : null}
 										</div>

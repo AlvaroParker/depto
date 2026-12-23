@@ -53,7 +53,10 @@ export const ShareSchema = z.object({
 				),
 		})
 		.optional(),
-	reimbursedMinor: money,
+	reimbursedMinor: money.describe("Total cubierto, incluido el monto compensado por acuerdo."),
+	settledMinor: money
+		.optional()
+		.describe("Parte del total cubierto por acuerdos, sin transferencia entre estas dos personas."),
 	remainingMinor: money,
 	id: z.string(),
 	participant: ParticipantSchema,

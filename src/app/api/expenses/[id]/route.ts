@@ -4,6 +4,7 @@ import {
 	actorAuthenticationErrorResponse,
 	databaseErrorResponse,
 	forbiddenResponse,
+	settlementLinkedResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
@@ -74,6 +75,7 @@ export async function PATCH(request: Request, { params }: ExpenseRouteContext) {
 		return databaseErrorResponse();
 	}
 	if (result.val.kind === "unsupported_currency") return unsupportedPaymentCurrencyResponse();
+	if (result.val.kind === "settlement_linked") return settlementLinkedResponse();
 	if (result.val.kind === "not_found")
 		return NextResponse.json({ message: "No encontramos ese gasto." }, { status: 404 });
 	if (result.val.kind === "version_conflict")
@@ -130,6 +132,8 @@ export async function DELETE(request: Request, { params }: ExpenseRouteContext) 
 			? forbiddenResponse()
 			: databaseErrorResponse();
 	switch (result.val.kind) {
+		case "settlement_linked":
+			return settlementLinkedResponse();
 		case "payment_choice_required":
 			return NextResponse.json(
 				{

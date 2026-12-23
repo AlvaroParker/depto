@@ -10,6 +10,7 @@ import {
 	Paperclip,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import {
 	PaymentProofViewer,
@@ -355,7 +356,10 @@ export function ReimbursementList({
 				{shares.map((share) => {
 					const privateProofs = transferProofs.filter((proof) => proof.shareId === share.id);
 					const ownsShare = share.participant.id === currentUser.participantId;
-					const manageable = share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare;
+					const linked = Boolean(share.settledMinor);
+					const fullyOffset = linked && share.settledMinor === share.shareAmountMinor;
+					const manageable =
+						share.status !== "settled" && share.shareAmountMinor > 0 && ownsShare && !fullyOffset;
 					const amountEditable =
 						splitMode === "open" &&
 						share.status === "pending" &&
@@ -374,14 +378,26 @@ export function ReimbursementList({
 										<Badge tone="neutral">Sin monto asignado</Badge>
 									) : share.status === "paid" ? (
 										<Badge tone="paid">
-											<CheckCircle2 aria-hidden size={13} /> Reembolsado
+											<CheckCircle2 aria-hidden size={13} /> {linked ? "Saldado" : "Reembolsado"}
 										</Badge>
 									) : (
 										<Badge tone="pending">
 											<Clock3 aria-hidden size={13} /> Pendiente
 										</Badge>
 									)}
-									{share.paidAt ? (
+									{linked ? (
+										<p className="text-ink-muted mt-1 text-sm">
+											{formatMoney(share.settledMinor!, currency)} por acuerdo
+											{(ownsShare || share.paidToParticipantId === currentUser.participantId) && (
+												<Link
+													className="text-accent-strong ml-2 underline"
+													href="/settlements#agreements"
+												>
+													Ver acuerdos
+												</Link>
+											)}
+										</p>
+									) : share.paidAt ? (
 										<p className="text-ink-faint mt-1 text-xs">
 											Marcado {formatDateTime(share.paidAt)}
 										</p>
@@ -421,7 +437,7 @@ export function ReimbursementList({
 							) : null}
 							{share.paymentProof ? (
 								<PaymentProofViewer proof={share.paymentProof} share={share} />
-							) : share.status === "paid" && privateProofs.length === 0 ? (
+							) : share.status === "paid" && !fullyOffset && privateProofs.length === 0 ? (
 								<p className="text-ink-faint flex items-center gap-2 text-xs">
 									<Paperclip aria-hidden size={14} />{" "}
 									{ownsShare || share.paidToParticipantId === currentUser.participantId

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authorizeHouseholdMember } from "@/lib/api/authorization";
 import {
 	databaseErrorResponse,
+	settlementLinkedResponse,
 	unsupportedPaymentCurrencyResponse,
 	validationErrorResponse,
 } from "@/lib/api/server";
@@ -50,6 +51,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 	switch (result.kind) {
 		case "review":
 			return NextResponse.json(result.review, { headers: noStore });
+		case "settlement_linked":
+			return settlementLinkedResponse();
 		case "version_conflict": {
 			const { before, refusal, version } = result;
 			const reason =

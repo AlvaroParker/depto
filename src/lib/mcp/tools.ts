@@ -4,6 +4,7 @@ import {
 	SparseExpensePatchSchema,
 } from "@/lib/types/expense-update";
 import { getDashboardSummary } from "@/lib/db/dashboard";
+import { SETTLEMENT_LINKED_MESSAGE, isSettlementLinked } from "@/lib/const/settlements";
 import { listExpenseKinds, findExpenseKindById } from "@/lib/db/expense-kinds";
 import {
 	canChangeOpenSplitFinancials,
@@ -121,6 +122,7 @@ function writeError(
 	advice = "Revisa el estado actual del gasto en Depto antes de volver a intentarlo.",
 ) {
 	if (isExpenseActorForbidden(cause)) return membershipEnded();
+	if (isSettlementLinked(cause)) return reimbursementError("settlement_linked");
 	if (cause instanceof UnavailableExpenseParticipant || rejectedByAmountCheck(cause))
 		return mcpBusinessError(
 			"No se aplicó el cambio. Revisa las personas y los montos del gasto.",
@@ -134,6 +136,7 @@ function writeError(
 
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
+		settlement_linked: SETTLEMENT_LINKED_MESSAGE,
 		unsupported_currency: UNSUPPORTED_PAYMENT_CURRENCY.message,
 		not_found: "No tienes una parte en ese gasto, o el gasto ya no existe.",
 		payer_immutable: "La parte de quien pagó ya está saldada y no admite reembolsos.",
@@ -548,6 +551,7 @@ export async function updateExpenseTool(
 	if (preview) {
 		const result = await previewExpenseUpdate(actor.householdId, existing.val, parsed.data, actor);
 		if (result.err) return mcpBusinessError("No pudimos calcular el cambio.");
+		if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 		if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 		if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
 		if (result.val.kind !== "preview")
@@ -566,6 +570,7 @@ export async function updateExpenseTool(
 		existing.val.version,
 	);
 	if (result.err) return writeError(result.val.cause, "se actualizó el gasto");
+	if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "not_found")
 		return mcpBusinessError("No encontramos ese gasto.", "NOT_FOUND");
@@ -634,6 +639,7 @@ export async function deleteExpenseTool(
 		payments,
 	);
 	if (result.err) return writeError(result.val.cause, "se eliminó el gasto");
+	if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 	if (result.val.kind === "payment_choice_required")
 		return mcpBusinessError(
 			"Consulta la versión actual del gasto y confirma si se conserva el saldo a favor o se anula.",
