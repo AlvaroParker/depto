@@ -10,6 +10,7 @@ import {
 	UserCog,
 	UserRound,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -274,6 +275,23 @@ export function UserManagement({
 				title={removingSelf ? "Salir de la casa" : "Quitar de la casa"}
 			>
 				<div className="grid gap-5">
+					<p className="text-sm">
+						{removingSelf
+							? "Podrás seguir pagando lo que te quede pendiente."
+							: "Podrá seguir pagando lo que le quede pendiente."}{" "}
+						Para repartir las últimas cuentas, indica {removingSelf ? "tu" : "su"} último día en{" "}
+						<Link
+							className="text-accent-strong decoration-line-strong hover:decoration-accent font-semibold underline underline-offset-4"
+							href="/departures"
+						>
+							Salidas de la casa
+						</Link>
+						.
+					</p>
+					<p className="text-sm">
+						Los acuerdos entre varias personas que todavía no se aplican quedarán sin efecto. No
+						transfieran más dinero por ellos.
+					</p>
 					{dialogErrorMessage}
 					<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
 						<Button disabled={pending} onClick={closeDialogs} variant="secondary">

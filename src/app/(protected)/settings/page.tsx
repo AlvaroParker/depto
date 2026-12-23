@@ -1,4 +1,12 @@
-import { Building2, Download, KeyRound, type LucideIcon, Split, Tags } from "lucide-react";
+import {
+	Building2,
+	DoorOpen,
+	Download,
+	KeyRound,
+	type LucideIcon,
+	Split,
+	Tags,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignOutButton } from "@/components/layout/sign-out-button";
@@ -108,17 +116,26 @@ export default async function SettingsPage() {
 						title="Tus casas"
 					/>
 					{membership ? (
-						<SettingsLink
-							description={
-								canManage
-									? "Descarga tus movimientos o los de toda la casa, con o sin adjuntos."
-									: "Descarga tus gastos y reembolsos. Puedes incluir boletas y comprobantes."
-							}
-							href="#exportar"
-							icon={Download}
-							iconClassName="bg-accent/10 text-accent-strong"
-							title="Exportar datos"
-						/>
+						<>
+							<SettingsLink
+								description="Indica el último día de alguien y resuelve lo que quede pendiente."
+								href="/departures"
+								icon={DoorOpen}
+								iconClassName="bg-pending/10 text-pending-strong"
+								title="Salidas de la casa"
+							/>
+							<SettingsLink
+								description={
+									canManage
+										? "Descarga tus movimientos o los de toda la casa, con o sin adjuntos."
+										: "Descarga tus gastos y reembolsos. Puedes incluir boletas y comprobantes."
+								}
+								href="#exportar"
+								icon={Download}
+								iconClassName="bg-accent/10 text-accent-strong"
+								title="Exportar datos"
+							/>
+						</>
 					) : null}
 				</div>
 				{membership && canManage ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, House, LoaderCircle, LogOut, Plus } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -170,7 +171,7 @@ export function HouseholdChooser({ currentHouseholdId, memberships, next }: Hous
 			<Dialog
 				description={
 					leaving
-						? `Dejarás de tener acceso a ${leaving.householdName} y sus aplicaciones conectadas a esa casa se desconectarán. Tus gastos y pagos históricos se conservan. Si eres la única persona en la casa, se cerrará y nadie podrá volver a abrirla.${
+						? `Dejarás de tener acceso a ${leaving.householdName} y sus aplicaciones conectadas a esa casa se desconectarán. Tus gastos y pagos históricos se conservan, y desde esta página podrás seguir viendo y pagando lo que te quede pendiente. Si eres la única persona en la casa, se cerrará y nadie podrá volver a abrirla.${
 								leavingIsOnlyMembership
 									? " Es tu única casa: no tendrás acceso a gastos hasta crear o unirte a otra."
 									: ""
@@ -184,6 +185,22 @@ export function HouseholdChooser({ currentHouseholdId, memberships, next }: Hous
 				title="Salir de la casa"
 			>
 				<div className="grid gap-5">
+					{leaving?.householdId === currentHouseholdId ? (
+						<p className="text-sm">
+							¿Quieres dejar todo claro antes?{" "}
+							<Link
+								className="text-accent-strong decoration-line-strong hover:decoration-accent font-semibold underline underline-offset-4"
+								href="/departures"
+							>
+								Revisa tu salida
+							</Link>
+							.
+						</p>
+					) : null}
+					<p className="text-sm">
+						Los acuerdos entre varias personas que todavía no se aplican quedarán sin efecto. No
+						transfieras más dinero por ellos.
+					</p>
 					{leaveError ? (
 						<p
 							className="border-danger/20 bg-danger/8 text-danger rounded-xl border px-4 py-3 text-sm"

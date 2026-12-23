@@ -11,6 +11,8 @@ test("keeps export controls above navigation and starts a fresh visit with perso
 	const section = page.getByRole("region", { name: "Exportar datos" });
 	await page.getByRole("link", { name: /^Tus casas/ }).focus();
 	await page.keyboard.press("Tab");
+	await expect(page.getByRole("link", { name: /^Salidas de la casa/ })).toBeFocused();
+	await page.keyboard.press("Tab");
 	await expect(shortcut).toBeFocused();
 	// Visibility alone misses actions covered by the fixed mobile navigation.
 	const reachable = (element: HTMLElement) => {

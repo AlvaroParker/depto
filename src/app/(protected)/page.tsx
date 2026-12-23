@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { HouseholdMain } from "@/components/layout/household-tab-sync";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, DoorOpen } from "lucide-react";
 import { cookies } from "next/headers";
 import { EmailReminder } from "@/components/dashboard/email-reminder";
 import { isAccountMailAvailable } from "@/lib/services/account-email";
@@ -13,6 +13,7 @@ import { UnsupportedCurrencyNotice } from "@/components/transfers/notice";
 import { getDashboardSummary } from "@/lib/db/dashboard";
 import { pendingRedirect } from "@/lib/db/settlements";
 import { canManageHousehold } from "@/lib/const/roles";
+import { listWaitingDepartures } from "@/lib/db/departures";
 import { findActiveParticipants } from "@/lib/db/participants";
 import { findBankTransferDetailsByParticipantIds } from "@/lib/db/bank-accounts";
 import { findUnappliedMoney, paymentCredits } from "@/lib/db/transfer-history";
@@ -57,10 +58,14 @@ export default async function DashboardPage() {
 		!recoveryEmailVerified &&
 		isAccountMailAvailable() &&
 		(await cookies()).get("depto-email-reminder")?.value !== account.id;
-	const result = await getDashboardSummary({
-		currentParticipantId: actor.participantId,
-		householdId: actor.householdId,
-	});
+	const [result, waiting] = await Promise.all([
+		getDashboardSummary({
+			currentParticipantId: actor.participantId,
+			householdId: actor.householdId,
+		}),
+		listWaitingDepartures(actor.participantId),
+	]);
+	if (waiting.err) throw new Error("Could not load pending agreements.");
 	if (result.err) throw new Error("Could not load dashboard.");
 	const dashboard = result.val;
 	const [bankTransferDetails, unapplied, credits, firstMembers, review] = await Promise.all([
@@ -141,6 +146,20 @@ export default async function DashboardPage() {
 						<UnsupportedCurrencyNotice />
 					</div>
 				) : null}
+				{waiting.val.map(({ id, name, participantId }) => (
+					<Link
+						className="border-pending/25 bg-pending/10 text-pending-strong hover:border-pending focus-visible:outline-pending mt-5 flex min-h-12 min-w-0 items-center gap-3 rounded-2xl border px-4 py-3 text-sm font-semibold"
+						href={`/departures/${encodeURIComponent(id)}`}
+						key={id}
+					>
+						<DoorOpen aria-hidden className="shrink-0" size={18} />
+						<span className="min-w-0 [overflow-wrap:anywhere]">
+							{participantId === actor.participantId
+								? "Hay una propuesta de tu salida por responder"
+								: `Hay una propuesta de la salida de ${name} por responder`}
+						</span>
+					</Link>
+				))}
 				<PersonalObligations summary={dashboard} />
 				{credits.length > 0 && (
 					<section

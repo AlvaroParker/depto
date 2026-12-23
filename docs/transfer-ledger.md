@@ -61,12 +61,16 @@ disponible, aunque haya cambiado sin que cambie el saldo de esta parte.
 Los gastos eliminados antes de `0031` sin una decisión mantienen el comportamiento histórico
 de `held_minor`. Al repetir un pago exacto, `remainingMinor` conserva el saldo original.
 
+Si alguna de las dos personas ya dejó la casa, sigue
+[Dinero que no está pagando nada](departures.md#dinero-que-no-está-pagando-nada).
+
 ## Quién puede ver los comprobantes
 
 Solo quien pagó y quien recibió el dinero pueden abrir el comprobante adjunto a la transferencia
-(`reimbursement_proofs.expense_id` nulo). Quien lo consulta debe seguir en la casa. El rol de
-administrador no da acceso adicional. El detalle del gasto muestra enlaces a estos archivos
-privados solo a las dos partes mientras la transferencia esté aplicada.
+(`reimbursement_proofs.expense_id` nulo). El rol de administrador no da acceso adicional. El
+detalle del gasto muestra enlaces a estos archivos privados solo a las dos partes mientras la
+transferencia esté aplicada. Quien salió de la casa puede consultar desde su página privada
+los comprobantes de las transferencias que aún aparecen en sus cuentas de salida.
 
 Los recibos y los comprobantes de cada parte, incluidos los anteriores, siguen disponibles para
 quienes integran la casa. Si una transferencia se aplica a otro gasto, el comprobante de la parte
@@ -298,7 +302,11 @@ y no acepta tokens. El contrato está en
 | `releaseAllocation`                           | Dejar de aplicar la transferencia a un gasto.                              |
 | `voidTransfer`                                | Anular la transferencia. Recibe las asignaciones activas que se revisaron. |
 
-- Solo quien debe el dinero puede corregir su transferencia, y solo mientras integra la casa.
+- Solo quien debe el dinero puede corregir su transferencia. Desde
+  [su página privada](departures.md), quien salió de la casa puede aplicar dinero disponible
+  a deudas con la misma persona y anular transferencias propias que registró desde su salida.
+  Si hay un pago acordado pendiente, debe aclarar si lo envió antes de registrar otro pago
+  a cualquiera de los dos destinatarios.
 - Si hay una deuda pendiente en otra moneda entre las dos personas, en cualquier dirección,
   Depto rechaza la revisión, el registro y la aplicación de dinero con `422 UNSUPPORTED_CURRENCY`,
   aunque se hayan elegido solo gastos en CLP. Los reintentos de operaciones ya confirmadas siguen
