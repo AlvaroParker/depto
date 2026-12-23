@@ -2,6 +2,11 @@ import Link from "next/link";
 import type { Agreement } from "@/lib/db/settlements";
 import { formatDateTime, formatMoney } from "@/lib/util/format";
 
+/** Open, but the debts changed since it was proposed. Anyone in it can close it. */
+export function isStale(a: Agreement) {
+	return !a.appliedAt && !a.closedAt && !!a.blocker;
+}
+
 export function agreementStatus(a: Agreement) {
 	if (a.reversedAt) return "Compensación deshecha";
 	if (a.appliedAt) return a.kind === "offset" ? "Compensación aplicada" : "Reversa aplicada";
@@ -35,6 +40,7 @@ export function AgreementHistory({ agreements }: { agreements: Agreement[] }) {
 							<span className="text-ink-muted text-xs">
 								{a.kind === "reversal" ? "Solicitud de reversa" : "Propuesta de compensación"} ·{" "}
 								{formatDateTime(a.proposedAt)}
+								{isStale(a) ? " · Ya no se puede aceptar" : ""}
 							</span>
 						</Link>
 					</li>
