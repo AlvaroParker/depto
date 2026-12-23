@@ -28,6 +28,7 @@ import {
 } from "@/lib/types/spending-insights";
 import { DuplicateExpenseQuery, DuplicateExpenseMatch } from "@/lib/db/duplicate-expenses";
 import { ExpenseItemHit, ExpenseItemQuery } from "@/lib/db/expense-item-search";
+import { ProductHistory, ProductHistoryQuery } from "@/lib/types/product-history";
 import { RecordReimbursementSchema, ReimbursementResultSchema } from "@/lib/types/reimbursement";
 import { ExpenseHistoryEvent, ExpenseHistoryQuery } from "@/lib/db/expense-history";
 import { RestoreImpactSchema } from "@/lib/db/restore-expense";
@@ -110,7 +111,7 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 ]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.7.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.8.0" });
 	type PublishedTool = Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] };
 	const definitions: (() => PublishedTool)[] = [];
 	function register<S extends z.ZodRawShape>(
@@ -367,6 +368,15 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		ExpenseItemQuery.shape,
 		{ results: z.array(ExpenseItemHit), page: z.number(), pageSize: z.number(), total: z.number() },
 		(input) => handlers.searchExpenseItemsTool(input, actor),
+	);
+	register(
+		"get_product_history",
+		"expenses:read",
+		"Busca productos por texto o código y compara compras registradas en la casa, con fechas inclusivas. Repite los filtros con source para ver líneas, gastos de origen y últimos precios por comercio. Precios en CLP por kg, L, m o unidad, con oferta de línea y sin descuento global. No infieras cantidades, tendencias ni precios actuales. Pide permiso antes de usar matchNames. Si truncated es true, acota las fechas.",
+		ProductHistoryQuery.shape,
+		ProductHistory.shape,
+		(input) => handlers.getProductHistoryTool(input, actor),
+		{ strict: true },
 	);
 	register(
 		"find_duplicate_expenses",

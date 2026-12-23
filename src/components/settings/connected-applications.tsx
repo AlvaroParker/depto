@@ -14,7 +14,7 @@ const scopeLabels: Record<string, string> = {
 	"bills:observe": "Envío de avisos de boletas para revisión",
 	"bills:read": "Lectura de las cuentas del mes",
 	"budgets:read": "Lectura de presupuestos y proyecciones",
-	"expenses:read": "Lectura de gastos",
+	"expenses:read": "Lectura de gastos, productos y precios",
 	"expenses:write": "Cambios en gastos",
 	"reimbursements:preview": "Cálculo previo de tus pagos",
 	"reimbursements:write": "Cambios en reembolsos",

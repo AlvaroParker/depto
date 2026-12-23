@@ -91,6 +91,8 @@ import {
 } from "@/lib/db/duplicate-expenses";
 
 import { ExpenseItemQuery, searchExpenseItems } from "@/lib/db/expense-item-search";
+import { getProductHistory } from "@/lib/db/product-history";
+import { ProductHistoryQuery } from "@/lib/types/product-history";
 
 import {
 	lookupReimbursement,
@@ -366,6 +368,26 @@ export async function searchExpenseItemsTool(input: unknown, actor: OAuthActor) 
 	return result.err
 		? mcpBusinessError("No pudimos buscar las líneas.")
 		: mcpSuccess("Líneas de recibos registradas.", result.val);
+}
+
+export async function getProductHistoryTool(input: unknown, actor: OAuthActor) {
+	const denied = requireScope(actor, "expenses:read");
+	if (denied) return denied;
+	const parsed = ProductHistoryQuery.safeParse(input);
+	if (!parsed.success) return mcpValidationError(parsed.error);
+	const result = await getProductHistory(actor.householdId, parsed.data);
+	if (result.err) return mcpBusinessError("No pudimos consultar el historial de productos.");
+	const report = result.val;
+	const notes = [
+		report.results.length
+			? "Precios históricos en CLP. El neto incluye la oferta del producto y excluye el descuento global."
+			: "Sin resultados en esta página.",
+		"Cada gasto cuenta una vez. Las líneas sin cantidad o con neto cero carecen de precio calculado.",
+		report.matchNames &&
+			"Las coincidencias por nombre son sugerencias. Un RUT puede agrupar varias sucursales.",
+		report.truncated && "Historial parcial. Acota las fechas para consultar compras anteriores.",
+	];
+	return mcpSuccess(notes.filter(Boolean).join(" "), report);
 }
 
 export async function findDuplicateExpensesTool(input: unknown, actor: OAuthActor) {

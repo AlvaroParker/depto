@@ -21,7 +21,7 @@
 
 1. Configure MCP Inspector with the public `/mcp` URL.
 2. Complete OAuth discovery and consent.
-3. Initialize and confirm 42 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas. The finance scopes above cannot list household bills, submit notices, preview payments or read settlement plans, statements or budgets. For a separate bills assistant, specify `scope=bills:read bills:observe` at registration and authorization, approve the household and follow the [tool contract](contracts/mcp-tools.md). Confirm that `list_expenses` and `delete_expense` return `INSUFFICIENT_SCOPE` on that connection.
+3. Initialize and confirm 43 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas. The finance scopes above cannot list household bills, submit notices, preview payments or read settlement plans, statements or budgets. For a separate bills assistant, specify `scope=bills:read bills:observe` at registration and authorization, approve the household and follow the [tool contract](contracts/mcp-tools.md). Confirm that `list_expenses` and `delete_expense` return `INSUFFICIENT_SCOPE` on that connection.
 4. Call `get_expense_reference_data` and verify the consented household ID and name, caller's
    participant and role, and scope-based capabilities. Switch households in the browser and verify
    the same connection still reports the consented household. Call balance, expense list, and

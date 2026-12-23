@@ -84,7 +84,36 @@ every valid input, and the only division is the last one. It rounds to the neare
 - Inputs refuse unknown fields. Stored details are read loosely, so a field added later never breaks
   an older page.
 
-## Comparing prices (M5.25)
+## Product history
+
+**Gastos → Productos** (`/expenses/products`) and MCP `get_product_history` share the same
+read-only query in `src/lib/db/product-history.ts`. The active membership or OAuth grant determines
+the household. The only source is the current JSON on active CLP expenses. Edits and restores
+affect the next query. Drafts, deleted expenses, charges and earlier revisions never count.
+No migration, backfill, new permission or price cache is needed.
+
+Search matches a literal substring of the printed label, name, brand, GTIN or store code.
+Case is folded, accents matter. A full GTIN also finds its zero-padded equivalents. Only lines
+matching the search and inclusive local expense dates contribute. The report keeps at most the
+newest 1,000 such lines, dropping any receipt split by that boundary. If truncated, narrow the
+dates. The group list and individual line history have separate pages.
+
+Products must agree on name, brand, package count, size and purchase dimension even with the
+same identifier. A missing value stays separate from a known one. A GTIN takes precedence
+over a merchant code. A merchant code needs the same RUT or, with explicit opt-in, the same
+merchant name when both RUTs are absent. With that same option, products without either code
+can match on a recorded common name. These suggestions last only for the query. A label alone
+never establishes identity. Older lines still show the original expense and amounts.
+
+Each expense counts once per group. The report gives purchase dates and distinct days. It
+divides the sum of matching net amounts in a receipt by their combined quantity or content.
+Missing measures, zero net lines and prices outside the safe integer range give no comparison.
+The latest purchase is compared to the latest on a strictly earlier day. Within a day, entry
+time and expense ID break ties. Change direction uses exact cross-products, even when the
+displayed pesos agree. Percent magnitudes round to tenths. Merchant summaries show the latest
+priced purchase for up to ten recent merchants. A RUT can include multiple branches.
+
+### Price conventions
 
 1. Leave out deleted expenses, and lines with `type: "charge"`. A missing `type` is a product.
 2. Use a line only when `derivePrices` gives a price. Never assume that a missing quantity is 1.
