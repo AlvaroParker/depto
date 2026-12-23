@@ -74,7 +74,7 @@ export default async function AgreementPage({ params }: { params: Promise<{ id: 
 				{lines.map((l) => (
 					<li
 						key={l.shareId}
-						className="flex flex-wrap items-baseline justify-between gap-x-5 py-3"
+						className="grid items-baseline gap-x-5 py-3 sm:grid-cols-[minmax(0,1fr)_auto]"
 					>
 						<div className="min-w-0">
 							<p className="font-semibold">
