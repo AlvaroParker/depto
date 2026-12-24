@@ -50,6 +50,7 @@ import {
 } from "@/components/expenses/expense-fields";
 import type { ReceiptEditorHandle } from "@/components/expenses/receipt-editor";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { Field } from "@/components/ui/field";
 import {
 	draftReceiptUrl,
@@ -160,6 +161,7 @@ function DraftForm({
 	reloaded: boolean;
 }) {
 	const router = useRouter();
+	const hydrated = useHydrated();
 	const [editor] = useState(() => Symbol());
 	const [base, setBase] = useState(loaded.base);
 	const [initial] = useState(() => loaded.content ?? storedContent(loaded.base));
@@ -385,6 +387,8 @@ function DraftForm({
 
 	// The review page links to the field that needs attention.
 	useEffect(() => {
+		// On a direct link the receipt picker is disabled until its handlers are ready.
+		if (!hydrated) return;
 		if (reloaded) {
 			const focusId = loaded.conflict
 				? DRAFT_CONFLICT_ID
@@ -400,7 +404,7 @@ function DraftForm({
 		const control = target.matches("input, select, textarea") ? target : firstControl(target);
 		control?.focus({ preventScroll: true });
 		target.scrollIntoView({ block: "center" });
-	}, [loaded.conflict, loaded.focusId, loaded.saveError, reloaded]);
+	}, [hydrated, loaded.conflict, loaded.focusId, loaded.saveError, reloaded]);
 
 	// Saving disables the button that started it, which would leave a keyboard user nowhere.
 	useEffect(() => {
