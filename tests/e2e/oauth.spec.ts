@@ -78,20 +78,18 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	await expect(disconnectDialog).toContainText(approved.client_id);
 	const disconnect = disconnectDialog.getByRole("button", { name: "Desconectar aplicación" });
 	// The application is connected again in another tab before the successful answer arrives here.
-	await page.route(
-		"**/api/oauth/grants/*",
-		async (route) => {
-			const result = await route.fetch();
-			expect(result.status()).toBe(204);
-			const otherTab = await context.newPage();
-			await otherTab.goto(authorizationUrl(approved.client_id, "again-state", origin));
-			await otherTab.getByRole("button", { name: "Permitir conexión" }).click();
-			await expect(otherTab).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=again-state/);
-			await otherTab.close();
-			await route.fulfill({ response: result });
-		},
-		{ times: 1 },
-	);
+	// Changing Playwright's routing as the response arrives can interrupt the immediate list refresh.
+	const disconnectRoute = "**/api/oauth/grants/*";
+	await page.route(disconnectRoute, async (route) => {
+		const result = await route.fetch();
+		expect(result.status()).toBe(204);
+		const otherTab = await context.newPage();
+		await otherTab.goto(authorizationUrl(approved.client_id, "again-state", origin));
+		await otherTab.getByRole("button", { name: "Permitir conexión" }).click();
+		await expect(otherTab).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=again-state/);
+		await otherTab.close();
+		await route.fulfill({ response: result });
+	});
 	await disconnect.press("Enter");
 	const notice = page.getByRole("region", { name: "Aplicaciones conectadas" }).getByRole("status");
 	await expect(notice).toContainText("La aplicación tiene otra conexión, que sigue en la lista.");
@@ -99,6 +97,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	await expectNoHorizontalOverflow(page, "replaced connection notice at 200x700");
 	// The new connection is listed without reloading, and only ends when the person confirms it.
 	await expect(application).toHaveCount(1);
+	await page.unroute(disconnectRoute);
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();
 	await disconnect.press("Enter");
 	await expect(notice).toHaveText(`Se cerró esta conexión de ${approvedName} con Casa E2E.`);
