@@ -185,7 +185,10 @@ export function ReceiptEditor({
 					.map(({ id }) => id!),
 			),
 	);
-	const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(new Set());
+	// When a receipt comes back, keep its details open through the first valid keystroke.
+	const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(
+		() => new Set([...flagged].filter((id) => firstUnreadableDetail(id, unreadable))),
+	);
 	const [focus, setFocus] = useState<FocusRequest | null>(null);
 	const [removed, setRemoved] = useState<Array<{ index: number; item: DraftItem }>>([]);
 	const [picker, setPicker] = useState<{
@@ -213,7 +216,7 @@ export function ReceiptEditor({
 	const difference = BigInt(amountMinor) - totals.sumMinor;
 	const unreadableDiscount = unreadable[RECEIPT_DISCOUNT_ID];
 	const [discountLeft, setDiscountLeft] = useState(unreadableDiscount !== undefined);
-	const unreadableAmount = unreadableFields(itemization, unreadable).length > 0;
+	const unreadableAmount = unreadableFields(itemization, unreadable, "money").length > 0;
 	const nobodyShares = written.length > 0 && participantIds.length === 0;
 	// Dividing without this discount would contradict the receipt.
 	const discountInvalid = totals.discountExceedsProducts || unreadableDiscount !== undefined;

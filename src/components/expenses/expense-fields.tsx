@@ -390,9 +390,14 @@ export function useExpenseFields(
 		return shareAmounts;
 	})();
 	const linePeople = itemization?.items.flatMap((item) => item.participantIds ?? []) ?? [];
+	// A partial measurement or printed unit price blocks saving, but does not change anyone's share.
+	const hasMoneyErrors =
+		hasAmountErrors &&
+		(!itemization ||
+			amountInvalid ||
+			unreadableFields(itemization, unreadableAmounts, "money").length > 0);
 	const sharesUnknown =
-		hasAmountErrors ||
-		Boolean(receiptTotals && !receiptReadyForPayment(receiptTotals, amountMinor));
+		hasMoneyErrors || Boolean(receiptTotals && !receiptReadyForPayment(receiptTotals, amountMinor));
 	const paymentAmount = (id: string) => (sharesUnknown ? null : (resolvedShareAmounts[id] ?? 0));
 	// A draft can arrive with marks before every product has an amount and recipients.
 	// Never turn a provisional estimate into the amount someone confirmed.

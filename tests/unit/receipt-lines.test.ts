@@ -51,6 +51,14 @@ describe("receipt lines being written", () => {
 		const count = amountFieldId("new", "count");
 		const measurements = { [count]: "6,5", [size]: "2x500 g", [quantity]: "1 lb" };
 		expect(isBlankLine(blank, measurements)).toBe(false);
+		const price = amountFieldId("new", "price");
+		expect(
+			unreadableFields(
+				{ discountMinor: null, items: [blank] },
+				{ ...measurements, ...unreadable, [price]: "12,50" },
+				"money",
+			),
+		).toEqual([price]);
 		expect(unreadableFields({ discountMinor: null, items: [blank] }, measurements)).toEqual([
 			quantity,
 			size,

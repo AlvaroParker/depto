@@ -25,6 +25,13 @@ test("keeps the whole measurement until an ambiguous entry is corrected or remov
 	await page.getByRole("button", { name: "Guardar borrador" }).click();
 	await expect(size).toBeFocused();
 	await expect(page).toHaveURL(/\/expenses\/new$/);
+	await page.getByRole("radio", { name: /Partes iguales/ }).check();
+	await page.getByRole("radio", { name: /Por productos/ }).check();
+	await expect(size).toHaveValue("2x500 g");
+	await size.selectText();
+	await page.keyboard.type("500");
+	await expect(size).toBeFocused();
+	await expect(size).toHaveValue("500");
 	await size.fill("1 L");
 	await quantity.clear();
 	await quantity.pressSequentially("1 lb");

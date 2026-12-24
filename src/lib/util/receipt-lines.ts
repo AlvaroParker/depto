@@ -196,17 +196,20 @@ export function firstUnreadableDetail(lineId: string, unreadable: UnreadableAmou
 	return PRODUCT_AMOUNTS.find((key) => unreadable[amountFieldId(lineId, key)] !== undefined);
 }
 
-/** The unreadable amounts of these lines and the discount, in the order they appear. */
+/** Include all invalid inputs for saving, but only prices and discounts for payment amounts. */
 export function unreadableFields(
 	{ items }: DraftItemization,
 	unreadable: UnreadableAmounts,
+	scope: "all" | "money" = "all",
 ): string[] {
 	const lines = [...items.filter((item) => !isCharge(item)), ...items.filter(isCharge)];
 	return [
 		...lines.flatMap((line) => [
 			amountFieldId(line.id!, "price"),
 			amountFieldId(line.id!, "discount"),
-			...(isCharge(line) ? [] : PRODUCT_AMOUNTS.map((key) => amountFieldId(line.id!, key))),
+			...(scope === "money" || isCharge(line)
+				? []
+				: PRODUCT_AMOUNTS.map((key) => amountFieldId(line.id!, key))),
 		]),
 		RECEIPT_DISCOUNT_ID,
 	].filter((field) => unreadable[field] !== undefined);

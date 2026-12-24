@@ -739,6 +739,33 @@ describe("editing a stored draft", () => {
 		const mark = () => screen.getByRole("checkbox", { name: /^Camila\s*(\$|Por revisar)/ });
 		const paste = () => screen.getByRole("textbox", { name: /Pega o escribe una línea/ });
 
+		it("keeps a paid share while typing and correcting product measurements", async () => {
+			const marked = { initialPaidParticipantIds: [CAMILA] };
+			const measured = { ...bread, product: { quantityMilli: 1000, quantityUnit: "kg" as const } };
+			const saves = serve(draftWith(2, { ...receipt([measured, meat]), ...marked }));
+			const user = edit(draftWith(1, { ...receipt([bread, meat]), ...marked }));
+			expect(mark()).toBeChecked();
+			await user.click(screen.getByRole("button", { name: /^Detalles del producto 1/ }));
+			const quantity = screen.getByLabelText("Cantidad", { exact: true });
+			await user.type(quantity, "1 kg");
+			expect(mark()).toBeChecked();
+			await user.click(screen.getByRole("button", { name: "Quitar detalles" }));
+			expect(mark()).toBeChecked();
+			await user.click(screen.getByRole("button", { name: /^Detalles del producto 1/ }));
+			await user.type(screen.getByLabelText("Cantidad", { exact: true }), "1 kg");
+			const size = screen.getByLabelText("Contenido del envase");
+			await user.type(size, "2x500");
+			await user.click(save());
+			expect(saves).toHaveLength(0);
+			expect(size).toHaveFocus();
+			expect(mark()).toBeChecked();
+			await user.clear(size);
+			await user.click(save());
+			expect(saves[0].content.itemization?.items[0]).toMatchObject(measured);
+			expect(saves[0].content.initialPaidParticipantIds).toEqual([CAMILA]);
+			expect(mark()).toBeChecked();
+		});
+
 		it("keeps an independently supplied net amount while replacing the discount before the price", async () => {
 			const item = { ...bread, netAmountMinor: 4_000, lineDiscountMinor: 500 };
 			const corrected = { ...item, lineDiscountMinor: 900 };
@@ -1394,7 +1421,11 @@ describe("editing a stored draft", () => {
 				);
 				await user.click(within(comparison).getByRole("button", { name: /Guardar mis cambios/ }));
 				expect(saves[1].content).toEqual({
-					itemization: expected.itemization,
+					// The web editor sends an explicit null for lines without product details.
+					itemization: {
+						...expected.itemization,
+						items: expected.itemization.items.map((item) => ({ ...item, product: null })),
+					},
 					initialPaidParticipantIds: [CAMILA],
 				});
 			},
