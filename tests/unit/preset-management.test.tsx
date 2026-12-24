@@ -161,8 +161,11 @@ describe("saved division editor", () => {
 			.mockImplementationOnce(async () => answer(200, catalog(preset)));
 		await user.click(save());
 		const dialog = within(screen.getByRole("dialog"));
+		// The response can render before React finishes the pending save and enables the form.
+		await waitFor(() => expect(save()).toBeEnabled());
 		await user.click(save());
 		expect(writes()).toHaveLength(1);
+		await waitFor(() => expect(field).toBeEnabled());
 		await user.type(field, " y luz");
 		await user.click(save());
 		expect(writes()).toHaveLength(1);
@@ -173,6 +176,7 @@ describe("saved division editor", () => {
 		expect(dialog.getByRole("alert")).toHaveFocus();
 		expect(field).toHaveValue("Internet y luz");
 		expect(dialog.getByRole("checkbox", { name: "Alvaro" })).toBeChecked();
+		await waitFor(() => expect(field).toBeEnabled());
 		await user.clear(field);
 		await user.type(field, "Internet");
 		await user.click(save());
@@ -195,7 +199,7 @@ describe("saved division editor", () => {
 		const dialog = within(screen.getByRole("dialog"));
 		expect(dialog.getByText(/Ahora dice «Wifi»/)).toBeInTheDocument();
 		expect(dialog.getByLabelText("Nombre de la división")).toHaveValue("Internet y luz");
-		await user.click(dialog.getByRole("button", { name: "Reemplazar y guardar" }));
+		await user.click(await dialog.findByRole("button", { name: "Reemplazar y guardar" }));
 		await waitFor(() => expect(sent()).toMatchObject({ action: "update", version: 2 }));
 	});
 
@@ -209,7 +213,7 @@ describe("saved division editor", () => {
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
 		expect(screen.getByRole("alert")).toHaveTextContent(/ya no existe/);
 		expect(screen.getByRole("alert")).toHaveFocus();
-		await user.click(screen.getByRole("button", { name: "Guardar como nueva división" }));
+		await user.click(await screen.findByRole("button", { name: "Guardar como nueva división" }));
 		expect(sent()).toMatchObject({
 			action: "create",
 			input: { name: "Internet y luz", members: preset.members },
