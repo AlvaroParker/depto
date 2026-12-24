@@ -178,16 +178,23 @@ export function withLineAmounts(
 
 export const RECEIPT_DISCOUNT_ID = "receipt-discount";
 
+export const PRODUCT_AMOUNTS = ["quantity", "unitPrice", "size", "count"] as const;
+type LineAmount = "discount" | "price" | (typeof PRODUCT_AMOUNTS)[number];
+
 /** The field where an amount of the receipt is written, which also names its unreadable text. */
-export function amountFieldId(lineId: string, amount: "discount" | "price" | "unitPrice"): string {
+export function amountFieldId(lineId: string, amount: LineAmount): string {
 	return `${amount}-${lineId}`;
 }
 
 /**
- * Amounts written in a way that is not whole pesos, such as `12.50`, by the id of their field. The
- * receipt holds no amount for them, so they must be corrected before anything is saved.
+ * Preserve the original text of ambiguous measurements and prices by field ID. The receipt
+ * holds no amount for them, so they must be corrected before anything is saved.
  */
 export type UnreadableAmounts = Readonly<Record<string, string | undefined>>;
+
+export function firstUnreadableDetail(lineId: string, unreadable: UnreadableAmounts) {
+	return PRODUCT_AMOUNTS.find((key) => unreadable[amountFieldId(lineId, key)] !== undefined);
+}
 
 /** The unreadable amounts of these lines and the discount, in the order they appear. */
 export function unreadableFields(
@@ -199,7 +206,7 @@ export function unreadableFields(
 		...lines.flatMap((line) => [
 			amountFieldId(line.id!, "price"),
 			amountFieldId(line.id!, "discount"),
-			...(isCharge(line) ? [] : [amountFieldId(line.id!, "unitPrice")]),
+			...(isCharge(line) ? [] : PRODUCT_AMOUNTS.map((key) => amountFieldId(line.id!, key))),
 		]),
 		RECEIPT_DISCOUNT_ID,
 	].filter((field) => unreadable[field] !== undefined);
@@ -216,7 +223,7 @@ export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {})
 		!compactProduct(item.product) &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&
 		unreadable[amountFieldId(item.id!, "discount")] === undefined &&
-		(isCharge(item) || unreadable[amountFieldId(item.id!, "unitPrice")] === undefined)
+		(isCharge(item) || !firstUnreadableDetail(item.id!, unreadable))
 	);
 }
 
@@ -241,7 +248,7 @@ export function describeProblems(item: DraftItem, unreadable: UnreadableAmounts 
 		.map((problem) => {
 			if (problem === "product" && isCharge(item))
 				return "los cargos no llevan detalles de producto";
-			const amount = problem === "product" ? "unitPrice" : problem;
+			const amount = problem === "product" ? firstUnreadableDetail(item.id!, unreadable) : problem;
 			if (
 				(amount === "price" || amount === "discount" || amount === "unitPrice") &&
 				unreadable[amountFieldId(item.id!, amount)] !== undefined
@@ -279,7 +286,7 @@ export function lineProblems(item: DraftItem, unreadable: UnreadableAmounts = {}
 	const product = compactProduct(item.product);
 	const invalidProduct = isCharge(item)
 		? Boolean(product)
-		: unreadable[amountFieldId(item.id!, "unitPrice")] !== undefined ||
+		: firstUnreadableDetail(item.id!, unreadable) !== undefined ||
 			(product && productIssues(product).length > 0);
 	return [
 		...(item.label.trim() ? [] : (["label"] as const)),

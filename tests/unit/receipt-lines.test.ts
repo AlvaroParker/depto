@@ -46,6 +46,16 @@ describe("receipt lines being written", () => {
 		expect(isBlankLine(blank, unreadable)).toBe(false);
 		expect(unreadableFields({ discountMinor: null, items: [blank] }, unreadable)).toEqual([field]);
 		expect(describeProblems(blank, unreadable)).toMatch(/precio impreso en pesos enteros/);
+		const size = amountFieldId("new", "size");
+		const quantity = amountFieldId("new", "quantity");
+		const count = amountFieldId("new", "count");
+		const measurements = { [count]: "6,5", [size]: "2x500 g", [quantity]: "1 lb" };
+		expect(isBlankLine(blank, measurements)).toBe(false);
+		expect(unreadableFields({ discountMinor: null, items: [blank] }, measurements)).toEqual([
+			quantity,
+			size,
+			count,
+		]);
 	});
 
 	it("reserves matching products before assigning IDs to otherwise identical lines", () => {

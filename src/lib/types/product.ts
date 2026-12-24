@@ -13,6 +13,7 @@ export type ProductUnit = (typeof PRODUCT_UNITS)[number];
 /** Quantities are whole thousandths of their unit, so 0,345 kg is exactly 345. */
 export const MILLI = 1_000;
 const MAX_MILLI = 1_000_000 * MILLI;
+export const MAX_PACKAGE_COUNT = 1_000;
 
 const text = (max: number) =>
 	z
@@ -22,7 +23,7 @@ const text = (max: number) =>
 		.max(max, `Usa hasta ${max} caracteres.`);
 const milli = z.number().int().max(MAX_MILLI);
 const unit = z.enum(PRODUCT_UNITS);
-const count = z.number().int().max(1_000);
+const count = z.number().int().max(MAX_PACKAGE_COUNT);
 const price = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 /** Scanners and people add spaces or hyphens between the digits. */
 const gtin = z.string().overwrite((value) => value.replaceAll(/[\s-]/g, ""));

@@ -47,6 +47,7 @@ import {
 	amountFieldId,
 	blankLine,
 	describeProblems,
+	firstUnreadableDetail,
 	isBlankLine,
 	isCharge,
 	lineProblems,
@@ -97,8 +98,10 @@ function countLines(count: number): string {
 }
 
 function hasUnreadable(lineId: string, unreadable: UnreadableAmounts): boolean {
-	return (["price", "discount", "unitPrice"] as const).some(
-		(amount) => unreadable[amountFieldId(lineId, amount)] !== undefined,
+	return (
+		unreadable[amountFieldId(lineId, "price")] !== undefined ||
+		unreadable[amountFieldId(lineId, "discount")] !== undefined ||
+		firstUnreadableDetail(lineId, unreadable) !== undefined
 	);
 }
 
@@ -634,9 +637,7 @@ export function ReceiptEditor({
 			pickerOpen={picker?.bulk === false && picker.ids[0] === item.id}
 			selected={chosenIds.has(item.id!)}
 			selectionHintId="receipt-selection-hint"
-			unreadableDiscount={unreadable[amountFieldId(item.id!, "discount")]}
-			unreadablePrice={unreadable[amountFieldId(item.id!, "price")]}
-			unreadableUnitPrice={unreadable[amountFieldId(item.id!, "unitPrice")]}
+			unreadable={hasUnreadable(item.id!, unreadable) ? unreadable : undefined}
 		/>
 	);
 

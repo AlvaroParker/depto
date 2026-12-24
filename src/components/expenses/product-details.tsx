@@ -7,6 +7,7 @@ import type { DraftItem } from "@/lib/types/expense-draft";
 import {
 	compactProduct,
 	type DraftProduct,
+	MAX_PACKAGE_COUNT,
 	PRODUCT_UNITS,
 	productIssues,
 	type ProductUnit,
@@ -23,7 +24,12 @@ import {
 	reportedTotal,
 	unitLabel,
 } from "@/lib/util/product-measure";
-import { linePrice } from "@/lib/util/receipt-lines";
+import {
+	amountFieldId,
+	firstUnreadableDetail,
+	linePrice,
+	type UnreadableAmounts,
+} from "@/lib/util/receipt-lines";
 
 const control =
 	"border-control bg-paper text-ink focus:border-accent focus:ring-accent/15 aria-invalid:border-danger min-h-11 w-full min-w-0 scroll-mt-28 scroll-mb-40 rounded-lg border px-2.5 text-base outline-none focus:ring-3 @[39rem]:text-sm!";
@@ -39,10 +45,8 @@ interface ProductDetailsProps {
 	onChange: (product: DraftProduct) => void;
 	onClose: () => void;
 	onRemove: () => void;
-	onUnreadable: (text: string | undefined) => void;
-	unitPriceId: string;
-	/** A printed price that is not whole pesos, as it was written. */
-	unreadableUnitPrice?: string;
+	onUnreadable: (field: string, text: string | undefined) => void;
+	unreadable: UnreadableAmounts;
 }
 
 /**
@@ -58,22 +62,25 @@ export function ProductDetails({
 	onClose,
 	onRemove,
 	onUnreadable,
-	unitPriceId,
-	unreadableUnitPrice,
+	unreadable,
 }: ProductDetailsProps) {
 	const product = item.product ?? {};
+	const invalidDetail = firstUnreadableDetail(item.id!, unreadable);
 	// A code is wrong until its last digit, so problems wait until the person leaves the field.
 	const [visited, setVisited] = useState<ReadonlySet<Field>>(new Set());
 	const issues = new Map(productIssues(compactProduct(product) ?? {}).map((i) => [i.field, i]));
 	const change = (changes: DraftProduct) => onChange({ ...product, ...changes });
 	const quantityUnit = product.quantityUnit ?? "un";
 	const packageSizeUnit = product.packageSizeUnit ?? "g";
-	const derived = formatDerivedPrices(derivePrices(product, item.netAmountMinor));
+	const derived = invalidDetail
+		? ""
+		: formatDerivedPrices(derivePrices(product, item.netAmountMinor));
 
 	const reported = reportedTotal(product);
 	const price = linePrice(item);
 	// Shops round by themselves, so a peso of difference means nothing.
 	const mismatch =
+		!invalidDetail &&
 		!issues.has("quantityMilli") &&
 		reported !== null &&
 		price !== null &&
@@ -83,11 +90,13 @@ export function ProductDetails({
 
 	/** A missing unit is reported beside the amount it belongs to. */
 	const field = (key: Field, unitKey?: Field, fieldId = `${id}-${key}`) => {
-		const issue =
-			key === "unitPriceMinor" && unreadableUnitPrice !== undefined
-				? { message: "Usa pesos enteros, como 1.290." }
-				: (issues.get(key) ?? (unitKey && issues.get(unitKey)));
-		const error = flagged || visited.has(key) ? issue?.message : undefined;
+		let message = (issues.get(key) ?? (unitKey && issues.get(unitKey)))?.message;
+		if (unreadable[fieldId] !== undefined) {
+			if (key === "unitPriceMinor") message = "Usa pesos enteros, como 1.290.";
+			else if (key === "packageCount") message = `Usa un entero de 1 a ${MAX_PACKAGE_COUNT}.`;
+			else message = "Usa una medida, como 500 g.";
+		}
+		const error = flagged || visited.has(key) ? message : undefined;
 		return {
 			error,
 			id: fieldId,
@@ -100,10 +109,10 @@ export function ProductDetails({
 			},
 		};
 	};
-	const quantity = field("quantityMilli", "quantityUnit");
-	const unitPrice = field("unitPriceMinor", undefined, unitPriceId);
-	const packageSize = field("packageSizeMilli", "packageSizeUnit");
-	const packageCount = field("packageCount");
+	const quantity = field("quantityMilli", "quantityUnit", amountFieldId(item.id!, "quantity"));
+	const unitPrice = field("unitPriceMinor", undefined, amountFieldId(item.id!, "unitPrice"));
+	const packageSize = field("packageSizeMilli", "packageSizeUnit", amountFieldId(item.id!, "size"));
+	const packageCount = field("packageCount", undefined, amountFieldId(item.id!, "count"));
 	const productName = field("name");
 	const brand = field("brand");
 	const gtin = field("gtin");
@@ -125,6 +134,8 @@ export function ProductDetails({
 				<DetailField {...quantity} hint="Ej. 2, o 0,345 en kg" label="Cantidad">
 					<MeasureInput
 						{...quantity.props}
+						unreadable={unreadable[quantity.id]}
+						onUnreadable={onUnreadable}
 						onChange={(quantityMilli, unit) => change({ quantityMilli, quantityUnit: unit })}
 						unit={quantityUnit}
 						unitMissing={issues.has("quantityUnit")}
@@ -141,16 +152,18 @@ export function ProductDetails({
 						{...unitPrice.props}
 						className={cn(control, "pl-6")}
 						onValueChange={(unitPriceMinor, text) => {
-							onUnreadable(text);
+							onUnreadable(unitPrice.id, text);
 							change({ unitPriceMinor });
 						}}
-						unreadable={unreadableUnitPrice}
+						unreadable={unreadable[unitPrice.id]}
 						value={product.unitPriceMinor ?? null}
 					/>
 				</DetailField>
 				<DetailField {...packageSize} hint="Ej. 1 L, o 500 g" label="Contenido del envase">
 					<MeasureInput
 						{...packageSize.props}
+						unreadable={unreadable[packageSize.id]}
+						onUnreadable={onUnreadable}
 						onChange={(packageSizeMilli, unit) =>
 							change({ packageSizeMilli, packageSizeUnit: unit })
 						}
@@ -166,14 +179,13 @@ export function ProductDetails({
 						autoComplete="off"
 						className={cn(control, "text-right")}
 						inputMode="numeric"
-						maxLength={3}
 						onChange={(event) => {
 							const text = event.target.value;
-							// Dropping a comma would turn 6,5 into 65, so what is not a digit is not accepted.
-							if (/\D/.test(text)) return;
-							change({ packageCount: text ? Number(text) : null });
+							const valid = /^\d*$/.test(text) && Number(text) <= MAX_PACKAGE_COUNT;
+							onUnreadable(packageCount.id, valid ? undefined : text);
+							change({ packageCount: text && valid ? Number(text) : null });
 						}}
-						value={product.packageCount ?? ""}
+						value={unreadable[packageCount.id] ?? product.packageCount ?? ""}
 					/>
 				</DetailField>
 				<DetailField {...productName} hint="Sin marca. Ej. Leche entera" label="Nombre común">
@@ -250,10 +262,7 @@ export function ProductDetails({
 				<div className="-mr-2 ml-auto flex">
 					{/* It keeps its place while there is nothing to remove, so the first detail moves nothing. */}
 					<Button
-						className={cn(
-							"px-3",
-							!compactProduct(product) && unreadableUnitPrice === undefined && "invisible",
-						)}
+						className={cn("px-3", !compactProduct(product) && !invalidDetail && "invisible")}
 						onClick={onRemove}
 						variant="ghost"
 					>
@@ -317,6 +326,8 @@ interface MeasureInputProps {
 	id: string;
 	onBlur: () => void;
 	onChange: (milli: number | null, unit: ProductUnit) => void;
+	onUnreadable: ProductDetailsProps["onUnreadable"];
+	unreadable?: string;
 	unit: ProductUnit;
 	/** An assistant can send an amount alone. Showing the usual unit would look like an answer. */
 	unitMissing: boolean;
@@ -328,6 +339,8 @@ interface MeasureInputProps {
 function MeasureInput({
 	onBlur,
 	onChange,
+	onUnreadable,
+	unreadable,
 	unit,
 	unitMissing,
 	unitName,
@@ -342,7 +355,6 @@ function MeasureInput({
 				autoComplete="off"
 				className={cn(control, "flex-1 text-right")}
 				inputMode="decimal"
-				maxLength={16}
 				onBlur={() => {
 					setTyped(null);
 					onBlur();
@@ -350,16 +362,13 @@ function MeasureInput({
 				onChange={(event) => {
 					const text = event.target.value;
 					const measure = parseMeasure(text, unit);
-					if (!measure && /[^.,\s]/.test(text)) {
-						// Keep the first letter while someone is still typing kg or un.
-						if (/^[\d,.]+\s*[ku]$/i.test(text)) setTyped(text);
-						return;
-					}
+					// Dropping one invalid keystroke would turn “2x500” into “2500”.
 					setTyped(text);
+					onUnreadable(props.id, !measure && text.trim() ? text : undefined);
 					onChange(measure?.milli ?? null, measure?.unit ?? unit);
 				}}
 				type="text"
-				value={typed ?? (value === null ? "" : formatMilli(value))}
+				value={typed ?? unreadable ?? (value === null ? "" : formatMilli(value))}
 			/>
 			<select
 				aria-label={unitName}

@@ -4,6 +4,48 @@ import { expectNoAccessibilityViolations, expectNoHorizontalOverflow } from "./u
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
+test("keeps the whole measurement until an ambiguous entry is corrected or removed", async ({
+	page,
+}) => {
+	await signIn(page);
+	await page.goto("/expenses/new");
+	await page.getByLabel("Nombre del gasto").fill(uniqueName("Envases"));
+	await page.getByRole("radio", { name: /Por productos/ }).check();
+	await page.getByLabel("Nombre del producto 1").fill("Leche");
+	await page.getByRole("button", { name: /^Detalles del producto 1/ }).click();
+	const details = page.getByRole("group", { name: "Detalles del producto 1" });
+	const quantity = details.getByLabel("Cantidad", { exact: true });
+	const size = details.getByLabel("Contenido del envase");
+	const count = details.getByLabel("Envases por pack");
+	await quantity.fill("1");
+	await size.pressSequentially("2x500 g");
+	await size.blur();
+	await expect(size).toHaveValue("2x500 g");
+	await expect(size).toHaveAttribute("aria-invalid", "true");
+	await page.getByRole("button", { name: "Guardar borrador" }).click();
+	await expect(size).toBeFocused();
+	await expect(page).toHaveURL(/\/expenses\/new$/);
+	await size.fill("1 L");
+	await quantity.clear();
+	await quantity.pressSequentially("1 lb");
+	await quantity.press("Tab");
+	await expect(quantity).toHaveValue("1 lb");
+	await expect(quantity).toHaveAttribute("aria-invalid", "true");
+	await quantity.fill("1 k");
+	await quantity.press("Escape");
+	await expect(quantity).toBeFocused();
+	await expect(quantity).toHaveValue("1 k");
+	await quantity.fill("1 un");
+	await count.pressSequentially("6,5");
+	await count.blur();
+	await expect(count).toHaveValue("6,5");
+	await expect(count).toHaveAttribute("aria-invalid", "true");
+	await details.getByRole("button", { name: "Quitar detalles" }).click();
+	await expect(details).toHaveCount(0);
+	await page.getByRole("button", { name: "Guardar borrador" }).click();
+	await page.waitForURL(/\/expenses\/drafts\/[^/]+$/);
+});
+
 test("adds product details to a receipt without slowing down or changing its lines", async ({
 	page,
 }) => {

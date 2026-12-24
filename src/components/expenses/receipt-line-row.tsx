@@ -11,10 +11,13 @@ import { summarizeProduct } from "@/lib/util/product-measure";
 import {
 	amountFieldId,
 	describeProblems,
+	firstUnreadableDetail,
 	isBlankLine,
 	isCharge,
 	lineProblems,
 	linePrice,
+	PRODUCT_AMOUNTS,
+	type UnreadableAmounts,
 	withLineAmounts,
 } from "@/lib/util/receipt-lines";
 
@@ -70,9 +73,7 @@ interface ReceiptLineRowProps {
 	selected: boolean;
 	/** Describes what Enter does on a chosen line. */
 	selectionHintId: string;
-	unreadableDiscount?: string;
-	unreadablePrice?: string;
-	unreadableUnitPrice?: string;
+	unreadable?: UnreadableAmounts;
 }
 
 /** A long receipt has hundreds of controls, so only the line being changed renders again. */
@@ -93,29 +94,23 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 	pickerOpen,
 	selected,
 	selectionHintId,
-	unreadableDiscount,
-	unreadablePrice,
-	unreadableUnitPrice,
+	unreadable = {},
 }: ReceiptLineRowProps) {
 	const id = item.id!;
 	const charge = isCharge(item);
 	const name = `${charge ? "cargo" : "producto"} ${number}`;
 	const priceId = amountFieldId(id, "price");
 	const discountId = amountFieldId(id, "discount");
-	const unitPriceId = amountFieldId(id, "unitPrice");
-	const unreadable = {
-		[discountId]: unreadableDiscount,
-		[priceId]: unreadablePrice,
-		[unitPriceId]: unreadableUnitPrice,
-	};
+	const unreadableDiscount = unreadable[discountId];
+	const unreadablePrice = unreadable[priceId];
 	const problems = lineProblems(item, unreadable);
 	const problemId = `problema-${id}`;
 	const detailsId = `detalles-${id}`;
 	// Closing them would hide an amount that still has to be corrected.
-	const mustStayOpen = unreadableUnitPrice !== undefined;
-	const showDetails = (detailsOpen || mustStayOpen) && !charge;
+	const invalidDetail = firstUnreadableDetail(id, unreadable);
+	const showDetails = (detailsOpen || invalidDetail !== undefined) && !charge;
 	function closeDetails() {
-		if (mustStayOpen) document.getElementById(unitPriceId)?.focus();
+		if (invalidDetail) document.getElementById(amountFieldId(id, invalidDetail))?.focus();
 		else onDetails(id, false);
 	}
 	const details = charge ? "" : summarizeProduct(item.product);
@@ -332,13 +327,12 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					onChange={(product) => onEdit(id, (line) => ({ ...line, product }))}
 					onClose={closeDetails}
 					onRemove={() => {
-						onUnreadable(unitPriceId, undefined);
+						for (const field of PRODUCT_AMOUNTS) onUnreadable(amountFieldId(id, field), undefined);
 						onEdit(id, (line) => ({ ...line, product: null }));
 						onDetails(id, false);
 					}}
-					onUnreadable={(text) => onUnreadable(unitPriceId, text)}
-					unitPriceId={unitPriceId}
-					unreadableUnitPrice={unreadableUnitPrice}
+					onUnreadable={onUnreadable}
+					unreadable={unreadable}
 				/>
 			) : null}
 			{flagged ? (
