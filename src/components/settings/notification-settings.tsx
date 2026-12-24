@@ -15,7 +15,11 @@ import {
 	NOTIFICATION_LEAD_DAYS,
 } from "@/lib/const/notifications";
 import { santiagoDate } from "@/lib/types/household-bills";
-import type { NotificationChoices, NotificationSettingsView } from "@/lib/types/notifications";
+import {
+	STALE_NOTIFICATION_SETTINGS,
+	type NotificationChoices,
+	type NotificationSettingsView,
+} from "@/lib/types/notifications";
 import { formatExpenseDate } from "@/lib/util/format";
 
 const HOURS = Array.from(
@@ -32,8 +36,16 @@ function pickChoices({ hour, kinds, leadDays }: NotificationChoices): Notificati
 	return { hour, kinds, leadDays };
 }
 
-/** Shared by both cards: one request at a time, with its result in a reserved line. */
-function useSave(onSaved: (settings: NotificationSettingsView) => void) {
+function sameChoices(a: NotificationChoices, b: NotificationChoices) {
+	return (
+		a.hour === b.hour &&
+		a.leadDays === b.leadDays &&
+		NOTIFICATION_KINDS.every(({ key }) => a.kinds[key] === b.kinds[key])
+	);
+}
+
+/** Used by each card, with its result in a reserved line. */
+function useSave() {
 	const [error, setError] = useState<{ message: string; stale: boolean } | null>(null);
 	const [notice, setNotice] = useState("");
 	const [pending, startTransition] = useTransition();
@@ -43,20 +55,32 @@ function useSave(onSaved: (settings: NotificationSettingsView) => void) {
 			setNotice("");
 		},
 		error,
-		fail: (message: string) => setError({ message, stale: false }),
+		fail(message: string) {
+			setError({ message, stale: false });
+			setNotice("");
+		},
 		notice,
 		pending,
-		save(request: () => Promise<Saved>, message: string) {
+		/**
+		 * `accept` keeps the answer only when it still shows what this card sent. Otherwise another tab
+		 * saved right after, and taking its revision would let this card's older choices overwrite it.
+		 */
+		save(
+			request: () => Promise<Saved>,
+			accept: (settings: NotificationSettingsView) => boolean,
+			message: string,
+		) {
 			setError(null);
 			setNotice("");
 			startTransition(async () => {
 				const result = await request();
 				if (result.err) {
 					setError({ message: result.val.message, stale: result.val.code === "STALE_SETTINGS" });
-					return;
+				} else if (accept(result.val.settings)) {
+					setNotice(message);
+				} else {
+					setError({ message: STALE_NOTIFICATION_SETTINGS, stale: true });
 				}
-				onSaved(result.val.settings);
-				setNotice(message);
 			});
 		},
 	};
@@ -67,6 +91,8 @@ interface CardProps {
 	description: string;
 	icon: LucideIcon;
 	id: string;
+	/** True while either card is saving, so one tab sends one change at a time. */
+	locked: boolean;
 	onSubmit: () => void;
 	saveLabel: string;
 	state: ReturnType<typeof useSave>;
@@ -78,6 +104,7 @@ function NotificationCard({
 	description,
 	icon: Icon,
 	id,
+	locked,
 	onSubmit,
 	saveLabel,
 	state,
@@ -100,7 +127,9 @@ function NotificationCard({
 					>
 						{title}
 					</h2>
-					<p className="text-ink-muted mt-1 text-sm leading-6">{description}</p>
+					<p className="text-ink-muted mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
+						{description}
+					</p>
 				</div>
 			</div>
 			<form
@@ -108,27 +137,25 @@ function NotificationCard({
 				className="mt-6 grid min-w-0 gap-6 [&_:is(input,select,button)]:scroll-my-28"
 				onSubmit={(event: FormEvent<HTMLFormElement>) => {
 					event.preventDefault();
-					if (pending) return;
+					if (locked) return;
 					if (error?.stale) window.location.reload();
 					else onSubmit();
 				}}
 			>
 				{children}
 				<div className="flex flex-col gap-3 sm:min-h-11 sm:flex-row sm:items-center sm:justify-between">
+					{/* Both regions stay mounted, so screen readers announce each new result. */}
 					<div className="min-h-10 min-w-0 text-sm leading-5 sm:flex sm:min-h-11 sm:items-center">
-						{error ? (
-							<p className="text-danger" role="alert">
-								{error.message}
-							</p>
-						) : (
-							<p className="text-positive-strong" role="status">
-								{notice}
-							</p>
-						)}
+						<p className="text-danger" role="alert">
+							{error?.message}
+						</p>
+						<p className="text-positive-strong" role="status">
+							{notice}
+						</p>
 					</div>
 					{/* One button throughout: disabling or replacing it would drop keyboard focus. */}
 					<Button
-						aria-disabled={pending}
+						aria-disabled={locked}
 						className="w-full shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 sm:w-auto"
 						type="submit"
 						variant={error?.stale ? "secondary" : "primary"}
@@ -282,13 +309,19 @@ export function NotificationSettings({
 	initialSettings,
 	mailAvailable,
 }: NotificationSettingsProps) {
+	// The address, the last summary and what the household uses now, from the latest answer.
 	const [settings, setSettings] = useState(initialSettings);
+	// Each card keeps the revision of the choices it shows until it saves them or the page reloads.
+	// Saving one card never refreshes the other's revision, so its older choices still conflict.
+	const [ownRevision, setOwnRevision] = useState(initialSettings.preferences.revision);
+	const [defaultsRevision, setDefaultsRevision] = useState(initialSettings.defaults.revision);
 	const [enabled, setEnabled] = useState(initialSettings.preferences.enabled);
 	const [follows, setFollows] = useState(initialSettings.preferences.followsHousehold);
 	const [own, setOwn] = useState(() => pickChoices(initialSettings.preferences));
 	const [defaults, setDefaults] = useState(() => pickChoices(initialSettings.defaults));
-	const personal = useSave(setSettings);
-	const household = useSave(setSettings);
+	const personal = useSave();
+	const household = useSave();
+	const locked = personal.pending || household.pending;
 	const choices = follows ? pickChoices(settings.defaults) : own;
 
 	function savedOutcome() {
@@ -307,11 +340,35 @@ export function NotificationSettings({
 			);
 			return;
 		}
-		const { revision } = settings.preferences;
+		const sent = { ...choices, enabled, followsHousehold: follows, revision: ownRevision };
 		personal.save(
-			() =>
-				saveNotificationPreferences({ ...choices, enabled, followsHousehold: follows, revision }),
+			() => saveNotificationPreferences(sent),
+			(saved) => {
+				const { preferences } = saved;
+				const same =
+					preferences.enabled === sent.enabled &&
+					preferences.followsHousehold === sent.followsHousehold &&
+					(sent.followsHousehold || sameChoices(preferences, sent));
+				if (!same) return false;
+				setOwnRevision(preferences.revision);
+				setSettings(saved);
+				return true;
+			},
 			`Guardado. ${savedOutcome()}`,
+		);
+	}
+
+	function saveDefaults() {
+		const sent = { ...defaults, revision: defaultsRevision };
+		household.save(
+			() => saveNotificationDefaults(sent),
+			(saved) => {
+				if (!sameChoices(saved.defaults, sent)) return false;
+				setDefaultsRevision(saved.defaults.revision);
+				setSettings(saved);
+				return true;
+			},
+			"Preferencias de la casa guardadas.",
 		);
 	}
 
@@ -327,6 +384,7 @@ export function NotificationSettings({
 				description={`Un correo con las novedades de ${householdName} que te corresponden. Como máximo uno al día, y ninguno si no hay novedades.`}
 				icon={Mail}
 				id="own-notifications"
+				locked={locked}
 				onSubmit={savePersonal}
 				saveLabel="Guardar mis avisos"
 				state={personal}
@@ -393,13 +451,8 @@ export function NotificationSettings({
 					description="Se aplican a quienes usan las preferencias de la casa. No activan el correo de nadie: cada persona decide si quiere recibirlo."
 					icon={Building2}
 					id="household-notifications"
-					onSubmit={() => {
-						const { revision } = settings.defaults;
-						household.save(
-							() => saveNotificationDefaults({ ...defaults, revision }),
-							"Preferencias de la casa guardadas.",
-						);
-					}}
+					locked={locked}
+					onSubmit={saveDefaults}
 					saveLabel="Guardar para la casa"
 					state={household}
 					title="Preferencias de la casa"

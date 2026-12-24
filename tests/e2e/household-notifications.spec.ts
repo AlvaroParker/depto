@@ -75,3 +75,48 @@ test("an admin sets the household preferences without turning on mail for anyone
 		own.getByRole("checkbox", { name: "Recibir el resumen por correo" }),
 	).not.toBeChecked();
 });
+
+test("saving one card in an older tab does not refresh the other card's choices", async ({
+	context,
+	page,
+}) => {
+	await signIn(page);
+	await page.goto("/settings/notifications");
+	const own = page.getByRole("region", { name: "Tu resumen" });
+	const household = page.getByRole("region", { name: "Preferencias de la casa" });
+	const receive = own.getByRole("checkbox", { name: "Recibir el resumen por correo" });
+	const saveOwn = own.getByRole("button", { name: "Guardar mis avisos" });
+	if (!(await receive.isChecked())) {
+		await receive.check();
+		await saveOwn.click();
+		await expect(own.getByRole("status")).toContainText("Guardado");
+	}
+	const stale = await context.newPage();
+	await stale.goto("/settings/notifications");
+	const staleOwn = stale.getByRole("region", { name: "Tu resumen" });
+	const staleHousehold = stale.getByRole("region", { name: "Preferencias de la casa" });
+
+	// Mail goes off here. The older tab still shows it on, and saves the household first.
+	await receive.uncheck();
+	await saveOwn.click();
+	await expect(own.getByRole("status")).toContainText("No recibirás avisos");
+	await staleHousehold.getByLabel("Enviar desde las").selectOption("9");
+	await staleHousehold.getByRole("button", { name: "Guardar para la casa" }).click();
+	await expect(staleHousehold.getByRole("status")).toContainText("guardadas");
+	await staleOwn.getByRole("button", { name: "Guardar mis avisos" }).click();
+	await expect(staleOwn.getByRole("alert")).toContainText("cambiaron en otra pestaña");
+	await staleOwn.getByRole("button", { name: "Cargar versión actual" }).click();
+	await expect(
+		staleOwn.getByRole("checkbox", { name: "Recibir el resumen por correo" }),
+	).not.toBeChecked();
+
+	// The reverse order: this tab saves its own card, then its older household choices.
+	await saveOwn.click();
+	await expect(own.getByRole("status")).toContainText("No recibirás avisos");
+	await household.getByLabel("Enviar desde las").selectOption("10");
+	await household.getByRole("button", { name: "Guardar para la casa" }).click();
+	await expect(household.getByRole("alert")).toContainText("cambiaron en otra pestaña");
+	await page.reload();
+	await expect(household.getByLabel("Enviar desde las")).toHaveValue("9");
+	await expect(receive).not.toBeChecked();
+});

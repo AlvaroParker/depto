@@ -68,6 +68,7 @@ interface MemberRow extends Omit<NotificationSettingsRow, "follows" | "revision"
 	email: string | null;
 	enabled: number | null;
 	follows: number | null;
+	joinedAt: string | null;
 	lastSentAt: string | null;
 	revision: string | null;
 	settings: string | null;
@@ -80,7 +81,7 @@ function readMember(actor: MemberActor, database: D1Database) {
 			`SELECT u.email,(u.email IS NOT NULL AND u.verified_email IS u.email) AS verified,
 			 d.settings AS defaults,d.revision AS defaultsRevision,
 			 n.enabled,n.follows_household AS follows,n.settings,n.revision,
-			 (n.joined_at IS p.joined_at) AS current,
+			 p.joined_at AS joinedAt,(n.joined_at IS p.joined_at) AS current,
 			 (SELECT MAX(finished_at) FROM notification_deliveries
 			  WHERE household_id=p.household_id AND user_id=p.user_id AND status='sent') AS lastSentAt
 			 FROM participants p JOIN app_users u ON u.id=p.user_id
@@ -106,6 +107,14 @@ function currentChoice(row: MemberRow): (NotificationSettingsRow & { enabled: nu
 		: null;
 }
 
+/**
+ * What a tab must send back to save. It names the membership as well as the saved choice, so a page
+ * opened before leaving cannot save after coming back, even when nothing had been saved yet.
+ */
+function preferencesRevision(row: MemberRow): string {
+	return `${row.joinedAt ?? ""}/${currentChoice(row)?.revision ?? ""}`;
+}
+
 export function readNotificationSettings(actor: MemberActor, database = getDatabase()) {
 	return safeDbCall(async (): Promise<NotificationSettingsView | null> => {
 		const row = await readMember(actor, database);
@@ -121,13 +130,13 @@ export function readNotificationSettings(actor: MemberActor, database = getDatab
 				...(choice && !choice.follows ? choicesOf(parse(choice.settings)) : household),
 				enabled: Boolean(choice?.enabled),
 				followsHousehold: choice ? Boolean(choice.follows) : true,
-				revision: row.revision,
+				revision: preferencesRevision(row),
 			},
 		};
 	});
 }
 
-/** False when the membership ended or someone saved a newer version first. */
+/** False when the membership ended or changed, or someone saved a newer version first. */
 export function saveNotificationPreferences(
 	actor: MemberActor,
 	input: NotificationPreferencesInput,
@@ -136,7 +145,7 @@ export function saveNotificationPreferences(
 ) {
 	return safeDbCall(async () => {
 		const row = await readMember(actor, database);
-		if (!row || row.revision !== input.revision) return false;
+		if (!row || preferencesRevision(row) !== input.revision) return false;
 		const timestamp = now.toISOString();
 		const household = householdSettings(row.defaults);
 		const choice = currentChoice(row);
@@ -149,16 +158,22 @@ export function saveNotificationPreferences(
 				before?.kinds[kind] && next.kinds[kind] ? before.since[kind] : timestamp,
 			),
 		};
+		// The same membership must still hold the same choice when writing: leaving and coming back
+		// meanwhile changes `joined_at`, and a choice from an earlier membership is only replaced.
 		const result = await database
 			.prepare(
 				`INSERT INTO notification_preferences
 				 (household_id,user_id,joined_at,enabled,follows_household,settings,revision,updated_at)
 				 SELECT p.household_id,p.user_id,p.joined_at,?4,?5,?6,?7,?8 FROM participants p
-				 WHERE p.household_id=?1 AND p.user_id=?2 AND p.id=?3 AND ${activeMembershipSql("p")}
+				 WHERE p.household_id=?1 AND p.user_id=?2 AND p.id=?3 AND p.joined_at IS ?10
+				 AND ${activeMembershipSql("p")}
 				 ON CONFLICT(household_id,user_id) DO UPDATE SET joined_at=excluded.joined_at,
 				 enabled=excluded.enabled,follows_household=excluded.follows_household,
 				 settings=excluded.settings,revision=excluded.revision,updated_at=excluded.updated_at
-				 WHERE notification_preferences.revision=?9`,
+				 WHERE CASE WHEN ?9 IS NULL
+				   THEN notification_preferences.joined_at IS NOT excluded.joined_at
+				   ELSE notification_preferences.joined_at IS excluded.joined_at
+				     AND notification_preferences.revision=?9 END`,
 			)
 			.bind(
 				actor.householdId,
@@ -169,7 +184,8 @@ export function saveNotificationPreferences(
 				JSON.stringify(settings),
 				createId(),
 				timestamp,
-				input.revision,
+				choice?.revision ?? null,
+				row.joinedAt,
 			)
 			.run();
 		return result.meta.changes === 1;

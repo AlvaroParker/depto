@@ -23,7 +23,12 @@ const choices = {
 export const NotificationChoicesSchema = z.strictObject(choices);
 export type NotificationChoices = z.infer<typeof NotificationChoicesSchema>;
 
-const revision = z.string().max(64).nullable();
+// Room for the membership date that the personal revision includes.
+const revision = z.string().max(128).nullable();
+
+/** Shown when a tab's choices are no longer the saved ones. */
+export const STALE_NOTIFICATION_SETTINGS =
+	"Estos avisos cambiaron en otra pestaña o dispositivo. Carga la versión actual.";
 
 /** The revision the browser last saw, so a stale tab cannot turn mail back on. */
 export const NotificationDefaultsInputSchema = z.strictObject({ ...choices, revision });
