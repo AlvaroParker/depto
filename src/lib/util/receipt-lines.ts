@@ -219,6 +219,7 @@ export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {})
 		item.originalAmountMinor == null &&
 		item.netAmountMinor === null &&
 		item.lineDiscountMinor == null &&
+		!("product" in item && item.product) &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&
 		unreadable[amountFieldId(item.id!, "discount")] === undefined
 	);
