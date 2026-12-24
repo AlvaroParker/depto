@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordBillObservation } from "@/lib/db/bill-observations";
 import { configureExpectation } from "@/lib/db/expected-expenses";
 import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expenses";
+import { updateOpenShareAmount } from "@/lib/db/expense-shares";
 import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
 import { createHouseholdInformation } from "@/lib/db/household-information";
 import { endHouseholdMembership } from "@/lib/db/households";
@@ -17,6 +18,7 @@ import type { OAuthActor } from "@/lib/types/actor";
 import type { BillRule } from "@/lib/types/household-bills";
 import { everyKind, INITIAL_NOTIFICATION_CHOICES } from "@/lib/types/notifications";
 import { TEST_HOUSEHOLD_ID as home } from "../fixtures/constants";
+import { approveTestRedirect } from "../fixtures/redirects";
 import {
 	insertTestHousehold,
 	insertTestUser,
@@ -395,6 +397,104 @@ describe("what a summary contains", () => {
 		expect(new Set(links)).toEqual(new Set(["https://depto.example.test"]));
 	});
 
+	it("keeps a late invoice's original period for both the due date and the increase", async () => {
+		await addRule({ startMonth: "2025-12", endMonth: "2026-04" });
+		await optIn(bea, "2026-06-01T13:00:00.000Z", ["bill_due", "bill_increase"]);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(at(wednesday, -hour));
+			await recordInvoice("2025-12", 20_000, "2026-06-11");
+			await recordInvoice("2026-01", 20_000, "2026-06-11");
+			await recordInvoice("2026-04", 35_000, "2026-06-20");
+		} finally {
+			vi.useRealTimers();
+		}
+		const provider = fakeMail();
+		await run(provider, at(wednesday));
+		expect(provider.requests).toHaveLength(1);
+		const { text } = provider.requests[0].message;
+		expect(text).toContain("un 75 % más");
+		for (const month of ["2025-12", "2026-01", "2026-04"]) {
+			expect(text).toContain(encodeURIComponent("/household/bills?month=" + month));
+		}
+		await run(provider, at(wednesday, 24 * hour));
+		expect(provider.requests).toHaveLength(1);
+	});
+
+	it("does not quote a peso total for a pair that also has foreign balances", async () => {
+		await addExpense("2026-06-03T13:00:00.000Z");
+		const foreign = await addExpense("2026-06-03T13:05:00.000Z", { name: "Viaje" });
+		await db.prepare("UPDATE expenses SET currency='USD' WHERE id=?").bind(foreign.id).run();
+		await optIn(bea, wednesday, ["reimbursement"]);
+		const provider = fakeMail();
+		await run(provider, new Date("2026-06-15T13:02:00.000Z"));
+		expect(provider.requests).toHaveLength(1);
+		const text = provider.requests[0].message.text;
+		expect(text).not.toContain("Debes $");
+		expect(text).toContain("otra moneda");
+	});
+
+	it("points the payer to review a pending redirect before paying the original creditor", async () => {
+		await addUser({ id: "carla", participantId: "p-carla" });
+		const first = await addExpense("2026-06-03T13:00:00.000Z");
+		const second = await addExpense("2026-06-03T13:05:00.000Z", {
+			paidByParticipantId: "p-carla",
+			participantIds: [ana.participantId, "p-carla"],
+		});
+		const pending = (e: typeof first) => e.shares.find((s) => s.status === "pending")!.id;
+		await approveTestRedirect(
+			db,
+			[pending(first), pending(second)],
+			3500,
+			"2026-06-05T13:00:00.000Z",
+		);
+		await optIn(bea, wednesday, ["reimbursement"]);
+		const provider = fakeMail();
+		await run(provider, new Date("2026-06-15T13:02:00.000Z"));
+		expect(provider.requests).toHaveLength(1);
+		expect(provider.requests[0].message.text).toContain("pago acordado");
+	});
+
+	it("tells the payer when another person changes an open share and leaves the author out", async () => {
+		const when = at(wednesday, -hour);
+		const expense = (
+			await createExpense(
+				home,
+				{
+					...groceries,
+					splitMode: "open",
+					shareAllocations: [
+						{ participantId: ana.participantId, shareAmountMinor: 2000 },
+						{ participantId: bea.participantId, shareAmountMinor: 8000 },
+					],
+				},
+				ana.userId,
+				db,
+				when,
+			)
+		).unwrap();
+		const share = expense.shares.find((s) => s.participant.id === bea.participantId)!;
+		for (const actor of [ana, bea])
+			await optIn(actor, "2026-06-03T13:00:00.000Z", ["expense_corrected"]);
+		expect(
+			(
+				await updateOpenShareAmount(
+					home,
+					share.id,
+					2000,
+					{ id: bea.userId, participantId: bea.participantId },
+					db,
+					at(wednesday, -1000),
+				)
+			).unwrap().kind,
+		).toBe("updated");
+		const provider = fakeMail();
+		await run(provider, at(wednesday));
+		await run(provider, at(wednesday, 24 * hour));
+		expect(provider.requests.map((r) => r.message.to)).toEqual([["ana@example.test"]]);
+		expect(provider.requests[0].message.text).toContain("tu parte cambió de $2.000 a $8.000");
+	});
+
 	it("reminds about balances only on Monday and only about the member's own", async () => {
 		await addUser({ id: "carla", participantId: "p-carla" });
 		await addExpense("2026-06-03T13:00:00.000Z");
@@ -528,6 +628,45 @@ describe("delivery across runs", () => {
 	beforeEach(async () => {
 		await addRule();
 		await optIn(bea, "2026-06-10T13:00:00.000Z", ["bill_due"]);
+	});
+
+	it("rotates the last-hour queue across days including empty summaries and a retry", async () => {
+		const members = [ana, bea];
+		for (let n = 1; n <= 9; n++) {
+			const userId = "member-" + n,
+				participantId = "p-" + n;
+			await addUser({ id: userId, participantId });
+			members.push({ householdId: home, participantId, userId });
+		}
+		for (const member of members) {
+			const { preferences } = (await readNotificationSettings(member, db)).unwrap()!;
+			expect(
+				(
+					await saveNotificationPreferences(
+						member,
+						{
+							...preferences,
+							hour: 21,
+							enabled: true,
+							followsHousehold: false,
+							kinds: everyKind((k) => k === "bill_due"),
+						},
+						db,
+						at(wednesday, -hour),
+					)
+				).unwrap(),
+			).toBe(true);
+		}
+		const provider = fakeMail(500, 200);
+		const lastHour = at(wednesday, 12 * hour);
+		const first = await run(provider, lastHour);
+		expect(first.failed).toBe(1);
+		expect(first.sent + first.failed + first.empty).toBe(10);
+		const count = () =>
+			db.prepare("SELECT count(DISTINCT user_id) AS n FROM notification_deliveries").first("n");
+		expect(await count()).toBe(10);
+		await run(provider, new Date(lastHour.getTime() + 24 * hour));
+		expect(await count()).toBe(11);
 	});
 
 	it("sends once when runs overlap or repeat on later days", async () => {

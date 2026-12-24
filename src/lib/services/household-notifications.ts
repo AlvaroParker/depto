@@ -33,7 +33,7 @@ import { buildNotificationDigest } from "@/lib/services/notification-digest";
 import { santiagoDate } from "@/lib/types/household-bills";
 import { santiagoHour } from "@/lib/util/santiago";
 
-/** Bounds the D1 queries and emails of one run. Anyone left over goes an hour later. */
+/** Bounds the work of one run. Unserved people come first in their next eligible window. */
 const MAX_PEOPLE_PER_RUN = 10;
 
 /** With this many unanswered requests in a row the provider is down, so the rest waits. */
@@ -219,6 +219,14 @@ export function sendDueHouseholdNotifications(
 		};
 
 		const retries = await listNotificationRetries(database, started, MAX_PEOPLE_PER_RUN);
+		// Keep a slot for an unserved member even if retries fill the last run of the day.
+		const due = await listDueRecipients(
+			database,
+			today,
+			hour,
+			Math.max(1, MAX_PEOPLE_PER_RUN - retries.length),
+		);
+		if (due.length && retries.length === MAX_PEOPLE_PER_RUN) retries.pop();
 		for (const id of retries) {
 			const delivery = await claimNotificationRetry(database, id, now());
 			const recipient =
@@ -226,7 +234,6 @@ export function sendDueHouseholdNotifications(
 				(await findNotificationRecipient(database, delivery.householdId, delivery.userId));
 			if (!(await attempt(delivery, recipient))) return summary;
 		}
-		const due = await listDueRecipients(database, today, hour, MAX_PEOPLE_PER_RUN - retries.length);
 		for (const recipient of due) {
 			const delivery = await startNotificationDelivery(database, recipient, today, now());
 			if (!(await attempt(delivery, recipient))) return summary;

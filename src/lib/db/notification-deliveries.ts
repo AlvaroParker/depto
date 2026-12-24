@@ -120,7 +120,7 @@ export function claimNotificationRetry(database: D1Database, id: string, now: Da
 		.first<NotificationDelivery>();
 }
 
-/** People whose hour has arrived and who have no summary for this Santiago day yet. */
+/** Oldest turn first, including empty digests. Otherwise the same people always miss the last hour. */
 export async function listDueRecipients(
 	database: D1Database,
 	today: string,
@@ -134,7 +134,9 @@ export async function listDueRecipients(
 			  '$.hour'),${DEFAULT_NOTIFICATION_HOUR})<=?2
 			 AND NOT EXISTS (SELECT 1 FROM notification_deliveries x
 			  WHERE x.household_id=n.household_id AND x.user_id=n.user_id AND x.local_date=?1)
-			 ORDER BY n.household_id,n.user_id LIMIT ?3`,
+			 ORDER BY (SELECT MAX(x.local_date) FROM notification_deliveries x
+			  WHERE x.household_id=n.household_id AND x.user_id=n.user_id),
+			  n.household_id,n.user_id LIMIT ?3`,
 		)
 		.bind(today, hour, limit)
 		.all<NotificationRecipient>();

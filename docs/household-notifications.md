@@ -6,7 +6,8 @@ casa, y solo si hay novedades. Es independiente del correo que se envía al regi
 
 ## Qué incluye
 
-- **Vencimientos próximos:** cuentas sin pagar que vencen dentro del plazo elegido.
+- **Vencimientos próximos:** cuentas sin pagar que vencen dentro del plazo elegido. Una boleta
+  atrasada se revisa por su fecha de vencimiento. Cada enlace abre el mes que corresponde a la cuenta.
 - **Boletas por revisar:** cuántos avisos nuevos llegaron desde aplicaciones conectadas. El correo no
   repite lo que escribió la aplicación.
 - **Alzas inusuales:** boletas al menos 25 % y $3.000 sobre la mediana de las tres anteriores. Si no
@@ -15,8 +16,11 @@ casa, y solo si hay novedades. Es independiente del correo que se envía al regi
   regla, 3 días después del vencimiento. Sin fecha de vencimiento se cuenta desde el fin del mes.
 - **Reembolsos pendientes:** cada lunes, lo que la persona debe y le deben. Si el lunes no hubo envíos
   se intenta el martes o el miércoles. Solo cuentan las deudas anteriores a esa semana. Corregir un
-  gasto vuelve a crear sus partes, así que esa deuda aparece desde el lunes siguiente.
+  gasto vuelve a crear sus partes, así que esa deuda aparece desde el lunes siguiente. Si con la
+  misma persona quedan saldos en otra moneda, el correo pide revisarlos sin dar un total en pesos.
+  Si acordaste pagar a otra persona, te recuerda revisar el acuerdo antes de transferir.
 - **Correcciones de gastos:** cambios de otra persona en tu parte o en quién pagó, y gastos eliminados.
+  Incluye los cambios en tu parte cuando alguien ajusta lo suyo en una cuenta abierta.
   Varias correcciones del mismo gasto se resumen en una línea.
 
 Los avisos de cuentas llegan a la persona responsable y a quienes participan en la división de esa
@@ -62,8 +66,9 @@ temporal impiden que dos ejecuciones preparen el mismo. `notification_items` rec
 - **Rechazo** (otro 3xx o 4xx): nada se entregó. Se escribe un mensaje nuevo con los datos del momento.
 - **401, 403 o 429**, o dos envíos seguidos sin respuesta: el resto espera a la hora siguiente.
 
-Cada ejecución atiende hasta 10 personas, incluidos los reintentos. Las demás siguen en una ejecución
-posterior. El Worker reutiliza las consultas de una casa para sus integrantes. Antes de aumentar el
+Cada ejecución atiende hasta 10 personas, incluidos los reintentos. Entre los nuevos resúmenes tienen
+prioridad las personas que llevan más tiempo sin revisión. Si se llena la última hora del día, pasan
+primero en el siguiente horario habilitado. El Worker reutiliza las consultas de una casa para sus integrantes. Antes de aumentar el
 límite, revisa los [límites de D1 por ejecución](https://developers.cloudflare.com/d1/platform/limits/)
 y la cuota del proveedor de correo. Los registros de envíos se eliminan a los 180 días.
 

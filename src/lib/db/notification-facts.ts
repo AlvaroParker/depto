@@ -1,6 +1,8 @@
 import "server-only";
 
+import { NOTIFICATION_LEAD_DAYS } from "@/lib/const/notifications";
 import { listHouseholdBills } from "@/lib/db/household-bills";
+import { readParticipantNames } from "@/lib/db/participants";
 import { foldSql, foldText } from "@/lib/db/text-fold";
 import type { MonthlyBill } from "@/lib/types/household-bills";
 import { addDays, addMonths, santiagoDayStart } from "@/lib/util/santiago";
@@ -78,17 +80,30 @@ export class HouseholdFacts {
 		return loaded;
 	}
 
-	/** Bills of recent periods and the next one. A bill can fall due months after its period. */
+	/** Include late invoices when they arrive or fall due, regardless of the month they cover. */
 	bills(): Promise<MonthlyBill[]> {
 		return this.once("bills", async () => {
 			const month = this.today.slice(0, 7);
-			const bills: MonthlyBill[] = [];
-			for (const offset of [-2, -1, 0, 1]) {
-				const inbox = await listHouseholdBills(
+			const earliest = addDays(this.today, -NOTIFICATION_LOOKBACK_DAYS);
+			const saved = await this.database
+				.prepare(
+					`SELECT DISTINCT period FROM household_bills WHERE household_id=? AND (
+					due_date BETWEEN ? AND ? OR (actual_minor IS NOT NULL AND updated_at>=?)
+				) ORDER BY period`,
+				)
+				.bind(
 					this.householdId,
-					addMonths(month, offset),
-					this.database,
-				);
+					addDays(earliest, -MISSING_EXPENSE_GRACE_DAYS),
+					addDays(this.today, Math.max(...NOTIFICATION_LEAD_DAYS)),
+					santiagoDayStart(earliest),
+				)
+				.all<{ period: string }>();
+			// Unsaved expectations use calendar months. Only saved bills can have a later due date.
+			const periods = new Set([addMonths(month, -1), month, addMonths(month, 1)]);
+			for (const row of saved.results) periods.add(row.period);
+			const bills: MonthlyBill[] = [];
+			for (const period of periods) {
+				const inbox = await listHouseholdBills(this.householdId, period, this.database);
 				if (inbox.err) throw inbox.val.cause;
 				bills.push(...inbox.val.bills);
 			}
@@ -137,19 +152,19 @@ export class HouseholdFacts {
 	/** Compares with the median of the last three invoices, or the estimate when there are none. */
 	billIncreases(): Promise<BillIncrease[]> {
 		return this.once("increases", async () => {
-			const month = this.today.slice(0, 7);
 			const earliest = santiagoDayStart(addDays(this.today, -NOTIFICATION_LOOKBACK_DAYS));
 			const rows = await this.database
 				.prepare(
 					`SELECT rule_key AS ruleId,period,actual_minor AS actualMinor,updated_at AS updatedAt
-					 FROM household_bills WHERE household_id=? AND actual_minor IS NOT NULL AND period>=?
+					 FROM household_bills WHERE household_id=? AND actual_minor IS NOT NULL
 					 ORDER BY period DESC`,
 				)
-				.bind(this.householdId, addMonths(month, -14))
+				.bind(this.householdId)
 				.all<{ actualMinor: number; period: string; ruleId: string; updatedAt: string }>();
+			const invoices = Map.groupBy(rows.results, (row) => row.ruleId);
 			return (await this.bills()).flatMap((bill): BillIncrease[] => {
-				if (bill.actualAmountMinor === null || bill.month < addMonths(month, -1)) return [];
-				const saved = rows.results.filter((row) => row.ruleId === bill.ruleId);
+				if (bill.actualAmountMinor === null) return [];
+				const saved = invoices.get(bill.ruleId) ?? [];
 				const current = saved.find((row) => row.period === bill.month);
 				if (!current || current.updatedAt < earliest) return [];
 				const previous = saved
@@ -197,8 +212,9 @@ export class HouseholdFacts {
 						 COALESCE(json_extract(h.before_json,'$.participantId'),
 						  json_extract(h.after_json,'$.participantId')) AS participantId
 						 FROM expense_history h JOIN expenses e ON e.id=h.expense_id AND e.household_id=?1
-						 WHERE h.occurred_at>=?2 AND h.action IN
+						 WHERE h.occurred_at>=?2 AND e.currency='CLP' AND (h.action IN
 						 ('created','expense_updated','deleted','restored','participant_added','participant_removed')
+						 OR (h.action='share_updated' AND h.before_json->>'shareAmountMinor' IS NOT h.after_json->>'shareAmountMinor'))
 						 ORDER BY h.id DESC LIMIT 5000) ORDER BY id`,
 					)
 					.bind(this.householdId, since),
@@ -243,7 +259,11 @@ export class HouseholdFacts {
 					};
 					corrections.set(key, correction);
 				}
-				if (event.action === "participant_added" || event.action === "participant_removed") {
+				if (
+					event.action === "participant_added" ||
+					event.action === "participant_removed" ||
+					event.action === "share_updated"
+				) {
 					if (event.participantId && !correction.previousShares.has(event.participantId)) {
 						correction.previousShares.set(event.participantId, event.shareMinor);
 					}
@@ -293,20 +313,34 @@ export class HouseholdFacts {
 
 	/** Outstanding balances of one person from before a given instant, by the other person. */
 	async pendingReimbursements(participantId: string, before: string) {
+		const names = await this.once("names", () =>
+			readParticipantNames(this.database, this.householdId),
+		);
 		const rows = await this.database
 			.prepare(
-				`SELECT p.name,SUM(CASE WHEN s.participant_id=?2 THEN s.remaining_minor ELSE 0 END) AS owedMinor,
-				 SUM(CASE WHEN s.paid_to_participant_id=?2 THEN s.remaining_minor ELSE 0 END) AS dueMinor
+				`SELECT p.id, MAX(e.currency<>'CLP') AS unsupported,
+				 EXISTS(SELECT 1 FROM pending_redirects d WHERE d.household_id=?1 AND d.payer_id=?2 AND d.creditor_id=p.id) AS redirected,
+				 SUM(CASE WHEN s.participant_id=?2 AND e.currency='CLP' THEN s.remaining_minor ELSE 0 END) AS owedMinor,
+				 SUM(CASE WHEN s.paid_to_participant_id=?2 AND e.currency='CLP' THEN s.remaining_minor ELSE 0 END) AS dueMinor
 				 FROM expense_shares s
 				 JOIN expenses e ON e.id=s.expense_id AND e.household_id=?1 AND e.deleted_at IS NULL
 				 JOIN participants p ON p.household_id=e.household_id AND p.id=CASE
 				  WHEN s.participant_id=?2 THEN s.paid_to_participant_id ELSE s.participant_id END
-				 WHERE s.status='pending' AND s.remaining_minor>0 AND s.created_at<?3
+				 WHERE s.status='pending' AND s.remaining_minor>0 AND (s.created_at<?3 OR e.currency<>'CLP')
 				 AND (s.participant_id=?2 OR s.paid_to_participant_id=?2)
-				 GROUP BY p.id ORDER BY owedMinor DESC,dueMinor DESC,p.id`,
+				 GROUP BY p.id HAVING MIN(s.created_at)<?3 ORDER BY redirected DESC,owedMinor DESC,dueMinor DESC,p.id`,
 			)
 			.bind(this.householdId, participantId, before)
-			.all<{ dueMinor: number; name: string; owedMinor: number }>();
-		return rows.results;
+			.all<{
+				dueMinor: number;
+				id: string;
+				owedMinor: number;
+				unsupported: number;
+				redirected: number;
+			}>();
+		return rows.results.map((row) => ({
+			...row,
+			name: names.participants.get(row.id) ?? "Otra persona",
+		}));
 	}
 }

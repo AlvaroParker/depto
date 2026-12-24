@@ -28,6 +28,7 @@ export interface NotificationDigest {
 interface Notice {
 	keys: string[];
 	line: string;
+	month?: string;
 	/** Where this one notice is handled, used when it is the only one of its kind. */
 	path?: string;
 }
@@ -37,10 +38,6 @@ const monthFormat = new Intl.DateTimeFormat("es-CL", {
 	timeZone: "UTC",
 	year: "numeric",
 });
-
-function billPath(bill: MonthlyBill) {
-	return `/household/bills?month=${bill.month}`;
-}
 
 /** Bills are for whoever pays them or shares them, not for the whole household. */
 function concerns(bill: MonthlyBill, participantId: string) {
@@ -84,7 +81,7 @@ async function dueNotices(
 			{
 				keys: [key],
 				line: `${noticeText(bill.label)}: vencimiento ${formatExpenseDate(dueDate)}, ${amountText}.`,
-				path: billPath(bill),
+				month: bill.month,
 			},
 		];
 	});
@@ -174,7 +171,18 @@ export async function buildNotificationDigest(
 		content: Omit<NoticeSection, "kind" | "lines">,
 	) => {
 		keys.push(...notices.flatMap((notice) => notice.keys));
-		sections.push(...section(kind, notices, content));
+		// A December bill received in January still belongs in December's inbox.
+		for (const [month, group] of Map.groupBy(notices, (notice) => notice.month)) {
+			const target = month
+				? {
+						...content,
+						heading:
+							content.heading + " · " + monthFormat.format(new Date(month + "-01T00:00:00Z")),
+						path: "/household/bills?month=" + month,
+					}
+				: content;
+			sections.push(...section(kind, group, target));
+		}
 	};
 
 	if (kinds.bill_due) {
@@ -210,7 +218,7 @@ export async function buildNotificationDigest(
 					{
 						keys: [key],
 						line: `${noticeText(bill.label)}: ${formatMoney(actualMinor)}, un ${percent} % más que lo habitual (${formatMoney(usualMinor)}).`,
-						path: billPath(bill),
+						month: bill.month,
 					},
 				];
 			},
@@ -231,7 +239,7 @@ export async function buildNotificationDigest(
 				{
 					keys: [key],
 					line: `${noticeText(bill.label)}: sin gasto asociado para ${period}.`,
-					path: billPath(bill),
+					month: bill.month,
 				},
 			];
 		});
@@ -251,14 +259,34 @@ export async function buildNotificationDigest(
 			isNew(key)
 		) {
 			const balances = await facts.pendingReimbursements(participantId, mondayStart);
-			const notices = balances.flatMap(({ dueMinor, name, owedMinor }): Notice[] => [
-				...(owedMinor
-					? [{ keys: [key], line: `Debes ${formatMoney(owedMinor)} a ${noticeText(name)}.` }]
-					: []),
-				...(dueMinor
-					? [{ keys: [key], line: `${noticeText(name)} te debe ${formatMoney(dueMinor)}.` }]
-					: []),
-			]);
+			const notices = balances.flatMap(
+				({ dueMinor, name, owedMinor, unsupported, redirected }): Notice[] => {
+					if (unsupported)
+						return [
+							{
+								keys: [key],
+								line: `Hay saldos en otra moneda con ${noticeText(name)}. Revisa el detalle en la aplicación.`,
+							},
+						];
+					return [
+						...(redirected && owedMinor
+							? [
+									{
+										keys: [key],
+										line: `Tienes un pago acordado que afecta tu saldo con ${noticeText(name)}. Revísalo antes de transferir.`,
+										path: "/settlements",
+									},
+								]
+							: []),
+						...(owedMinor && !redirected
+							? [{ keys: [key], line: `Debes ${formatMoney(owedMinor)} a ${noticeText(name)}.` }]
+							: []),
+						...(dueMinor
+							? [{ keys: [key], line: `${noticeText(name)} te debe ${formatMoney(dueMinor)}.` }]
+							: []),
+					];
+				},
+			);
 			add("reimbursement", notices, {
 				action: "Ver saldos",
 				heading: "Reembolsos pendientes",
