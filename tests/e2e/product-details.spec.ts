@@ -26,8 +26,8 @@ test("adds product details to a receipt without slowing down or changing its lin
 	const tomatoes = page.getByRole("button", { name: /^Detalles del producto 1/ });
 	await tomatoes.press("Enter");
 	const details = page.getByRole("group", { name: "Detalles del producto 1" });
-	await details.getByLabel("Cantidad", { exact: true }).fill("0,745");
-	await details.getByLabel("Unidad de la cantidad").selectOption("kg");
+	await details.getByLabel("Cantidad", { exact: true }).pressSequentially("0,745 kg");
+	await expect(details.getByLabel("Unidad de la cantidad")).toHaveValue("kg");
 	// Nobody guesses a price with decimals, and closing the panel would hide what is wrong.
 	const unitPrice = details.getByLabel("Precio impreso por kg");
 	await unitPrice.fill("1.990,50");
@@ -45,6 +45,15 @@ test("adds product details to a receipt without slowing down or changing its lin
 	await page.keyboard.press("Escape");
 	await expect(details).toHaveCount(0);
 	await expect(tomatoes).toBeFocused();
+
+	// The example on the package field is in litres even when the selector starts in grams.
+	await page.getByRole("button", { name: /^Detalles del producto 2/ }).click();
+	const milk = page.getByRole("group", { name: "Detalles del producto 2" });
+	await milk.getByLabel("Cantidad", { exact: true }).fill("1");
+	await milk.getByLabel("Contenido del envase").fill("1 L");
+	await milk.getByLabel("Contenido del envase").blur();
+	await expect(milk.getByLabel("Unidad del contenido")).toHaveValue("l");
+	await expect(milk.getByText(/\$2\.180 por\s+L/)).toBeVisible();
 
 	// A wrong code can wait in a draft, and the review leads back to the field itself.
 	await page.getByLabel("RUT del comercio").fill("76.543.210-0");
@@ -64,6 +73,8 @@ test("adds product details to a receipt without slowing down or changing its lin
 	await receipt.locator("summary", { hasText: "Tomate" }).click();
 	await expect(receipt.getByText("Precio impreso por kg")).toBeVisible();
 	await expect(receipt.getByText("7801234567894")).toBeVisible();
+	await receipt.locator("summary", { hasText: "Leche" }).click();
+	await expect(receipt.getByText(/\$2\.180 por\s+L/).first()).toBeVisible();
 	await expect(page.getByText("Cuadra exacto: las partes de todos suman $3.663.")).toBeVisible();
 	// Next puts the title back a moment after moving to another page.
 	await expect(page).toHaveTitle(/.+/);

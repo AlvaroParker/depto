@@ -78,8 +78,8 @@ every valid input, and the only division is the last one. It rounds to the neare
   rounded in another way. `divisionKey` leaves them out when it decides whether the division changed.
 - Changes are recorded in the expense history as `item_updated`.
 - The editor never guesses an amount. A printed price such as `1.990,50` stays as written, keeps the
-  details open and has to be fixed before saving. A quantity field does not accept text that has no
-  single reading, such as `2x500`.
+  details open and has to be fixed before saving. Writing a unit with a quantity or package size,
+  such as `1 L`, changes the unit selector too. The editor rejects ambiguous entries such as `2x500`.
 - Inputs refuse unknown fields. Stored details are read loosely, so a field added later never breaks
   an older page.
 

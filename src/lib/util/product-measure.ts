@@ -1,4 +1,10 @@
-import { type DraftProduct, MILLI, productIssues, type ProductUnit } from "@/lib/types/product";
+import {
+	type DraftProduct,
+	MILLI,
+	PRODUCT_UNITS,
+	productIssues,
+	type ProductUnit,
+} from "@/lib/types/product";
 import { formatMoney } from "@/lib/util/format";
 
 /** The units prices are compared in. Grams and millilitres are read as parts of a kilo or a litre. */
@@ -109,15 +115,19 @@ export function formatMilli(milli: number): string {
  * thousands on a receipt line, and there `1.500` is one thousand five hundred. The unit may be
  * written after the number, as in `345 g`.
  */
-export function parseMilli(text: string, unit: ProductUnit): number | null {
-	const number = text.trim().replace(/\s*\p{L}+$/u, "");
+export function parseMeasure(text: string, selected: ProductUnit) {
+	const input = text.trim();
+	const suffix = /\p{L}+$/u.exec(input)?.[0].toLowerCase();
+	const unit = suffix ? PRODUCT_UNITS.find((option) => option === suffix) : selected;
+	if (!unit) return null;
+	const number = suffix ? input.slice(0, -suffix.length).trimEnd() : input;
 	const grouped =
 		/^[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(number) &&
 		(UNITS[unit].perReference > 1n || /[.,].*[.,]/.test(number));
 	const match = /^(\d{0,6})(?:[.,](\d{0,3}))?$/.exec(grouped ? number.replaceAll(".", "") : number);
 	if (!match || (!match[1] && !match[2])) return null;
 	// Digits are put together as text. A float would turn some decimals into other numbers.
-	return Number(match[1] + (match[2] ?? "").padEnd(3, "0"));
+	return { milli: Number(match[1] + (match[2] ?? "").padEnd(3, "0")), unit };
 }
 
 function formatMeasure(milli: number, unit: ProductUnit): string {

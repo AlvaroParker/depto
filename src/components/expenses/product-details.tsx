@@ -18,7 +18,7 @@ import {
 	formatDerivedPrices,
 	formatMilli,
 	formatQuantity,
-	parseMilli,
+	parseMeasure,
 	referenceUnit,
 	reportedTotal,
 	unitLabel,
@@ -342,18 +342,21 @@ function MeasureInput({
 				autoComplete="off"
 				className={cn(control, "flex-1 text-right")}
 				inputMode="decimal"
-				maxLength={12}
+				maxLength={16}
 				onBlur={() => {
 					setTyped(null);
 					onBlur();
 				}}
 				onChange={(event) => {
 					const text = event.target.value;
-					const milli = parseMilli(text, unit);
-					// What would leave no clear number is not accepted, so nothing is read as another one.
-					if (milli === null && /[^.,\s]/.test(text)) return;
+					const measure = parseMeasure(text, unit);
+					if (!measure && /[^.,\s]/.test(text)) {
+						// Keep the first letter while someone is still typing kg or un.
+						if (/^[\d,.]+\s*[ku]$/i.test(text)) setTyped(text);
+						return;
+					}
 					setTyped(text);
-					onChange(milli, unit);
+					onChange(measure?.milli ?? null, measure?.unit ?? unit);
 				}}
 				type="text"
 				value={typed ?? (value === null ? "" : formatMilli(value))}

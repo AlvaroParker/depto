@@ -12,7 +12,9 @@ export function gtinProblem(gtin: string): string | null {
 		.slice(1)
 		.reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 3 : 1), 0);
 	if ((10 - (sum % 10)) % 10 !== Number(gtin.at(-1))) return "Un dígito no calza. Revísalo.";
-	const internal =
-		gtin.length === 8 ? /^[02]/.test(gtin) : /^(02|04|2\d)/.test(gtin.padStart(14, "0").slice(1));
+	// Compare the same representation used by the history. Padding a shop's eight-digit
+	// code with zeroes cannot make it a global identifier. This also rules out all zeroes.
+	const padded = gtin.padStart(14, "0");
+	const internal = /^000000[02]/.test(padded) || /^(02|04|2\d)/.test(padded.slice(1));
 	return internal ? "Va en «Código de la tienda»: es interno." : null;
 }

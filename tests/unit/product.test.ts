@@ -4,7 +4,7 @@ import { gtinProblem } from "@/lib/util/gtin";
 import {
 	derivePrices,
 	formatDerivedPrices,
-	parseMilli,
+	parseMeasure,
 	reportedTotal,
 } from "@/lib/util/product-measure";
 
@@ -64,6 +64,8 @@ it.each<[string, ProductUnit, number | null]>([
 	["1.500", "g", 1_500_000],
 	["2", "un", 2_000],
 	["345 g", "g", 345_000],
+	["1 L", "l", 1000],
+	["1 caja", "un", null],
 	["1.234,5", "kg", 1_234_500],
 	// Reading part of these would make up another quantity, and with it another price.
 	["1,0015", "l", null],
@@ -71,13 +73,35 @@ it.each<[string, ProductUnit, number | null]>([
 	["1234567", "g", null],
 	["kg", "kg", null],
 ])("reads «%s» in %s", (text, unit, milli) => {
-	expect(parseMilli(text, unit)).toBe(milli);
+	expect(parseMeasure(text, unit)).toEqual(milli === null ? null : { milli, unit });
+});
+
+it("takes the unit from the receipt before interpreting the decimal separator", () => {
+	expect(parseMeasure("1 kg", "g")).toEqual({ milli: 1000, unit: "kg" });
+	expect(parseMeasure("1 L", "g")).toEqual({ milli: 1000, unit: "l" });
+	expect(parseMeasure("500 g", "kg")).toEqual({ milli: 500000, unit: "g" });
+	expect(parseMeasure("1.500ml", "un")).toEqual({ milli: 1500000, unit: "ml" });
 });
 
 it("accepts only barcodes that identify the product in every shop", () => {
-	for (const valid of ["7801234567894", "96385074", "036000291452", "17801234567891"])
+	for (const valid of [
+		"7801234567894",
+		"96385074",
+		"00000096385074",
+		"036000291452",
+		"17801234567891",
+	])
 		expect(gtinProblem(valid), valid).toBeNull();
 	// A wrong digit, a missing one, and a scale label with its price inside.
-	for (const wrong of ["7801234567891", "780123456789", "2012345006873"])
+	for (const wrong of [
+		"7801234567891",
+		"780123456789",
+		"2012345006873",
+		"20000004",
+		"000020000004",
+		"0000020000004",
+		"00000020000004",
+		"00000000000000",
+	])
 		expect(gtinProblem(wrong), wrong).not.toBeNull();
 });

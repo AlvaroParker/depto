@@ -716,7 +716,8 @@ only the fields sent are replaced. `itemization` replaces the whole list of line
 each existing line. A line can carry its own discount (`originalAmountMinor`, `lineDiscountMinor`), be
 a charge (`type: "charge"`), name its own `participantIds`, or describe its
 [`product`](../../../docs/grocery-lines.md). Omitting `product` keeps the stored one, and `null`
-removes it.
+removes it. When replacing the product on an existing line, send the new details or `null`
+so the old barcode and measurements do not follow the new product.
 
 Creating, reading and updating return:
 
