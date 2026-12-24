@@ -78,6 +78,17 @@ it("keeps conflicting identities, package formats, unknown quantities and dimens
 	expect(result.results.find((r) => !r.product?.quantityMilli)?.latest.price).toBeNull();
 });
 
+it("does not compare products from different shops with padded internal codes or placeholders", () => {
+	for (const gtin of ["00000020000004", "00000000000000"]) {
+		const product = { gtin, quantityUnit: "un" as const, quantityMilli: 1000 };
+		const report = summarizeProducts(
+			[line(2, product), { ...line(1, product, 3000), label: "PAN", merchantName: "Otra tienda" }],
+			query,
+		);
+		expect(report.results.map((r) => r.match)).toEqual(["individual", "individual"]);
+	}
+});
+
 it("requires opt-in for names, never crosses shops with an internal code and leaves legacy text alone", () => {
 	const plain = { ...milk, gtin: undefined };
 	const sku = { ...plain, merchantCode: "A5" };
