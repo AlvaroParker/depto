@@ -7,6 +7,7 @@ import { useState } from "react";
 import { BulkPaymentDialog } from "@/components/dashboard/bulk-payment-dialog";
 import { Button } from "@/components/ui/button";
 import { ReviewTaps, useConfirmationGesture } from "@/components/ui/use-confirmation-gesture";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import type { BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PersonalDebtByParticipant } from "@/lib/types/dashboard";
 import type { BankTransferDetails } from "@/lib/types/bank-account";
@@ -52,6 +53,7 @@ export function PersonalDebtOverview({
 }: PersonalDebtOverviewProps) {
 	const router = useRouter();
 	const [selectedDebt, setSelectedDebt] = useState<PersonalDebtByParticipant | null>(null);
+	const hydrated = useHydrated();
 	const trigger = useConfirmationGesture();
 	const [success, setSuccess] = useState("");
 
@@ -144,6 +146,7 @@ export function PersonalDebtOverview({
 									</Link>
 									<Button
 										aria-label={`Registrar pago total a ${debt.participant.name}: ${formatMoney(debt.amountOwedMinor)}`}
+										disabled={!hydrated}
 										className="rounded-3xl px-3 py-1 sm:px-5"
 										onClick={(event) => {
 											trigger.remember(event);

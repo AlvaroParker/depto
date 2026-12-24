@@ -3,6 +3,7 @@
 import { Err, Ok } from "ts-results";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -70,6 +71,19 @@ describe("bulk payment dashboard", () => {
 		mocks.payAllDebt.mockReset();
 		mocks.refresh.mockReset();
 		vi.restoreAllMocks();
+	});
+
+	it("only enables the payment review when the button can open it", () => {
+		const container = document.createElement("div");
+		const overview = <PersonalDebtOverview debts={[debt]} />;
+		container.innerHTML = renderToString(overview);
+		const payment = within(container).getByRole("button", {
+			name: /^Registrar pago total a Camila/,
+		});
+		expect(payment).toBeDisabled();
+		document.body.appendChild(container);
+		render(overview, { container, hydrate: true });
+		expect(payment).toBeEnabled();
 	});
 
 	it("copies the selected payment recipient's bank details", async () => {

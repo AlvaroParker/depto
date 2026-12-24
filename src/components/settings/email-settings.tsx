@@ -2,16 +2,15 @@
 
 import { LoaderCircle, Mail, Save, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useState, useSyncExternalStore, useTransition } from "react";
+import { type FormEvent, useId, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { focusLinkedSection } from "@/components/settings/focus-linked-section";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { useInvalidFieldFocus } from "@/components/ui/use-invalid-field-focus";
 import { changeEmail, sendEmailVerification } from "@/lib/api/account-access";
 import type { EmailChangeResponse } from "@/lib/types/account-email";
-
-const subscribe = () => () => undefined;
 
 interface EmailSettingsProps {
 	email: string | null;
@@ -46,11 +45,7 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 	const [pending, startTransition] = useTransition();
 	const formRef = useInvalidFieldFocus(pending, errors);
 	// Without a saved address the password form is visible before hydration.
-	const hydrated = useSyncExternalStore(
-		subscribe,
-		() => true,
-		() => false,
-	);
+	const hydrated = useHydrated();
 	const disabled = !hydrated || pending;
 
 	function clearFeedback() {
