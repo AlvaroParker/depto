@@ -115,7 +115,8 @@ function personalParticipants(data: FinancialExport["data"]) {
 		ids.add(row.acreedor_id).add(row.propuesta_por).add(row.cerrada_por);
 	for (const row of data.salida_cuenta_partes) ids.add(row.participante_id);
 	for (const row of data.salida_estados) ids.add(row.guardado_por);
-	for (const row of data.reglas) ids.add(row.pagador_id);
+	for (const row of data.reglas) ids.add(row.pagador_id).add(row.responsable_id);
+	for (const row of data.cuentas) ids.add(row.responsable_id);
 	for (const row of data.historial) {
 		ids.add(row.autor_id);
 		for (const snapshot of [row.antes, row.despues]) {
@@ -275,9 +276,34 @@ const tables = {
 		r.end_month AS hasta, r.interval_months AS cada_meses, r.due_day AS dia_vencimiento,
 		r.expected_amount_minor AS monto_estimado_clp, r.kind_id AS categoria_id,
 		r.merchant_name AS comercio, r.expense_name AS gasto, r.payer_id AS pagador_id,
-		r.enabled AS activa
+		r.enabled AS activa, CASE WHEN ?4 THEN r.provider_id END AS servicio_id,
+		CASE WHEN ?4 OR r.responsible_id = a.id THEN r.responsible_id END AS responsable_id
 		FROM actor a JOIN expense_expectations r ON r.household_id = a.household_id
 		WHERE ?4 OR r.payer_id IS NULL OR r.payer_id = a.id ORDER BY r.rule_key`,
+	regla_integrantes: `SELECT r.rule_key AS regla_id, m.value AS participante_id
+		FROM actor a JOIN expense_expectations r ON r.household_id = a.household_id
+		JOIN json_each(r.allocation_json) m WHERE ?4 ORDER BY r.rule_key, m.key`,
+	// A bill is not an amount owed. The customer number and payment link it keeps stay out, because
+	// the current ones are in \`servicios\`. Drafts are private to whoever writes them.
+	cuentas: `SELECT b.period || '/' || b.rule_key AS id, b.period AS mes, b.rule_key AS regla_id,
+		json_extract(b.snapshot, '$.label') AS nombre,
+		json_extract(b.snapshot, '$.providerName') AS proveedor,
+		json_extract(b.snapshot, '$.responsibleId') AS responsable_id,
+		json_extract(b.snapshot, '$.expectedAmountMinor') AS monto_estimado_clp,
+		b.actual_minor AS monto_boleta_clp, b.due_date AS vencimiento,
+		b.paid_on AS pagada_al_proveedor,
+		CASE WHEN b.expense_id IN (SELECT id FROM selected_expenses) THEN b.expense_id END AS gasto_id,
+		CASE WHEN b.charge_id IN (SELECT id FROM selected_charges) THEN b.charge_id END AS salida_cuenta_id,
+		COALESCE(json_extract(b.snapshot, '$.division.method'), 'equal') AS reparto,
+		CASE WHEN ?4 THEN json_extract(b.snapshot, '$.division.name') END AS division
+		FROM selected_bills b ORDER BY b.period, b.rule_key`,
+	cuenta_reparto: `SELECT b.period || '/' || b.rule_key AS cuenta_id,
+		CASE m.type WHEN 'object' THEN json_extract(m.value, '$.participantId') ELSE m.value END AS participante_id,
+		CASE m.type WHEN 'object' THEN json_extract(m.value, '$.value') END AS valor
+		FROM selected_bills b JOIN json_each(b.snapshot, CASE
+			WHEN json_extract(b.snapshot, '$.division.members') IS NULL THEN '$.allocation.participantIds'
+			ELSE '$.division.members' END) m
+		WHERE ?4 ORDER BY b.period, b.rule_key, m.key`,
 	divisiones: `SELECT d.id, d.version, json_extract(d.definition, '$.name') AS nombre,
 		json_extract(d.definition, '$.method') AS metodo,
 		json_extract(m.value, '$.participantId') AS participante_id,
@@ -302,7 +328,11 @@ const tables = {
 const receipts = `SELECT 'boleta' AS tipo, id AS referencia_id, NULL AS comprobante_id, receipt_filename AS nombre,
 	receipt_content_type AS formato, receipt_size_bytes AS bytes, receipt_object_key AS object_key
 	FROM current_expenses WHERE receipt_object_key IS NOT NULL AND deleted_at IS NULL
-	ORDER BY id`;
+	UNION ALL
+	-- The file of a bill can name more than one shared expense would, so only the household copy has it.
+	SELECT 'cuenta', period || '/' || rule_key, NULL, invoice_name, invoice_type, invoice_size, invoice_key
+	FROM selected_bills WHERE ?4 AND invoice_key IS NOT NULL
+	ORDER BY 1, 2`;
 
 // Share proofs stay with their original expense, even if the money moved elsewhere. Only
 // the parties can see a transfer's own proof, including in the household archive. A transfer
@@ -382,6 +412,11 @@ export function readFinancialExport(actor: MemberActor, scope: ExportScope, db =
 		), selected_settlements AS (
 			SELECT t.* FROM actor a JOIN settlements t ON t.household_id = a.household_id
 			WHERE ?4 OR COALESCE(t.reverses_id, t.id) IN (SELECT settlement_id FROM selected_lines)
+		), selected_bills AS (
+			SELECT b.* FROM actor a JOIN household_bills b ON b.household_id = a.household_id
+			WHERE ?4 OR json_extract(b.snapshot, '$.responsibleId') = a.id
+				OR b.expense_id IN (SELECT id FROM current_expenses)
+				OR b.charge_id IN (SELECT id FROM selected_charges)
 		)`;
 		const statements = [receipts, proofs, ...Object.values(tables)].map((query) =>
 			db

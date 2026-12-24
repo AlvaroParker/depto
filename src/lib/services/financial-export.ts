@@ -127,6 +127,15 @@ final tal como se revisó ese día. No es un pago ni se actualiza, y puede difer
 saldos de hoy. En la copia personal, las salidas de otras personas aparecen solo si
 comparten una cuenta contigo, sin su historial ni sus estados finales.
 
+cuentas.csv reúne las cuentas del mes que alguien gestionó. monto_boleta_clp es lo que cobró
+el proveedor y monto_estimado_clp lo que se esperaba. pagada_al_proveedor es el día en que se
+pagó fuera de Depto y no dice nada de los reembolsos. Una cuenta nunca genera deudas: si tiene
+gasto_id, ya está en gastos.csv, así que no sumes ambas. salida_cuenta_id remite a
+salida_cuentas.csv cuando la cuenta se repartió por días. En la copia personal están las
+cuentas a tu cargo y las de gastos que compartes, sin el archivo de la boleta. En la copia de
+la casa, cuenta_reparto.csv guarda la división de ese mes, con los mismos valores que
+divisiones.csv, y regla_integrantes.csv las personas de cada regla en partes iguales.
+
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala
 por shareId en los valores anteriores. Los números de pago grupal solo sirven para
@@ -177,7 +186,8 @@ una transferencia única. Solo las dos partes ven los comprobantes adjuntos dire
 a su transferencia. No se descargan archivos vinculados únicamente a gastos eliminados.
 
 Si descargable vale 1, busca el id en comprobante_id de adjuntos.csv. referencia_id
-apunta al gasto para una boleta y a la cuota o transferencia para un comprobante.
+apunta al gasto para una boleta, a cuentas.csv para el archivo de una cuenta y a la cuota
+o transferencia para un comprobante.
 Varios pagos pueden compartir el mismo archivo. Revisa la columna estado para saber
 si se incluyó en el ZIP.
 Las fechas de gastos son locales y los instantes con Z están en UTC.

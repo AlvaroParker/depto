@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowRight, CalendarDays } from "lucide-react";
 import { HouseholdInformationDirectory } from "@/components/household/household-information-directory";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { canManageHousehold } from "@/lib/const/roles";
@@ -24,6 +26,13 @@ export default async function HouseholdPage() {
 					Números de cliente, proveedores, enlaces de pago y otras referencias útiles para el día a
 					día.
 				</p>
+				<Link
+					href="/household/bills"
+					className="text-accent-strong mt-3 inline-flex min-h-11 items-center gap-2 font-semibold hover:underline focus-visible:outline-offset-4"
+				>
+					<CalendarDays aria-hidden size={19} /> Cuentas del mes{" "}
+					<ArrowRight aria-hidden size={17} />
+				</Link>
 				<HouseholdInformationDirectory
 					canManage={canManageHousehold(actor.householdRole)}
 					initialItems={result.val}

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { linkPublishedDraft } from "@/lib/db/bill-links";
 import { getBindings } from "@/lib/db/bindings";
 import {
 	createExpenseDraft,
@@ -347,7 +348,13 @@ export async function publishDraftForActor(
 		{ database, email },
 		{
 			receipt,
-			statements: (expenseId) => [preparePublishedDraft(database, actor, id, version, expenseId)],
+			statements: (expenseId) => [
+				preparePublishedDraft(database, actor, id, version, expenseId),
+				linkPublishedDraft(database, id, expenseId, {
+					at: new Date().toISOString(),
+					userId: actor.userId,
+				}),
+			],
 		},
 	);
 	if (created.kind === "created") {

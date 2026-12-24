@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { answerCharge, type DepartureScope } from "@/lib/api/departures";
 import type { ChargeState, DepartureCharge, AccountPerson } from "@/lib/types/departure";
+import type { DepartureBill } from "@/lib/types/household-bills";
 import { formatExpenseDate as date, formatMoney as money } from "@/lib/util/format";
 
 const states: Record<
@@ -35,6 +36,8 @@ const states: Record<
 };
 
 interface ChargesProps {
+	/** The monthly bill someone came here to prorate. */
+	bill?: DepartureBill;
 	charges: DepartureCharge[];
 	/** Null when nobody has said when the person left, so nothing can be proposed yet. */
 	departure: { departureOn: string; id: string } | null;
@@ -46,8 +49,13 @@ interface ChargesProps {
 }
 
 export function Charges(props: ChargesProps) {
-	const { charges, departure, defaultOthers, kinds, names, people, scope } = props;
-	const [draft, setDraft] = useState<ChargeDraft | null>(null);
+	const { bill, charges, departure, defaultOthers, kinds, names, people, scope } = props;
+	const monthly: ChargeDraft | null =
+		bill && scope.kind === "member" && departure
+			? { bill, correcting: charges.find(({ id }) => id === bill.chargeId), kind: "bill" }
+			: null;
+	// Keep the terms the person started with while the dialog checks for changes.
+	const [draft, setDraft] = useState<ChargeDraft | null>(monthly);
 	const current = charges.filter(({ state }) =>
 		["applied", "expected", "outdated", "proposed"].includes(state),
 	);
@@ -66,7 +74,12 @@ export function Charges(props: ChargesProps) {
 			names={names}
 			onCorrect={
 				departure && charge.departureId === departure.id
-					? () => setDraft({ correcting: charge, kind: charge.kind })
+					? () =>
+							setDraft(
+								monthly?.correcting?.id === charge.id
+									? monthly
+									: { correcting: charge, kind: charge.kind },
+							)
 					: undefined
 			}
 			scope={scope}
@@ -84,6 +97,11 @@ export function Charges(props: ChargesProps) {
 			</p>
 			{departure ? (
 				<div className="mt-4 flex flex-wrap gap-2">
+					{monthly && bill ? (
+						<Button onClick={() => setDraft(monthly)}>
+							{bill.actualAmountMinor === null ? "Anotar" : "Repartir"} {bill.label}
+						</Button>
+					) : null}
 					<Button onClick={() => setDraft({ kind: "bill" })} variant="secondary">
 						<Plus aria-hidden size={16} /> Agregar una cuenta
 					</Button>
@@ -109,6 +127,7 @@ export function Charges(props: ChargesProps) {
 			) : null}
 			{departure ? (
 				<ChargeDialog
+					bill={bill}
 					charges={charges}
 					defaultOthers={defaultOthers}
 					departureOn={departure.departureOn}
@@ -174,7 +193,7 @@ function Charge({
 	const own = parts.find(({ participantId }) => participantId === names.viewerId);
 	const proposedByMe = charge.proposedBy === names.viewerId;
 	// Nobody can touch a proposal they have no part in. Without an amount there are no parts yet.
-	const mayChange = own || proposedByMe || state === "expected";
+	const mayChange = own || proposedByMe || totalMinor === null;
 	const owedMinor =
 		(totalMinor ?? 0) -
 		(parts.find(({ participantId }) => participantId === creditorId)?.amountMinor ?? 0);
@@ -208,7 +227,9 @@ function Charge({
 				<p className="text-pending-strong mt-2 flex gap-2">
 					<CalendarClock aria-hidden className="mt-1 shrink-0" size={16} />
 					<span>
-						El último día en la casa cambió después de esta propuesta. Los montos ya no sirven.
+						{charge.kind === "bill"
+							? "Cambió la salida o el monto de la boleta. Revisen la cuenta antes de volver a proponer el reparto."
+							: "Cambió la salida. Hay que revisar el ajuste."}
 						{otherParts.count ? " Alguien de la casa tiene que rehacerla." : ""}
 					</span>
 				</p>
@@ -315,7 +336,7 @@ function Charge({
 						onClick={() => answer("decline")}
 						variant="ghost"
 					>
-						{proposedByMe ? "Retirar" : state === "expected" ? "Descartar" : "No acepto"}
+						{proposedByMe ? "Retirar" : totalMinor === null ? "Descartar" : "No acepto"}
 					</Button>
 				</div>
 			) : null}

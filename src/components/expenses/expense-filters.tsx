@@ -3,6 +3,7 @@
 import { Search, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import type { ExpenseQuery } from "@/lib/types/expense";
 import type { ExpenseKind } from "@/lib/types/expense-kind";
 import type { Participant } from "@/lib/types/participant";
@@ -42,6 +43,7 @@ export function ExpenseFilters({
 	query: ExpenseQuery;
 }) {
 	const router = useRouter();
+	const hydrated = useHydrated();
 	const initialValues = valuesFromQuery(query);
 	const [values, setValues] = useState(initialValues);
 	const [appliedValues, setAppliedValues] = useState(initialValues);
@@ -136,7 +138,7 @@ export function ExpenseFilters({
 
 	return (
 		<form
-			aria-busy={pending}
+			aria-busy={!hydrated || pending}
 			className="border-line bg-paper mb-6 grid max-w-full min-w-0 gap-3 rounded-2xl border p-3 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1fr)_auto_auto_auto]"
 			method="get"
 			onSubmit={submitSearch}
@@ -146,6 +148,7 @@ export function ExpenseFilters({
 				<Search aria-hidden className="text-ink-faint absolute top-3.5 left-3" size={18} />
 				<input
 					className="border-line-strong bg-paper-strong/45 focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border pr-3 pl-10 text-base outline-none focus:ring-2"
+					disabled={!hydrated}
 					name="q"
 					onChange={(event) => updateSearch(event.target.value)}
 					placeholder="Buscar nombre o descripción"
@@ -156,6 +159,7 @@ export function ExpenseFilters({
 				<span className="sr-only">Filtrar por categoría</span>
 				<select
 					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
+					disabled={!hydrated}
 					name="kind"
 					onChange={(event) => updateFilter("kind", event.target.value)}
 					value={values.kind}
@@ -172,6 +176,7 @@ export function ExpenseFilters({
 				<span className="sr-only">Filtrar por quién pagó</span>
 				<select
 					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
+					disabled={!hydrated}
 					name="payer"
 					onChange={(event) => updateFilter("payer", event.target.value)}
 					value={values.payer}
@@ -188,6 +193,7 @@ export function ExpenseFilters({
 				<span className="sr-only">Filtrar por estado</span>
 				<select
 					className="border-line-strong bg-paper focus:border-accent focus:ring-accent/15 min-h-11 w-full max-w-full min-w-0 rounded-xl border px-3 text-base outline-none focus:ring-2"
+					disabled={!hydrated}
 					name="pending"
 					onChange={(event) => updateFilter("pending", event.target.value)}
 					value={values.pending}
@@ -205,6 +211,7 @@ export function ExpenseFilters({
 						<button
 							aria-label={`Quitar ${filter.label}`}
 							className="border-accent/20 bg-accent/8 text-accent-strong hover:bg-accent/14 focus:ring-accent/25 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3 text-left text-xs font-semibold transition outline-none focus:ring-2"
+							disabled={!hydrated}
 							key={filter.key}
 							onClick={() => clearFilter(filter.key)}
 							type="button"
@@ -215,6 +222,7 @@ export function ExpenseFilters({
 					))}
 					<button
 						className="text-ink-muted hover:text-ink focus:ring-line-strong min-h-11 rounded-full px-3 text-xs font-semibold underline decoration-1 underline-offset-4 outline-none focus:ring-2"
+						disabled={!hydrated}
 						onClick={clearAllFilters}
 						type="button"
 					>

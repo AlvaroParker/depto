@@ -239,13 +239,11 @@ describe("backfill of payments made before the transfer ledger", () => {
 			]);
 		}
 		before = await visibleState();
-		await applyMigrations(database, [
-			LEDGER,
-			"0031_payment_decisions.sql",
-			"0032_debt_offsets.sql",
-			"0033_settlement_redirects.sql",
-			"0034_household_departures.sql",
-		]);
+		// Exports read the current schema, including bills recorded after the ledger migration.
+		await applyMigrations(
+			database,
+			files.filter((file) => file >= LEDGER),
+		);
 	}
 
 	afterEach(() => {

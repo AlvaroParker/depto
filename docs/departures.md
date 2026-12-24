@@ -218,7 +218,10 @@ es `requestKey` en las propuestas e `idempotencyKey` en las transferencias.
 
 ## Para integrar las cuentas de la casa
 
-El módulo de cuentas puede crear una propuesta sin duplicar el acuerdo ni el reparto:
+[Cuentas del mes](household-bills.md) ya lo hace con `proposeBillCharge`. Corregir la propuesta desde la
+salida mantiene la cuenta en la propuesta vigente. Para integrar otro módulo sin duplicar el acuerdo ni
+el reparto, pasa a `proposeCharge` un `attach` con tus escrituras, que se confirman junto con la
+propuesta. Los pasos son:
 
 1. Cuando una cuenta esperada cubre el último periodo de alguien, llama a `proposeCharge` con
    `kind: "expected"`. Guarda el `chargeId` en la cuenta.

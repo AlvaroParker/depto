@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
+import { billTermsChanged } from "@/lib/db/bill-links";
 import { foreignAccountsStatement, TRANSFER_CURRENCY } from "@/lib/db/departure-currency";
 import { departureEventsStatement } from "@/lib/db/departures";
 import { ledgerActorBatch } from "@/lib/db/expense-history";
@@ -100,7 +101,7 @@ const CHARGES = `SELECT c.id, c.departure_id AS departureId, d.participant_id AS
 	c.days_total AS daysTotal, c.people_count AS peopleCount, c.expense_on AS expenseOn,
 	c.proposed_by AS proposedBy, c.proposed_at AS proposedAt, c.expense_id AS expenseId,
 	CASE WHEN c.applied_at IS NOT NULL THEN 'applied' WHEN c.closed_at IS NOT NULL THEN c.close_reason
-	  WHEN d.cancelled_at IS NOT NULL OR c.departure_version <> d.version THEN 'outdated'
+	  WHEN d.cancelled_at IS NOT NULL OR c.departure_version <> d.version OR ${billTermsChanged} THEN 'outdated'
 	  WHEN c.total_minor IS NULL THEN 'expected' ELSE 'proposed' END AS state,
 	(SELECT json_group_array(json_object('participantId', p.participant_id, 'amountMinor',
 	   p.amount_minor, 'agreedAt', p.agreed_at)) FROM departure_charge_parts p WHERE p.charge_id = c.id) AS parts
@@ -428,6 +429,8 @@ const STAMP = `SELECT json_array(
 	(SELECT MAX(x.id) FROM expenses e JOIN expense_history x ON x.expense_id = e.id WHERE e.household_id = ?1),
 	(SELECT json_array(COUNT(*), COUNT(r.voided_at)) FROM reimbursements r WHERE r.household_id = ?1),
 	(SELECT SUM(d.version) FROM departures d WHERE d.household_id = ?1),
+	(SELECT json_group_array(c.id) FROM departure_charges c JOIN departures d ON d.id=c.departure_id
+	 WHERE d.household_id=?1 AND c.closed_at IS NULL AND c.applied_at IS NULL AND ${billTermsChanged}),
 	(SELECT json_array(COUNT(*), COUNT(c.closed_at), COUNT(c.applied_at)) FROM departure_charges c
 	 JOIN departures d ON d.id = c.departure_id WHERE d.household_id = ?1),
 	(SELECT COUNT(p.agreed_at) FROM departure_charge_parts p JOIN departure_charges c ON c.id = p.charge_id

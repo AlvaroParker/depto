@@ -6,6 +6,7 @@ import type {
 	DepartureDateInput,
 	FormerTransferReview,
 } from "@/lib/types/departure";
+import type { BillChargeRequest } from "@/lib/types/household-bills";
 import type { TransferApplicationPreview, VoidTransferReview } from "@/lib/types/transfer";
 
 /**
@@ -46,6 +47,10 @@ export const issueStatement = (scope: DepartureScope, reviewToken: string) =>
 
 export const proposeCharge = (scope: DepartureScope, input: ChargeInput) =>
 	send<{ chargeId: string }>(`${scopePath(scope)}/charges`, input);
+
+/** Proposes a monthly bill, which waits for the agreement and keeps its expense. */
+export const proposeBillCharge = (input: BillChargeRequest) =>
+	send<{ chargeId: string }>("/api/household-bills/departure", input);
 
 export function answerCharge(scope: DepartureScope, chargeId: string, answer: ChargeAnswer) {
 	const id = encodeURIComponent(chargeId);

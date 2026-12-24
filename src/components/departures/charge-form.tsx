@@ -7,6 +7,7 @@ import type { DialogGuard } from "@/components/departures/use-dialog-guard";
 import { Button } from "@/components/ui/button";
 import { Field, SelectField } from "@/components/ui/field";
 import type { AccountPerson, DepartureCharge } from "@/lib/types/departure";
+import type { DepartureBill } from "@/lib/types/household-bills";
 import { parseClpAmount } from "@/lib/util/clp-amount";
 import {
 	billPeriodProblem,
@@ -20,6 +21,7 @@ import { formatExpenseDate as date, formatMoney as money } from "@/lib/util/form
 import { joinNames } from "@/lib/util/departure";
 
 export interface ChargeFormProps {
+	bill?: DepartureBill;
 	/** The proposal this one corrects, if any. */
 	correcting?: DepartureCharge;
 	/** Who usually shares the bills. They start selected. */
@@ -118,7 +120,7 @@ function ChargeShell({
 			}}
 		>
 			<div
-				className="-mx-2 min-h-0 flex-1 scroll-py-4 overflow-y-auto overscroll-contain px-2 pb-4 [overflow-anchor:none]"
+				className="min-h-0 flex-1 scroll-py-4 overflow-y-auto overscroll-contain px-1 pb-4 [overflow-anchor:none]"
 				data-charge-fields
 				inert={guard.confirming}
 			>
@@ -193,6 +195,7 @@ function SubjectUnable({ names }: { names: Names }) {
 }
 
 export function BillForm({
+	bill,
 	correcting,
 	defaultOthers,
 	departureOn,
@@ -209,29 +212,43 @@ export function BillForm({
 	const able = new Set(people.map(({ id }) => id));
 	const others = people.filter(({ id }) => id !== names.subjectId);
 	const subject = nameOf(names, names.subjectId);
-	const [label, setLabel] = useState(correcting?.label ?? "");
-	const [start, setStart] = useState(correcting?.periodStart ?? `${departureOn.slice(0, 7)}-01`);
+	const [label, setLabel] = useState(correcting?.label ?? bill?.label ?? "");
+	const [start, setStart] = useState(
+		correcting?.periodStart ?? bill?.periodStart ?? `${departureOn.slice(0, 7)}-01`,
+	);
 	const [end, setEnd] = useState(
 		correcting?.periodEnd ??
+			bill?.periodEnd ??
 			new Date(Date.UTC(Number(departureOn.slice(0, 4)), Number(departureOn.slice(5, 7)), 0))
 				.toISOString()
 				.slice(0, 10),
 	);
-	const [arrived, setArrived] = useState(true);
+	const [hasArrived, setArrived] = useState(true);
+	const arrived = bill ? bill.actualAmountMinor !== null : hasArrived;
 	/** Keeps the fields as scrolled as they were when a shorter answer removes some of them. */
 	const [minHeight, setMinHeight] = useState(0);
-	const [total, setTotal] = useState(amountText(correcting?.totalMinor));
-	const [chosenCreditor, setCreditorId] = useState(correcting?.creditorId ?? "");
+	const [typedTotal, setTotal] = useState(amountText(correcting?.totalMinor));
+	const total = bill ? amountText(bill.actualAmountMinor) : typedTotal;
+	const [chosenCreditor, setCreditorId] = useState(
+		correcting?.creditorId ?? bill?.creditorId ?? "",
+	);
 	const [selected, setSelected] = useState(() => {
 		const previous = correcting?.parts.filter(
 			({ amountMinor, participantId }) => amountMinor > 0 && participantId !== names.subjectId,
 		);
-		return previous?.length ? previous.map(({ participantId }) => participantId) : defaultOthers;
+		return previous?.length
+			? previous.map(({ participantId }) => participantId)
+			: (bill?.others.map(({ id }) => id) ?? defaultOthers);
 	});
-	const [expenseOn, setExpenseOn] = useState(correcting?.expenseOn ?? "");
-	const [kindId, setKindId] = useState("");
+	const [expenseOn, setExpenseOn] = useState(correcting?.expenseOn ?? bill?.expenseOn ?? "");
+	const [kindId, setKindId] = useState(kinds.find(({ id }) => id === bill?.kindId)?.id ?? "");
 
 	// Someone who can no longer answer is not in the list, so they must not be sent either.
+	const left =
+		bill?.others.filter(
+			({ id }) =>
+				!able.has(id) && !correcting?.parts.some(({ participantId }) => participantId === id),
+		) ?? [];
 	const creditorId = able.has(chosenCreditor) ? chosenCreditor : "";
 	const totalMinor = parseClpAmount(total);
 	// Keeps the order of the list, which decides who takes the pesos left over.
@@ -296,12 +313,12 @@ export function BillForm({
 
 	function send() {
 		if (!check()) return;
-		const bill = { label, periodEnd: end, periodStart: start };
+		const details = { label, periodEnd: end, periodStart: start };
 		// Without a total there is nothing to agree on, so no amount, person or date goes along.
 		onSend(
 			arrived
 				? {
-						...bill,
+						...details,
 						creditorId,
 						expenseOn: expenseOn || end,
 						kind: "bill",
@@ -310,7 +327,7 @@ export function BillForm({
 						parts,
 						totalMinor,
 					}
-				: { ...bill, kind: "expected" },
+				: { ...details, kind: "expected" },
 		);
 	}
 
@@ -358,31 +375,33 @@ export function BillForm({
 			{/* Reduced motion gives everything a tiny transition. The height has to apply at once. */}
 			<div className="grid min-w-0 content-start gap-5 transition-none" style={{ minHeight }}>
 				{arrived ? unableToAgree(correcting, able, names) : null}
-				<fieldset>
-					<legend className="mb-2 font-medium">¿Ya llegó la cuenta?</legend>
-					<div className="grid grid-cols-2 gap-2">
-						<label className={choice}>
-							<input
-								checked={arrived}
-								className={radio}
-								name="arrived"
-								onChange={answer(true)}
-								type="radio"
-							/>
-							Sí, tengo el total
-						</label>
-						<label className={choice}>
-							<input
-								checked={!arrived}
-								className={radio}
-								name="arrived"
-								onChange={answer(false)}
-								type="radio"
-							/>
-							Todavía no
-						</label>
-					</div>
-				</fieldset>
+				{!bill ? (
+					<fieldset>
+						<legend className="mb-2 font-medium">¿Ya llegó la cuenta?</legend>
+						<div className="grid grid-cols-2 gap-2">
+							<label className={choice}>
+								<input
+									checked={arrived}
+									className={radio}
+									name="arrived"
+									onChange={answer(true)}
+									type="radio"
+								/>
+								Sí, tengo el total
+							</label>
+							<label className={choice}>
+								<input
+									checked={!arrived}
+									className={radio}
+									name="arrived"
+									onChange={answer(false)}
+									type="radio"
+								/>
+								Todavía no
+							</label>
+						</div>
+					</fieldset>
+				) : null}
 				<Field
 					autoComplete="off"
 					error={shown("charge-label")}
@@ -421,6 +440,12 @@ export function BillForm({
 							(periodProblem
 								? "Se cuentan ambos días."
 								: `${inclusiveDays(start, end)} días, contando el primero y el último.`)}
+						{bill && !correcting ? (
+							<span className="text-ink-muted block">
+								Proponemos estas fechas por el mes de la cuenta. Cámbialas por las que dice la
+								boleta.
+							</span>
+						) : null}
 					</p>
 				</div>
 				{arrived ? (
@@ -428,12 +453,17 @@ export function BillForm({
 						<Field
 							autoComplete="off"
 							error={shown("charge-total")}
-							hint="En pesos enteros, sin decimales."
+							hint={
+								bill
+									? "Es el monto de la boleta. Para corregirlo, vuelve a Cuentas del mes."
+									: "En pesos enteros, sin decimales."
+							}
 							id="charge-total"
 							inputMode="numeric"
 							label="Total de la cuenta"
 							onChange={(event) => setTotal(event.target.value)}
 							placeholder="30.000"
+							readOnly={Boolean(bill)}
 							value={total}
 						/>
 						<SelectField
@@ -478,6 +508,19 @@ export function BillForm({
 										? "Tu parte ya está incluida."
 										: `La parte de ${subject} ya está incluida.`)}
 							</p>
+							{left.length ? (
+								<p className="text-pending-strong [overflow-wrap:anywhere]">
+									{joinNames(left.map(({ name }) => name))} también{" "}
+									{left.length === 1 ? "comparte" : "comparten"} esta cuenta, pero no{" "}
+									{left.length === 1 ? "puede" : "pueden"} aceptar en Depto. El reparto no{" "}
+									{left.length === 1 ? "le" : "les"} cobra.
+								</p>
+							) : null}
+							{bill?.divisionName ? (
+								<p className="text-ink-muted [overflow-wrap:anywhere]">
+									Aquí no se aplica la división guardada «{bill.divisionName}».
+								</p>
+							) : null}
 						</fieldset>
 						<details>
 							<summary className="text-accent-strong cursor-pointer py-2 font-semibold">

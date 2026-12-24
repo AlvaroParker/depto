@@ -13,6 +13,9 @@ import { createExpense, softDeleteExpense, updateExpense } from "@/lib/db/expens
 import { readFinancialExport, type ExportRow, type ExportScope } from "@/lib/db/financial-export";
 import { endHouseholdMembership } from "@/lib/db/households";
 import { getMonthlyStatement } from "@/lib/db/monthly-statement";
+import { configureExpectation } from "@/lib/db/expected-expenses";
+import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
+import { createHouseholdInformation } from "@/lib/db/household-information";
 import { recordReimbursement } from "@/lib/db/reimbursements";
 import { changeSplitPreset } from "@/lib/db/split-presets";
 import { attachTransferProof } from "@/lib/db/transfer-history";
@@ -22,8 +25,10 @@ import {
 	releaseAllocation,
 	voidTransfer,
 } from "@/lib/db/transfers";
+import { replaceBillInvoice } from "@/lib/services/bill-invoices";
 import { financialExportFiles } from "@/lib/services/financial-export";
 import { TEST_HOUSEHOLD_ID as householdId } from "../fixtures/constants";
+import { PNG_BYTES } from "../fixtures/files";
 import { insertTestHousehold, insertTestUser, prepareTestMembership } from "../fixtures/households";
 import { createTestBindings, type TestBindings } from "../fixtures/miniflare";
 import { applyTestOffset, reverseTestOffset } from "../fixtures/offset";
@@ -1009,6 +1014,137 @@ describe("financial export snapshot", () => {
 		expect((await getMonthlyStatement(former, "2026-11", db)).unwrap()).toBeNull();
 		expect(await read(former, "personal")).toBeNull();
 		expect(await read(former, "household")).toBeNull();
+	});
+
+	it("exports the bills of the month, to each person only theirs and never the file of one", async () => {
+		const month = "2026-11";
+		const bystander = { householdId, userId: "vecina", participantId: "participant_vecina" };
+		await insertTestUser(db, { id: bystander.userId, participantId: bystander.participantId });
+		const provider = (
+			await createHouseholdInformation(
+				householdId,
+				{
+					customerReference: "cliente-0004",
+					fields: [],
+					iconKey: "water",
+					notes: undefined,
+					paymentUrl: "https://example.com/pagar",
+					providerName: "Aguas",
+					title: "Agua",
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap()!;
+		const rule = {
+			enabled: true,
+			expectedAmountMinor: 8_000,
+			expenseName: "Agua",
+			id: "water",
+			intervalMonths: 1,
+			label: "Agua",
+			participantIds: [admin.participantId, member.participantId],
+			providerId: provider.id,
+			responsibleId: admin.participantId,
+			startMonth: month,
+			updatedAt: null,
+		};
+		// Gas is only Álvaro's, so nobody else finds out about it.
+		for (const own of [{}, { id: "gas", label: "Gas", participantIds: [admin.participantId] }])
+			(await configureExpectation(householdId, { ...rule, ...own }, admin.userId, db)).unwrap();
+		await changeSplitPreset(
+			admin,
+			{
+				action: "create",
+				input: {
+					defaults: { ruleKey: "water" },
+					members: [
+						{ participantId: admin.participantId, value: 7_000 },
+						{ participantId: member.participantId, value: 3_000 },
+					],
+					method: "percentage",
+					name: "Por pieza",
+				},
+			},
+			db,
+		);
+		const bill = async (ruleId: string) => {
+			const inbox = (await listHouseholdBills(householdId, month, db)).unwrap();
+			const { revision } = inbox.bills.find((b) => b.ruleId === ruleId)!;
+			return { month, revision, ruleId };
+		};
+		for (const ruleId of ["water", "gas"])
+			(
+				await changeHouseholdBill(
+					admin,
+					{ ...(await bill(ruleId)), action: "invoice", actualAmountMinor: 9_000, dueDate: null },
+					db,
+				)
+			).unwrap();
+		expect(
+			await replaceBillInvoice(
+				admin,
+				await bill("water"),
+				{
+					input: { contentType: "image/png", filename: "agua.png", sizeBytes: PNG_BYTES.length },
+					stream: new Blob([new Uint8Array(PNG_BYTES)]).stream(),
+				},
+				bindings,
+			),
+		).toBe("saved");
+		const expense = (
+			await createExpense(
+				householdId,
+				{
+					amountMinor: 9_000,
+					currency: "CLP",
+					expenseDate: "2026-11-20",
+					kindId: "kind-other",
+					name: "Agua",
+					paidByParticipantId: admin.participantId,
+					participantIds: rule.participantIds,
+				},
+				admin.userId,
+				db,
+			)
+		).unwrap();
+		const link = { action: "link" as const, expenseId: expense.id, version: expense.version! };
+		expect(
+			(await changeHouseholdBill(admin, { ...(await bill("water")), ...link }, db)).unwrap(),
+		).toBe(true);
+
+		const household = (await read(admin, "household"))!;
+		const water = { gasto_id: expense.id, id: `${month}/water`, monto_boleta_clp: 9_000 };
+		expect(household.data).toMatchObject({
+			cuenta_reparto: [
+				{ cuenta_id: `${month}/gas`, participante_id: admin.participantId, valor: null },
+				{ cuenta_id: water.id, participante_id: admin.participantId, valor: 7_000 },
+				{ cuenta_id: water.id, participante_id: member.participantId, valor: 3_000 },
+			],
+			cuentas: [
+				{ gasto_id: null, id: `${month}/gas`, reparto: "equal" },
+				{ ...water, division: "Por pieza", proveedor: "Aguas", reparto: "percentage" },
+			],
+			regla_integrantes: [
+				{ participante_id: admin.participantId, regla_id: "gas" },
+				{ participante_id: admin.participantId, regla_id: "water" },
+				{ participante_id: member.participantId, regla_id: "water" },
+			],
+		});
+		const archive = await archiveContents(financialExportFiles(household, bindings.receipts));
+		expect(JSON.parse(archive.get("datos.json")!).adjuntos).toMatchObject([
+			{ nombre: "agua.png", referencia_id: water.id, ruta: "adjuntos/1.png", tipo: "cuenta" },
+		]);
+		const key = household.files[0].object_key as string;
+		expect(archive.get("datos.json")).not.toContain(key);
+		expect(archive.get("cuentas.csv")).not.toMatch(/cliente-0004|example\.com/);
+
+		const personal = (await read(member, "personal"))!;
+		expect(personal.files).toEqual([]);
+		expect(personal.data).toMatchObject({ cuenta_reparto: [], regla_integrantes: [] });
+		expect(personal.data.cuentas).toMatchObject([{ ...water, division: null }]);
+		expect(JSON.stringify(personal.data.cuentas)).not.toMatch(/cliente-0004|example\.com/);
+		expect((await read(bystander, "personal"))!.data.cuentas).toEqual([]);
 	});
 
 	it("exports an unapplied transfer with its own proof even without an expense", async () => {
