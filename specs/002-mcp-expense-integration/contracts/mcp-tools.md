@@ -158,7 +158,13 @@ whom in the household and how the household could simplify those debts.
   `explanation` in Spanish, and the people in `requiresAgreementFrom`. Nothing changes until all of
   them accept it in Depto. A redirected payment additionally requires confirmation by the sender.
   Each payment is for its own exact amount, even when two have the same recipient.
-  `agreementStatus` and `overlapsOpenAgreement` reflect the proposals visible to the caller.
+  Every required signer sees `agreementStatus` for an open agreement matching the exact current
+  route. It is `awaiting_agreement` until everyone accepts and `awaiting_payment` while a unanimously
+  accepted redirect awaits the payer's confirmation. Stale or unmatched terms give `null`.
+  Only the payer can propose a redirect. Any signer can propose an offset.
+  `overlapsOpenAgreement` warns a potential proposer when another open agreement reserves a
+  required expense. Callers outside the route see `null` and `false` respectively, even when an
+  agreement exists.
 - `directAfterSuggestions` is what people would still pay each other if every suggestion were applied.
 - `excluded` are debts involving someone who cannot take part. As on the web, these debts suspend
   all suggestions. Other obligations are listed unchanged under `directAfterSuggestions`.

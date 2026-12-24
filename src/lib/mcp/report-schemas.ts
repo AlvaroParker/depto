@@ -85,11 +85,11 @@ const SettlementRouteSchema = z.object({
 		.enum(["awaiting_agreement", "awaiting_payment"])
 		.nullable()
 		.describe(
-			"Si la ruta ya se propuso: awaiting_agreement espera respuestas; awaiting_payment espera que quien paga confirme en Depto una transferencia que quizás ya hizo.",
+			"Solo los participantes de esta ruta ven el estado del acuerdo vigente. awaiting_agreement indica que faltan respuestas. awaiting_payment indica que quien paga aún debe confirmar una transferencia que quizás ya hizo. Sin acuerdo visible, devuelve null.",
 		),
 	overlapsOpenAgreement: z
 		.boolean()
-		.describe("Otro acuerdo en curso usa estos gastos. Vuelve a consultar cuando se resuelva."),
+		.describe("Avisa a quien puede proponer la ruta si otro acuerdo en curso usa estos gastos."),
 	obligations: z
 		.array(
 			DebtSchema.extend({
@@ -122,7 +122,9 @@ export const SettlementPlanSchema = z.object({
 				paymentMinor: money.nullable().describe("null si no se mueve dinero."),
 				involvesCaller: z
 					.boolean()
-					.describe("Solo quienes participan pueden proponerla o aceptarla en Depto."),
+					.describe(
+						"Indica si la ruta requiere tu consentimiento. Solo quien paga puede proponer y confirmar un pago redirigido.",
+					),
 				unusedTransferNotice: z
 					.string()
 					.nullable()

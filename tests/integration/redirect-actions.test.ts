@@ -202,9 +202,21 @@ describe("redirect actions", () => {
 			token: choices[1].token!,
 			idempotencyKey: crypto.randomUUID(),
 		});
+		// The web plan links only the matching proposal. The other path stays payer-only.
+		for (const actor of [middle, recipient]) {
+			const offers = await paths(actor);
+			expect(offers.filter((p) => p.agreementId)).toMatchObject([
+				{ agreementId: id, amountMinor: choices[1].amountMinor },
+			]);
+			expect(offers.some((p) => p.token || p.blocked)).toBe(false);
+		}
 		await agree(middle, id);
 		await agree(recipient, id);
-		expect((await paths()).some((p) => p.token)).toBe(false);
+		for (const actor of people) {
+			const offers = await paths(actor);
+			expect(offers.some((p) => p.token)).toBe(false);
+			expect(offers.find((p) => p.agreementId === id)?.amountMinor).toBe(choices[1].amountMinor);
+		}
 		expect(
 			(await resolve(id, { resolution: "applied", paidOn, token: (await review(id)).token })).kind,
 		).toBe("saved");

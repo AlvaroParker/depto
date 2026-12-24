@@ -505,17 +505,60 @@ describe("MCP payment previews, settlement plans and statements", () => {
 		]);
 		expect(await stored()).toEqual(before);
 
-		const proposal = await propose("redirect");
-		const raw = JSON.stringify(await call(client, "get_settlement_plan"));
-		expect(raw).not.toContain(proposal.termsToken);
-		expect(raw).not.toContain(proposal.id);
-		expect(raw).not.toMatch(/token|s1\.|version|object/i);
-		const after = await plan(client);
-		expect(
-			after.suggestions.find(({ kind }) => kind === "payment")!.routes[0].agreementStatus,
-		).toBe("awaiting_agreement");
 		// A proposal changes no debt.
-		expect(after.obligations).toEqual(found.obligations);
+		await propose("redirect");
+		expect((await plan(client)).obligations).toEqual(found.obligations);
+	});
+
+	it("shows an exact redirect to every signer but keeps agreement details out of the report", async () => {
+		await triangle();
+		const bystander = member("vecina");
+		await insertTestUser(db, { id: bystander.userId, ...bystander });
+		const viewers = await Promise.all(
+			[ALVARO, CAMILA, TRINIDAD, bystander].map(async (actor) => ({
+				actor,
+				client: await connect(actor, ["settlements:read"]),
+			})),
+		);
+		const { id, termsToken } = await propose("redirect");
+		expect((await decideAgreement(bystander, id, "agree", db)).unwrap().kind).toBe("not_found");
+
+		async function checkReports(status: "awaiting_agreement" | "awaiting_payment" | null) {
+			const review = await getRedirectReview(ALVARO, id, db);
+			if (status === "awaiting_payment") expect(review).not.toBeNull();
+			for (const { actor, client } of viewers) {
+				const signer = actor !== bystander;
+				const result = await call(client, "get_settlement_plan");
+				const raw = JSON.stringify(result);
+				expect(raw).not.toMatch(/token|s1\.|version|object|requestHash|idempotencyKey/i);
+				expect(raw).not.toContain(id);
+				expect(raw).not.toContain(termsToken);
+				if (review) expect(raw).not.toContain(review.token);
+				const { suggestions } = z
+					.object({ plan: SettlementPlanSchema })
+					.parse(result.structuredContent).plan;
+				expect(
+					suggestions.find((s) => s.kind === "payment"),
+					actor.userId,
+				).toMatchObject({
+					involvesCaller: signer,
+					routes: [{ agreementStatus: signer ? status : null, overlapsOpenAgreement: false }],
+				});
+				// The offset shares expenses with the redirect, but has different terms.
+				expect(suggestions.find((s) => s.kind === "offset")).toMatchObject({
+					routes: [{ agreementStatus: null, overlapsOpenAgreement: signer && status !== null }],
+				});
+			}
+		}
+
+		await checkReports("awaiting_agreement");
+		for (const actor of [CAMILA, TRINIDAD])
+			expect((await decideAgreement(actor, id, "agree", db)).unwrap().kind).toBe("saved");
+		await checkReports("awaiting_payment");
+		// The old agreement still needs review, but no longer matches the current debts.
+		await pay(CAMILA, TRINIDAD, 500);
+		expect((await getRedirectReview(ALVARO, id, db))?.blocker).toBe("expense_changed");
+		await checkReports(null);
 	});
 
 	it("preserves debts involving a former member and pauses suggestions just like the web", async () => {
