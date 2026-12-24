@@ -101,7 +101,8 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	const server = new McpServer({ name: "gastos-compartidos", version: "2.4.0" });
-	const definitions: (Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] })[] = [];
+	type PublishedTool = Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] };
+	const definitions: (() => PublishedTool)[] = [];
 	function register<S extends z.ZodRawShape>(
 		name: string,
 		/** One scope, or a list when the tool requires all of them. */
@@ -135,15 +136,6 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		};
 		const inputSchema = options.strict ? z.strictObject(input) : z.object(input);
 		const outputSchema = z.object(output);
-		const wireOutputSchema = z.union([
-			outputSchema,
-			z.object({
-				code: z.string(),
-				message: z.string(),
-				issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
-				...options.errorDetails,
-			}),
-		]);
 		server.registerTool<typeof outputSchema, typeof inputSchema>(
 			name,
 			{ description, inputSchema, outputSchema, annotations, _meta },
@@ -165,23 +157,35 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		);
 		// SDK 1.x omits nonstandard top-level fields from tools/list. Publish the same
 		// schemas and policy here so ChatGPT sees securitySchemes as well as its _meta mirror.
-		definitions.push({
-			name,
-			description,
-			annotations,
-			_meta,
-			securitySchemes,
-			inputSchema: z.toJSONSchema(inputSchema, { io: "input" }) as Tool["inputSchema"],
-			outputSchema: {
-				...z.toJSONSchema(wireOutputSchema, {
-					override({ zodSchema, jsonSchema }) {
-						const additions = ledgerFields.get(zodSchema);
-						if (additions && jsonSchema.required)
-							jsonSchema.required = jsonSchema.required.filter((key) => !additions.includes(key));
-					},
+		// Each request gets its own server. Only tools/list needs the JSON schemas.
+		definitions.push(() => {
+			const wireOutputSchema = z.union([
+				outputSchema,
+				z.object({
+					code: z.string(),
+					message: z.string(),
+					issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+					...options.errorDetails,
 				}),
-				type: "object",
-			} as Tool["outputSchema"],
+			]);
+			return {
+				name,
+				description,
+				annotations,
+				_meta,
+				securitySchemes,
+				inputSchema: z.toJSONSchema(inputSchema, { io: "input" }) as Tool["inputSchema"],
+				outputSchema: {
+					...z.toJSONSchema(wireOutputSchema, {
+						override({ zodSchema, jsonSchema }) {
+							const additions = ledgerFields.get(zodSchema);
+							if (additions && jsonSchema.required)
+								jsonSchema.required = jsonSchema.required.filter((key) => !additions.includes(key));
+						},
+					}),
+					type: "object",
+				} as Tool["outputSchema"],
+			};
 		});
 	}
 	const expenseId = z.string().min(1).describe("ID obtenido al listar o crear gastos.");
@@ -722,6 +726,8 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 			},
 		},
 	);
-	server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: definitions }));
+	server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+		tools: definitions.map((describe) => describe()),
+	}));
 	return server;
 }
