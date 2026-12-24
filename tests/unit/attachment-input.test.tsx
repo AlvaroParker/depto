@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	createEvent,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { useState } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttachmentInput } from "@/components/ui/attachment-input";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
@@ -42,6 +51,20 @@ describe("attachment input", () => {
 		cleanup();
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
+	});
+
+	it("waits for the change handler before offering the file picker", () => {
+		const container = document.createElement("div");
+		container.innerHTML = renderToString(<StatefulInput />);
+		const choose = within(container).getByRole("button", { name: "Elegir archivo" });
+		expect(choose).toBeDisabled();
+		expect(container.querySelector('input[type="file"]')).toBeNull();
+		document.body.appendChild(container);
+		render(<StatefulInput />, { container, hydrate: true });
+		expect(choose).toBeEnabled();
+		const file = new File(["receipt"], "boleta.pdf", { type: "application/pdf" });
+		fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+		expect(screen.getByText("Archivo seleccionado: boleta.pdf")).toBeVisible();
 	});
 
 	it("reads an image on demand and gives it a filename matching its type", async () => {

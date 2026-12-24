@@ -251,6 +251,9 @@ test("confirms replacing or removing the file, and saves it apart from the form"
 	// The review page links straight to the file, and focus lands on a button people can see.
 	await page.getByRole("link", { name: "editar el borrador" }).click();
 	await expect(page.getByRole("button", { name: "Elegir archivo" })).toBeFocused();
+	// A direct visit to the receipt fragment starts with server-rendered controls.
+	await page.reload();
+	await expect(page.getByRole("button", { name: "Elegir archivo" })).toBeFocused();
 	await page.getByLabel("Descripción (opcional)").fill("Sin guardar");
 	await page.locator('input[type="file"]').setInputFiles(receipt);
 	await expect(page.getByText("Guardamos «boleta.pdf». Los demás cambios siguen")).toBeVisible();

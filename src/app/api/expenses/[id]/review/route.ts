@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeHouseholdMember } from "@/lib/api/authorization";
 import {
+	agreedExpenseResponse,
 	databaseErrorResponse,
 	settlementLinkedResponse,
 	unsupportedPaymentCurrencyResponse,
@@ -83,6 +84,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 			);
 		case "forbidden":
 			return NextResponse.json({ message: OPEN_SPLIT_FORBIDDEN }, { status: 403 });
+		case "departure_agreed":
+			return agreedExpenseResponse();
 		case "itemization_required":
 			return NextResponse.json(
 				{ message: "Modifica las líneas del recibo para cambiar sus partes." },

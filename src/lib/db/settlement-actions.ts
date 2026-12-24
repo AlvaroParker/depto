@@ -4,11 +4,11 @@ import { z } from "zod";
 import type { MemberActor } from "@/lib/types/actor";
 import { createId } from "@/lib/util/ids";
 import { getDatabase } from "./bindings";
-import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
-import { activeParticipantIdSql } from "./membership-sql";
+import { ledgerActorBatch, isExpenseActorForbidden } from "./expense-history";
+import { actorParticipantIdSql } from "./membership-sql";
 import { safeDbCall, type DbError } from "./safe-db-call";
 import { getSettlementSimulation } from "./settlement-simulation";
-import { findAgreement, openAgreementExpenses } from "./settlements";
+import { type Agreement, findAgreement, openAgreementExpenses } from "./settlements";
 
 const proposalFields = { token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), idempotencyKey: z.uuid() };
 export const ProposalInput = z.discriminatedUnion("kind", [
@@ -46,7 +46,7 @@ async function replay(db: D1Database, actor: MemberActor, input: Proposal) {
 			`SELECT id, CASE WHEN EXISTS (SELECT 1 FROM settlement_redirects d WHERE d.settlement_id=settlements.id)
 				THEN 'redirect' ELSE kind END AS kind,reverses_id,request_hash FROM settlements
 		WHERE household_id=?1 AND proposed_by=?2 AND idempotency_key=?3
-		  AND proposed_by=(${activeParticipantIdSql("?1", "?4")})`,
+		  AND proposed_by=(${actorParticipantIdSql(actor, "?1", "?4")})`,
 		)
 		.bind(actor.householdId, actor.participantId, input.idempotencyKey, actor.userId)
 		.first<{ id: string; kind: string; reverses_id: string | null; request_hash: string }>();
@@ -65,6 +65,7 @@ export function proposeAgreement(
 	db = getDatabase(),
 ): Promise<AgreementResult> {
 	return safeDbCall<Outcome>(async () => {
+		if (actor.former && input.kind !== "reversal") return { kind: "not_found" };
 		const previous = await replay(db, actor, input);
 		if (previous) return previous;
 		const id = createId();
@@ -107,6 +108,22 @@ export function proposeAgreement(
 						.bind(id, actor.participantId, recipient),
 				);
 			}
+		} else if (actor.former) {
+			// The original ID identifies the exact signed terms. Read the signers,
+			// never the other people's purchase details or past payment.
+			const rows = await db
+				.prepare(
+					`SELECT m.id, m.joined_at AS joinedAt
+				FROM settlements a JOIN settlement_participants me ON me.settlement_id=a.id
+				JOIN settlement_participants p ON p.settlement_id=a.id JOIN participants m ON m.id=p.participant_id
+				WHERE a.household_id=?1 AND a.id=?2 AND me.participant_id=?3
+				AND me.participant_id=(${actorParticipantIdSql(actor, "?1", "?4")})
+				AND a.kind='offset' AND a.applied_at IS NOT NULL AND a.reversed_at IS NULL`,
+				)
+				.bind(actor.householdId, input.reversesId, actor.participantId, actor.userId)
+				.all<{ id: string; joinedAt: string | null }>();
+			if (!rows.results.length) return { kind: "not_found" };
+			for (const person of rows.results) participants.set(person.id, person.joinedAt);
 		} else {
 			const original = (await findAgreement(actor, input.reversesId, db)).unwrap();
 			if (!original) return { kind: "not_found" };
@@ -151,7 +168,7 @@ export function proposeAgreement(
 		);
 		// Proposing includes only the proposer's explicit acceptance. Every cycle has at least two people.
 		try {
-			await expenseActorBatch(db, actor.householdId, actor.userId, at, statements);
+			await ledgerActorBatch(db, actor, at, statements);
 			return saved(id);
 		} catch (error) {
 			return (await replay(db, actor, input)) ?? failure(error);
@@ -176,7 +193,32 @@ export function decideAgreement(
 	db = getDatabase(),
 ): Promise<AgreementResult> {
 	return safeDbCall<Outcome>(async () => {
-		const read = async () => (await findAgreement(actor, id, db)).unwrap()?.agreement;
+		const read = async () =>
+			actor.former
+				? db
+						.prepare(
+							`SELECT a.kind, a.proposed_by AS proposedBy, a.applied_at AS appliedAt,
+				  a.closed_at AS closedAt,a.closed_by AS closedBy,a.close_reason AS closeReason,
+				  me.agreed_at AS agreedAt,NULL AS approvedAt
+				FROM settlements a JOIN settlement_participants me ON me.settlement_id=a.id
+				WHERE a.household_id=?1 AND a.id=?2 AND a.kind='reversal' AND me.participant_id=?3
+				AND me.participant_id=(${actorParticipantIdSql(actor, "?1", "?4")})`,
+						)
+						.bind(actor.householdId, id, actor.participantId, actor.userId)
+						.first<
+							Pick<
+								Agreement,
+								| "kind"
+								| "proposedBy"
+								| "appliedAt"
+								| "closedAt"
+								| "closedBy"
+								| "closeReason"
+								| "agreedAt"
+								| "approvedAt"
+							>
+						>()
+				: (await findAgreement(actor, id, db)).unwrap()?.agreement;
 		const current = await read();
 		if (!current) return { kind: "not_found" };
 		const reason =
@@ -215,13 +257,7 @@ export function decideAgreement(
 							.bind(at, actor.participantId, reason, id),
 					];
 		try {
-			const [decisionResult] = await expenseActorBatch(
-				db,
-				actor.householdId,
-				actor.userId,
-				at,
-				statements,
-			);
+			const [decisionResult] = await ledgerActorBatch(db, actor, at, statements);
 			if (decisionResult.meta.changes) return saved(id);
 		} catch (error) {
 			return failure(error);

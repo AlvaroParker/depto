@@ -2,7 +2,7 @@ import "server-only";
 
 import type { MemberActor } from "@/lib/types/actor";
 import { getDatabase } from "./bindings";
-import { activeParticipantIdSql, activeMembershipSql } from "./membership-sql";
+import { activeParticipantIdSql, activeMembershipSql, formerMembershipSql } from "./membership-sql";
 import { participantNamesStatement, participantRoster } from "./participants";
 import { safeDbCall } from "./safe-db-call";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
@@ -49,6 +49,7 @@ export interface AgreementParticipant {
 	agreedAt: string | null;
 	joinedAt: string | null;
 	active: number;
+	canReverse: number;
 }
 
 // A payment changes the whole expense version. Reserve it only while a proposal
@@ -108,7 +109,8 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 			db
 				.prepare(
 					`SELECT sp.participant_id AS participantId, sp.agreed_at AS agreedAt,
-					p.joined_at AS joinedAt, (${activeMembershipSql("p")}) AS active
+					p.joined_at AS joinedAt, (${activeMembershipSql("p")}) AS active,
+					((${activeMembershipSql("p")}) OR (${formerMembershipSql("p")})) AS canReverse
 				FROM settlement_participants sp JOIN participants p ON p.id=sp.participant_id
 				WHERE sp.settlement_id IN (SELECT a.id ${visible} AND a.id=?4) ORDER BY sp.participant_id`,
 				)
@@ -138,7 +140,7 @@ export function findAgreement(actor: MemberActor, id: string, db = getDatabase()
 			!agreement.reversedAt &&
 			!agreement.reversalId &&
 			!terms.some((line) => line.reserved) &&
-			signers.every((p) => p.active)
+			signers.every((p) => p.canReverse)
 				? await sha256Base64Url(
 						JSON.stringify([
 							"reversal",

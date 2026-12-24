@@ -100,6 +100,7 @@ import { formatMoney } from "@/lib/util/format";
 import type { BulkPaymentPreview, BulkPaymentResponse } from "@/lib/types/bulk-payment";
 import type { PaymentProofStorageMetadata } from "@/lib/types/payment-proof";
 
+import { AGREED_EXPENSE_MESSAGE } from "@/lib/const/departures";
 import {
 	ExpenseHistoryQuery,
 	getExpenseHistory,
@@ -139,6 +140,7 @@ function writeError(
 function reimbursementError(kind: string) {
 	const messages: Record<string, string> = {
 		redirect_review_required: REDIRECT_REVIEW_REQUIRED.message,
+		departure_agreed: AGREED_EXPENSE_MESSAGE,
 		settlement_linked: SETTLEMENT_LINKED_MESSAGE,
 		unsupported_currency: UNSUPPORTED_PAYMENT_CURRENCY.message,
 		not_found: "No tienes una parte en ese gasto, o el gasto ya no existe.",
@@ -563,6 +565,7 @@ export async function updateExpenseTool(
 		if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 		if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 		if (result.val.kind === "forbidden") return mcpBusinessError(openSplitRestriction, "FORBIDDEN");
+		if (result.val.kind === "departure_agreed") return reimbursementError(result.val.kind);
 		if (result.val.kind !== "preview")
 			return mcpBusinessError("El cambio no está permitido.", result.val.kind.toUpperCase());
 		return mcpSuccess("Impacto del cambio propuesto.", {
@@ -579,6 +582,7 @@ export async function updateExpenseTool(
 		existing.val.version,
 	);
 	if (result.err) return writeError(result.val.cause, "se actualizó el gasto");
+	if (result.val.kind === "departure_agreed") return reimbursementError(result.val.kind);
 	if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 	if (result.val.kind === "unsupported_currency") return reimbursementError(result.val.kind);
 	if (result.val.kind === "not_found")
@@ -648,6 +652,7 @@ export async function deleteExpenseTool(
 		payments,
 	);
 	if (result.err) return writeError(result.val.cause, "se eliminó el gasto");
+	if (result.val.kind === "departure_agreed") return reimbursementError(result.val.kind);
 	if (result.val.kind === "settlement_linked") return reimbursementError(result.val.kind);
 	if (result.val.kind === "payment_choice_required")
 		return mcpBusinessError(

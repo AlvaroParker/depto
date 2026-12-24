@@ -69,7 +69,7 @@ async function* json(scope: FinancialExport["scope"], tables: FinancialExport["d
 		for (const [index, row] of rows.entries()) {
 			const record: Record<string, unknown> = { ...row };
 			if (name === "gastos" && row.detalle) record.detalle = receipt(row);
-			for (const key of ["antes", "despues"]) {
+			for (const key of ["antes", "despues", "contenido"]) {
 				if (typeof record[key] === "string") record[key] = JSON.parse(record[key]);
 			}
 			yield (index ? "," : "") + JSON.stringify(record);
@@ -117,6 +117,15 @@ ajuste, el dinero vuelve a quedar sin aplicar y conserva su fecha de pago.
 Para comparar con el informe de gastos, usa la fecha y categoría del primer gasto de
 la cadena para el envío y del último para la recepción. Para consultar cuándo se
 movió el dinero, usa fecha_pago.
+
+En salidas.csv figura el último día de quien dejó la casa, y en salida_historial.csv cada
+cambio de esa fecha. salida_cuentas.csv reúne las últimas cuentas (bill) y los ajustes
+(adjustment) propuestos, y salida_cuenta_partes.csv cuánto toma cada persona y cuándo aceptó.
+Una cuenta solo genera deudas si tiene fecha en aplicada. Busca su gasto_id en la columna
+id de gastos.csv. No sumes ambos montos. salida_estados.csv guarda cada estado
+final tal como se revisó ese día. No es un pago ni se actualiza, y puede diferir de los
+saldos de hoy. En la copia personal, las salidas de otras personas aparecen solo si
+comparten una cuenta contigo, sin su historial ni sus estados finales.
 
 En la copia personal se incluyen también los gastos en que antes participabas. Una
 cuota reemplazada por una corrección puede aparecer solo en el historial. Búscala

@@ -2,7 +2,7 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db/bindings";
 import { availableCreditSql } from "./payment-credit";
-import { activeParticipantIdSql } from "@/lib/db/membership-sql";
+import { actorParticipantIdSql } from "@/lib/db/membership-sql";
 import { participantRoster } from "@/lib/db/participants";
 import { CLP_CONFIRMATION_KEY, HAS_FOREIGN_ALLOCATION } from "@/lib/db/payment-currency";
 import { safeDbCall } from "@/lib/db/safe-db-call";
@@ -181,28 +181,43 @@ function clpRows<T>(rows: unknown[]): T[] {
 	});
 }
 
-/** A single read-only D1 snapshot, authorized for the caller's own membership.
- * Returns null if that membership is no longer available. */
-export function getMonthlyStatement(actor: MemberActor, month: string, db = getDatabase()) {
-	return safeDbCall(async () => {
-		StatementMonth.parse(month);
-		const { householdId, participantId, userId } = actor;
-		const [members, shares, transfers, allocations, offsets, changes] = await db.batch<unknown>([
-			db
-				.prepare(
-					`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
+/** Departure reviews check the stay and month in the same batch as these figures.
+ * Only a current admin may review a different member's departure. */
+export function prepareMonthlyStatement(
+	actor: MemberActor,
+	month: string,
+	db: D1Database,
+	participantId: string,
+) {
+	StatementMonth.parse(month);
+	const { householdId, userId } = actor;
+	const queries = [
+		db
+			.prepare(
+				`SELECT id, name, slug, sort_order AS sortOrder, user_id AS userId, active
 				FROM participants WHERE household_id = ?1
-				AND ?2 = (${activeParticipantIdSql("?1", "?3")}) ORDER BY sort_order, id`,
-				)
-				.bind(householdId, participantId, userId),
-			db.prepare(SHARES).bind(householdId, participantId, month),
-			db.prepare(PAYMENTS).bind(householdId, participantId),
-			db.prepare(ALLOCATIONS).bind(householdId, participantId),
-			db.prepare(OFFSETS).bind(householdId, participantId),
-			db.prepare(CHANGES).bind(householdId, participantId, month),
-		]);
+				AND ?2 = (${actorParticipantIdSql(actor, "?1", "?3")})
+				AND (?2 = ?4 ${actor.former ? "" : "OR EXISTS (SELECT 1 FROM participants me WHERE me.id = ?2 AND me.role = 'admin')"})
+				ORDER BY sort_order, id`,
+			)
+			.bind(householdId, actor.participantId, userId, participantId),
+		db.prepare(SHARES).bind(householdId, participantId, month),
+		db.prepare(PAYMENTS).bind(householdId, participantId),
+		db.prepare(ALLOCATIONS).bind(householdId, participantId),
+		db.prepare(OFFSETS).bind(householdId, participantId),
+		db.prepare(CHANGES).bind(householdId, participantId, month),
+	];
+	function assemble([
+		members,
+		shares,
+		transfers,
+		allocations,
+		offsets,
+		changes,
+	]: D1Result<unknown>[]) {
 		if (!members.results.length) return null;
 		const roster = participantRoster(members);
+		if (!roster.participants.has(participantId)) return null;
 		const people = Array.from(roster.participants, ([id, name]) => ({
 			id,
 			name,
@@ -246,5 +261,15 @@ export function getMonthlyStatement(actor: MemberActor, month: string, db = getD
 			),
 			changes: personalChanges(clpRows<HistoryRow>(localChanges)),
 		});
+	}
+	return { queries, assemble };
+}
+
+/** Ordinary monthly reports require an active membership, even for the departure month. */
+export function getMonthlyStatement(actor: MemberActor, month: string, db = getDatabase()) {
+	return safeDbCall(async () => {
+		if (actor.former) return null;
+		const statement = prepareMonthlyStatement(actor, month, db, actor.participantId);
+		return statement.assemble(await db.batch(statement.queries));
 	});
 }

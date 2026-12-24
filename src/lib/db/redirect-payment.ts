@@ -6,8 +6,8 @@ import type { MemberActor } from "@/lib/types/actor";
 import { TransferDateSchema } from "@/lib/types/reimbursement";
 import { createId } from "@/lib/util/ids";
 import { getDatabase } from "./bindings";
-import { expenseActorBatch, isExpenseActorForbidden } from "./expense-history";
-import { activeParticipantIdSql } from "./membership-sql";
+import { ledgerActorBatch, isExpenseActorForbidden } from "./expense-history";
+import { actorParticipantIdSql } from "./membership-sql";
 import { HAS_FOREIGN_ALLOCATION } from "./payment-currency";
 import { safeDbCall } from "./safe-db-call";
 import type { AgreementResult } from "./settlement-actions";
@@ -40,10 +40,10 @@ const matches = `(SELECT json_group_array(json_object(
 		ORDER BY r.created_at DESC,r.id
 	))`;
 const unused = unappliedAmountSql("?1", "?2", "d.recipient_id");
-const authorized = `FROM redirect_status d
+const authorized = (actor: MemberActor) => `FROM redirect_status d
 	JOIN settlements s ON s.id=d.settlement_id
 	JOIN settlement_lines l ON l.settlement_id=s.id AND l.step=1
-	WHERE s.household_id=?1 AND d.payer_id=?2 AND d.payer_id=(${activeParticipantIdSql("?1", "?3")})
+	WHERE s.household_id=?1 AND d.payer_id=?2 AND d.payer_id=(${actorParticipantIdSql(actor, "?1", "?3")})
 	AND s.id=?4 AND d.last_signature_at IS NOT NULL`;
 const context = (actor: MemberActor, id: string) => [
 	actor.householdId,
@@ -58,7 +58,7 @@ export async function getRedirectReview(actor: MemberActor, id: string, db = get
 		.prepare(
 			`SELECT s.request_hash AS terms,d.last_signature_at AS approvedAt,
 		(SELECT reason FROM settlement_blockers WHERE settlement_id=s.id LIMIT 1) AS blocker,
-		${matches} AS matches,${unused} AS unappliedMinor ${authorized} AND d.resolution IS NULL`,
+		${matches} AS matches,${unused} AS unappliedMinor ${authorized(actor)} AND d.resolution IS NULL`,
 		)
 		.bind(...context(actor, id))
 		.first<{
@@ -84,7 +84,7 @@ async function previous(actor: MemberActor, id: string, input: Decision, db: D1D
 		.prepare(
 			`SELECT d.resolution,d.reimbursement_id AS transferId,
 		(SELECT paid_on FROM reimbursements WHERE id=d.reimbursement_id) AS paidOn
-		${authorized} AND d.resolution IS NOT NULL`,
+		${authorized(actor)} AND d.resolution IS NOT NULL`,
 		)
 		.bind(...context(actor, id))
 		.first<{ resolution: string; transferId: string | null; paidOn: string | null }>();
@@ -114,6 +114,7 @@ export function resolveRedirect(
 		const statements: D1PreparedStatement[] = [];
 		let transferId: string | null = null;
 		if ("paidOn" in input) {
+			if (actor.former && input.resolution !== "unapplied") return { kind: "changed" } as const;
 			if (input.resolution !== (review.blocker ? "unapplied" : "applied"))
 				return { kind: "changed" } as const;
 			transferId = createId();
@@ -126,7 +127,7 @@ export function resolveRedirect(
 				(id,household_id,user_id,debtor_id,creditor_id,idempotency_key,request_hash,
 				 amount_minor,created_at,paid_on)
 				SELECT ?5,?1,?3,?2,d.recipient_id,' redirect:'||s.id,?6,l.amount_minor,?7,?8
-				${authorized} AND d.resolution IS NULL AND ${matches}=?9 AND ${unused}=?10`,
+				${authorized(actor)} AND d.resolution IS NULL AND ${matches}=?9 AND ${unused}=?10`,
 					)
 					.bind(
 						...context(actor, id),
@@ -152,7 +153,7 @@ export function resolveRedirect(
 				.bind(input.resolution, transferId, at, id),
 		);
 		try {
-			await expenseActorBatch(db, actor.householdId, actor.userId, at, statements);
+			await ledgerActorBatch(db, actor, at, statements);
 			return { kind: "saved", id, replayed: false } as const;
 		} catch (error) {
 			if (isExpenseActorForbidden(error)) return { kind: "forbidden" } as const;

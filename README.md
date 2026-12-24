@@ -178,7 +178,9 @@ antes de actualizar una instalación con datos.
 
 Una casa activa siempre conserva al menos una persona administradora. Si alguien sale de una casa,
 sus gastos y pagos anteriores se conservan, deja de aparecer en gastos nuevos y sus otras casas no
-cambian. Quien participa en varias casas elige con cuál trabajar en **Tus casas**.
+cambian. Desde **Tus casas** puede revisar, acordar y pagar [lo que le quedó
+pendiente](docs/departures.md), sin volver a ver el resto de la casa. Quien participa en varias casas
+elige ahí con cuál trabajar.
 
 Por defecto, las personas nuevas solo entran con una invitación a una casa existente. Para que alguien
 sin cuenta cree su propia casa, configura `vars.REGISTRATION_MODE`. Con `invite_only`, necesita un
@@ -203,6 +205,10 @@ otra moneda, la descarga se detiene para evitar que sus montos se sumen como pes
 En `transferencias.csv` puedes consultar los pagos y sus anulaciones. En `aplicaciones.csv` puedes
 seguir cada monto, incluido el que quedó a favor, se anuló o se archivó al eliminar un gasto.
 [Historial de pagos](docs/transfer-ledger.md)
+
+`salidas.csv` y las planillas que empiezan con `salida_` documentan quién dejó la casa, las últimas
+cuentas que se acordaron y los estados finales. No se suman a los saldos.
+[Salidas](docs/departures.md#en-la-exportación)
 
 `comprobantes.csv` conserva el historial de los archivos, incluidos los reemplazados. Solo las
 dos partes ven los comprobantes adjuntos directamente a su transferencia, incluso en la copia de

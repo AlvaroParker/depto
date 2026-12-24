@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { FormerHouseholds } from "@/components/departures/former-households";
 import { HouseholdChooser } from "@/components/households/household-chooser";
 import { requireAccountPage } from "@/lib/auth/page";
+import { listFormerHouseholds } from "@/lib/db/departures";
 import { safeLocalPath } from "@/lib/util/request";
 
 export const metadata: Metadata = { title: "Tus casas" };
@@ -12,6 +14,8 @@ interface HouseholdsPageProps {
 export default async function HouseholdsPage({ searchParams }: HouseholdsPageProps) {
 	const context = await requireAccountPage();
 	const next = safeLocalPath((await searchParams).next);
+	const former = await listFormerHouseholds(context.account.id);
+	if (former.err) throw new Error("Could not load former households.");
 	const memberships = context.kind === "no_household" ? [] : context.memberships;
 	const currentHouseholdId = context.kind === "household" ? context.membership.householdId : null;
 	return (
@@ -37,6 +41,7 @@ export default async function HouseholdsPage({ searchParams }: HouseholdsPagePro
 					memberships={memberships}
 					next={next}
 				/>
+				<FormerHouseholds households={former.val} />
 			</div>
 		</main>
 	);

@@ -615,7 +615,16 @@ async function claimInvitation(
 	// The claim, the membership, and any new account commit together or not at all.
 	// Check membership inside the claim so concurrent joins leave the second link unused.
 	const statements = [
-		...(account.insert ? [account.insert] : []),
+		// Joining again clears left_at, so a departure keeps when that access ended. It repeats a fact
+		// that is already true, so it does no harm if the invitation turns out not to be usable.
+		account.insert ??
+			database
+				.prepare(
+					`UPDATE departures AS d SET access_ended_at = p.left_at FROM participants p
+					 WHERE p.id = d.participant_id AND p.household_id = ? AND p.user_id = ?
+					   AND p.active = 0 AND p.joined_at = d.member_since`,
+				)
+				.bind(invitation.household_id, account.id),
 		database
 			.prepare(
 				`UPDATE household_invitations AS i SET accepted_at = ?, accepted_by_user_id = ?
@@ -643,7 +652,7 @@ async function claimInvitation(
 	const results = await database.batch(statements);
 	const membership = await readMembership(database, account.id, invitation.household_id);
 	if (!membership) return { kind: "invalid" };
-	const claimed = results[account.insert ? 1 : 0].meta.changes === 1;
+	const claimed = results[1].meta.changes === 1;
 	return { kind: claimed ? "joined" : "already_member", membership };
 }
 

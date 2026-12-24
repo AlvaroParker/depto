@@ -22,6 +22,7 @@ export function RedirectPayment({
 	review,
 	terms,
 	today,
+	formerParticipantId,
 }: {
 	id: string;
 	amountMinor: number;
@@ -29,11 +30,13 @@ export function RedirectPayment({
 	review: RedirectReview;
 	terms: Term[];
 	today: string;
+	formerParticipantId?: string;
 }) {
 	const [answer, setAnswer] = useState<(Answer & { token: string }) | null>(null);
 	const { dismiss, failure, pending, reset, send } = useAgreementRequest();
 	const money = formatMoney(amountMinor);
-	const stale = !!review.blocker;
+	const stale = !!review.blocker || !!formerParticipantId;
+	const former = formerParticipantId && `/former/${encodeURIComponent(formerParticipantId)}`;
 	const duplicate = review.matches.length > 0 || review.unappliedMinor > 0;
 	const reviewAnswer = (choice: Answer) => {
 		reset();
@@ -43,8 +46,12 @@ export function RedirectPayment({
 	const confirm = () => {
 		if (!answer) return;
 		send(
-			() => post(`/api/settlements/${encodeURIComponent(id)}/payment`, answer),
-			(saved) => ({ url: agreementUrl(saved), replace: true }),
+			() =>
+				post(
+					`${former ? `/api${former}/agreements` : "/api/settlements"}/${encodeURIComponent(id)}/payment`,
+					answer,
+				),
+			(saved) => ({ url: former || agreementUrl(saved), replace: true }),
 			() => setAnswer(null),
 		);
 	};
@@ -87,13 +94,19 @@ export function RedirectPayment({
 					<ul className="divide-pending/25 divide-y">
 						{review.matches.map((m) => (
 							<li key={m.id} className="grid justify-items-start gap-1 py-2">
-								<Link
-									className="text-accent-strong inline-flex min-h-11 items-center underline underline-offset-4"
-									prefetch={false}
-									href={`/transfers/${encodeURIComponent(m.id)}`}
-								>
-									Ver transferencia de {money} {dateLabel(m)}
-								</Link>
+								{former ? (
+									<span>
+										Transferencia de {money} {dateLabel(m)}
+									</span>
+								) : (
+									<Link
+										className="text-accent-strong inline-flex min-h-11 items-center underline underline-offset-4"
+										prefetch={false}
+										href={`/transfers/${encodeURIComponent(m.id)}`}
+									>
+										Ver transferencia de {money} {dateLabel(m)}
+									</Link>
+								)}
 								{m.canLink ? (
 									<Button
 										variant="secondary"

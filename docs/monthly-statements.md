@@ -103,7 +103,12 @@ para las personas afectadas. Hay que revisar los datos de origen antes de atribu
 `getMonthlyStatement(actor, "AAAA-MM", db?)` en `src/lib/db/monthly-statement.ts` usa una sola
 lectura por lotes de D1. Recibe el `MemberActor` autenticado y comprueba cuenta, casa y participante
 activo en ese mismo lote. Devuelve `Ok(null)` si ya no hay acceso. Conserva a las contrapartes que
-salieron. No habilita acceso de exintegrantes, permisos de exportación ni herramientas MCP.
+salieron. Quien dejó la casa no puede consultar el informe mensual ni exportar datos.
+
+Al revisar un [estado final](departures.md), `prepareMonthlyStatement` calcula los saldos del mes
+de salida (el mes actual si la salida es futura) en el mismo lote que las cuentas pendientes y la
+verificación de acceso. Solo la persona que sale, incluso después de salir, o quien administra la
+casa puede revisar ese estado. La copia guarda los totales del mes en ambos sentidos.
 
 `MonthlyStatement` en `src/lib/util/monthly-statement.ts` identifica la base `current_restated`,
 la casa y el participante. `owed` y `due` son las dos direcciones. Si `amountMinor` es nulo, usa

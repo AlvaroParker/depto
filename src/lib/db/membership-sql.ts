@@ -21,6 +21,35 @@ export function activeParticipantIdSql(
 		  ${requireAdmin ? "AND actor.role = 'admin'" : ""}`;
 }
 
+/**
+ * Resolves a participant whose access to the household ended, because they left or because it
+ * closed. It is the exact opposite of an active membership for an enabled account, so nobody can
+ * act through both at once. It never grants household access: only the few operations that settle
+ * the person's own remaining obligations use it.
+ */
+function formerParticipantIdSql(householdParam: string, userParam: string): string {
+	return `SELECT actor.id FROM participants actor
+		WHERE actor.household_id = ${householdParam} AND actor.user_id = ${userParam}
+		  AND ${formerMembershipSql("actor")}`;
+}
+
+export function formerMembershipSql(alias: string): string {
+	return `EXISTS (SELECT 1 FROM app_users fu WHERE fu.id = ${alias}.user_id AND fu.disabled_at IS NULL)
+		AND (${alias}.active = 0
+		  OR EXISTS (SELECT 1 FROM households fh WHERE fh.id = ${alias}.household_id AND fh.archived_at IS NOT NULL))`;
+}
+
+/** Resolves the participant that the actor is allowed to act as: a current or a former member. */
+export function actorParticipantIdSql(
+	actor: { former?: true },
+	householdParam: string,
+	userParam: string,
+): string {
+	return actor.former
+		? formerParticipantIdSql(householdParam, userParam)
+		: activeParticipantIdSql(householdParam, userParam);
+}
+
 export function activeAdminSql(householdParam: string, userParam: string): string {
 	return `EXISTS (${activeParticipantIdSql(householdParam, userParam, true)})`;
 }

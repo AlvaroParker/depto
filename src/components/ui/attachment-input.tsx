@@ -3,6 +3,7 @@
 import { ClipboardPaste, FileUp, LoaderCircle, X } from "lucide-react";
 import { type ClipboardEvent, useCallback, useLayoutEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/components/ui/use-hydrated";
 
 interface AttachmentInputProps {
 	accept: readonly string[];
@@ -27,7 +28,7 @@ const imageExtensions: Record<string, string> = {
 export function AttachmentInput({
 	accept,
 	chooseLabel = "Elegir archivo",
-	disabled = false,
+	disabled: busy = false,
 	file,
 	hint,
 	id,
@@ -37,6 +38,8 @@ export function AttachmentInput({
 	onReadingChange,
 }: AttachmentInputProps) {
 	const generatedId = useId();
+	const hydrated = useHydrated();
+	const disabled = !hydrated || busy;
 	const inputId = id ?? generatedId;
 	const input = useRef<HTMLInputElement>(null);
 	const request = useRef<AbortController | null>(null);
@@ -108,22 +111,24 @@ export function AttachmentInput({
 	return (
 		<fieldset className="grid min-w-0 gap-2" onPaste={paste}>
 			<legend className="text-ink mb-2 text-sm font-medium">{label}</legend>
-			<input
-				accept={accept.join(",")}
-				aria-hidden="true"
-				aria-label={label}
-				className="sr-only"
-				disabled={disabled || reading}
-				id={inputId}
-				onChange={(event) => {
-					const selected = event.target.files?.[0];
-					event.target.value = "";
-					if (selected) select(selected);
-				}}
-				ref={input}
-				tabIndex={-1}
-				type="file"
-			/>
+			{hydrated && (
+				<input
+					accept={accept.join(",")}
+					aria-hidden="true"
+					aria-label={label}
+					className="sr-only"
+					disabled={disabled || reading}
+					id={inputId}
+					onChange={(event) => {
+						const selected = event.target.files?.[0];
+						event.target.value = "";
+						if (selected) select(selected);
+					}}
+					ref={input}
+					tabIndex={-1}
+					type="file"
+				/>
+			)}
 			<div className="flex flex-wrap gap-2">
 				<Button
 					aria-busy={disabled}

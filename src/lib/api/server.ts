@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
 import type { ActorAuthenticationResult } from "@/lib/auth/actor";
 import { UNSUPPORTED_PAYMENT_CURRENCY } from "@/lib/const/currencies";
+import { AGREED_EXPENSE_MESSAGE } from "@/lib/const/departures";
 import { SETTLEMENT_LINKED_MESSAGE } from "@/lib/const/settlements";
 import {
 	SHARE_CHANGED_CODE,
@@ -113,6 +114,14 @@ export function shareChangedResponse() {
 	return NextResponse.json(
 		{ code: SHARE_CHANGED_CODE, message: SHARE_CHANGED_MESSAGE },
 		{ status: 409 },
+	);
+}
+
+/** The change would rewrite an amount, a day, or a part that people agreed to when someone left. */
+export function agreedExpenseResponse() {
+	return NextResponse.json(
+		{ code: "DEPARTURE_AGREED", message: AGREED_EXPENSE_MESSAGE },
+		{ status: 409, headers: { "Cache-Control": "private, no-store" } },
 	);
 }
 

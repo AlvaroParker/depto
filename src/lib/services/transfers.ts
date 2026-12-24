@@ -206,7 +206,14 @@ export async function recordActorTransfer(
 	const replay = async (): Promise<Result<TransferRecordOutcome, TransferServiceError> | null> => {
 		let existing: Awaited<ReturnType<typeof lookupReimbursement>>;
 		try {
-			existing = await lookupReimbursement(actor.householdId, actor.userId, input, requestHash);
+			existing = await lookupReimbursement(
+				actor.householdId,
+				actor.userId,
+				input,
+				requestHash,
+				getDatabase(),
+				actor.former,
+			);
 		} catch {
 			return Err({ kind: "database_error" });
 		}
