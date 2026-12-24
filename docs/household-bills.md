@@ -40,6 +40,36 @@ El pago al proveedor, lo reembolsado con transferencias, lo descontado por
 cambia después de preparar el gasto, la cuenta, el borrador y la propuesta avisan que los montos
 difieren. Nada se corrige solo.
 
+## Avisos de boletas
+
+En **Casa → Cuentas del mes → Avisos por revisar** aparecen los avisos de las aplicaciones
+conectadas, incluso si no indican el mes o todavía no hay una regla. Se muestran los 20 pendientes
+más antiguos. Al resolverlos aparecen los siguientes. Cada aviso identifica la aplicación, la
+persona que la conectó y la hora de recepción en Santiago. El proveedor, la referencia y los
+datos de la boleta son información enviada por esa aplicación. Compruébalos antes de guardar.
+
+1. Confirma o cambia el mes de facturación. El vencimiento puede caer en otro mes.
+2. Elige la cuenta. Si hay varias del mismo proveedor, compara el nombre, el número de cliente,
+   el monto y el vencimiento. Ninguna se selecciona automáticamente. Si falta una regla, deja el
+   aviso pendiente hasta que alguien que administra la casa la cree.
+3. Usa **Guardar boleta** para aplicar el monto y el vencimiento informado. Si falta la fecha se
+   conserva la actual. Para reemplazar una boleta guardada debes marcar la confirmación. El archivo
+   adjunto se conserva. El detalle indica de dónde vino el último aviso usado y quién lo revisó.
+   **Descartar aviso** pide confirmación y lo retira de la lista de toda la casa.
+
+Si ya se aplicó una versión de la misma boleta, la revisión muestra la última cuenta y el mes
+elegidos, aunque se haya descartado una corrección posterior. Para guardar en otra cuenta o mes
+debes confirmar que la boleta anterior quedará en su lugar y podría quedar duplicada. Si el
+destino también tiene una boleta, confirma por separado que quieres reemplazarla.
+
+Ni el envío ni la revisión crean gastos, cambian divisiones o saldos, pagan al proveedor o
+registran reembolsos. Una corrección necesita su propia revisión, incluso después de descartar
+el aviso original. No se descargan archivos ni se abren enlaces enviados por la aplicación.
+
+Después de guardar la boleta, alguien elige cómo [llevarla a un gasto](#de-la-cuenta-al-gasto). Si la
+cuenta ya tenía un gasto, un borrador o una propuesta en una salida, no cambian. La revisión lo
+advierte antes de guardar.
+
 ## Contrato para otras funciones
 
 Después de autorizar la casa, usa `listHouseholdBills(householdId, month, db)` en
@@ -112,6 +142,39 @@ haya cancelado la salida. Corregir la boleta después del acuerdo no modifica el
 El enlace de descarga identifica una versión de la cuenta. Si se modifica o se cambia de casa,
 hay que abrir la cuenta otra vez para obtener el enlace vigente.
 
+### Usar los avisos
+
+- Usa `record_bill_observation` según el [contrato MCP](../specs/002-mcp-expense-integration/contracts/mcp-tools.md).
+  El identificador estable corresponde a una boleta del origen. No uses un UUID nuevo por intento
+  ni reutilices la clave para el mes siguiente. D1 guarda su hash y distingue casa, usuario y
+  cliente OAuth. Una nueva autorización del mismo cliente conserva esa identidad. Cada revisión
+  del origen conserva su propia conexión (`grant_id`), fecha de recepción y valores.
+  Conexiones independientes pueden informar la misma boleta. No combines avisos de dos orígenes
+  solo por proveedor, fecha y monto.
+- `listBillObservations(actor, month, db)` devuelve los pendientes de la casa y el último aviso
+  aplicado por cuenta del mes. La vista `pending_bill_observations` solo incluye la versión más
+  reciente de cada origen si sigue sin revisar. Consulta siempre con el filtro de casa. Los nombres
+  del remitente y de quien revisó el aviso provienen de sus participantes en esa casa, incluso
+  después de salir. En cada pendiente, `previous` indica la última aplicación del mismo origen
+  con el nombre guardado en la copia de la regla, o vale `null` si todavía no se aplicó.
+  `PATCH /api/household-bills/observations` requiere sesión y acepta `observationId` y
+  `action: "dismiss"`, o `action: "apply"` con `month`, `ruleId`, `revision` y `replaceInvoice`.
+  Para cambiar de mes o regla, envía en `acknowledgePrevious` el par `{ month, ruleId }` anterior
+  tras la confirmación. Si falta o no coincide, la operación devuelve 409 sin modificar las cuentas.
+  Si alguien ya resolvió el aviso, llegó una corrección o cambió la cuenta, vuelve a leer tras
+  el 409. La vinculación y la actualización del mes se guardan en la misma transacción.
+- Aceptar un aviso es una acción más sobre la cuenta. Si es la primera, guarda la copia de la
+  división. Si ya había un gasto, un borrador o una propuesta en una salida, la cuenta los conserva.
+- Para recordatorios y proyecciones usa `listHouseholdBills`. Un aviso pendiente,
+  descartado o reemplazado no cuenta como gasto, compromiso adicional, vencimiento o pago.
+  Al aceptar uno, el monto ya está incluido en `actualAmountMinor`.
+- Para consultar el historial separa los avisos de los movimientos financieros. Filtra
+  `bill_observations` por casa, identifica las versiones por `id` y conserva la distinción entre
+  `suggested_period` y el par confirmado `(period, rule_key)`. Una revisión sin ese par indica
+  descarte. Sin revisión y con una versión posterior, el aviso quedó reemplazado.
+  `bill_revision` identifica el momento de aplicación, aunque después se edite la cuenta.
+  Omite hashes, IDs de conexión, credenciales y referencias privadas de los informes.
+
 ## En la exportación
 
 | Archivo             | Contenido                                                                            |
@@ -123,12 +186,13 @@ hay que abrir la cuenta otra vez para obtener el enlace vigente.
 
 La copia personal incluye las cuentas a cargo de la persona y las de gastos o salidas que comparte. No
 se exportan borradores, claves de R2, ni el número de cliente y el enlace de pago que guarda cada mes.
+Los avisos tampoco se exportan. Al aceptar uno, su monto y su vencimiento quedan en `cuentas`.
 
 ## Límites de acceso y despliegue
 
 Las rutas de `/api/household-bills` usan la sesión de la casa elegida. Solo administradores pueden
 escribir `/rules` y las herramientas anteriores no pueden sobrescribir reglas administradas desde
-Casa. No se amplían permisos de conectores. Los archivos viven en el bucket privado `RECEIPTS`
+Casa. Los archivos viven en el bucket privado `RECEIPTS`
 bajo claves propias. Para leerlos usa `/invoice` con la sesión vigente. No publiques claves de R2,
 referencias de cliente ni enlaces de pago en avisos o informes sin comprobar el acceso.
 
@@ -146,3 +210,10 @@ comprueba si cambió el monto de la boleta. Antes de corregir un vínculo, revis
 Si se interrumpe una carga y no se conoce el resultado, vuelve a abrir la cuenta. El archivo
 puede quedar guardado aunque la aplicación haya recibido un error. Se conserva la carga ante la
 duda porque la base de datos todavía puede completar la escritura.
+
+Luego aplica `0036_bill_observations.sql`. Solo agrega la tabla, los índices y la vista. El Worker
+anterior puede seguir usando las cuentas y los permisos anteriores. Publica la nueva versión en
+todo el tráfico antes de registrar clientes con `bills:observe`. Para habilitar los avisos registra
+un cliente con ese permiso explícito y autoriza la casa en el navegador. Los clientes y permisos
+anteriores no cambian al actualizar o renovar tokens. Si vuelves al Worker anterior, conserva la
+migración. Ese Worker no admite los clientes ni las autorizaciones con el permiso nuevo.

@@ -11,6 +11,7 @@ import type { OAuthGrantSummary } from "@/lib/types/oauth";
 const scopeLabels: Record<string, string> = {
 	"drafts:read": "Lectura de borradores",
 	"drafts:write": "Cambios en borradores",
+	"bills:observe": "Envío de avisos de boletas para revisión",
 	"expenses:read": "Lectura de gastos",
 	"expenses:write": "Cambios en gastos",
 	"reimbursements:write": "Cambios en reembolsos",

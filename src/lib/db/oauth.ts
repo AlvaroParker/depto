@@ -11,7 +11,7 @@ import type {
 } from "@/lib/types/oauth";
 import { createId } from "@/lib/util/ids";
 import { parseOAuthScopes, serializeOAuthScopes } from "@/lib/oauth/validation";
-import { OAUTH_SCOPES } from "@/lib/oauth/constants";
+import { DEFAULT_CLIENT_SCOPES } from "@/lib/oauth/constants";
 import { isHouseholdRole } from "@/lib/const/roles";
 import { activeMembershipSql } from "@/lib/db/membership-sql";
 
@@ -185,7 +185,7 @@ export async function createOAuthClient(
 				input.clientSecretHash,
 				timestamp,
 				timestamp,
-				serializeOAuthScopes(input.scopes ?? OAUTH_SCOPES),
+				serializeOAuthScopes(input.scopes ?? DEFAULT_CLIENT_SCOPES),
 			)
 			.run();
 		return {
@@ -197,7 +197,7 @@ export async function createOAuthClient(
 			name: input.name,
 			redirectUris: input.redirectUris,
 			responseTypes: input.responseTypes,
-			scopes: [...(input.scopes ?? OAUTH_SCOPES)],
+			scopes: [...(input.scopes ?? DEFAULT_CLIENT_SCOPES)],
 			revokedAt: null,
 			tokenEndpointAuthMethod: input.tokenEndpointAuthMethod,
 		};

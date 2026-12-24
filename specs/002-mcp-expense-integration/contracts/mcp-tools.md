@@ -1,5 +1,42 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.4.0
+
+Apply `0035_household_bills.sql` and `0036_bill_observations.sql` before the new Worker.
+Discovery now lists 37 tools. Existing clients and grants retain their permissions. To opt in,
+register a client explicitly requesting `bills:observe`, request that scope at authorization
+and obtain consent for one household. A refresh cannot add this scope.
+
+### `record_bill_observation`
+
+Requires only `bills:observe`. This is an idempotent, non-destructive write. It queues an
+unverified invoice for a person in Casa to review. It cannot query bills or expenses, set a
+rule, attach a file, fetch a URL, record a payment or change a reimbursement.
+
+```json
+{
+	"idempotencyKey": "water:invoice-0042",
+	"version": 1,
+	"providerName": "Aguas del Valle",
+	"reference": "Boleta 0042",
+	"month": "2026-12",
+	"amountMinor": 22410,
+	"dueDate": "2027-01-04"
+}
+```
+
+Required fields are a stable per-invoice source key (1–180 characters), provider name
+(1–120 characters) and nonnegative integer CLP amount. Optional fields are a plain text
+reference (1–120 characters), suggested billing month (`YYYY-MM`), due date (`YYYY-MM-DD`)
+and positive integer version (defaults to 1). Omit unknown fields. Do not send credentials,
+URLs or files. The server derives the household, account, client and grant.
+
+Success returns only `{observationId, version, replayed}`. Reuse the same key and version on
+retry, even after reconnecting the same client. A correction sends the full replacement with
+the same key and the next consecutive version. Changed data at an existing version or a gap
+returns `OBSERVATION_CONFLICT`. Replaying a prior version returns its original receipt without
+reopening it or disclosing the review. See [review semantics](../../../docs/household-bills.md).
+
 ## Upgrade to 2.3.0
 
 Apply D1 migration `0030` before deploying the Worker. Refresh cached 2.2.0 tool definitions to

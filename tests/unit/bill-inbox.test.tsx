@@ -56,7 +56,7 @@ function inbox(bills = [bill]): BillInbox {
 	};
 }
 
-const props = { today: "2026-12-23", viewerId: "camila-1", settings: null };
+const props = { today: "2026-12-23", viewerId: "camila-1", settings: null, observations: null };
 
 function json(status: number, body: unknown) {
 	return new Response(status === 204 ? null : JSON.stringify(body), {

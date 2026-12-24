@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { apiRequest } from "@/lib/api/client";
+import type { AppliedNotice } from "@/lib/types/bill-observations";
 import { RECEIPT_CONTENT_TYPES } from "@/lib/const/receipts";
 import type { BillCandidates, BillChange, MonthlyBill } from "@/lib/types/household-bills";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { santiagoDate } from "@/lib/types/household-bills";
 import { expenseDraftPath } from "@/lib/types/expense-draft";
 import {
 	BillChargeDetail,
@@ -207,6 +209,7 @@ function Candidates({
 }
 
 export function BillDetail({
+	applied,
 	opened,
 	latest,
 	names,
@@ -215,6 +218,7 @@ export function BillDetail({
 	close,
 	saved,
 }: {
+	applied?: AppliedNotice;
 	/** The bill as the person opened it. Every write names this revision. */
 	opened: MonthlyBill;
 	/** The same bill in the newest page data, or null when the month no longer has it. */
@@ -376,6 +380,15 @@ export function BillDetail({
 					</h3>
 					{expectedAmountMinor !== null && (
 						<p className="text-ink-muted">Estimado · {formatMoney(expectedAmountMinor)}</p>
+					)}
+					{!changed && applied && (
+						<p className="text-ink-muted">
+							Último aviso usado · {formatMoney(applied.amountMinor)} de{" "}
+							<bdi>{applied.clientName}</bdi> (conexión de{" "}
+							<bdi>{names.get(applied.submitterId) ?? applied.submitter}</bdi>). Lo revisó{" "}
+							<bdi>{names.get(applied.reviewerId) ?? applied.reviewer}</bdi> el{" "}
+							{formatExpenseDate(santiagoDate(new Date(applied.reviewedAt)))}.
+						</p>
 					)}
 					<p>
 						{bill.dueDate ? "Vencimiento · " + formatExpenseDate(bill.dueDate) : "Sin vencimiento"}

@@ -28,9 +28,12 @@ export const DRAFT_PUBLISH_SCOPES = [
 	"expenses:write",
 ] as const satisfies readonly OAuthScope[];
 
-export const OAUTH_SCOPES = [
+// Bill permissions always require explicit registration and consent.
+export const DEFAULT_CLIENT_SCOPES = [
 	...ORIGINAL_OAUTH_SCOPES,
 	...DRAFT_WRITE_SCOPES,
 ] as const satisfies readonly OAuthScope[];
+
+export const OAUTH_SCOPES = [...DEFAULT_CLIENT_SCOPES, "bills:observe"] as const;
 
 export const DEFAULT_OAUTH_SCOPE: OAuthScope = "expenses:read";

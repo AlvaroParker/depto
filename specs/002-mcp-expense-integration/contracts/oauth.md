@@ -15,6 +15,13 @@ Returns issuer, authorization/token/registration/revocation endpoints, supported
 
 ## Dynamic registration
 
+`bills:observe` is advertised separately and must be requested explicitly at registration and
+authorization. Omitted registration scopes still allow only `expenses:read expenses:write
+reimbursements:write offline_access`. Omitted authorization scope still means `expenses:read`.
+A client registered only for `bills:observe` must therefore specify that scope to authorize.
+The permission covers submission through `record_bill_observation` only. Reading and reviewing
+notices require a browser session in the selected household.
+
 `POST /oauth/register` accepts RFC 7591 client metadata:
 
 ```json

@@ -21,7 +21,7 @@
 
 1. Configure MCP Inspector with the public `/mcp` URL.
 2. Complete OAuth discovery and consent.
-3. Initialize and confirm exactly 36 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas.
+3. Initialize and confirm 37 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas. The finance scopes above cannot submit bill notices. For a separate notice-only client, specify `scope=bills:observe` at registration and authorization, approve the household and follow the [tool contract](contracts/mcp-tools.md).
 4. Call `get_expense_reference_data` and verify the consented household ID and name, caller's
    participant and role, and scope-based capabilities. Switch households in the browser and verify
    the same connection still reports the consented household. Call balance, expense list, and

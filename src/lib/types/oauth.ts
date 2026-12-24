@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { HouseholdRole } from "@/lib/const/roles";
 
 export const OAuthScopeSchema = z.enum([
+	"bills:observe",
 	"expenses:read",
 	"expenses:write",
 	"reimbursements:write",

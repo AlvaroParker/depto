@@ -13,6 +13,8 @@ const scopeLabels: Record<string, string> = {
 	"drafts:read": "Ver tus borradores, incluso los privados, y los compartidos en la casa",
 	"drafts:write":
 		"Crear, editar, compartir y descartar borradores. Para publicarlos también necesita permiso para crear gastos",
+	"bills:observe":
+		"Enviar avisos de boletas para que la casa los revise. Este permiso no permite ver gastos ni registrar pagos o reembolsos.",
 	"expenses:read": "Ver gastos, saldos, comprobantes y participantes",
 	"expenses:write": "Crear y modificar gastos y comprobantes",
 	"reimbursements:write": "Cambiar pagos, montos abiertos y comprobantes",

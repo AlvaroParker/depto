@@ -13,7 +13,9 @@ async function register(page: import("@playwright/test").Page, name: string, ori
 		},
 	});
 	expect(response.status()).toBe(201);
-	return (await response.json()) as { client_id: string };
+	const client = await response.json();
+	expect(client.scope.split(" ")).not.toContain("bills:observe");
+	return client as { client_id: string };
 }
 
 function authorizationUrl(clientId: string, state: string, origin: string) {

@@ -21,6 +21,8 @@ import type { BillInbox, MonthlyBill } from "@/lib/types/household-bills";
 import { formatExpenseDate, formatMoney, formatMonth } from "@/lib/util/format";
 import { participantNames, withoutDepartureNote } from "@/lib/util/participant-names";
 import { BillDetail } from "./bill-detail";
+import { BillNotices } from "./bill-notices";
+import type { BillNoticesInbox } from "@/lib/types/bill-observations";
 import { BillRules, type RuleSettings } from "./bill-rules";
 
 function offsetMonth(month: string, step: number) {
@@ -143,11 +145,13 @@ function BillRow({
 
 export function BillsInbox({
 	inbox,
+	observations,
 	today,
 	viewerId,
 	settings,
 }: {
 	inbox: BillInbox;
+	observations: BillNoticesInbox | null;
 	today: string;
 	viewerId: string;
 	settings: RuleSettings | null;
@@ -223,16 +227,30 @@ export function BillsInbox({
 						<ChevronRight aria-hidden size={20} />
 					</Button>
 				</div>
-				<p className="text-ink-muted text-sm" role="status">
-					{pending
-						? "Actualizando…"
-						: notice ||
-							(bills.length
-								? outstanding
-									? outstanding + " de " + bills.length + " por pagar"
-									: "Todo pagado a proveedores"
-								: "")}
-				</p>
+				<div className="flex grow flex-wrap items-center justify-between gap-x-3 sm:justify-end sm:gap-x-6">
+					<p className="text-ink-muted text-sm" role="status" tabIndex={-1} id="bill-status">
+						{pending
+							? "Actualizando…"
+							: notice ||
+								(bills.length
+									? outstanding
+										? outstanding + " de " + bills.length + " por pagar"
+										: "Todo pagado a proveedores"
+									: "")}
+					</p>
+					{!!observations?.items.length && (
+						<a
+							className="text-accent-strong inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
+							href="#avisos"
+						>
+							{observations.more
+								? "Más de 20 avisos por revisar"
+								: observations.items.length === 1
+									? "1 aviso por revisar"
+									: observations.items.length + " avisos por revisar"}
+						</a>
+					)}
+				</div>
 			</div>
 			<section className="mt-5" aria-label={"Cuentas de " + monthName} aria-busy={pending}>
 				{bills.length ? (
@@ -264,6 +282,13 @@ export function BillsInbox({
 					/>
 				)}
 			</section>
+			<BillNotices
+				inbox={inbox}
+				names={names}
+				observations={observations}
+				pending={pending}
+				saved={saved}
+			/>
 			{view?.type === "month" && (
 				<Dialog title="Elegir mes" open onClose={() => setView(null)}>
 					<form
@@ -298,6 +323,7 @@ export function BillsInbox({
 			)}
 			{view?.type === "bill" && (
 				<BillDetail
+					applied={observations?.applied.find((item) => item.ruleId === view.bill.ruleId)}
 					opened={view.bill}
 					latest={bills.find((b) => b.ruleId === view.bill.ruleId) ?? null}
 					names={names}
