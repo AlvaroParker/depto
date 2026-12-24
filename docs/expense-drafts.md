@@ -38,10 +38,10 @@ a normal expense exactly once.
 
 ## Editing on the web
 
-During a rollback from the product editor, this version keeps the product details on each line
-identified by its saved ID. It can still edit the label and amount. It cannot validate a draft that
-contains product details, so it keeps the draft open until the product editor is available again.
-When correcting a line, preserve its ID. Removing a line also removes its details.
+During a rollback from the product editor, the older web editor can save unrelated changes such
+as the description. If a draft contains product details, wait for the newer editor before changing
+its receipt lines or publishing. The older version cannot validate those details and keeps the
+draft open. A client correcting a line must preserve its ID. Removing a line also removes its details.
 
 - **Unsaved edits.** Links ask before dropping them. Back and Forward ask too when the browser lets a
   page stop them, which needs a recent interaction. Otherwise the edits stay in the memory of that tab
