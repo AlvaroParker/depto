@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpenseFilters } from "@/components/expenses/expense-filters";
 import { ExpenseQuerySchema } from "@/lib/types/expense";
@@ -39,6 +40,33 @@ describe("expense filters", () => {
 	afterEach(() => {
 		cleanup();
 		vi.useRealTimers();
+	});
+
+	it("enables the first filter change only when the page can apply it", () => {
+		const filters = (
+			<ExpenseFilters
+				canFilterMyPending
+				expenseKinds={expenseKinds}
+				participants={participants}
+				query={ExpenseQuerySchema.parse({ pending: "mine" })}
+			/>
+		);
+		const container = document.createElement("div");
+		container.innerHTML = renderToString(filters);
+		const form = within(container);
+		const remove = form.getByRole("button", { name: "Quitar Estado: Mis pagos pendientes" });
+		const controls = [
+			remove,
+			form.getByRole("button", { name: "Limpiar todos" }),
+			form.getByRole("textbox"),
+			...form.getAllByRole("combobox"),
+		];
+		for (const control of controls) expect(control).toBeDisabled();
+		document.body.appendChild(container);
+		render(filters, { container, hydrate: true });
+		for (const control of controls) expect(control).toBeEnabled();
+		fireEvent.click(remove);
+		expect(replace).toHaveBeenCalledWith("/expenses?pending=all", { scroll: false });
 	});
 
 	it("applies select filters immediately while preserving the other filters", () => {
