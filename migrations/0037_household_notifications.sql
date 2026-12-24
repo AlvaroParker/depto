@@ -4,6 +4,9 @@
 -- migration never sends anything. There are no triggers on existing tables, because earlier Worker
 -- versions compare the number of changed rows after writing a bill.
 
+-- Older invoices have no known arrival time. Paying or linking one is not a new price.
+ALTER TABLE household_bills ADD COLUMN amount_changed_at TEXT;
+
 -- What members receive when they follow the household. It never turns mail on for anyone.
 -- `settings` holds the hour, the days of notice, the chosen kinds, and since when each one counts.
 CREATE TABLE notification_defaults (

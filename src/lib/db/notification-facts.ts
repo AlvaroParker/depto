@@ -88,7 +88,7 @@ export class HouseholdFacts {
 			const saved = await this.database
 				.prepare(
 					`SELECT DISTINCT period FROM household_bills WHERE household_id=? AND (
-					due_date BETWEEN ? AND ? OR (actual_minor IS NOT NULL AND updated_at>=?)
+					due_date BETWEEN ? AND ? OR amount_changed_at>=?
 				) ORDER BY period`,
 				)
 				.bind(
@@ -134,7 +134,8 @@ export class HouseholdFacts {
 				.prepare(
 					`SELECT c.value->>'index' AS position FROM json_each(?2) c WHERE EXISTS (
 					 SELECT 1 FROM expenses e WHERE e.household_id=?1 AND e.deleted_at IS NULL
-					 AND e.expense_date BETWEEN (c.value->>'month')||'-01' AND ?3
+					 AND e.expense_date BETWEEN (c.value->>'month')||'-01' AND (c.value->>'month')||'-31'
+					 AND e.expense_date<=?3
 					 AND (c.value->>'kindId' IS NULL OR e.kind_id=c.value->>'kindId')
 					 AND (c.value->>'payerId' IS NULL OR e.paid_by_participant_id=c.value->>'payerId')
 					 AND (c.value->>'merchantName' IS NULL OR ${foldSql("e.merchant_name")}=c.value->>'merchantName')
@@ -155,25 +156,25 @@ export class HouseholdFacts {
 			const earliest = santiagoDayStart(addDays(this.today, -NOTIFICATION_LOOKBACK_DAYS));
 			const rows = await this.database
 				.prepare(
-					`SELECT rule_key AS ruleId,period,actual_minor AS actualMinor,updated_at AS updatedAt
+					`SELECT rule_key AS ruleId,period,actual_minor AS actualMinor,amount_changed_at AS recordedAt
 					 FROM household_bills WHERE household_id=? AND actual_minor IS NOT NULL
 					 ORDER BY period DESC`,
 				)
 				.bind(this.householdId)
-				.all<{ actualMinor: number; period: string; ruleId: string; updatedAt: string }>();
+				.all<{ actualMinor: number; period: string; ruleId: string; recordedAt: string | null }>();
 			const invoices = Map.groupBy(rows.results, (row) => row.ruleId);
 			return (await this.bills()).flatMap((bill): BillIncrease[] => {
 				if (bill.actualAmountMinor === null) return [];
 				const saved = invoices.get(bill.ruleId) ?? [];
 				const current = saved.find((row) => row.period === bill.month);
-				if (!current || current.updatedAt < earliest) return [];
+				if (!current?.recordedAt || current.recordedAt < earliest) return [];
 				const previous = saved
 					.filter((row) => row.period < bill.month)
 					.slice(0, 3)
 					.map((row) => row.actualMinor);
 				const usualMinor = previous.length ? median(previous) : bill.expectedAmountMinor;
 				return usualMinor !== null && increaseOver(usualMinor, current.actualMinor)
-					? [{ actualMinor: current.actualMinor, bill, recordedAt: current.updatedAt, usualMinor }]
+					? [{ actualMinor: current.actualMinor, bill, recordedAt: current.recordedAt, usualMinor }]
 					: [];
 			});
 		});
@@ -194,8 +195,8 @@ export class HouseholdFacts {
 	}
 
 	/**
-	 * Edits to amounts, payer or split, and deletions. Creating an expense has its own email, and
-	 * payments or a person adjusting their own open share are not corrections.
+	 * Changes to amounts, payer or split, including the payer's share when another member adjusts
+	 * an open split. Creating an expense has its own email. A payment is not a correction.
 	 */
 	corrections(): Promise<CorrectedExpense[]> {
 		return this.once("corrections", async () => {
@@ -319,7 +320,8 @@ export class HouseholdFacts {
 		const rows = await this.database
 			.prepare(
 				`SELECT p.id, MAX(e.currency<>'CLP') AS unsupported,
-				 EXISTS(SELECT 1 FROM pending_redirects d WHERE d.household_id=?1 AND d.payer_id=?2 AND d.creditor_id=p.id) AS redirected,
+				 EXISTS(SELECT 1 FROM pending_redirects d WHERE d.household_id=?1 AND d.payer_id=?2
+				  AND p.id IN (d.creditor_id,d.recipient_id)) AS redirected,
 				 SUM(CASE WHEN s.participant_id=?2 AND e.currency='CLP' THEN s.remaining_minor ELSE 0 END) AS owedMinor,
 				 SUM(CASE WHEN s.paid_to_participant_id=?2 AND e.currency='CLP' THEN s.remaining_minor ELSE 0 END) AS dueMinor
 				 FROM expense_shares s

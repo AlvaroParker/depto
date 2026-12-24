@@ -13,7 +13,8 @@ casa, y solo si hay novedades. Es independiente del correo que se envía al regi
 - **Alzas inusuales:** boletas al menos 25 % y $3.000 sobre la mediana de las tres anteriores. Si no
   hay anteriores se compara con el monto esperado de la regla.
 - **Gastos recurrentes sin registrar:** cuentas sin gasto vinculado, o sin uno que coincida con la
-  regla, 3 días después del vencimiento. Sin fecha de vencimiento se cuenta desde el fin del mes.
+  regla en el mismo mes, 3 días después del vencimiento. Para usar un gasto de otro mes hay que
+  vincularlo. Sin fecha de vencimiento se cuenta desde el fin del mes.
 - **Reembolsos pendientes:** cada lunes, lo que la persona debe y le deben. Si el lunes no hubo envíos
   se intenta el martes o el miércoles. Solo cuentan las deudas anteriores a esa semana. Corregir un
   gasto vuelve a crear sus partes, así que esa deuda aparece desde el lunes siguiente. Si con la
@@ -76,14 +77,14 @@ Casos conocidos:
 
 - Puede repetirse una novedad si Resend aceptó un correo sin alcanzar a confirmarlo y, antes del
   reintento, la persona cambió sus preferencias o la caída superó las 23 horas.
-- `household_bills` solo guarda la última modificación. Si alguien edita una boleta anterior a la
-  activación, su alza puede informarse una vez.
+- Solo se informa un alza cuando llega o cambia el monto de la boleta. Corregir la fecha,
+  vincular un gasto o registrar el pago no vuelve a anunciar una boleta antigua.
 
 ## Despliegue
 
 1. Aplica `0026_account_access.sql` y `0037_household_notifications.sql` antes de publicar el código.
-   La segunda solo agrega tablas e índices, sin triggers en las tablas existentes. El Worker anterior
-   puede seguir funcionando con ella.
+   La segunda agrega tablas, índices y la fecha opcional del último cambio de monto en `household_bills`.
+   El Worker anterior sigue funcionando. No se calculan fechas retroactivas para las boletas guardadas.
 2. Publica el Worker. Al publicar se registra el horario nuevo.
 3. Nadie recibe correo hasta activarlo. Sin `RESEND_API_KEY`, `RESEND_FROM_EMAIL` y una
    `APP_BASE_URL` con HTTPS no se prepara ningún envío ni se pierde ninguna novedad.

@@ -6,6 +6,7 @@ import { updateOpenShareAmount } from "@/lib/db/expense-shares";
 import { changeHouseholdBill, listHouseholdBills } from "@/lib/db/household-bills";
 import { createHouseholdInformation } from "@/lib/db/household-information";
 import { endHouseholdMembership } from "@/lib/db/households";
+import { HouseholdFacts } from "@/lib/db/notification-facts";
 import {
 	readNotificationSettings,
 	saveNotificationDefaults,
@@ -414,11 +415,36 @@ describe("what a summary contains", () => {
 		expect(provider.requests).toHaveLength(1);
 		const { text } = provider.requests[0].message;
 		expect(text).toContain("un 75 % más");
+		expect(text).toContain("Ver cuentas de diciembre de 2025");
+		expect(text).toContain("Ver cuentas de enero de 2026");
 		for (const month of ["2025-12", "2026-01", "2026-04"]) {
 			expect(text).toContain(encodeURIComponent("/household/bills?month=" + month));
 		}
 		await run(provider, at(wednesday, 24 * hour));
 		expect(provider.requests).toHaveLength(1);
+	});
+
+	it("does not turn a payment or a due-date edit into a new price increase", async () => {
+		await addRule({ startMonth: "2025-12", endMonth: "2025-12" });
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2025-12-30T13:00:00.000Z"));
+			await recordInvoice("2025-12", 40_000, "2026-01-05");
+			await optIn(bea, "2026-06-01T13:00:00.000Z", ["bill_increase"]);
+			vi.setSystemTime(at(wednesday, -hour));
+			await recordInvoice("2025-12", 40_000, "2026-06-12");
+			const target = (await listHouseholdBills(home, "2025-12", db)).unwrap().bills[0];
+			expect(
+				(
+					await changeHouseholdBill(ana, { ...target, action: "payment", paidOn: "2026-06-10" }, db)
+				).unwrap(),
+			).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+		const provider = fakeMail();
+		await run(provider, at(wednesday));
+		expect(provider.requests).toHaveLength(0);
 	});
 
 	it("does not quote a peso total for a pair that also has foreign balances", async () => {
@@ -434,12 +460,17 @@ describe("what a summary contains", () => {
 		expect(text).toContain("otra moneda");
 	});
 
-	it("points the payer to review a pending redirect before paying the original creditor", async () => {
+	it("prompts the payer to review either party of a pending redirect before paying", async () => {
 		await addUser({ id: "carla", participantId: "p-carla" });
 		const first = await addExpense("2026-06-03T13:00:00.000Z");
 		const second = await addExpense("2026-06-03T13:05:00.000Z", {
 			paidByParticipantId: "p-carla",
 			participantIds: [ana.participantId, "p-carla"],
+		});
+		// An independent debt to the final recipient is also blocked until confirmation.
+		await addExpense("2026-06-03T13:06:00.000Z", {
+			paidByParticipantId: "p-carla",
+			participantIds: [bea.participantId, "p-carla"],
 		});
 		const pending = (e: typeof first) => e.shares.find((s) => s.status === "pending")!.id;
 		await approveTestRedirect(
@@ -453,6 +484,7 @@ describe("what a summary contains", () => {
 		await run(provider, new Date("2026-06-15T13:02:00.000Z"));
 		expect(provider.requests).toHaveLength(1);
 		expect(provider.requests[0].message.text).toContain("pago acordado");
+		expect(provider.requests[0].message.text).not.toContain("Debes $");
 	});
 
 	it("tells the payer when another person changes an open share and leaves the author out", async () => {
@@ -553,6 +585,39 @@ describe("what a summary contains", () => {
 			"- Asado: se eliminó.",
 			"- Verduras: tu parte cambió de $6.000 a $8.000.",
 		]);
+	});
+
+	it("matches only the billed month unless a person links a later expense", async () => {
+		await addRule({ startMonth: "2025-12", endMonth: "2026-01" });
+		await recordInvoice("2025-12", 10000, "2026-01-05");
+		await recordInvoice("2026-01", 10000, "2026-01-05");
+		const expense = await addExpense("2026-01-06T14:00:00.000Z", {
+			name: "Agua",
+			expenseDate: "2026-01-06",
+		});
+		const missing = async () =>
+			(await new HouseholdFacts(home, "2026-01-08", db).missingExpenses()).map(
+				({ bill }) => bill.month,
+			);
+		expect(await missing()).toEqual(["2025-12"]);
+		const december = (await listHouseholdBills(home, "2025-12", db)).unwrap().bills[0];
+		expect(
+			(
+				await changeHouseholdBill(
+					ana,
+					{
+						action: "link",
+						month: december.month,
+						ruleId: december.ruleId,
+						revision: december.revision,
+						expenseId: expense.id,
+						version: expense.version!,
+					},
+					db,
+				)
+			).unwrap(),
+		).toBe(true);
+		expect(await missing()).toEqual(["2026-01"]);
 	});
 
 	it("does not report a missing expense that was recorded or that predates the opt-in", async () => {

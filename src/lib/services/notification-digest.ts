@@ -173,15 +173,18 @@ export async function buildNotificationDigest(
 		keys.push(...notices.flatMap((notice) => notice.keys));
 		// A December bill received in January still belongs in December's inbox.
 		for (const [month, group] of Map.groupBy(notices, (notice) => notice.month)) {
-			const target = month
-				? {
-						...content,
-						heading:
-							content.heading + " · " + monthFormat.format(new Date(month + "-01T00:00:00Z")),
-						path: "/household/bills?month=" + month,
-					}
-				: content;
-			sections.push(...section(kind, group, target));
+			if (!month) {
+				sections.push(...section(kind, group, content));
+				continue;
+			}
+			const period = monthFormat.format(new Date(month + "-01T00:00:00Z"));
+			sections.push(
+				...section(kind, group, {
+					heading: content.heading + " · " + period,
+					action: content.action + " de " + period,
+					path: "/household/bills?month=" + month,
+				}),
+			);
 		}
 	};
 
