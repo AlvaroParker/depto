@@ -25,7 +25,9 @@ Los límites no se copian al mes siguiente ni cambian gastos, pagos o reembolsos
   puede caer en otro mes. Las cuentas sin categoría solo entran en el total.
 - **Tu parte estimada** usa la división de la cuenta, incluidos los montos fijos,
   porcentajes o proporciones que quedaron guardados con la boleta. Si no se puede
-  calcular la parte, falta un reparto explícito o alguien salió, queda por confirmar. La división
+  calcular la parte, falta un reparto explícito o alguien salió, queda por confirmar.
+  Si una boleta antigua no distingue entre una sugerencia y un reparto elegido, tu parte
+  sigue por confirmar aunque se edite la regla para los meses siguientes. La división
   del gasto registrado siempre prevalece sobre esta sugerencia.
 - Un vínculo confirmado cuenta una sola vez, en el mes y categoría del gasto, aunque
   llegue tarde. Si se elimina el gasto, la cuenta vuelve a evaluarse. Una posible

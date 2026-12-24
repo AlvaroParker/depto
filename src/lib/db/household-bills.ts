@@ -223,6 +223,7 @@ async function loadMonth(householdId: string, month: string, db: D1Database) {
 					responsibleId: optional.responsibleId,
 					expectedAmountMinor: rule.expectedAmountMinor ?? null,
 					allocation: { splitMode: "equal", participantIds: rule.participantIds },
+					hasExplicitAllocation: allocation !== null,
 					...(divisions.has(rule.id) ? { division: divisions.get(rule.id) } : {}),
 					criteria: { kindId, merchantName, expenseName, paidByParticipantId },
 				};
@@ -507,6 +508,7 @@ export async function prepareBillChange(
 		responsibleId: bill.responsibleId,
 		expectedAmountMinor: bill.expectedAmountMinor,
 		allocation: bill.allocation,
+		hasExplicitAllocation: bill.hasExplicitAllocation,
 		division: bill.division,
 		criteria: bill.criteria,
 	};

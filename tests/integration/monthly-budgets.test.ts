@@ -453,6 +453,52 @@ describe("monthly budgets", () => {
 		});
 	});
 
+	it("keeps an unconfigured bill split unknown after the rule gains an explicit split", async () => {
+		(await configureExpectation(home, ExpectationInput.parse(rule), admin.userId, db)).unwrap();
+		const inbox = (await listHouseholdBills(home, month, db)).unwrap();
+		const bill = inbox.bills[0];
+		expect(
+			(
+				await changeHouseholdBill(
+					admin,
+					{
+						...bill,
+						action: "invoice",
+						actualAmountMinor: 10000,
+						dueDate: null,
+					},
+					db,
+				)
+			).unwrap(),
+		).toBe(true);
+		const before = (await read())!.commitments[0];
+		expect(before).toMatchObject({
+			estimatedShareMinor: null,
+			expectedShareMinor: null,
+			projection: "unknown",
+		});
+		expect(
+			(
+				await configureExpectation(
+					home,
+					{
+						...inbox.rules[0],
+						participantIds: [admin.participantId],
+					},
+					admin.userId,
+					db,
+				)
+			).unwrap(),
+		).toBeTruthy();
+		expect((await read())!.commitments[0]).toEqual(before);
+		expect((await read(member, "personal", "2024-03"))!.commitments[0]).toMatchObject({
+			estimatedShareMinor: 0,
+			expectedShareMinor: 0,
+			projection: "included",
+		});
+		expect((await category(admin, "household")).projectedMinor).toBe(10000);
+	});
+
 	it("respects Santiago midnight, invoice precedence, absent splits and unknown amounts", async () => {
 		(await configureExpectation(home, rule, admin.userId, db)).unwrap();
 		const bill = (await listHouseholdBills(home, month, db)).unwrap().bills[0];

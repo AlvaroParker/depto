@@ -60,7 +60,6 @@ type Limit = Pick<BudgetCategory, "kindId" | "name" | "limitMinor" | "revision">
 type Commitment = BudgetReport["commitments"][number];
 interface RuleState {
 	id: string;
-	allocated: number;
 	revision: string | null;
 	version: number | null;
 }
@@ -137,11 +136,9 @@ export function getMonthlyBudget(
 				WHERE e.household_id=?1 AND e.deleted_at IS NULL AND e.expense_date BETWEEN ?2||'-01' AND ?2||'-31'`,
 				)
 				.bind(householdId, month, participantId),
-			// The inbox suggests all current members for legacy rules without a configured split.
 			db
 				.prepare(
-					`SELECT r.rule_key AS id,r.allocation_json IS NOT NULL AS allocated,
-				b.revision,e.version FROM expense_expectations r
+					`SELECT r.rule_key AS id,b.revision,e.version FROM expense_expectations r
 				LEFT JOIN household_bills b ON b.household_id=r.household_id AND b.rule_key=r.rule_key AND b.period=?2
 				LEFT JOIN expenses e ON e.household_id=b.household_id AND e.id=b.expense_id AND e.deleted_at IS NULL
 				WHERE r.household_id=?1`,
@@ -165,7 +162,7 @@ export function getMonthlyBudget(
 			function share(proposal: MonthlyBill["proposal"]) {
 				if (
 					proposal.amountMinor === null ||
-					(!state?.allocated && !bill.division) ||
+					(!bill.hasExplicitAllocation && !bill.division) ||
 					proposal.problem
 				)
 					return null;
