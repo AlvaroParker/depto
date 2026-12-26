@@ -45,37 +45,30 @@ function MerchantPrices({
 	report: ProductHistory;
 	toggleNamesHref: string;
 }) {
-	const { lines, matchNames, total, unassignedPurchases } = report;
-	// Names only help purchases without a RUT, which can also be on another page of lines.
-	const namesHelp =
-		unassignedPurchases > 0 &&
-		(total > lines.length || lines.some((line) => !line.merchantRut && line.merchantName));
 	return (
 		<section aria-labelledby="shops">
 			<h2 className="font-display text-2xl font-semibold" id="shops">
 				Último precio por comercio
 			</h2>
-			{/* Above the prices, so the control stays in place when they change. */}
-			{(matchNames || namesHelp) && (
-				<div className="mt-1 text-sm">
-					<p className="text-ink-muted" id="names-warning">
-						Al comparar por nombre, productos sin código o comercios sin RUT podrían coincidir por
-						error.
-					</p>
-					<Link
-						aria-describedby="names-warning"
-						className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline-offset-4 hover:underline"
-						href={toggleNamesHref}
-						prefetch={false}
-						scroll={false}
-					>
-						{matchNames ? "Dejar de comparar por nombre" : "Comparar también por nombre"}
-					</Link>
-				</div>
-			)}
+			{/* This search option changes both product groups and merchants. Keep it available in both states. */}
+			<div className="mt-1 text-sm">
+				<p className="text-ink-muted text-pretty" id="names-warning">
+					La comparación por nombre se aplica a toda la búsqueda. Productos sin código o comercios
+					sin RUT podrían coincidir por error.
+				</p>
+				<Link
+					aria-describedby="names-warning"
+					className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline-offset-4 hover:underline"
+					href={toggleNamesHref}
+					prefetch={false}
+					scroll={false}
+				>
+					{report.matchNames ? "Dejar de comparar por nombre" : "Comparar también por nombre"}
+				</Link>
+			</div>
 			{report.merchants.length > 0 && (
 				<>
-					<p className="text-ink-muted mt-1 text-sm">
+					<p className="text-ink-muted mt-1 text-sm text-pretty">
 						Las fechas pueden variar. Un RUT puede incluir varias sucursales.
 					</p>
 					<ul className="divide-line border-line-strong mt-3 divide-y border-y">
@@ -243,7 +236,7 @@ export function ProductDetail({
 					</p>
 				</div>
 			</div>
-			<p className="text-ink-muted max-w-prose text-sm">
+			<p className="text-ink-muted max-w-prose text-sm text-pretty">
 				Comparamos el neto en CLP, con la oferta del producto y antes del descuento global.
 			</p>
 			<details className="mb-5 max-w-prose text-sm">

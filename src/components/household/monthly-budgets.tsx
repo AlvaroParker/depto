@@ -101,9 +101,9 @@ function LimitStatus({ category }: { category: BudgetCategory }) {
 				</p>
 			</>
 		);
-	return incomplete ? (
+	return incomplete || additionalMinor > 0 ? (
 		<p className="text-sm font-semibold">
-			Disponible {money(remainingMinor)} sin contar las cuentas por revisar
+			Disponible {money(remainingMinor)} antes de sumar las cuentas
 		</p>
 	) : (
 		<p className="text-positive-strong text-sm font-semibold">Disponible {money(remainingMinor)}</p>

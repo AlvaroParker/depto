@@ -84,7 +84,7 @@ test("a pending bill warns before a category goes over its limit", async ({ page
 	const cases = [
 		{ bills: [21_600] },
 		{ bills: [21_600, undefined] },
-		{ bills: [undefined] },
+		{ bills: [15_000, undefined] },
 		{ bills: [5_000], spent: 25_000 },
 		{ bills: [huge] },
 	].map((entry, i) => ({ ...entry, kind: kinds[i] as { id: string; name: string } }));
@@ -149,7 +149,8 @@ test("a pending bill warns before a category goes over its limit", async ({ page
 	await expect(over).toContainText("Previsto originalmente en cuentas: $21.600");
 	await expect(overPartial).toContainText("Exceso proyectado de al menos $1.600");
 	await expect(overPartial).toContainText("= Cierre parcial");
-	await expect(unknown).toContainText("Disponible $20.000 sin contar las cuentas por revisar");
+	await expect(unknown).toContainText("Disponible $20.000 antes de sumar las cuentas");
+	await expect(unknown.getByRole("definition")).toHaveText(["$0", "$15.000", "$15.000", "$20.000"]);
 	await expect(unknown).not.toContainText("Exceso");
 	await expect(exceeded).toContainText("Exceso de $5.000");
 	await expect(exceeded).toContainText("Con las cuentas por sumar, el exceso llegaría a $10.000");

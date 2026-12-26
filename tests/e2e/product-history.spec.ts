@@ -10,9 +10,9 @@ test("compares matching purchases only on request and opens the original expense
 	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
 	const name = uniqueName("Café de grano");
 	let latestId = "";
-	for (const [day, amount, merchantName] of [
-		["03", 2500, "Mercado La Estrella"],
-		["11", 2000, "Almacén del Sur"],
+	for (const [day, amount, merchantName, merchantRut] of [
+		["03", 2500, "Mercado La Estrella", "76.543.210-3"],
+		["11", 2000, "Almacén del Sur", "76.123.456-0"],
 	] as const) {
 		const created = await page.request.post("/api/expenses", {
 			data: {
@@ -20,6 +20,7 @@ test("compares matching purchases only on request and opens the original expense
 				expenseDate: `2026-12-${day}`,
 				amountMinor: amount - 100,
 				merchantName,
+				merchantRut,
 				kindId: kinds[0].id,
 				paidByParticipantId: participants[0].id,
 				participantIds: [participants[0].id],
@@ -52,9 +53,16 @@ test("compares matching purchases only on request and opens the original expense
 	await expect(product).toContainText("Bajó 20 %");
 	await product.press("Enter");
 	await expect(page.getByRole("heading", { name })).toBeVisible();
-	await expect(page.getByRole("region", { name: "Último precio por comercio" })).toContainText(
-		"$8.000 por kg",
-	);
+	const shops = page.getByRole("region", { name: "Último precio por comercio" });
+	await expect(shops).toContainText("$8.000 por kg");
+	await expect(shops.getByRole("listitem")).toHaveCount(2);
+	// Both shops have a RUT. It's the product without a code that needs the opt-in.
+	await shops.getByRole("link", { name: "Dejar de comparar por nombre" }).press("Enter");
+	await expect(shops.getByRole("listitem")).toHaveCount(1);
+	const include = shops.getByRole("link", { name: "Comparar también por nombre" });
+	await expect(include).toBeFocused();
+	await include.press("Enter");
+	await expect(shops.getByRole("listitem")).toHaveCount(2);
 	const lines = page.getByRole("region", { name: "Líneas de las boletas" });
 	await expect(lines).toContainText("Total final $1.900");
 	await page.locator("summary", { hasText: "Cómo se calculan" }).press("Enter");
