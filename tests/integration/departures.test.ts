@@ -325,26 +325,27 @@ describe("departures", () => {
 		).toBe(404);
 	});
 
+	async function payBeforeLeaving(expenseId: string, amountMinor: number) {
+		const payment = await recordReimbursement(
+			{
+				amountMinor,
+				paidToParticipantId: ANA.participantId,
+				expenseIds: [expenseId],
+				idempotencyKey: expenseId,
+			},
+			SOL,
+			expenseId,
+			null,
+			database,
+		);
+		if (payment.kind !== "recorded") throw new Error(payment.kind);
+		return payment.payment.id;
+	}
+
 	it("keeps both installments when a share closes after leaving, without reviving older purchases", async () => {
-		const earlier = async (expenseId: string, amountMinor: number) => {
-			const payment = await recordReimbursement(
-				{
-					amountMinor,
-					paidToParticipantId: ANA.participantId,
-					expenseIds: [expenseId],
-					idempotencyKey: expenseId,
-				},
-				SOL,
-				expenseId,
-				null,
-				database,
-			);
-			if (payment.kind !== "recorded") throw new Error(payment.kind);
-			return payment.payment.id;
-		};
-		const unrelated = await earlier(await buy(ANA, [SOL], 900, "Ya pagada"), 900);
+		const unrelated = await payBeforeLeaving(await buy(ANA, [SOL], 900, "Ya pagada"), 900);
 		const grocery = await buy(ANA, [SOL], 3_800, "Compra del sábado");
-		const first = await earlier(grocery, 1_300);
+		const first = await payBeforeLeaving(grocery, 1_300);
 		await depart();
 		await leave();
 		const actor = await former();
@@ -377,6 +378,57 @@ describe("departures", () => {
 		expect((await call(issueFormer, { reviewToken: final.reviewToken })).status).toBe(200);
 		const admin = (await getDepartureDetails(ANA, departure)).unwrap()!;
 		expect(admin.statements[0].snapshot).toEqual(final.snapshot);
+	});
+
+	it("keeps a payment on its planned departure until cancellation", async () => {
+		const expenseId = await buy(ANA, [SOL], 500, "Feria");
+		await depart();
+		const plan = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		const initial = await reviewed(SOL, plan);
+		expect((await issueFinalStatement(SOL, plan, initial.reviewToken)).unwrap().kind).toBe(
+			"issued",
+		);
+		const id = await payBeforeLeaving(expenseId, 500);
+		expect((await reviewed(SOL, plan)).snapshot.transfers).toMatchObject([{ id }]);
+
+		expect(
+			(await cancelDeparture(SOL, { departureId: plan.id, version: plan.version })).unwrap().kind,
+		).toBe("done");
+		await depart("2026-07-17");
+		const next = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		expect((await reviewed(SOL, next)).snapshot.transfers).toEqual([]);
+	});
+
+	it("keeps old copies available without carrying a settled payment into a later stay", async () => {
+		await buy(ANA, [SOL], 3_800, "Primera estadía");
+		await depart();
+		await leave();
+		const first = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		const initial = await reviewed(await former(), first);
+		expect(initial.snapshot.owedMinor).toBe(3_800);
+		expect((await call(issueFormer, { reviewToken: initial.reviewToken })).status).toBe(200);
+		const paid = await call(recordFormer, transferForm(await reviewedTransfer(3_800, "old-stay")));
+		expect(paid.status).toBe(200);
+		const { id } = (await paid.json()) as { id: string };
+		expect((await reviewed(await former(), first)).snapshot.transfers).toMatchObject([{ id }]);
+
+		await rejoin();
+		await depart("2026-07-17");
+		await leave();
+		const next = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		expect(next.id).not.toBe(first.id);
+		const actor = await former();
+		const final = await reviewed(actor, next);
+		expect(final.snapshot).toMatchObject({ owedMinor: 0, lines: [], transfers: [] });
+		expect((await call(issueFormer, { reviewToken: final.reviewToken })).status).toBe(200);
+		const details = (await getDepartureDetails(actor, next)).unwrap()!;
+		expect(details.statements).toMatchObject([
+			{ departureId: next.id, snapshot: final.snapshot },
+			{ departureId: first.id, snapshot: initial.snapshot },
+		]);
+		expect(details.accounts.lines).toMatchObject([
+			{ shareId: initial.snapshot.lines[0].shareId, remainingMinor: 0 },
+		]);
 	});
 
 	it("refuses anyone else, connected apps, and accounts without a former membership", async () => {

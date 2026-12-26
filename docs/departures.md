@@ -131,7 +131,8 @@ Es una copia numerada de lo pendiente: deudas en ambos sentidos, transferencias 
 acuerdos vigentes o en curso, cuentas por acordar y el mes de la salida. No se edita ni se borra. Depto
 muestra junto a cada línea cuánto queda hoy. Si una deuda se termina de pagar después de perder
 el acceso, se conservan también los abonos anteriores de esa deuda, aunque no se haya guardado
-un estado antes de saldarla. El saldo pendiente no los vuelve a sumar.
+un estado antes de saldarla. El saldo pendiente no los vuelve a sumar. Si vuelves a la casa y sales
+otra vez, los pagos de deudas ya saldadas de la salida anterior se quedan en su historial.
 
 Abre **Transferencias relacionadas** para ver qué pagaba cada transferencia y cuánto estaba
 disponible al guardar la copia. Esta sección no incluye pagos anulados ni archivos de comprobantes.
@@ -144,7 +145,7 @@ las copias anteriores.
 **Tus casas → Casas que dejaste** abre una página privada por cada casa. Muestra solo:
 
 - Los montos pendientes entre esa persona y cada contraparte, y los que ya documentó.
-- Sus transferencias y sus comprobantes.
+- Las transferencias relacionadas con esas cuentas y sus comprobantes.
 - Las propuestas de su salida, o las que la incluyen.
 - Los [acuerdos entre varias personas](#acuerdos-entre-varias-personas) en que participa.
 

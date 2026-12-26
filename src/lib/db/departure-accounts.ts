@@ -50,15 +50,25 @@ const ACCESS_ENDED = `(SELECT COALESCE(p.left_at, h.archived_at) FROM participan
 
 // A share settled after access ended still explains payments made before leaving.
 // paid_at records when the last part was applied, even for a backdated transfer.
-const LINES_FROM = `FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
+const PERSONAL_SHARES = `FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
 	LEFT JOIN expense_share_settlements x ON x.share_id = s.id
 	LEFT JOIN departure_charges c ON c.expense_id = e.id
 	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND s.share_amount_minor > 0
-	  AND s.paid_to_participant_id IS NOT NULL AND ?2 IN (s.participant_id, s.paid_to_participant_id)
-	  AND (s.remaining_minor > 0 OR s.paid_at >= ${ACCESS_ENDED} OR c.id IS NOT NULL OR s.id IN (
+	  AND s.paid_to_participant_id IS NOT NULL AND ?2 IN (s.participant_id, s.paid_to_participant_id)`;
+const OPEN_OR_PAID_SINCE_EXIT = `s.remaining_minor > 0 OR s.paid_at >= ${ACCESS_ENDED}`;
+
+// Keep every documented line available to compare old statements with today's balances.
+const LINES_FROM = `${PERSONAL_SHARES}
+	  AND (${OPEN_OR_PAID_SINCE_EXIT} OR c.id IS NOT NULL OR s.id IN (
 	    SELECT line.value ->> 'shareId' FROM departures d
 	    JOIN departure_statements f ON f.departure_id = d.id, json_each(f.snapshot, '$.lines') line
 	    WHERE d.participant_id = ?2))`;
+
+// A new copy only inherits closed lines from this departure's own charges and statements.
+const STATEMENT_SHARES = `SELECT s.id AS shareId ${PERSONAL_SHARES}
+	  AND (${OPEN_OR_PAID_SINCE_EXIT} OR c.departure_id = ?3 OR s.id IN (
+	    SELECT line.value ->> 'shareId' FROM departure_statements f, json_each(f.snapshot, '$.lines') line
+	    WHERE f.departure_id = ?3))`;
 
 const LINES = `SELECT s.id AS shareId, e.id AS expenseId, e.version AS expenseVersion, e.name,
 	e.expense_date AS expenseDate, e.amount_minor AS totalMinor, s.participant_id AS debtorId,
@@ -449,11 +459,10 @@ async function buildReview(
 	departure: Departure,
 	accounts: DepartureAccounts,
 	monthly: MonthlyStatement,
+	shares: Set<string>,
 ): Promise<StatementReview> {
 	const { participantId } = departure;
 	const lines = accounts.lines.filter(({ remainingMinor }) => remainingMinor > 0);
-	// Only open lines affect the totals. Keep the payments that closed a documented share too.
-	const shares = new Set(accounts.lines.map(({ shareId }) => shareId));
 	const total = (mine: "creditorId" | "debtorId") =>
 		lines.reduce((sum, line) => sum + (line[mine] === participantId ? line.remainingMinor : 0), 0);
 	const transfers = accounts.transfers
@@ -608,8 +617,12 @@ async function readDepartureDetails(
 	const [reader, ...rows] = await database.batch([
 		access,
 		...accounts,
-		...(monthly
-			? [foreignAccountsStatement(database, householdId, participantId), ...monthly.queries]
+		...(monthly && departure
+			? [
+					foreignAccountsStatement(database, householdId, participantId),
+					database.prepare(STATEMENT_SHARES).bind(householdId, participantId, departure.id),
+					...monthly.queries,
+				]
 			: []),
 		...(page
 			? [
@@ -635,12 +648,13 @@ async function readDepartureDetails(
 	);
 	let review: StatementReview | null = null;
 	if (monthly && departure) {
-		const [foreign, ...period] = rows.splice(0, 1 + monthly.queries.length);
+		const [foreign, related, ...period] = rows.splice(0, 2 + monthly.queries.length);
 		try {
 			if (foreign.results.length) throw new UnsupportedStatementCurrency();
 			const statement = monthly.assemble(period);
 			if (!statement) return null;
-			review = await buildReview(departure, balances, statement);
+			const shares = new Set((related.results as { shareId: string }[]).map((row) => row.shareId));
+			review = await buildReview(departure, balances, statement, shares);
 		} catch (error) {
 			// A deleted purchase can still appear in the month's changes.
 			if (!(error instanceof UnsupportedStatementCurrency)) throw error;
