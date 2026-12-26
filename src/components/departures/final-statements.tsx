@@ -53,8 +53,9 @@ export function FinalStatements({
 				Estado final
 			</h2>
 			<p className="text-ink-muted mt-1 max-w-prose">
-				Guarda una copia con fecha de lo que ves en esta página, para compararla después. No paga ni
-				cierra nada: los saldos siguen al día.
+				Guarda los saldos, las cuentas y los acuerdos de la salida con sus transferencias
+				relacionadas. La copia no incluye comprobantes ni pagos anulados. Guardarla no cambia los
+				saldos.
 			</p>
 			{review?.kind === "unsupported_currency" ? (
 				<p className={`${panel} mt-4 max-w-prose py-4`}>
@@ -240,7 +241,7 @@ function SavedTransfers({ names, snapshot }: { names: Names; snapshot: FinalStat
 				{unused ? <span className="font-normal"> · {money(unused)} sin usar</span> : null}
 			</summary>
 			<p className="text-ink-muted max-w-prose">
-				Las deudas de arriba ya descuentan lo que pagaban.
+				Los saldos ya descuentan lo aplicado de cada transferencia.
 			</p>
 			<ul className="divide-line max-w-md divide-y">
 				{transfers.map((transfer) => {

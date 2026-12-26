@@ -15,7 +15,7 @@ import { getRedirectReview } from "@/lib/db/redirect-payment";
 import { findCurrentDeparture, findFormerActor } from "@/lib/db/departures";
 import { santiagoDay } from "@/lib/util/monthly-statement";
 
-export const metadata: Metadata = { title: "Lo que te quedó pendiente" };
+export const metadata: Metadata = { title: "Tu cuenta al salir" };
 
 interface FormerPageProps {
 	params: Promise<{ participantId: string }>;
@@ -79,7 +79,7 @@ export default async function FormerPage({ params }: FormerPageProps) {
 				<ArrowLeft aria-hidden size={16} /> Tus casas
 			</Link>
 			<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em] text-balance sm:text-5xl">
-				Lo que te quedó pendiente en {householdName}
+				Tu cuenta al salir de {householdName}
 			</h1>
 			<p className="text-ink-muted mt-3 max-w-prose">
 				Ya no tienes acceso a la casa. Aquí solo ves lo que hay entre tú y cada persona.
