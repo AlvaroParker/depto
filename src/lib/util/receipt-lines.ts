@@ -11,6 +11,26 @@ import { createId } from "@/lib/util/ids";
 
 export const MAX_RECEIPT_LINES = 300;
 
+/**
+ * During a rollback the editor cannot see product details written by a newer Worker.
+ * Copy only stored details, by stable line ID, after the amounts have been allocated.
+ */
+export function keepStoredProducts<T extends { id?: string; type?: string }>(
+	items: T[],
+	stored?: { id?: string }[],
+): T[] {
+	const products = new Map(
+		stored?.flatMap((item) =>
+			item.id && "product" in item && item.product ? [[item.id, item.product] as const] : [],
+		),
+	);
+	if (!products.size) return items;
+	return items.map((item) => {
+		const product = item.id && item.type !== "charge" && products.get(item.id);
+		return product ? { ...item, product } : item;
+	});
+}
+
 export function isCharge(item: DraftItem): boolean {
 	return item.type === "charge";
 }
@@ -199,6 +219,7 @@ export function isBlankLine(item: DraftItem, unreadable: UnreadableAmounts = {})
 		item.originalAmountMinor == null &&
 		item.netAmountMinor === null &&
 		item.lineDiscountMinor == null &&
+		!("product" in item && item.product) &&
 		unreadable[amountFieldId(item.id!, "price")] === undefined &&
 		unreadable[amountFieldId(item.id!, "discount")] === undefined
 	);

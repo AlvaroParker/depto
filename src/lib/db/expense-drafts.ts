@@ -21,6 +21,7 @@ import {
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { withLineIds } from "@/lib/util/draft-lines";
 import { createId } from "@/lib/util/ids";
+import { keepStoredProducts } from "@/lib/util/receipt-lines";
 
 export type DraftActor = Pick<AuthenticatedActor, "householdId" | "householdRole" | "userId">;
 
@@ -413,7 +414,10 @@ export function saveExpenseDraft(
 		const { draft, rawContent } = stored!;
 		const itemization = patch.itemization && {
 			...patch.itemization,
-			items: withLineIds(patch.itemization.items, draft.content.itemization?.items),
+			items: keepStoredProducts(
+				withLineIds(patch.itemization.items, draft.content.itemization?.items),
+				draft.content.itemization?.items,
+			),
 		};
 		const content = JSON.stringify({
 			...rawContent,

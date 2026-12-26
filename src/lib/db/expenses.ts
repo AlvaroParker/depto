@@ -37,7 +37,7 @@ import { ExpenseReimbursementSchema } from "@/lib/types/reimbursement";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { sha256Base64Url } from "@/lib/oauth/crypto";
 import { createId } from "@/lib/util/ids";
-import { receiptDiscount, reviseReceipt } from "@/lib/util/receipt-lines";
+import { keepStoredProducts, receiptDiscount, reviseReceipt } from "@/lib/util/receipt-lines";
 import { splitAmount } from "@/lib/util/split-amount";
 
 import { allocateReceipt, type AllocatedReceipt } from "@/lib/types/itemization";
@@ -888,6 +888,11 @@ async function prepareExpenseUpdate(
 	const id = existing.id;
 	const receipt =
 		input.itemization && reviseReceipt({ ...input, itemization: input.itemization }, existing);
+	if (receipt)
+		receipt.itemization.items = keepStoredProducts(
+			receipt.itemization.items,
+			existing.itemization?.items,
+		);
 	if (receipt)
 		input = {
 			...input,

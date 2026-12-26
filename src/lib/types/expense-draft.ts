@@ -220,6 +220,11 @@ function missingFields(content: ExpenseDraftContent): DraftErrors {
 	if (content.itemization) {
 		const problem = itemizationProblem(content.itemization);
 		if (problem) errors.itemization = [problem];
+		// This Worker cannot validate the newer fields. Keep the draft open until it can.
+		if (content.itemization.items.some((item) => "product" in item && item.product))
+			errors.itemization = [
+				"Este borrador tiene detalles de productos de una versión más reciente. Sigue guardado. Vuelve a intentar publicarlo cuando se actualice la aplicación.",
+			];
 	}
 	return errors;
 }

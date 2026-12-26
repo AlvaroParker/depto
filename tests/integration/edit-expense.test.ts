@@ -162,6 +162,7 @@ describe("expense corrections", () => {
 			database
 				.prepare(
 					`UPDATE expenses SET itemization = json_remove(json_set(itemization,
+					 '$.items[0].product', json_object('brand','Molino'),
 					 '$.items[0].shareAllocations[0].shareAmountMinor', ?,
 					 '$.items[0].shareAllocations[1].shareAmountMinor', ?), '$.discountMinor') WHERE id = ?`,
 				)
@@ -208,6 +209,7 @@ describe("expense corrections", () => {
 					items: [
 						{
 							label: "Pan amasado",
+							product: { brand: "Molino" },
 							shareAllocations: older.map((shareAmountMinor) => ({ shareAmountMinor })),
 						},
 					],

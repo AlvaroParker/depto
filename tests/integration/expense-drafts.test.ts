@@ -555,6 +555,32 @@ describe("expense drafts", () => {
 		expect((await send([sameCoffee, sameCoffee], 4)).status).toBe(400);
 	});
 
+	it("keeps newer product details with the same line and leaves the draft open", async () => {
+		const bread = { id: "pan", label: "Pan", netAmountMinor: 3000 };
+		const milk = { id: "leche", label: "Leche", netAmountMinor: 7000 };
+		const draft = await create({ ...COMPLETE, itemization: { items: [bread, milk] } });
+		// The next Worker has already saved details. This version has no editor for them.
+		await state
+			.database!.prepare(
+				"UPDATE expense_drafts SET content=json_set(content,'$.itemization.items[1].product',json_object('brand','Campo')) WHERE id=?",
+			)
+			.bind(draft.id)
+			.run();
+		const content = { itemization: { items: [{ ...milk, label: "Leche entera" }, bread] } };
+		const saved = await saveDraft(call("PATCH", { content, version: draft.version }), at(draft.id));
+		expect(saved.status).toBe(200);
+		const version = draft.version + 1;
+		const refused = await publishDraft(call("POST", { version }), at(draft.id));
+		expect(refused.status).toBe(400);
+		const { draft: open } = await detail(draft.id);
+		expect(open.status).toBe("open");
+		expect(open.version).toBe(version);
+		expect(open.content.itemization!.items).toEqual([
+			{ ...milk, label: "Leche entera", product: { brand: "Campo" } },
+			bread,
+		]);
+	});
+
 	it("asks the web API's callers to confirm a payment whose receipt part changes", async () => {
 		const lines = (netAmountMinor: number) => ({
 			items: [

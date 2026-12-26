@@ -3,6 +3,7 @@ import { compareDrafts, mergeDrafts } from "@/components/expenses/draft-content"
 import { type DraftItem, EMPTY_DRAFT_CONTENT } from "@/lib/types/expense-draft";
 import {
 	applyReceiptEdits,
+	isBlankLine,
 	itemizationProblem,
 	linePrice,
 	sumReceipt,
@@ -21,6 +22,13 @@ const line = (
 });
 
 describe("receipt lines being written", () => {
+	it("keeps a line started with just product details when editing a newer draft", () => {
+		const unfinished = { ...line("new", null, { label: "" }), product: { brand: "Campo" } };
+		const items = [line("Pan", 1000), unfinished];
+		expect(items.filter((item) => !isBlankLine(item))).toEqual(items);
+		expect(itemizationProblem({ discountMinor: null, items })).toMatch(/falta el nombre/i);
+	});
+
 	it("requires an assigned placeholder to be completed before publication", () => {
 		const placeholder = line("", null);
 		const bread = line("Pan", 1_000);
