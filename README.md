@@ -6,7 +6,8 @@ Depto es una aplicación privada para llevar los gastos compartidos de un hogar 
 (CLP).
 
 - **En la web**, registra gastos, elige quién participa, divide el monto y adjunta comprobantes.
-  También puedes llevar el estado de los reembolsos.
+  También puedes llevar el estado de los reembolsos. En **Gastos → Productos**, busca en las
+  boletas y compara [precios históricos](docs/grocery-lines.md#product-history) por comercio.
 - **Con MCP**, conecta un asistente compatible mediante OAuth para gestionar gastos y pagos propios,
   consultar tu saldo y comparar gastos entre períodos.
 

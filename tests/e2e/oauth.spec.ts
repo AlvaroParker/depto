@@ -60,6 +60,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	await expect(page.getByText(approved.client_id, { exact: true })).toBeVisible();
 	await expect(page.getByText("Permisos solicitados", { exact: true })).toBeVisible();
 	await expect(page.getByText("Ver tus borradores, incluso los privados")).toBeVisible();
+	await expect(page.getByText(/Ver gastos, productos y sus precios/)).toBeVisible();
 	await page.getByRole("button", { name: "Permitir conexión" }).click();
 	await expect(page).toHaveURL(/\/oauth\/callback\?code=[A-Za-z0-9_-]+&state=approve-state/);
 
@@ -79,7 +80,7 @@ test("approves, denies, lists, and disconnects OAuth applications", async ({ con
 	expect(grants).not.toContainEqual(expect.objectContaining({ clientId: denied.client_id }));
 	await expectNoHorizontalOverflow(page, "connected applications at 200x700");
 	const application = page.getByRole("listitem").filter({ hasText: approvedName });
-	await expect(application).toContainText("Lectura de gastos");
+	await expect(application).toContainText("Lectura de gastos, productos y precios");
 	await expect(application).toContainText("Lectura de borradores");
 	await expect(application).toContainText("Esperando que la aplicación complete la conexión");
 	await application.getByRole("button", { name: "Desconectar aplicación" }).click();

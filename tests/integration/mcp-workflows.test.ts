@@ -12,6 +12,7 @@ import {
 	ReportSchema,
 	DebtSchema,
 } from "@/lib/mcp/schemas";
+import { ProductHistory } from "@/lib/types/product-history";
 import {
 	ExpenseComparisonSchema,
 	ExpenseTrendsSchema,
@@ -1725,7 +1726,7 @@ describe("Authenticated MCP SDK workflows", () => {
 
 	it("executes expense workflows through bearer authentication and SDK schema validation", async () => {
 		const client = await connect();
-		expect((await client.listTools()).tools).toHaveLength(42);
+		expect((await client.listTools()).tools).toHaveLength(43);
 		expect((await call(client, "get_expense_reference_data")).structuredContent).toMatchObject({
 			capabilities: {
 				canReadExpenses: true,
@@ -1988,6 +1989,59 @@ describe("Authenticated MCP SDK workflows", () => {
 		expect(result._meta?.["mcp/www_authenticate"]).toEqual([
 			expect.stringContaining('scope="expenses:read expenses:write reimbursements:write"'),
 		]);
+	});
+
+	it("reports only expense products using the existing read permission and requires opt-in for name matching", async () => {
+		const name = "get_product_history";
+		const writer = await connect(["expenses:write"]);
+		const denied = await writer.callTool({ name, arguments: {} });
+		expect(denied.structuredContent).toMatchObject({ code: "INSUFFICIENT_SCOPE" });
+		expect(denied._meta?.["mcp/www_authenticate"]).toEqual([
+			expect.stringContaining('scope="expenses:read expenses:write"'),
+		]);
+		for (const day of ["01", "12"]) {
+			await call(writer, "create_expense", {
+				...expenseInput(),
+				expenseDate: `2026-09-${day}`,
+				itemization: {
+					items: [
+						{
+							label: "ARR",
+							netAmountMinor: 3000,
+							product: {
+								name: "Arroz",
+								brand: "Sol",
+								quantityMilli: 2000,
+								quantityUnit: "kg",
+							},
+						},
+					],
+				},
+			});
+		}
+		const reader = await connect(["expenses:read"]);
+		expect((await call(reader, name, { q: "sol" })).structuredContent).toMatchObject({
+			total: 2,
+			matchNames: false,
+		});
+		const matches = await call(reader, name, { q: "arroz", matchNames: true });
+		expect(matches.structuredContent).toMatchObject({
+			results: [{ match: "suggested_name", purchaseCount: 2, change: { direction: "same" } }],
+		});
+		const [{ source }] = ProductHistory.parse(matches.structuredContent).results;
+		const detail = await call(reader, name, { q: "arroz", matchNames: true, source });
+		expect(detail.structuredContent).toMatchObject({
+			lines: [
+				{ expenseId: source.expenseId, price: { minor: 1500, unit: "kg" } },
+				{ expenseDate: "2026-09-01" },
+			],
+		});
+		for (const args of [
+			{ householdId: "another" },
+			{ dateFrom: "2026-10-01", dateTo: "2026-09-01" },
+		]) {
+			expect((await reader.callTool({ name, arguments: args })).isError).toBe(true);
+		}
 	});
 	it("returns actionable challenges for every write tool with read-only credentials", async () => {
 		const client = await connect(["expenses:read"]);

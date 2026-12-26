@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { FilePenLine, Plus, Trash2 } from "lucide-react";
+import { FilePenLine, Plus, ShoppingBasket, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { requireHouseholdPage } from "@/lib/auth/page";
 import { ExpenseFilters } from "@/components/expenses/expense-filters";
@@ -73,6 +73,13 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
+					<Link
+						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
+						href="/expenses/products"
+						prefetch={false}
+					>
+						<ShoppingBasket aria-hidden size={17} /> Productos
+					</Link>
 					<Link
 						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
 						href="/expenses/drafts"

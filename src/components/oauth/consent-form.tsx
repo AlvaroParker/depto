@@ -19,7 +19,7 @@ const scopeLabels: Record<string, string> = {
 		"Ver las cuentas del mes de la casa, con su proveedor, vencimiento y monto. Este permiso no permite ver gastos, pagos ni números de cliente.",
 	"budgets:read":
 		"Ver tus presupuestos privados y los de la casa, gastos por categoría y cuentas previstas",
-	"expenses:read": "Ver gastos, saldos, comprobantes y participantes",
+	"expenses:read": "Ver gastos, productos y sus precios, saldos, comprobantes y participantes",
 	"expenses:write": "Crear y modificar gastos y comprobantes",
 	"reimbursements:preview":
 		"Calcular qué gastos cubriría un pago tuyo a otra persona y cuánto quedarías debiendo, y avisarte si ya registraste uno parecido. Este permiso no permite registrar pagos.",

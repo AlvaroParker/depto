@@ -35,13 +35,13 @@ export function referenceUnit(unit: ProductUnit): ReferenceUnit {
  * An exact amount of product in billionths of a reference unit. Quantity and package size bring
  * three decimals each, and grams or millilitres three more, so nothing is ever rounded here.
  */
-interface Content {
+export interface Content {
 	nano: bigint;
 	unit: ReferenceUnit;
 }
 const NANO = 1_000_000_000n;
 
-function contentOf(milli: number, unit: ProductUnit, times = BigInt(MILLI)): Content {
+export function contentOf(milli: number, unit: ProductUnit, times = BigInt(MILLI)): Content {
 	const { perReference, reference } = UNITS[unit];
 	return { nano: (BigInt(milli) * times * 1_000n) / perReference, unit: reference };
 }
@@ -53,7 +53,7 @@ export interface DerivedPrice {
 	unit: ReferenceUnit;
 }
 
-function divide(amountMinor: number, { nano, unit }: Content): DerivedPrice {
+export function pricePerUnit(amountMinor: number | bigint, { nano, unit }: Content): DerivedPrice {
 	const pesos = BigInt(amountMinor) * NANO;
 	return {
 		approximate: pesos % nano !== 0n,
@@ -63,30 +63,39 @@ function divide(amountMinor: number, { nano, unit }: Content): DerivedPrice {
 }
 
 /**
- * What an amount works out to per bought unit and per kilo, litre, metre or piece of content.
+ * Exact amounts bought and contained, shared by the receipt and the price history.
  * Calculated when shown and never stored. Anything missing or contradictory gives `null`: an unknown
  * quantity is never taken as one.
  */
-export function derivePrices(
-	product: DraftProduct | null | undefined,
-	amountMinor: number | null,
-): { content: DerivedPrice | null; each: DerivedPrice | null } {
+export function productMeasures(product: DraftProduct | null | undefined): {
+	content: Content | null;
+	each: Content | null;
+} {
 	const none = { content: null, each: null };
-	if (!product?.quantityMilli || !product.quantityUnit || !amountMinor) return none;
+	if (!product?.quantityMilli || !product.quantityUnit) return none;
 	// A wrong barcode says nothing about how much was bought.
 	if (productIssues(product).some(({ field }) => field !== "gtin")) return none;
 	const bought = contentOf(product.quantityMilli, product.quantityUnit);
 	// Weighed or measured products are their own content.
-	if (bought.unit !== "un") return { content: divide(amountMinor, bought), each: null };
-	const each = divide(amountMinor, bought);
+	if (bought.unit !== "un") return { content: bought, each: null };
+	const each = bought;
 	if (!product.packageSizeMilli || !product.packageSizeUnit) return { content: null, each };
 	const packages = BigInt(product.quantityMilli) * BigInt(product.packageCount ?? 1);
 	return {
-		content: divide(
-			amountMinor,
-			contentOf(product.packageSizeMilli, product.packageSizeUnit, packages),
-		),
+		content: contentOf(product.packageSizeMilli, product.packageSizeUnit, packages),
 		each,
+	};
+}
+
+export function derivePrices(
+	product: DraftProduct | null | undefined,
+	amountMinor: number | null,
+): { content: DerivedPrice | null; each: DerivedPrice | null } {
+	if (!amountMinor) return { content: null, each: null };
+	const { content, each } = productMeasures(product);
+	return {
+		content: content && pricePerUnit(amountMinor, content),
+		each: each && pricePerUnit(amountMinor, each),
 	};
 }
 

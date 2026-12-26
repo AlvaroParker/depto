@@ -1,5 +1,11 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.8.0
+
+Refresh the connector to discover `get_product_history` (43 tools). It reads the same expense
+details as `get_expense` under the existing household-bound `expenses:read` grant. No migration,
+new scopes or write permissions are needed.
+
 ## Upgrade to 2.7.0
 
 Receipt lines accept and return an optional `product`, in expenses, in drafts and in
@@ -474,6 +480,26 @@ Each tool publishes `securitySchemes` and its `_meta` mirror with the required O
 - Annotation: read-only, non-destructive, idempotent
 - Input: `expenseId`
 - Output: complete expense, shares, reimbursement state, receipt metadata, and proof metadata.
+
+### `get_product_history`
+
+Read-only, idempotent and non-destructive. Requires `expenses:read`. The grant determines the
+household. The tool rejects a household selector.
+
+- Search by optional literal `q` (label, common name, brand, GTIN or store code), inclusive
+  `dateFrom` and `dateTo` (YYYY-MM-DD), and one-based `page`. Results are groups of matching
+  lines, 12 per page. Only set `matchNames: true` if the user explicitly opts into suggested
+  product and merchant matches for this query. No links are saved.
+- Repeat the filters with a result's `source` (expenseId and itemId) to read its summary,
+  20 original lines per page and the latest comparable purchase at each of up to 10 recent
+  merchants. Use `expenseId` with `get_expense`. A missing source gives no results.
+- `truncated` means the newest 1,000 matching lines could not cover all purchases. Restrict dates
+  before drawing conclusions. `lineCount` counts search matches retained across groups. `total`
+  counts groups in search and lines in detail. Merchant totals exclude unassigned purchases.
+- Prices use CLP after product offers and before any receipt discount. `change` compares the
+  latest purchase with the last one on an earlier day, using exact quantities. A null price or
+  change is unavailable. Never infer missing quantities or current offers. See
+  [product history](../../../docs/grocery-lines.md#product-history) for matching and rounding.
 
 ### `create_expense`
 
