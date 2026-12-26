@@ -242,7 +242,12 @@ export default async function ProductsPage({
 					)}
 					{query.source ? (
 						report.results.length ? (
-							<ProductDetail report={report} query={query} />
+							<ProductDetail
+								report={report}
+								query={query}
+								// Other groups mean other pages, both here and in the results.
+								toggleNamesHref={href({ ...query, matchNames: !query.matchNames, page: 1 }, 1)}
+							/>
 						) : (
 							<h1 className="font-display text-2xl">Esta línea ya no figura en los resultados.</h1>
 						)

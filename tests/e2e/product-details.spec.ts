@@ -129,3 +129,50 @@ test("adds product details to a receipt without slowing down or changing its lin
 	await expect(page).toHaveTitle(/.+/);
 	await expectNoAccessibilityViolations(page, "recorded product details");
 });
+
+test("explains an invalid price beside it while the details stay open on a phone", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page);
+	await page.goto("/expenses/new");
+	await page.getByLabel("Nombre del gasto").fill(uniqueName("Pan"));
+	await page.getByRole("radio", { name: /Por productos/ }).check();
+	await page.getByLabel("Nombre del producto 1").fill("Pan");
+	await page.getByRole("button", { name: /^Detalles del producto 1/ }).click();
+	const details = page.getByRole("group", { name: "Detalles del producto 1" });
+	const size = details.getByLabel("Contenido del envase");
+	await size.fill("500 g");
+	const price = page.getByLabel("Precio del producto 1");
+	await price.pressSequentially("12,50");
+	await page.getByRole("button", { name: "Guardar borrador" }).click();
+	await expect(price).toBeFocused();
+	await expect(price).toHaveValue("12,50");
+	await expect(price).toHaveAccessibleDescription(/precio en pesos enteros/);
+	await expect(size).toHaveValue("500");
+	await expect(size).toHaveAttribute("aria-invalid", "false");
+	const message = page.getByText("Escribe el precio en pesos enteros, como 1.290.");
+	await expect(message).toBeInViewport({ ratio: 1 });
+	const [priceBox, messageBox, detailsBox] = await Promise.all(
+		[price, message, details].map(async (part) => (await part.boundingBox())!),
+	);
+	expect(messageBox.y).toBeGreaterThanOrEqual(priceBox.y + priceBox.height);
+	expect(messageBox.y + messageBox.height).toBeLessThanOrEqual(detailsBox.y);
+	// The bars over the lines do not cover it either.
+	expect(
+		await message.evaluate((node) => {
+			const { left, top, height } = node.getBoundingClientRect();
+			return node.contains(document.elementFromPoint(left + 12, top + height / 2));
+		}),
+	).toBe(true);
+	await expectNoAccessibilityViolations(page, "invalid price with details");
+
+	// A wrong measurement keeps its own message in the details.
+	await price.fill("1250");
+	await size.fill("2x500 g");
+	await page.getByRole("button", { name: "Guardar borrador" }).click();
+	await expect(size).toBeFocused();
+	await expect(size).toHaveAccessibleDescription("Usa una medida, como 500 g.");
+	await expect(price).toHaveAttribute("aria-invalid", "false");
+	await expect(message).toHaveCount(0);
+});

@@ -29,7 +29,7 @@ export function priceChange(change: NonNullable<ProductSummary["change"]>) {
 export function productDescription({ product, match }: ProductSummary) {
 	if (!product) return "Solo etiqueta de la boleta";
 	const identifier = {
-		gtin: `GTIN ${product.gtin}`,
+		gtin: `Código de barras ${product.gtin}`,
 		merchant_code: `Código de tienda ${product.merchantCode}`,
 		suggested_name: "Sugerencia por nombre",
 		suggested_code: `Código ${product.merchantCode} · Comercio sugerido`,
@@ -38,12 +38,41 @@ export function productDescription({ product, match }: ProductSummary) {
 	return [product.brand, formatPackage(product), identifier].filter(Boolean).join(" · ");
 }
 
-function MerchantPrices({ report }: { report: ProductHistory }) {
+function MerchantPrices({
+	report,
+	toggleNamesHref,
+}: {
+	report: ProductHistory;
+	toggleNamesHref: string;
+}) {
+	const { lines, matchNames, total, unassignedPurchases } = report;
+	// Names only help purchases without a RUT, which can also be on another page of lines.
+	const namesHelp =
+		unassignedPurchases > 0 &&
+		(total > lines.length || lines.some((line) => !line.merchantRut && line.merchantName));
 	return (
 		<section aria-labelledby="shops">
 			<h2 className="font-display text-2xl font-semibold" id="shops">
 				Último precio por comercio
 			</h2>
+			{/* Above the prices, so the control stays in place when they change. */}
+			{(matchNames || namesHelp) && (
+				<div className="mt-1 text-sm">
+					<p className="text-ink-muted" id="names-warning">
+						Al comparar por nombre, productos sin código o comercios sin RUT podrían coincidir por
+						error.
+					</p>
+					<Link
+						aria-describedby="names-warning"
+						className="text-accent-strong inline-flex min-h-11 items-center font-semibold underline-offset-4 hover:underline"
+						href={toggleNamesHref}
+						prefetch={false}
+						scroll={false}
+					>
+						{matchNames ? "Dejar de comparar por nombre" : "Comparar también por nombre"}
+					</Link>
+				</div>
+			)}
 			{report.merchants.length > 0 && (
 				<>
 					<p className="text-ink-muted mt-1 text-sm">
@@ -82,7 +111,6 @@ function MerchantPrices({ report }: { report: ProductHistory }) {
 				<p className="text-ink-muted mt-2 text-sm">
 					{formatCount(report.unassignedPurchases, "compra fuera", "compras fuera")} de la
 					comparación por falta de precio o de datos del comercio.
-					{!report.matchNames && " Si falta el RUT, puedes agrupar por nombre desde la búsqueda."}
 				</p>
 			)}
 		</section>
@@ -151,9 +179,12 @@ function LineHistory({ lines }: { lines: ProductHistory["lines"] }) {
 export function ProductDetail({
 	report,
 	query,
+	toggleNamesHref,
 }: {
 	report: ProductHistory;
 	query: ProductHistoryQuery;
+	/** The same product and filters, with the opposite choice about names. */
+	toggleNamesHref: string;
 }) {
 	const [item] = report.results;
 	const { latest, previousDayPurchase: previous, change } = item;
@@ -239,7 +270,7 @@ export function ProductDetail({
 				</div>
 			</details>
 			<div className="grid items-start gap-8 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] xl:gap-12">
-				<MerchantPrices report={report} />
+				<MerchantPrices report={report} toggleNamesHref={toggleNamesHref} />
 				<LineHistory lines={report.lines} />
 			</div>
 		</>

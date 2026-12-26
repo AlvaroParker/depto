@@ -64,3 +64,63 @@ test("compares matching purchases only on request and opens the original expense
 	await lines.getByRole("link").first().click();
 	await expect(page).toHaveURL(new RegExp(`/expenses/${latestId}$`));
 });
+
+test("adds merchants without a RUT from the product itself, only when asked", async ({ page }) => {
+	await signIn(page);
+	const { participants } = await (await page.request.get("/api/participants")).json();
+	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
+	const name = uniqueName("Avena");
+	for (const [day, merchantName] of [
+		["04", "Feria Norte"],
+		["12", "Almacén Azul"],
+	]) {
+		const created = await page.request.post("/api/expenses", {
+			data: {
+				name: "Compra de avena",
+				expenseDate: `2026-12-${day}`,
+				amountMinor: 1500,
+				merchantName,
+				kindId: kinds[0].id,
+				paidByParticipantId: participants[0].id,
+				participantIds: [participants[0].id],
+				sendEmailNotifications: false,
+				itemization: {
+					discountMinor: 0,
+					items: [
+						{
+							label: "AVENA 500",
+							netAmountMinor: 1500,
+							product: { name, gtin: "7801234567894", quantityUnit: "g", quantityMilli: 500000 },
+						},
+					],
+				},
+			},
+		});
+		expect(created.ok()).toBe(true);
+	}
+	const filters = { q: name, dateFrom: "2026-12-01", dateTo: "2026-12-31" };
+	await page.goto(`/expenses/products?${new URLSearchParams(filters)}`);
+	await page.getByRole("link", { name: /Código de barras 7801234567894/ }).press("Enter");
+	const shops = page.getByRole("region", { name: "Último precio por comercio" });
+	await expect(shops).toContainText("2 compras fuera de la comparación");
+	await expect(shops).not.toContainText("Feria Norte");
+	const strictUrl = page.url();
+	const include = shops.getByRole("link", { name: "Comparar también por nombre" });
+	await expect(include).toHaveAccessibleDescription(/podrían coincidir por error/);
+	await include.press("Enter");
+
+	await expect(shops).toContainText("Feria Norte");
+	await expect(shops).toContainText("Almacén Azul");
+	const expected = new URL(strictUrl);
+	expected.searchParams.set("matchNames", "true");
+	expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual(
+		Object.fromEntries(expected.searchParams),
+	);
+	const exclude = shops.getByRole("link", { name: "Dejar de comparar por nombre" });
+	await expect(exclude).toBeFocused();
+	await expectNoHorizontalOverflow(page, "merchants matched by name");
+	await expectNoAccessibilityViolations(page, "merchants matched by name");
+	await exclude.press("Enter");
+	await expect(shops).not.toContainText("Feria Norte");
+	await expect(page).toHaveURL(strictUrl);
+});
