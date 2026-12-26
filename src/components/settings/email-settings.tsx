@@ -99,12 +99,12 @@ export function EmailSettings({ email, mailAvailable, verified }: EmailSettingsP
 		explanation = `Esta instalación no puede enviar correos por ahora. Mientras tanto, no podrás ${verified ? "" : "verificar tu correo ni "}recuperar tu cuenta si olvidas la contraseña.`;
 	} else if (email === null) {
 		explanation =
-			"Agrega un correo para recuperar tu cuenta si olvidas la contraseña y recibir avisos de gastos.";
+			"Agrega y verifica un correo para recibir avisos de gastos y recuperar tu cuenta si olvidas la contraseña.";
 	} else if (verified) {
 		explanation = "Si olvidas tu contraseña, enviaremos el enlace de recuperación a este correo.";
 	} else {
 		explanation =
-			"Verifícalo para poder recuperar tu cuenta. Si olvidas la contraseña antes, no podremos enviarte un enlace.";
+			"Hasta que verifiques este correo, no recibirás avisos de gastos ni enlaces para recuperar tu cuenta.";
 	}
 
 	return (

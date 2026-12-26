@@ -152,7 +152,7 @@ test("a pending bill warns before a category goes over its limit", async ({ page
 	await expect(unknown).toContainText("Disponible $20.000 sin contar las cuentas por revisar");
 	await expect(unknown).not.toContainText("Exceso");
 	await expect(exceeded).toContainText("Exceso de $5.000");
-	await expect(exceeded).toContainText("Con las cuentas por sumar llegaría a $10.000");
+	await expect(exceeded).toContainText("Con las cuentas por sumar, el exceso llegaría a $10.000");
 	await expect(large).toContainText("Exceso proyectado de $8.999.999.999.980.000");
 	await expect(page.getByText("Tu parte estimada").first()).toBeVisible();
 	await expectNoAccessibilityViolations(page, "projected budget overage");

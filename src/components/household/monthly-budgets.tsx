@@ -84,7 +84,7 @@ function LimitStatus({ category }: { category: BudgetCategory }) {
 				<p className="text-danger text-sm font-semibold">Exceso de {money(-remainingMinor)}</p>
 				{additionalMinor > 0 && (
 					<p className="text-pending-strong text-sm">
-						Con las cuentas por sumar llegaría a {amount}
+						Con las cuentas por sumar, el exceso llegaría a {amount}
 					</p>
 				)}
 			</>

@@ -22,7 +22,7 @@ export function EmailReminder({ accountId }: { accountId: string }) {
 				>
 					Verifica tu correo
 				</a>{" "}
-				para recuperar tu cuenta si olvidas la contraseña.
+				para recibir avisos de gastos y recuperar tu cuenta si olvidas la contraseña.
 			</p>
 			<button
 				aria-label="Ocultar recordatorio por una semana"
