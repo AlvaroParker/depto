@@ -57,7 +57,7 @@ export async function leaveHousehold(page: Page) {
 		.click();
 	await page.getByRole("link", { name: /Sin acceso desde el/ }).click();
 	await expect(
-		page.getByRole("heading", { level: 1, name: /Lo que te quedó pendiente/ }),
+		page.getByRole("heading", { level: 1, name: /Tu cuenta al salir de/ }),
 	).toBeVisible();
 }
 

@@ -129,10 +129,15 @@ dos personas y deshacer un acuerdo que los incluya. No se convierten ni se trata
 
 Es una copia numerada de lo pendiente: deudas en ambos sentidos, transferencias relacionadas,
 acuerdos vigentes o en curso, cuentas por acordar y el mes de la salida. No se edita ni se borra. Depto
-muestra junto a cada línea cuánto queda hoy. Abre **Transferencias relacionadas** para ver qué
-pagaba cada transferencia y cuánto estaba disponible al guardar la copia. En **Cuentas y ajustes
-de la salida** puedes ver qué propuestas faltaba acordar y cuánto te correspondía. Si algo cambia,
-se puede guardar otro estado. Deshacer un acuerdo no modifica las copias anteriores.
+muestra junto a cada línea cuánto queda hoy. Si una deuda se termina de pagar después de perder
+el acceso, se conservan también los abonos anteriores de esa deuda, aunque no se haya guardado
+un estado antes de saldarla. El saldo pendiente no los vuelve a sumar.
+
+Abre **Transferencias relacionadas** para ver qué pagaba cada transferencia y cuánto estaba
+disponible al guardar la copia. Esta sección no incluye pagos anulados ni archivos de comprobantes.
+En **Cuentas y ajustes de la salida** puedes ver qué propuestas faltaba acordar y cuánto te
+correspondía. Si algo cambia, se puede guardar otro estado. Deshacer un acuerdo no modifica
+las copias anteriores.
 
 ## Qué ve quien ya no está en la casa
 

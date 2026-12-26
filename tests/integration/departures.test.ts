@@ -325,6 +325,60 @@ describe("departures", () => {
 		).toBe(404);
 	});
 
+	it("keeps both installments when a share closes after leaving, without reviving older purchases", async () => {
+		const earlier = async (expenseId: string, amountMinor: number) => {
+			const payment = await recordReimbursement(
+				{
+					amountMinor,
+					paidToParticipantId: ANA.participantId,
+					expenseIds: [expenseId],
+					idempotencyKey: expenseId,
+				},
+				SOL,
+				expenseId,
+				null,
+				database,
+			);
+			if (payment.kind !== "recorded") throw new Error(payment.kind);
+			return payment.payment.id;
+		};
+		const unrelated = await earlier(await buy(ANA, [SOL], 900, "Ya pagada"), 900);
+		const grocery = await buy(ANA, [SOL], 3_800, "Compra del sábado");
+		const first = await earlier(grocery, 1_300);
+		await depart();
+		await leave();
+		const actor = await former();
+		const departure = (await findCurrentDeparture(TEST_HOUSEHOLD_ID, SOL.participantId)).unwrap()!;
+		const initial = await reviewed(actor, departure);
+		expect(initial.snapshot.owedMinor).toBe(2_500);
+
+		// Do not save an interim statement. It must not be necessary to keep the first payment.
+		const end = await call(
+			recordFormer,
+			transferForm(await reviewedTransfer(2_500, "last"), PNG_BYTES),
+		);
+		expect(end.status).toBe(200);
+		const { id: last } = (await end.json()) as { id: string };
+		const details = (await getDepartureDetails(actor, departure)).unwrap()!;
+		expect(details.accounts.transfers).toMatchObject([
+			{ id: first, amountMinor: 1_300, canVoid: false },
+			{ id: last, amountMinor: 2_500, canVoid: true },
+		]);
+		const final = await reviewed(actor, departure);
+		expect(final.snapshot).toMatchObject({
+			owedMinor: 0,
+			lines: [],
+			transfers: [{ id: first }, { id: last }],
+		});
+		expect(JSON.stringify(final.snapshot)).not.toMatch(
+			/proofIds|canVoid|recordedByUserId|idempotencyKey/,
+		);
+		expect(JSON.stringify(details)).not.toContain(unrelated);
+		expect((await call(issueFormer, { reviewToken: final.reviewToken })).status).toBe(200);
+		const admin = (await getDepartureDetails(ANA, departure)).unwrap()!;
+		expect(admin.statements[0].snapshot).toEqual(final.snapshot);
+	});
+
 	it("refuses anyone else, connected apps, and accounts without a former membership", async () => {
 		await buy(ANA, [ANA, SOL], 20_000, "Arriendo");
 		const body = {

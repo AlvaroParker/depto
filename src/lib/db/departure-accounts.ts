@@ -45,13 +45,17 @@ import { type MonthlyStatement, santiagoDay } from "@/lib/util/monthly-statement
 // In every query below, ?1 is the household and ?2 the person. Each one works out its own rows
 // instead of taking them from an earlier answer, so that all of them fit in a single batch.
 
-// Keeps what a final statement or an agreement documented after it is paid.
+const ACCESS_ENDED = `(SELECT COALESCE(p.left_at, h.archived_at) FROM participants p
+	JOIN households h ON h.id = p.household_id WHERE p.id = ?2 AND p.household_id = ?1)`;
+
+// A share settled after access ended still explains payments made before leaving.
+// paid_at records when the last part was applied, even for a backdated transfer.
 const LINES_FROM = `FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
 	LEFT JOIN expense_share_settlements x ON x.share_id = s.id
 	LEFT JOIN departure_charges c ON c.expense_id = e.id
 	WHERE e.household_id = ?1 AND e.deleted_at IS NULL AND s.share_amount_minor > 0
 	  AND s.paid_to_participant_id IS NOT NULL AND ?2 IN (s.participant_id, s.paid_to_participant_id)
-	  AND (s.remaining_minor > 0 OR c.id IS NOT NULL OR s.id IN (
+	  AND (s.remaining_minor > 0 OR s.paid_at >= ${ACCESS_ENDED} OR c.id IS NOT NULL OR s.id IN (
 	    SELECT line.value ->> 'shareId' FROM departures d
 	    JOIN departure_statements f ON f.departure_id = d.id, json_each(f.snapshot, '$.lines') line
 	    WHERE d.participant_id = ?2))`;
@@ -71,8 +75,7 @@ const TRANSFERS_FROM = `FROM reimbursements r JOIN reimbursement_totals t ON t.r
 	  t.unapplied_minor > 0 OR t.held_minor > 0 OR t.settled_minor > 0
 	  OR EXISTS (SELECT 1 FROM reimbursement_allocations a WHERE a.reimbursement_id = r.id
 	    AND a.reversed_at IS NULL AND a.share_id IN (SELECT s.id ${LINES_FROM}))
-	  OR r.created_at >= (SELECT COALESCE(p.left_at, h.archived_at) FROM participants p
-	    JOIN households h ON h.id = p.household_id WHERE p.id = ?2))`;
+	  OR r.created_at >= ${ACCESS_ENDED})`;
 
 const TRANSFERS = `SELECT r.id, r.debtor_id AS debtorId, r.creditor_id AS creditorId,
 	r.evidence, ${CLP_CONFIRMATION_KEY} AS idempotencyKey,
@@ -449,7 +452,8 @@ async function buildReview(
 ): Promise<StatementReview> {
 	const { participantId } = departure;
 	const lines = accounts.lines.filter(({ remainingMinor }) => remainingMinor > 0);
-	const shares = new Set(lines.map(({ shareId }) => shareId));
+	// Only open lines affect the totals. Keep the payments that closed a documented share too.
+	const shares = new Set(accounts.lines.map(({ shareId }) => shareId));
 	const total = (mine: "creditorId" | "debtorId") =>
 		lines.reduce((sum, line) => sum + (line[mine] === participantId ? line.remainingMinor : 0), 0);
 	const transfers = accounts.transfers
