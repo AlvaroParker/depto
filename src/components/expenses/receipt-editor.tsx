@@ -47,6 +47,7 @@ import {
 	amountFieldId,
 	blankLine,
 	describeProblems,
+	firstUnreadableDetail,
 	isBlankLine,
 	isCharge,
 	lineProblems,
@@ -97,8 +98,10 @@ function countLines(count: number): string {
 }
 
 function hasUnreadable(lineId: string, unreadable: UnreadableAmounts): boolean {
-	return (["price", "discount"] as const).some(
-		(amount) => unreadable[amountFieldId(lineId, amount)] !== undefined,
+	return (
+		unreadable[amountFieldId(lineId, "price")] !== undefined ||
+		unreadable[amountFieldId(lineId, "discount")] !== undefined ||
+		firstUnreadableDetail(lineId, unreadable) !== undefined
 	);
 }
 
@@ -111,7 +114,7 @@ function choosePeople() {
 
 /** Moves to another line by its id once it is on the page. */
 interface FocusRequest {
-	cell: "label" | "price";
+	cell: "label" | "price" | "product";
 	id: string;
 }
 
@@ -182,6 +185,10 @@ export function ReceiptEditor({
 					.map(({ id }) => id!),
 			),
 	);
+	// When a receipt comes back, keep its details open through the first valid keystroke.
+	const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(
+		() => new Set([...flagged].filter((id) => firstUnreadableDetail(id, unreadable))),
+	);
 	const [focus, setFocus] = useState<FocusRequest | null>(null);
 	const [removed, setRemoved] = useState<Array<{ index: number; item: DraftItem }>>([]);
 	const [picker, setPicker] = useState<{
@@ -209,7 +216,7 @@ export function ReceiptEditor({
 	const difference = BigInt(amountMinor) - totals.sumMinor;
 	const unreadableDiscount = unreadable[RECEIPT_DISCOUNT_ID];
 	const [discountLeft, setDiscountLeft] = useState(unreadableDiscount !== undefined);
-	const unreadableAmount = unreadableFields(itemization, unreadable).length > 0;
+	const unreadableAmount = unreadableFields(itemization, unreadable, "money").length > 0;
 	const nobodyShares = written.length > 0 && participantIds.length === 0;
 	// Dividing without this discount would contradict the receipt.
 	const discountInvalid = totals.discountExceedsProducts || unreadableDiscount !== undefined;
@@ -261,8 +268,9 @@ export function ReceiptEditor({
 	}, [spoken]);
 
 	const goToLine = useCallback((id: string, cell: string) => {
-		const control = root.current?.querySelector<HTMLElement>(
-			`[data-line="${CSS.escape(id)}"] [data-cell="${cell}"]`,
+		const line = root.current?.querySelector(`[data-line="${CSS.escape(id)}"]`);
+		const control = line?.querySelector<HTMLElement>(
+			cell === "product" ? '[data-detail][aria-invalid="true"]' : `[data-cell="${cell}"]`,
 		);
 		control?.focus();
 	}, []);
@@ -270,6 +278,20 @@ export function ReceiptEditor({
 	useEffect(() => {
 		if (focus) goToLine(focus.id, focus.cell);
 	}, [focus, goToLine]);
+
+	const toggleDetails = useCallback((id: string, open: boolean) => {
+		setOpenDetails((before) => {
+			const next = new Set(before);
+			if (open) next.add(id);
+			else next.delete(id);
+			return next;
+		});
+		// Closing from inside would leave the focus nowhere.
+		if (!open)
+			root.current
+				?.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"] [data-details-button]`)
+				?.focus();
+	}, []);
 
 	const showProblems = useCallback(() => {
 		const { items: lines, unreadable: texts } = current.current;
@@ -279,9 +301,12 @@ export function ReceiptEditor({
 		setFlagged(new Set(broken.map((item) => item.id!)));
 		if (broken.length === 0) return false;
 		const [problem] = lineProblems(broken[0], texts);
-		goToLine(broken[0].id!, problem);
+		if (problem === "product") {
+			toggleDetails(broken[0].id!, true);
+			setFocus({ cell: problem, id: broken[0].id! });
+		} else goToLine(broken[0].id!, problem);
 		return true;
-	}, [goToLine]);
+	}, [goToLine, toggleDetails]);
 
 	const flagAmounts = useCallback((id: string) => {
 		if (hasUnreadable(id, current.current.unreadable))
@@ -591,11 +616,13 @@ export function ReceiptEditor({
 
 	const row = (item: DraftItem, index: number) => (
 		<ReceiptLineRow
+			detailsOpen={openDetails.has(item.id!)}
 			flagged={flagged.has(item.id!)}
 			item={item}
 			key={item.id}
 			number={index + 1}
 			onAmountLeft={leaveAmount}
+			onDetails={toggleDetails}
 			onEdit={editLine}
 			onPeople={openLinePicker}
 			onRemove={removeLine}
@@ -613,8 +640,7 @@ export function ReceiptEditor({
 			pickerOpen={picker?.bulk === false && picker.ids[0] === item.id}
 			selected={chosenIds.has(item.id!)}
 			selectionHintId="receipt-selection-hint"
-			unreadableDiscount={unreadable[amountFieldId(item.id!, "discount")]}
-			unreadablePrice={unreadable[amountFieldId(item.id!, "price")]}
+			unreadable={hasUnreadable(item.id!, unreadable) ? unreadable : undefined}
 		/>
 	);
 

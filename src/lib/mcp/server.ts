@@ -110,7 +110,7 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 ]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.6.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.7.0" });
 	type PublishedTool = Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] };
 	const definitions: (() => PublishedTool)[] = [];
 	function register<S extends z.ZodRawShape>(

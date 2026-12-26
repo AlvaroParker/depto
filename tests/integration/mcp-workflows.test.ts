@@ -613,6 +613,82 @@ describe("Authenticated MCP SDK workflows", () => {
 		});
 	});
 
+	it("round-trips product details, edits them one by one, and records each change", async () => {
+		const client = await connect();
+		const product = {
+			brand: "Colún",
+			gtin: "7801234567894",
+			name: "Leche entera",
+			packageSizeMilli: 1_000,
+			packageSizeUnit: "l",
+			quantityMilli: 2_000,
+			quantityUnit: "un",
+			unitPriceMinor: 1_090,
+		};
+		const input = {
+			...expenseInput(),
+			amountMinor: 3_180,
+			itemization: {
+				items: [
+					{ id: "leche", label: "LECHE ENT 1L", netAmountMinor: 2_180, product },
+					{ id: "despacho", label: "Despacho", netAmountMinor: 1_000, type: "charge" },
+				],
+			},
+		};
+		const created = await call(client, "create_expense", input);
+		const { expense } = z.object({ expense: ExpenseSchema }).parse(created.structuredContent);
+		expect(expense.itemization!.items[0].product).toEqual(product);
+
+		// Other edits never mention the details, and they stay. A null removes only its own field.
+		const edit = async (itemEdits: object[]) => {
+			const result = await call(client, "update_expense", { expenseId: expense.id, itemEdits });
+			const updated = z.object({ expense: ExpenseSchema }).parse(result.structuredContent).expense;
+			expect(updated.shares).toEqual(expense.shares);
+			return updated.itemization!.items[0].product;
+		};
+		expect(await edit([{ id: "leche", label: "Leche" }])).toEqual(product);
+		expect(await edit([{ id: "leche", product: { brand: null, quantityMilli: 1_000 } }])).toEqual({
+			...product,
+			brand: undefined,
+			quantityMilli: 1_000,
+		});
+
+		const history = await call(client, "get_expense_history", { expenseId: expense.id });
+		const { events } = z
+			.object({ events: z.array(z.looseObject({ action: z.string() })) })
+			.parse(history.structuredContent);
+		expect(events.filter((event) => event.action === "item_updated")).toEqual([
+			expect.objectContaining({
+				before: expect.objectContaining({ id: "leche", product }),
+				after: expect.objectContaining({
+					product: expect.objectContaining({ quantityMilli: 1_000 }),
+				}),
+			}),
+			expect.objectContaining({ after: expect.objectContaining({ label: "Leche", product }) }),
+		]);
+		const found = await call(client, "search_expense_items", { q: "leche" });
+		expect(found.structuredContent).toMatchObject({
+			results: [{ product: { gtin: product.gtin, quantityMilli: 1_000 } }],
+		});
+
+		for (const wrong of [
+			{ ...product, gtin: "7801234567891" },
+			{ ...product, quantityMilli: 1_500 },
+			{ ...product, cantidad: 2 },
+		]) {
+			const refused = await client.callTool({
+				name: "update_expense",
+				arguments: { expenseId: expense.id, itemEdits: [{ id: "leche", product: wrong }] },
+			});
+			expect(refused.isError, JSON.stringify(wrong)).toBe(true);
+		}
+		const onCharge = await client.callTool({
+			name: "update_expense",
+			arguments: { expenseId: expense.id, itemEdits: [{ id: "despacho", product }] },
+		});
+		expect(onCharge.isError).toBe(true);
+	});
+
 	it("previews an item-only patch, rejects a stale payment/proof version, and preserves unrelated shares", async () => {
 		const client = await connect();
 		const input = {

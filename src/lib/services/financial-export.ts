@@ -4,6 +4,8 @@ import { RECEIPT_EXTENSION_BY_TYPE, type ReceiptContentType } from "@/lib/const/
 import type { ExportRow, FinancialExport } from "@/lib/db/financial-export";
 import type { AllocatedReceipt } from "@/lib/types/itemization";
 import { receiptDiscount } from "@/lib/util/receipt-lines";
+import type { Product } from "@/lib/types/product";
+import { formatMilli } from "@/lib/util/product-measure";
 
 function cell(value: ExportRow[string]) {
 	if (value === null) return "";
@@ -38,6 +40,22 @@ function* expenseRows(expenses: ExportRow[]) {
 	}
 }
 
+function productColumns(product: Product = {}): ExportRow {
+	const decimal = (milli: number | undefined) => (milli === undefined ? null : formatMilli(milli));
+	return {
+		nombre_comun: product.name ?? null,
+		marca: product.brand ?? null,
+		codigo_barras: product.gtin ?? null,
+		codigo_tienda: product.merchantCode ?? null,
+		cantidad: decimal(product.quantityMilli),
+		unidad: product.quantityUnit ?? null,
+		envases_por_unidad: product.packageCount ?? null,
+		contenido_envase: decimal(product.packageSizeMilli),
+		unidad_contenido: product.packageSizeUnit ?? null,
+		precio_unitario_impreso_clp: product.unitPriceMinor ?? null,
+	};
+}
+
 function* itemRows(expenses: ExportRow[], allocations: boolean): Generator<ExportRow> {
 	for (const expense of expenses) {
 		for (const item of receipt(expense)?.items ?? []) {
@@ -56,6 +74,8 @@ function* itemRows(expenses: ExportRow[], allocations: boolean): Generator<Expor
 					tipo: item.type === "charge" ? "cargo" : "producto",
 					precio_original_clp: item.originalAmountMinor ?? null,
 					descuento_propio_clp: item.lineDiscountMinor ?? null,
+					// New columns go last, so a spreadsheet made with an older copy keeps working.
+					...productColumns(item.product),
 				};
 			}
 		}
@@ -183,6 +203,10 @@ límites personales y la copia de la casa solo los compartidos.
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el
 descuento propio quedan en blanco cuando no se registraron por separado.
+
+Los detalles de producto vacíos no se anotaron: no supongas una cantidad de 1. El precio
+unitario impreso es el de la boleta, por un, kg, l o m. Para comparar precios descarta las
+filas de tipo cargo. En datos.json, quantityMilli y packageSizeMilli son milésimas de su unidad.
 
 En comprobantes.csv figuran también los comprobantes anteriores. vigente_en_cuota
 vale 1 si la cuota aún muestra ese archivo. Un comprobante de cuota puede no tener

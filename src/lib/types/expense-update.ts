@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ExpenseFieldsSchema, ExpensePatchSchema, type ExpenseDetail } from "./expense";
 import { ExpenseItemSchema } from "./itemization";
+import { applyProductEdit, ProductEditSchema } from "./product";
 
 const ItemEditSchema = ExpenseItemSchema.partial().extend({
 	id: z.string().min(1),
@@ -11,6 +12,11 @@ const ItemEditSchema = ExpenseItemSchema.partial().extend({
 	lineDiscountMinor: ExpenseItemSchema.shape.lineDiscountMinor
 		.nullable()
 		.describe("Descuento propio de la línea. Usa null para quitarlo."),
+	product: ProductEditSchema.nullable()
+		.optional()
+		.describe(
+			"Cambia solo los detalles enviados del producto; null en un campo lo quita, y null aquí los quita todos.",
+		),
 	remove: z.boolean().optional(),
 });
 
@@ -49,7 +55,16 @@ export function mergeExpensePatch(
 	expense: ExpenseDetail,
 	patch: z.infer<typeof SparseExpensePatchSchema>,
 ) {
-	let itemization = patch.itemization ?? expense.itemization ?? undefined;
+	const stored = new Map(expense.itemization?.items.map((item) => [item.id, item.product]));
+	// Saving puts the stored product back on every line that does not mention one.
+	let itemization =
+		patch.itemization ??
+		(expense.itemization
+			? {
+					...expense.itemization,
+					items: expense.itemization.items.map((item) => ({ ...item, product: undefined })),
+				}
+			: undefined);
 	if (patch.itemEdits) {
 		if (!itemization || patch.itemization)
 			throw new RangeError("Envía itemEdits solo para corregir líneas de una compra existente.");
@@ -67,6 +82,10 @@ export function mergeExpensePatch(
 					participantIds: editOptional(edit.participantIds, item.participantIds),
 					originalAmountMinor: editOptional(edit.originalAmountMinor, item.originalAmountMinor),
 					lineDiscountMinor: editOptional(edit.lineDiscountMinor, item.lineDiscountMinor),
+					product:
+						edit.product === undefined
+							? undefined
+							: (applyProductEdit(stored.get(edit.id), edit.product) ?? null),
 				},
 			];
 		});

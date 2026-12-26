@@ -40,7 +40,7 @@ test("members explicitly apply a reviewed split and keep corrections after the a
 		await member.goto("/expenses/new");
 		const expense = uniqueName("Cena");
 		await member.getByLabel("Nombre del gasto").fill(expense);
-		await member.getByLabel("Comercio (opcional)").fill(merchant);
+		await member.getByLabel("Comercio (opcional)", { exact: true }).fill(merchant);
 		await member.getByLabel("Monto (CLP)").fill("10000");
 		await member.getByLabel("¿Quién pagó?").selectOption({ label: "Camila" });
 		await expect(member.getByText("Sugerida por comercio")).toBeVisible();

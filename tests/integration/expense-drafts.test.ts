@@ -555,11 +555,11 @@ describe("expense drafts", () => {
 		expect((await send([sameCoffee, sameCoffee], 4)).status).toBe(400);
 	});
 
-	it("keeps newer product details with the same line and leaves the draft open", async () => {
+	it("keeps product details on the right line when an older editor reorders the receipt", async () => {
 		const bread = { id: "pan", label: "Pan", netAmountMinor: 3000 };
 		const milk = { id: "leche", label: "Leche", netAmountMinor: 7000 };
 		const draft = await create({ ...COMPLETE, itemization: { items: [bread, milk] } });
-		// The next Worker has already saved details. This version has no editor for them.
+		// A draft saved with product details may have passed through the compatibility release.
 		await state
 			.database!.prepare(
 				"UPDATE expense_drafts SET content=json_set(content,'$.itemization.items[1].product',json_object('brand','Campo')) WHERE id=?",
@@ -570,8 +570,6 @@ describe("expense drafts", () => {
 		const saved = await saveDraft(call("PATCH", { content, version: draft.version }), at(draft.id));
 		expect(saved.status).toBe(200);
 		const version = draft.version + 1;
-		const refused = await publishDraft(call("POST", { version }), at(draft.id));
-		expect(refused.status).toBe(400);
 		const { draft: open } = await detail(draft.id);
 		expect(open.status).toBe("open");
 		expect(open.version).toBe(version);
@@ -579,6 +577,14 @@ describe("expense drafts", () => {
 			{ ...milk, label: "Leche entera", product: { brand: "Campo" } },
 			bread,
 		]);
+		const published = await publishDraft(call("POST", { version }), at(draft.id));
+		expect(published.status).toBe(201);
+		const { expense } = (await published.json()) as PublishDraftResponse;
+		expect(expense?.itemization?.items[0]).toMatchObject({
+			id: milk.id,
+			product: { brand: "Campo" },
+		});
+		expect(expense?.itemization?.items[1].product).toBeUndefined();
 	});
 
 	it("asks the web API's callers to confirm a payment whose receipt part changes", async () => {
@@ -654,6 +660,36 @@ describe("expense drafts", () => {
 		expect(refused.status).toBe(400);
 		expect(await refused.json()).toMatchObject({ errors });
 		expect((await ledger()).counts).toMatchObject({ expenses: 0 });
+	});
+
+	it("keeps product details an older page omits, and publishes them once they are complete", async () => {
+		const items = (product?: object | null) => [
+			{
+				id: "pan",
+				label: "Pan",
+				netAmountMinor: 10_000,
+				...(product === undefined ? {} : { product }),
+			},
+		];
+		const save = async (draft: ExpenseDraft, product?: object | null) => {
+			const body = { content: { itemization: { items: items(product) } }, version: draft.version };
+			const response = await saveDraft(call("PATCH", body), at(draft.id));
+			expect(response.status).toBe(200);
+			return ((await response.json()) as { draft: ExpenseDraft }).draft;
+		};
+		const unfinished = { quantityMilli: 1_500, quantityUnit: "un" };
+		let draft = await create(COMPLETE);
+		draft = await save(draft, unfinished);
+		draft = await save(draft);
+		expect(draft.content.itemization!.items[0].product).toEqual(unfinished);
+		expect((await detail(draft.id)).review).toMatchObject({ ready: false });
+
+		const product = { quantityMilli: 1_500, quantityUnit: "kg" };
+		draft = await save(draft, product);
+		const response = await publishDraft(call("POST", { version: draft.version }), at(draft.id));
+		expect(response.status).toBe(201);
+		const { expense } = (await response.json()) as PublishDraftResponse;
+		expect(expense?.itemization?.items[0].product).toEqual(product);
 	});
 
 	it("names former members instead of dropping them, and asks to replace them", async () => {

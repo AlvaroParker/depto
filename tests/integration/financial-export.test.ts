@@ -1233,6 +1233,15 @@ describe("financial export snapshot", () => {
 										finalAmountMinor: 80,
 										shareAllocations: [{ participantId: "p1", shareAmountMinor: 80 }],
 									},
+									{
+										id: "c",
+										label: "Palta",
+										netAmountMinor: 300,
+										product: { name: "Palta", quantityMilli: 345, quantityUnit: "kg" },
+										discountMinor: 0,
+										finalAmountMinor: 300,
+										shareAllocations: [],
+									},
 								],
 							}),
 						},
@@ -1264,6 +1273,8 @@ describe("financial export snapshot", () => {
 		expect(contents.get("gastos.csv")).toContain(`"'=1+1;""Prueba""";50`);
 		expect(contents.get("productos.csv")).toContain('"Pan";200;50;150;"producto";250;50');
 		expect(contents.get("productos.csv")).toContain('"Despacho";80;0;80;"cargo";;');
+		// Chilean spreadsheets read a decimal comma.
+		expect(contents.get("productos.csv")).toContain('"Palta";;;;"0,345";"kg";');
 		expect(contents.get("repartos.csv")).toContain('"g1";"a";"p1";150');
 	});
 

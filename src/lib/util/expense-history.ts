@@ -1,7 +1,9 @@
 import type { z } from "zod";
 import type { ExpenseHistoryEvent } from "@/lib/db/expense-history";
 import type { HistoryChange, HistoryEntry, HistoryEntryKind } from "@/lib/types/expense-history";
+import { ProductSchema } from "@/lib/types/product";
 import { formatExpenseDate, formatMoney } from "@/lib/util/format";
+import { describeProduct } from "@/lib/util/product-measure";
 
 type Event = z.infer<typeof ExpenseHistoryEvent>;
 type Snapshot = Event["before"];
@@ -330,6 +332,10 @@ function describeItemChange(
 		typeof item?.[key] === "number" ? money(item[key]) : null;
 	const fields: [string, (item: Snapshot) => string | null][] = [
 		["Tipo", (item) => (text(item, "type") === "charge" ? "Cargo" : "Producto")],
+		[
+			"Detalles del producto:",
+			(item) => describeProduct(ProductSchema.safeParse(item?.product).data) || null,
+		],
 		["Precio impreso", price("originalAmountMinor")],
 		["Oferta del producto", price("lineDiscountMinor")],
 		["Importe de la línea", price("netAmountMinor")],

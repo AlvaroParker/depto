@@ -128,6 +128,7 @@ export function ExpenseForm({
 				expenseKinds[0]?.id ??
 				"",
 			merchantName: expense?.merchantName ?? "",
+			merchantRut: expense?.merchantRut ?? "",
 			name: expense?.name ?? "",
 			participantIds: expense
 				? (expense.itemization?.defaultParticipantIds ??
@@ -388,6 +389,7 @@ export function ExpenseForm({
 			expenseDate: fields.expenseDate,
 			kindId: fields.kindId,
 			merchantName: fields.merchantName.trim() || null,
+			merchantRut: fields.merchantRut.trim() || null,
 			name: fields.name,
 			paidByParticipantId: fields.payerId,
 			...divisionInput(),

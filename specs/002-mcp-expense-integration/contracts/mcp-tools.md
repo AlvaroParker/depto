@@ -1,5 +1,15 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.7.0
+
+Receipt lines accept and return an optional `product`, in expenses, in drafts and in
+`search_expense_items`. There is no migration. Discovery still lists 42 tools, with the same scopes.
+
+Refresh the connector. Clients validating against cached 2.6.0 definitions may reject `product` in a
+result, and cannot send it. Clients that never send it keep working: the details of an existing line
+are kept. If the Worker is rolled back, see
+[going back](../../../docs/grocery-lines.md#going-back-to-the-previous-version).
+
 ## Upgrade to 2.6.0
 
 Apply `0038_monthly_budgets.sql` before deploying the Worker. Discovery lists 42 tools.
@@ -704,7 +714,10 @@ When one is missing, request the whole list in the [challenge](#common-result).
 `content` holds the [draft fields](../../../docs/expense-drafts.md#content). It may be incomplete, and
 only the fields sent are replaced. `itemization` replaces the whole list of lines, so keep the `id` of
 each existing line. A line can carry its own discount (`originalAmountMinor`, `lineDiscountMinor`), be
-a charge (`type: "charge"`), or name its own `participantIds`.
+a charge (`type: "charge"`), name its own `participantIds`, or describe its
+[`product`](../../../docs/grocery-lines.md). Omitting `product` keeps the stored one, and `null`
+removes it. When replacing the product on an existing line, send the new details or `null`
+so the old barcode and measurements do not follow the new product.
 
 Creating, reading and updating return:
 
@@ -866,13 +879,20 @@ Reference: [OpenAI file descriptors and tool metadata](https://developers.openai
 descuentos propios y, opcionalmente, `id` y `participantIds` para sustituir los predeterminados.
 El resultado debe sumar exactamente el total del recibo.
 
-Hay dos datos opcionales más por línea:
+Hay tres datos opcionales más por línea:
 
 - **Descuento propio.** `originalAmountMinor` es el precio impreso y `lineDiscountMinor` su
   descuento. Van juntos, y el primero menos el segundo debe dar `netAmountMinor`. Sin descuento se
   omiten los dos.
 - **Cargo.** `type: "charge"` marca despacho, propina u otro cargo. Se reparte como cualquier línea,
   pero no recibe descuento global. Si un cargo tiene rebaja, va como su descuento propio.
+- **Detalles del producto.** `product` guarda lo que dice la boleta: `name`, `brand`, `gtin`,
+  `merchantCode`, `quantityMilli` con `quantityUnit`, `packageSizeMilli` con `packageSizeUnit`,
+  `packageCount` y `unitPriceMinor`. Las cantidades van en milésimas de su unidad: 2 unidades son
+  `2000` y 0,345 kg son `345`. No cambia importes ni partes, y un cargo no lo admite. No calcules ni
+  supongas datos: omite los que no aparecen. Al editar una línea guardada, omitir `product` conserva
+  el que tenía y `null` lo quita. En `itemEdits` pasa lo mismo con cada campo.
+  [Unidades y reglas para comparar precios](../../../docs/grocery-lines.md).
 
 `discountMinor` es el descuento global del recibo. Se prorratea solo entre los productos, según su
 importe neto, mediante restos mayores, y los empates se resuelven por orden de línea. No puede
@@ -907,7 +927,8 @@ fecha/total.
 
 `search_expense_items` busca texto literal en etiquetas de líneas guardadas. Admite filtros por
 fecha, comercio y participante, y paginación. Devuelve el ID del gasto y de la línea, sus
-importes antes y después del descuento global y las partes individuales. Usa `get_expense`
+importes antes y después del descuento global, los detalles del producto y las partes individuales.
+Los detalles no entran en la búsqueda. Usa `get_expense`
 para abrir el gasto y `read_expense_file` para ver el archivo si existe.
 
 `record_reimbursement` registra un importe exacto entre el usuario conectado y otro participante.

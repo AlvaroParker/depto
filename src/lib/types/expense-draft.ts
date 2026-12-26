@@ -11,6 +11,7 @@ import {
 import { AcknowledgedDuplicatesSchema, type PossibleDuplicateApiError } from "./expense-review";
 import { ExpenseItemSchema } from "./itemization";
 import type { Participant } from "./participant";
+import { DraftProductSchema } from "./product";
 import { itemizationProblem, toItemizationInput } from "@/lib/util/receipt-lines";
 
 const MAX_DRAFT_ITEMS = 300;
@@ -38,6 +39,8 @@ const DraftItemSchema = z.strictObject({
 	originalAmountMinor: amount.nullable().optional(),
 	lineDiscountMinor: amount.nullable().optional(),
 	type: ExpenseItemSchema.shape.type,
+	/** Left out, the line keeps the product it had. `null` removes it. */
+	product: DraftProductSchema.nullable().optional(),
 	participantIds: participantIds.optional(),
 });
 
@@ -220,11 +223,6 @@ function missingFields(content: ExpenseDraftContent): DraftErrors {
 	if (content.itemization) {
 		const problem = itemizationProblem(content.itemization);
 		if (problem) errors.itemization = [problem];
-		// This Worker cannot validate the newer fields. Keep the draft open until it can.
-		if (content.itemization.items.some((item) => "product" in item && item.product))
-			errors.itemization = [
-				"Este borrador tiene detalles de productos de una versión más reciente. Sigue guardado. Vuelve a intentar publicarlo cuando se actualice la aplicación.",
-			];
 	}
 	return errors;
 }

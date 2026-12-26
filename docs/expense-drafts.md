@@ -206,6 +206,8 @@ line has:
   discounted lines carry them.
 - `type: "charge"`: delivery, tip, or another charge. It is split like a product, but the
   whole-receipt discount does not lower it.
+- `product`: quantity, package, brand and codes. See [grocery-lines.md](grocery-lines.md). Leaving it
+  out keeps the stored one, and `null` removes it.
 - `participantIds`: only when the line is not for everyone.
 
 Any of these may be missing or not add up until the draft is published. A printed price alone
@@ -233,6 +235,9 @@ When two people edit one draft, the editor combines independent changes by line 
 edits to the same line, including removal versus editing, and competing receipt-wide discounts
 require an explicit choice. A changed line without `participantIds` belongs with the people of its
 own version, so both are chosen together when those people differ. Payment selections stay with the split they were confirmed against.
+
+The product details of a line are compared apart from the rest of it, so one person can write the
+price while another adds the barcode. [Which details go together](grocery-lines.md#editing).
 
 A new field per line must be added to `DraftItemSchema` and to `ExpenseItemSchema`. `allocateReceipt`
 has to write it in the same key order as the schema, or the expense history shows edits nobody made.

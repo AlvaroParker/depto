@@ -2,6 +2,7 @@ import { Err, Ok, type Result } from "ts-results";
 import { apiRequest } from "@/lib/api/client";
 import { sendReceiptFile } from "@/lib/api/receipts";
 import {
+	type DraftItemization,
 	EMPTY_DRAFT_CONTENT,
 	type ExpenseDraft,
 	type ExpenseDraftApiError,
@@ -11,6 +12,8 @@ import {
 	type PublishDraftResponse,
 } from "@/lib/types/expense-draft";
 import type { AcknowledgedDuplicate } from "@/lib/types/expense-review";
+import { compactProduct } from "@/lib/types/product";
+import { sameItemization } from "@/lib/util/draft-lines";
 
 type DraftResult<T> = Promise<Result<T, ExpenseDraftApiError>>;
 
@@ -93,9 +96,22 @@ export async function createDraft(
 /** Compares the whole draft, so a field that someone else added counts as a difference. */
 function holdsAll(draft: ExpenseDraft, content: ExpenseDraftPatch): boolean {
 	const sent: ExpenseDraftPatch = { ...EMPTY_DRAFT_CONTENT, ...content };
-	return (Object.keys(sent) as Array<keyof ExpenseDraftPatch>).every(
-		(field) => JSON.stringify(sent[field]) === JSON.stringify(draft.content[field]),
+	return (Object.keys(sent) as Array<keyof ExpenseDraftPatch>).every((field) =>
+		field === "itemization"
+			? sameItemization(sent.itemization as DraftItemization | null, draft.content.itemization)
+			: JSON.stringify(sent[field]) === JSON.stringify(draft.content[field]),
 	);
+}
+
+/** The server keeps the details of a line that leaves them out, so a line without any says so. */
+function withExplicitProducts(content: ExpenseDraftPatch): ExpenseDraftPatch {
+	const { itemization } = content;
+	if (!itemization) return content;
+	const items = itemization.items.map((item) => ({
+		...item,
+		product: compactProduct(item.product) ?? null,
+	}));
+	return { ...content, itemization: { ...itemization, items } };
 }
 
 export async function saveDraft(
@@ -105,7 +121,7 @@ export async function saveDraft(
 	editId?: string,
 ): DraftResult<ExpenseDraftResponse> {
 	const result = await apiRequest<ExpenseDraftResponse>(draftUrl(id), {
-		body: JSON.stringify({ content, editId, version }),
+		body: JSON.stringify({ content: withExplicitProducts(content), editId, version }),
 		method: "PATCH",
 	});
 	if (result.err || nextRevision(result.val, id, version)) return result;

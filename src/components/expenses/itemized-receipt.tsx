@@ -6,6 +6,15 @@ import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/util/cn";
 import { formatMoney } from "@/lib/util/format";
+import {
+	derivePrices,
+	formatDerivedPrices,
+	formatPackage,
+	formatQuantity,
+	referenceUnit,
+	summarizeProduct,
+	unitLabel,
+} from "@/lib/util/product-measure";
 import type { ReceiptBreakdown, ReceiptLine, ReceiptPerson } from "@/lib/util/receipt-breakdown";
 
 /** Longer receipts start shortened, so totals and the attachment stay within reach. */
@@ -481,6 +490,7 @@ function ProductDisclosure({
 			</summary>
 			<div className="pt-1 pb-4 pl-7 text-sm md:ml-auto md:w-[calc(50%-1.5rem)] md:pl-0">
 				{children}
+				{line.product ? <ProductFacts currency={currency} line={line} /> : null}
 			</div>
 		</details>
 	);
@@ -507,6 +517,11 @@ function ProductName({
 					{formatMoney(line.offer.discountMinor, currency)}
 				</span>
 			) : null}
+			{summarizeProduct(line.product) ? (
+				<span className="text-ink-muted mt-0.5 block text-xs [overflow-wrap:anywhere]">
+					{summarizeProduct(line.product)}
+				</span>
+			) : null}
 			<span className="text-ink-muted mt-0.5 block text-xs [overflow-wrap:anywhere]">{note}</span>
 		</span>
 	);
@@ -531,6 +546,45 @@ function PersonAmounts({ currency, line }: { currency: string; line: ReceiptLine
 			) : null}
 			{rounding ? <p className="text-ink-muted mt-2 text-xs leading-5">{rounding}</p> : null}
 		</>
+	);
+}
+
+/** What the receipt printed goes apart from what is worked out here, so neither passes for the other. */
+function ProductFacts({ currency, line }: { currency: string; line: ReceiptLine }) {
+	const product = line.product!;
+	const derived = formatDerivedPrices(derivePrices(product, line.beforeMinor));
+	const facts: Array<[label: string, value: string | null | undefined]> = [
+		["Cantidad", formatQuantity(product)],
+		["Contenido", formatPackage(product)],
+		[
+			`Precio impreso por ${unitLabel(referenceUnit(product.quantityUnit ?? "un"))}`,
+			product.unitPriceMinor === undefined ? null : formatMoney(product.unitPriceMinor, currency),
+		],
+		["Sale a", derived],
+		["Nombre común", product.name],
+		["Marca", product.brand],
+		["Código de barras", product.gtin],
+		["Código de la tienda", product.merchantCode],
+	];
+	return (
+		<div className="border-line mt-3 border-t pt-3">
+			<h3 className="text-sm font-semibold">Detalles del producto</h3>
+			<dl className="mt-2 grid gap-2">
+				{facts.map(([label, value]) =>
+					value ? (
+						<div className="flex items-baseline justify-between gap-4" key={label}>
+							<dt className="text-ink-muted shrink-0">{label}</dt>
+							<dd className="min-w-0 text-right [overflow-wrap:anywhere]">{value}</dd>
+						</div>
+					) : null,
+				)}
+			</dl>
+			{derived ? (
+				<p className="text-ink-muted mt-2 text-xs leading-5">
+					«Sale a» lo calculamos con el precio de la línea, con su oferta y sin el descuento global.
+				</p>
+			) : null}
+		</div>
 	);
 }
 
@@ -581,8 +635,9 @@ function OwnShare({
 							)}
 						</span>
 					);
-					// Nothing to open when the product is only yours. Its name still lines up.
-					return line.shares.length === 1 && !line.hasMissingShares ? (
+					// Nothing to open when the product is only yours and has no details. Its name still lines up.
+					const onlyYours = line.shares.length === 1 && !line.hasMissingShares;
+					return onlyYours && !line.product ? (
 						<div className={cn(rowGrid, "min-h-14 items-start py-3 text-sm")}>
 							<span aria-hidden />
 							<ProductName currency={currency} line={line} note="Solo tú" />
@@ -595,7 +650,9 @@ function OwnShare({
 							note={
 								line.hasMissingShares
 									? "División incompleta"
-									: `${formatMoney(line.finalMinor, currency)} entre ${line.shares.length} personas`
+									: onlyYours
+										? "Solo tú"
+										: `${formatMoney(line.finalMinor, currency)} entre ${line.shares.length} personas`
 							}
 							prices={own}
 						>

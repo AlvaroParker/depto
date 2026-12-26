@@ -413,6 +413,7 @@ function factsAfter(
 		expenseDate: input.expenseDate,
 		kindName,
 		merchantName: input.merchantName ?? null,
+		merchantRut: normalizeReceiptIdentity(input).merchantRut,
 		name: input.name,
 		payerId: input.paidByParticipantId,
 		payerName:
@@ -440,10 +441,13 @@ function factsAfter(
 					];
 		}),
 		receiptLines: input.itemization
-			? receiptLineFacts({
-					itemization: input.itemization,
-					participantIds: input.participantIds,
-				})
+			? receiptLineFacts(
+					{
+						itemization: input.itemization,
+						participantIds: input.participantIds,
+					},
+					receiptLines,
+				)
 			: receiptLines,
 		splitLabel:
 			input.splitMode || input.itemization

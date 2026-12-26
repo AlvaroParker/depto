@@ -6,7 +6,8 @@ import type {
 } from "@/components/expenses/expense-fields";
 import type { ExpenseDraft, ExpenseDraftContent } from "@/lib/types/expense-draft";
 import type { Participant } from "@/lib/types/participant";
-import { type DraftLine, sameLineContent } from "@/lib/util/draft-lines";
+import { PRODUCT_PARTS, productPart, type ProductPart, sameProduct } from "@/lib/types/product";
+import { type DraftLine, sameLineAmounts, sameLineContent } from "@/lib/util/draft-lines";
 import {
 	changedObligations,
 	DEBT_FIELDS,
@@ -14,7 +15,13 @@ import {
 	unsettledMarks,
 } from "@/lib/util/expense-shares";
 import { createId } from "@/lib/util/ids";
-import { isBlankLine, mergeReceiptLines, withLineIds } from "@/lib/util/receipt-lines";
+import {
+	isBlankLine,
+	isCharge,
+	mergeReceiptLines,
+	type ReceiptLineChoice,
+	withLineIds,
+} from "@/lib/util/receipt-lines";
 
 export type DraftField = keyof ExpenseDraftContent;
 
@@ -23,8 +30,8 @@ export interface DraftFieldGroup {
 	fields: DraftField[];
 	label: string;
 	lineName?: { id: string; name: string };
-	/** Parts of the receipt decided here. Its other lines are decided apart. */
-	receipt?: { lineIds: string[]; order: ReadonlyMap<string, number> } | "discount";
+	/** Parts of the receipt decided here. Other lines, and their other details, are decided apart. */
+	receipt?: { lines: ReceiptLineChoice[]; order: ReadonlyMap<string, number> } | "discount";
 }
 
 export interface DraftComparison {
@@ -58,6 +65,7 @@ export function fieldValues(content: ExpenseDraftContent): ExpenseFieldValues {
 		itemization: content.itemization,
 		kindId: content.kindId ?? "",
 		merchantName: content.merchantName ?? "",
+		merchantRut: content.merchantRut ?? "",
 		name: content.name ?? "",
 		participantIds: content.participantIds,
 		payerId: content.paidByParticipantId ?? "",
@@ -401,6 +409,12 @@ function withNames(content: ExpenseDraftContent, labels: Map<string, string>) {
 	return { ...content, itemization: { ...receipt, items } };
 }
 
+/** Product details never change who pays what, so choosing one leaves every share as it was. */
+function decidesSplit({ receipt }: DraftFieldGroup): boolean {
+	if (!receipt) return false;
+	return receipt === "discount" || receipt.lines.some(({ part }) => !part || part === "amounts");
+}
+
 /** The open form, conflict choices and Back must agree about which edits need a decision. */
 export function compareRevisions(
 	opened: ExpenseDraft,
@@ -473,7 +487,7 @@ export function compareRevisions(
 		// With competing line choices there isn't a single proposed combination.
 		// Keep those alternatives intact so picking a line can't change a reviewed share.
 		const splitChoice = comparison.overlapping.some(
-			(group) => group.receipt || DEBT_FIELDS.some((field) => group.fields.includes(field)),
+			(group) => decidesSplit(group) || DEBT_FIELDS.some((field) => group.fields.includes(field)),
 		);
 		if (changed.size || splitChoice) {
 			for (const id of splitChoice ? reviewedPayments : changed) payments.add(id);
@@ -518,6 +532,16 @@ export function changedLineOrder(
 
 type RecordChange = (group: DraftFieldGroup, mineChanged: boolean, theirsChanged: boolean) => void;
 
+/** Details of a product that two people can change apart, as a person would name them. */
+const PRODUCT_PART_LABELS: Record<ProductPart, string> = {
+	brand: "marca",
+	gtin: "código de barras",
+	merchantCode: "código de la tienda",
+	name: "nombre común",
+	package: "envase",
+	quantity: "cantidad y precio impreso",
+};
+
 /** Keep whole splits together when changing modes or confirming who already paid. */
 function compareReceipt(
 	group: DraftFieldGroup,
@@ -546,8 +570,21 @@ function compareReceipt(
 	// with the whole split rather than interleaving lines from two incompatible orders.
 	if (changedLineOrder(own.keys(), numbers) || changedLineOrder(latest.keys(), numbers))
 		return false;
+	// A product in both versions takes its amounts and each detail apart: details never decide who
+	// pays what. Any other line, such as a charge or one deleted on one side, is chosen whole.
+	const choices = new Map<string, ReceiptLineChoice>(
+		[...numbers.keys()].map((lineId) => {
+			const [left, right] = [own.get(lineId), latest.get(lineId)];
+			const apart = left && right && !isCharge(left) && !isCharge(right);
+			return [lineId, apart ? { lineId, part: "amounts" } : { lineId }];
+		}),
+	);
+	const same = (id: string, left?: DraftLine, right?: DraftLine) =>
+		choices.get(id)?.part === "amounts" && left && right
+			? sameLineAmounts(left, right)
+			: sameLineContent(left, right);
 	const changedIn = (version: typeof before, id: string) =>
-		!sameLineContent(before.get(id), version.get(id));
+		!same(id, before.get(id), version.get(id));
 	const withPeople = new Set<string>();
 	if (group.fields.includes("participantIds")) {
 		// Even the same line in both versions is for other people. A line nobody touched only follows
@@ -563,7 +600,10 @@ function compareReceipt(
 			{
 				fields: ["participantIds"],
 				...(lineIds.length
-					? { label: group.label, receipt: { lineIds, order: numbers } }
+					? {
+							label: group.label,
+							receipt: { lines: lineIds.map((id) => choices.get(id)!), order: numbers },
+						}
 					: { label: PEOPLE_LABEL }),
 			},
 			!sameField("participantIds", base, mine) || lineIds.some((id) => changedIn(own, id)),
@@ -571,12 +611,31 @@ function compareReceipt(
 		);
 	}
 	for (const [id, number] of numbers) {
-		if (withPeople.has(id) || sameLineContent(own.get(id), latest.get(id))) continue;
-		record(
-			{ fields: [], label: `Línea ${number}`, receipt: { lineIds: [id], order: numbers } },
-			changedIn(own, id),
-			changedIn(latest, id),
-		);
+		const choice = choices.get(id)!;
+		const label = `Línea ${number}`;
+		if (!withPeople.has(id) && !same(id, own.get(id), latest.get(id)))
+			record(
+				{ fields: [], label, receipt: { lines: [choice], order: numbers } },
+				changedIn(own, id),
+				changedIn(latest, id),
+			);
+		if (choice.part !== "amounts") continue;
+		const [was, mineNow, theirsNow] = [before, own, latest].map((version) => version.get(id));
+		for (const part of PRODUCT_PARTS) {
+			const [old, mineSays, theirsSay] = [was, mineNow, theirsNow].map((line) =>
+				productPart(line?.product, part),
+			);
+			if (sameProduct(mineSays, theirsSay)) continue;
+			record(
+				{
+					fields: [],
+					label: `${label}, ${PRODUCT_PART_LABELS[part]}`,
+					receipt: { lines: [{ lineId: id, part }], order: numbers },
+				},
+				!sameProduct(old, mineSays),
+				!sameProduct(old, theirsSay),
+			);
+		}
 	}
 	const [originalDiscount, localDiscount, savedDiscount] = receipts.map(
 		(receipt) => receipt.discountMinor ?? 0,
@@ -713,7 +772,7 @@ export function mergeDrafts(
 				? mergeReceiptLines(
 						mine.itemization.items,
 						theirs.itemization.items,
-						new Set(lines.flatMap((part) => part.lineIds)),
+						lines.flatMap((part) => part.lines),
 						lines[0].order.keys(),
 					)
 				: theirs.itemization.items,
