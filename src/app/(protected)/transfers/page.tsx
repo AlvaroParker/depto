@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowLeftRight, Plus } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { TransferList } from "@/components/transfers/transfer-list";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "Pagos" };
 
 const FILTERS: { empty: string; label: string; value: TransferListQuery["filter"] }[] = [
 	{
-		empty: "Aquí verás el dinero que transfieras o recibas por gastos del hogar.",
+		empty: "Aquí verás el dinero que transfieras o recibas por gastos de la casa.",
 		label: "Todos",
 		value: "all",
 	},
@@ -50,12 +50,18 @@ export default async function TransfersPage({
 	const { page, pageSize, total, transfers } = result.val;
 	const totalPages = Math.max(1, Math.ceil(total / pageSize));
 	return (
-		<main className="mx-auto max-w-4xl min-w-0 px-4 py-7 sm:px-7 sm:py-10">
+		<main className="mx-auto max-w-4xl min-w-0 px-4 pt-3 pb-7 sm:px-7 sm:pt-6 sm:pb-10">
+			<Link
+				className="text-ink-muted hover:text-ink mb-2 inline-flex min-h-11 items-center gap-2 text-sm"
+				href="/"
+			>
+				<ArrowLeft aria-hidden size={16} /> Resumen
+			</Link>
 			<header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
 				<div className="min-w-0">
 					<h1 className="font-display text-4xl font-semibold tracking-[-0.03em]">Pagos</h1>
 					<p className="text-ink-muted mt-2 max-w-lg text-sm leading-6">
-						El dinero que se movió entre tú y los demás por gastos del hogar.
+						El dinero que se movió entre tú y los demás por gastos de la casa.
 					</p>
 				</div>
 				<Link

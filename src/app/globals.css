@@ -91,10 +91,6 @@ body {
 	font-variant-numeric: tabular-nums;
 }
 
-button {
-	font: inherit;
-}
-
 input,
 select,
 textarea {

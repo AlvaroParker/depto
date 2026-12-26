@@ -16,15 +16,13 @@ export default async function HouseholdPage() {
 	return (
 		<main className="px-4 py-7 sm:px-7 lg:px-12 lg:py-11">
 			<div className="mx-auto max-w-6xl">
-				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
-					Libreta del hogar
-				</p>
+				<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">Casa</p>
 				<h1 className="font-display mt-2 max-w-3xl text-4xl font-semibold tracking-[-0.035em] sm:text-5xl">
-					Lo importante de la casa, siempre a mano.
+					Cuentas, presupuestos y servicios
 				</h1>
 				<p className="text-ink-muted mt-3 max-w-2xl text-sm leading-6">
-					Números de cliente, proveedores, enlaces de pago y otras referencias útiles para el día a
-					día.
+					Revisa los vencimientos y el gasto del mes. Más abajo encontrarás los datos de cada
+					proveedor y sus enlaces de pago.
 				</p>
 				<div className="mt-3 flex flex-wrap gap-x-7">
 					<Link

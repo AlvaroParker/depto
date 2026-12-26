@@ -206,18 +206,20 @@ export function ExpenseFilters({
 			</label>
 			{activeFilters.length ? (
 				<div className="border-line col-span-full flex flex-wrap items-center gap-2 border-t pt-3">
-					<span className="text-ink-muted mr-1 text-xs font-semibold">Filtros activos</span>
+					<span className="text-ink-muted mr-1 text-xs font-semibold max-sm:sr-only">
+						Filtros activos
+					</span>
 					{activeFilters.map((filter) => (
 						<button
 							aria-label={`Quitar ${filter.label}`}
-							className="border-accent/20 bg-accent/8 text-accent-strong hover:bg-accent/14 focus:ring-accent/25 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3 text-left text-xs font-semibold transition outline-none focus:ring-2"
+							className="border-accent/20 bg-accent/8 text-accent-strong hover:bg-accent/14 focus:ring-accent/25 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3 text-left text-xs font-semibold [overflow-wrap:anywhere] transition outline-none focus:ring-2"
 							disabled={!hydrated}
 							key={filter.key}
 							onClick={() => clearFilter(filter.key)}
 							type="button"
 						>
 							{filter.label}
-							<X aria-hidden size={14} />
+							<X aria-hidden className="shrink-0" size={14} />
 						</button>
 					))}
 					<button
