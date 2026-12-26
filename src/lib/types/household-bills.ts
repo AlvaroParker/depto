@@ -87,6 +87,8 @@ export interface BillSnapshot {
 	responsibleId?: string;
 	/** The people of the rule, in equal parts. `division` takes precedence when there is one. */
 	allocation: { splitMode: "equal"; participantIds: string[] };
+	/** A legacy rule can suggest the entire roster without anyone having agreed to that split. */
+	hasExplicitAllocation?: boolean;
 	/** A copy of the saved division that was the rule's default. Later changes to it stay out. */
 	division?: {
 		presetId: string;

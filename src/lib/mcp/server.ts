@@ -10,6 +10,7 @@ import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
 import { BillObservationInput } from "@/lib/types/bill-observations";
 import { HouseholdBillQuery, HouseholdBillReference } from "@/lib/types/household-bills";
+import { BudgetQuery, BudgetReadReport } from "@/lib/types/monthly-budgets";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
 import {
@@ -109,7 +110,7 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 ]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.5.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.6.0" });
 	type PublishedTool = Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] };
 	const definitions: (() => PublishedTool)[] = [];
 	function register<S extends z.ZodRawShape>(
@@ -653,6 +654,14 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		{ household, reviewUrl, statement: MonthlyStatementSchema },
 		(input) => reports.getMonthlyStatementTool(input, actor),
 		{ strict: true },
+	);
+	register(
+		"get_monthly_budget",
+		"budgets:read",
+		"Consulta límites, consumo, disponible y proyección en CLP para un mes YYYY-MM de Santiago. personal usa solo tus partes, household usa el total de la casa. Proyección = gastos registrados + cuentas sin vincular por su boleta o estimación. No representa deudas. Si incomplete es true, indica qué montos, divisiones o coincidencias faltan por revisar. Los meses pasados solo suman gastos registrados.",
+		BudgetQuery.shape,
+		{ report: BudgetReadReport, household },
+		(input) => handlers.getMonthlyBudgetTool(input, actor),
 	);
 	const draftId = z.string().min(1).describe("ID obtenido al listar o crear borradores.");
 	const version = DraftVersionSchema.describe(

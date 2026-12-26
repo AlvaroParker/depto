@@ -15,16 +15,20 @@ Returns issuer, authorization/token/registration/revocation endpoints, supported
 
 ## Dynamic registration
 
-`bills:read`, `bills:observe`, `reimbursements:preview`, `settlements:read` and `statements:read` are
+`bills:read`, `bills:observe`, `reimbursements:preview`, `settlements:read`, `statements:read` and `budgets:read` are
 advertised separately and each must be requested explicitly at registration and authorization.
 Without a scope list, registration allows requests for
 `expenses:read expenses:write reimbursements:write offline_access drafts:read drafts:write`, and later
 scopes are never added to that list. Omitted authorization scope still means `expenses:read`. A client
 registered without `expenses:read` must therefore specify its scopes to authorize.
 
-Each of the five covers a single MCP tool. No other scope implies any of them, they do not imply each
+Each of the six covers a single MCP tool. No other scope implies any of them, they do not imply each
 other, and none works on the REST API. Reading and reviewing bill notices, and proposing or accepting
 agreements, require a browser session in the selected household.
+
+`budgets:read` covers `get_monthly_budget` only, including the person’s private limits in the
+granted household. A refresh cannot add this permission. Clients registered without it must
+register again and obtain fresh consent.
 
 `POST /oauth/register` accepts RFC 7591 client metadata:
 

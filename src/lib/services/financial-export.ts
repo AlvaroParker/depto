@@ -176,6 +176,10 @@ Una fila con fecha en revertida ya no cuenta. motivo_reversion puede quedar
 vacío en pagos antiguos. credit indica que se guardó saldo a favor al eliminar el gasto.
 Busca los nombres de las personas en participantes.csv.
 
+En presupuestos.csv figuran los límites mensuales guardados por categoría. No son gastos
+ni deudas, así que no los sumes a los demás montos. La copia personal incluye solo tus
+límites personales y la copia de la casa solo los compartidos.
+
 En productos.csv, el precio neto ya incluye la oferta de cada línea. El descuento global
 se aplica solo a productos, sin incluir cargos como el despacho. El precio original y el
 descuento propio quedan en blanco cuando no se registraron por separado.

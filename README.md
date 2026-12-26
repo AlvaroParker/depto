@@ -188,6 +188,10 @@ sin cuenta cree su propia casa, configura `vars.REGISTRATION_MODE`. Con `invite_
 enlace que emites desde la terminal. Con `public`, cualquiera puede registrarse.
 [Guía de registro](docs/household-registration.md)
 
+En **Casa → Presupuestos**, fija límites mensuales por categoría y consulta el consumo y el
+cierre estimado. Tus límites personales son privados. Quienes administran la casa pueden
+ajustar los límites compartidos. [Cómo se calcula la proyección](docs/monthly-budgets.md)
+
 ## Exportar movimientos
 
 En **Ajustes → Exportar datos** puedes descargar un ZIP con tus movimientos de la casa seleccionada.
@@ -210,6 +214,9 @@ seguir cada monto, incluido el que quedó a favor, se anuló o se archivó al el
 `salidas.csv` y las planillas que empiezan con `salida_` documentan quién dejó la casa, las últimas
 cuentas que se acordaron y los estados finales. No se suman a los saldos.
 [Salidas](docs/departures.md#en-la-exportación)
+
+`presupuestos.csv` contiene los límites mensuales por categoría. La copia personal incluye solo los
+tuyos y la copia de la casa solo los compartidos.
 
 `comprobantes.csv` conserva el historial de los archivos, incluidos los reemplazados. Solo las
 dos partes ven los comprobantes adjuntos directamente a su transferencia, incluso en la copia de

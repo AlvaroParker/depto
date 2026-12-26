@@ -314,6 +314,12 @@ const tables = {
 		json_extract(d.definition, '$.defaults.ruleKey') AS regla_id
 		FROM actor a JOIN split_presets d ON d.household_id = a.household_id
 		JOIN json_each(d.definition, '$.members') m WHERE ?4 ORDER BY d.id, m.key`,
+	// A personal limit belongs only in its owner's personal archive, never in the household one.
+	presupuestos: `SELECT b.period AS mes, b.kind_id AS categoria_id, b.amount_minor AS limite_clp,
+		b.updated_at AS actualizado
+		FROM actor a JOIN monthly_budgets b ON b.household_id = a.household_id
+		JOIN expense_kinds k ON k.id = b.kind_id
+		WHERE b.owner_id IS CASE WHEN ?4 THEN NULL ELSE a.id END ORDER BY b.period, k.sort_order`,
 	servicios: `SELECT i.id, i.title AS nombre, i.provider_name AS proveedor,
 		i.customer_reference AS cliente, i.payment_url AS enlace_pago, i.notes AS notas,
 		i.archived_at AS archivado

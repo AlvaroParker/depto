@@ -42,6 +42,7 @@ export const OAUTH_SCOPES = [
 	"reimbursements:preview",
 	"settlements:read",
 	"statements:read",
+	"budgets:read",
 ] as const satisfies readonly OAuthScope[];
 
 export const DEFAULT_OAUTH_SCOPE: OAuthScope = "expenses:read";
