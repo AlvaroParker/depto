@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_CLIENT_SCOPES } from "@/lib/oauth/constants";
 import { createOAuthCredential, sha256Base64Url, verifyPkceS256 } from "@/lib/oauth/crypto";
 import {
+	canRequestScopes,
 	DynamicClientRegistrationSchema,
 	isValidRedirectUri,
 	normalizeApplicationOrigin,
@@ -55,6 +57,23 @@ describe("OAuth validation", () => {
 		expect(serializeOAuthScopes(["offline_access", "expenses:read"])).toBe(
 			"expenses:read offline_access",
 		);
+	});
+
+	it("lets a registration that named no scopes ask for drafts, but never for later permissions", () => {
+		const original = parseOAuthScopes(
+			"expenses:read expenses:write offline_access reimbursements:write",
+		)!;
+		for (const scopes of [[...DEFAULT_CLIENT_SCOPES], original]) {
+			expect(canRequestScopes({ scopes }, [...original, "drafts:read", "drafts:write"])).toBe(true);
+			for (const later of [
+				"bills:observe",
+				"bills:read",
+				"reimbursements:preview",
+				"settlements:read",
+				"statements:read",
+			] as const)
+				expect(canRequestScopes({ scopes }, [later]), later).toBe(false);
+		}
 	});
 
 	it("validates dynamic registration metadata", () => {

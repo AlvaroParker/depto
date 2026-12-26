@@ -21,8 +21,11 @@ import type {
 	BillRule,
 	BillSnapshot,
 	BillTarget,
+	HouseholdBillQuery,
+	HouseholdBillReference,
 	MonthlyBill,
 } from "@/lib/types/household-bills";
+import { santiagoDate } from "@/lib/types/household-bills";
 import type { ReceiptMetadata } from "@/lib/types/receipt";
 import { createId } from "@/lib/util/ids";
 
@@ -308,6 +311,49 @@ async function loadMonth(householdId: string, month: string, db: D1Database) {
 /** Household-scoped read model. Callers must authorize the household before reading. */
 export function listHouseholdBills(householdId: string, month: string, db = getDatabase()) {
 	return safeDbCall(async () => (await loadMonth(householdId, month, db)).inbox);
+}
+
+/**
+ * Bills of one month for a connected application, always in the household of its grant. Leaves out
+ * customer numbers, payment links, files, people, splits, provider payments and linked expenses.
+ */
+export function listBillReferences(
+	actor: MemberActor,
+	input: HouseholdBillQuery,
+	db = getDatabase(),
+) {
+	return safeDbCall(async () => {
+		const month = input.month ?? santiagoDate().slice(0, 7);
+		const [household, { inbox }] = await Promise.all([
+			db
+				.prepare(
+					`SELECT id,name FROM households WHERE id=?1 AND ?3 IN (${activeParticipantIdSql("?1", "?2")})`,
+				)
+				.bind(actor.householdId, actor.userId, actor.participantId)
+				.first<{ id: string; name: string }>(),
+			loadMonth(actor.householdId, month, db),
+		]);
+		if (!household) return null;
+		const start = (input.page - 1) * input.pageSize;
+		return {
+			household,
+			month,
+			bills: inbox.bills
+				.slice(start, start + input.pageSize)
+				.map((bill): HouseholdBillReference => ({
+					ruleId: bill.ruleId,
+					label: bill.label,
+					providerName: bill.providerName ?? null,
+					dueDate: bill.dueDate,
+					expectedAmountMinor: bill.expectedAmountMinor,
+					actualAmountMinor: bill.actualAmountMinor,
+					status: bill.actualAmountMinor === null ? "expected" : "received",
+				})),
+			page: input.page,
+			pageSize: input.pageSize,
+			total: inbox.bills.length,
+		};
+	});
 }
 
 export function listBillCandidates(

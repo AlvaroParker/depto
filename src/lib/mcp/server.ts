@@ -9,6 +9,7 @@ import { z } from "zod";
 import { HOUSEHOLD_ROLES } from "@/lib/const/roles";
 import type { OAuthActor } from "@/lib/types/actor";
 import { BillObservationInput } from "@/lib/types/bill-observations";
+import { HouseholdBillQuery, HouseholdBillReference } from "@/lib/types/household-bills";
 import type { OAuthScope } from "@/lib/types/oauth";
 import { AllocatedReceiptSchema, ItemizationInputSchema } from "@/lib/types/itemization";
 import {
@@ -49,6 +50,14 @@ import {
 import * as drafts from "./draft-tools";
 import * as handlers from "./tools";
 import { McpInlineFileSchema, McpRemoteFileSchema } from "./files";
+import {
+	MonthlyStatementInputSchema,
+	MonthlyStatementSchema,
+	ReimbursementPreviewInputSchema,
+	ReimbursementPreviewSchema,
+	SettlementPlanSchema,
+} from "./report-schemas";
+import * as reports from "./report-tools";
 import { mcpBusinessError } from "./results";
 import {
 	BalanceSchema,
@@ -100,7 +109,7 @@ const ledgerFields = new Map<z.core.$ZodType, string[]>([
 ]);
 
 export function createExpenseMcpServer(actor: OAuthActor): McpServer {
-	const server = new McpServer({ name: "gastos-compartidos", version: "2.4.0" });
+	const server = new McpServer({ name: "gastos-compartidos", version: "2.5.0" });
 	type PublishedTool = Tool & { securitySchemes: { type: string; scopes: OAuthScope[] }[] };
 	const definitions: (() => PublishedTool)[] = [];
 	function register<S extends z.ZodRawShape>(
@@ -286,12 +295,37 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		(input) => handlers.configureExpenseExpectationTool(input, actor),
 		write,
 	);
+	const reviewUrl = z
+		.string()
+		.describe("Enlace para que la persona lo abra en su navegador, en la casa de esta conexión.");
+	register(
+		"list_household_bills",
+		"bills:read",
+		"Lista las cuentas recurrentes de la casa para un mes de facturación, con proveedor, vencimiento y montos en pesos CLP. expected indica que falta la boleta y received que ya se guardó en actualAmountMinor. No muestra gastos, pagos, números de cliente ni avisos pendientes.",
+		HouseholdBillQuery.shape,
+		{
+			household: z.object({ id: z.string(), name: z.string() }),
+			month: z.string(),
+			bills: z.array(HouseholdBillReference),
+			page: z.number(),
+			pageSize: z.number(),
+			total: z.number(),
+			reviewUrl,
+		},
+		(input) => handlers.listHouseholdBillsTool(input, actor),
+		{ strict: true },
+	);
 	register(
 		"record_bill_observation",
 		"bills:observe",
-		"Envía un aviso de boleta a Casa para revisión. No crea gastos ni registra pagos. Reutiliza la misma clave por boleta y versión en cada reintento. No envíes archivos, enlaces ni datos de acceso.",
+		"Envía un aviso de boleta a Casa para revisión. No crea gastos ni registra pagos. Reutiliza la misma clave por boleta y versión en cada reintento. No envíes archivos, enlaces ni datos de acceso. Entrega reviewUrl a la persona para que lo revise.",
 		BillObservationInput.shape,
-		{ observationId: z.uuid(), version: z.number().int().positive(), replayed: z.boolean() },
+		{
+			observationId: z.uuid(),
+			version: z.number().int().positive(),
+			replayed: z.boolean(),
+			reviewUrl,
+		},
 		(input) => handlers.recordBillObservationTool(input, actor),
 		{ ...write, strict: true },
 	);
@@ -592,6 +626,33 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 		MySpendingInputSchema.shape,
 		{ report: MySpendingSchema, household },
 		(input) => handlers.getMySpendingReportTool(input, actor),
+	);
+	register(
+		"preview_reimbursement",
+		"reimbursements:preview",
+		"Calcula qué gastos cubriría un pago hecho fuera de Depto por el usuario conectado a otra persona, y cuánto quedaría pendiente. Usa expenseIds para elegir los gastos y su orden, u omítelos para cubrir primero los más antiguos. No registra nada ni requiere confirmación, y no garantiza el resultado si las deudas cambian después.",
+		ReimbursementPreviewInputSchema.shape,
+		{ household, preview: ReimbursementPreviewSchema, reviewUrl },
+		(input) => reports.previewReimbursementTool(input, actor),
+		{ errorDetails: { availableMinor: z.number().int().min(0).optional() }, strict: true },
+	);
+	register(
+		"get_settlement_plan",
+		"settlements:read",
+		"Explica lo que se deben hoy las personas de la casa y cómo podrían simplificarlo con menos pagos. Las sugerencias son opcionales y no cambian ninguna deuda: presenta las deudas originales y quiénes tienen que aceptar. Proponer y aceptar solo se hace en Depto, con reviewUrl.",
+		{},
+		{ household, plan: SettlementPlanSchema, reviewUrl },
+		() => reports.getSettlementPlanTool(actor),
+		{ strict: true },
+	);
+	register(
+		"get_monthly_statement",
+		"statements:read",
+		"Obtiene el estado de cuenta mensual del usuario conectado: consumo, compras que pagó, transferencias por fecha de pago, acuerdos y saldos inicial y final en cada dirección. Se recalcula con los datos de hoy. Un saldo con amountMinor null es incierto: informa el mínimo y el máximo, no elijas uno. No admite consultar como otra persona.",
+		MonthlyStatementInputSchema.shape,
+		{ household, reviewUrl, statement: MonthlyStatementSchema },
+		(input) => reports.getMonthlyStatementTool(input, actor),
+		{ strict: true },
 	);
 	const draftId = z.string().min(1).describe("ID obtenido al listar o crear borradores.");
 	const version = DraftVersionSchema.describe(

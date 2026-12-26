@@ -126,9 +126,11 @@ export function getSettlementSimulation(
 			kind: "offset" | "redirect",
 		): Promise<SettlementOffer> {
 			if (!path.requiredAgreementParticipantIds.includes(actor.participantId)) return path;
-			if (kind === "redirect" && byId.get(path.shareIds[0])?.debtorId !== actor.participantId)
-				return path;
-			if (path.shareIds.some((id) => unverified.has(id))) return { ...path, blocked: "unverified" };
+			const canPropose =
+				kind === "offset" || byId.get(path.shareIds[0])?.debtorId === actor.participantId;
+			if (!canPropose && !open.size) return path;
+			if (path.shareIds.some((id) => unverified.has(id)))
+				return canPropose ? { ...path, blocked: "unverified" } : path;
 			// Consent covers this exact path. A corrected expense or a new membership
 			// must be reviewed even when the total number of pesos didn't change.
 			const token = await sha256Base64Url(
@@ -143,6 +145,8 @@ export function getSettlementSimulation(
 			);
 			const agreementId = open.get(token);
 			if (agreementId) return { ...path, agreementId };
+			// Every signer can review a matching redirect. Only its payer can propose one.
+			if (!canPropose) return path;
 			const occupied = path.shareIds.some((id) => busy.has(byId.get(id)!.expenseId));
 			return occupied ? { ...path, blocked: "open" } : { ...path, token };
 		}

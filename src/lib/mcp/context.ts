@@ -53,3 +53,9 @@ export function acquireFile(input: McpFileInput, types: ReadonlySet<string>) {
 export function connectedHousehold(actor: OAuthActor) {
 	return { id: actor.householdId, name: actor.householdName };
 }
+
+/** Opens a page in the house of this connection, whichever one the browser last used. */
+export function householdPageUrl(actor: OAuthActor, path: string) {
+	const query = new URLSearchParams({ household: actor.householdId, next: path });
+	return `${getOAuthOrigin()}/households/open?${query}`;
+}

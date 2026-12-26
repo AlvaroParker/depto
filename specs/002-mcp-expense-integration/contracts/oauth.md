@@ -15,12 +15,16 @@ Returns issuer, authorization/token/registration/revocation endpoints, supported
 
 ## Dynamic registration
 
-`bills:observe` is advertised separately and must be requested explicitly at registration and
-authorization. Omitted registration scopes still allow only `expenses:read expenses:write
-reimbursements:write offline_access`. Omitted authorization scope still means `expenses:read`.
-A client registered only for `bills:observe` must therefore specify that scope to authorize.
-The permission covers submission through `record_bill_observation` only. Reading and reviewing
-notices require a browser session in the selected household.
+`bills:read`, `bills:observe`, `reimbursements:preview`, `settlements:read` and `statements:read` are
+advertised separately and each must be requested explicitly at registration and authorization.
+Without a scope list, registration allows requests for
+`expenses:read expenses:write reimbursements:write offline_access drafts:read drafts:write`, and later
+scopes are never added to that list. Omitted authorization scope still means `expenses:read`. A client
+registered without `expenses:read` must therefore specify its scopes to authorize.
+
+Each of the five covers a single MCP tool. No other scope implies any of them, they do not imply each
+other, and none works on the REST API. Reading and reviewing bill notices, and proposing or accepting
+agreements, require a browser session in the selected household.
 
 `POST /oauth/register` accepts RFC 7591 client metadata:
 
@@ -44,14 +48,19 @@ An unauthenticated browser is redirected through Auth.js sign-in and returns to 
 
 ## Scopes
 
-| Scope                  | Allows                                                                 |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `expenses:read`        | Read expenses, balances, reports, saved splits and their private files |
-| `expenses:write`       | Create, edit and delete expenses                                       |
-| `reimbursements:write` | Record the person's own payments                                       |
-| `offline_access`       | Receive a rotating refresh token                                       |
-| `drafts:read`          | Read the person's own drafts and those shared in the household         |
-| `drafts:write`         | Create, edit, share and discard those drafts                           |
+| Scope                    | Allows                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `expenses:read`          | Read expenses, balances, reports, saved splits and their private files          |
+| `expenses:write`         | Create, edit and delete expenses                                                |
+| `reimbursements:write`   | Record the person's own payments                                                |
+| `offline_access`         | Receive a rotating refresh token                                                |
+| `drafts:read`            | Read the person's own drafts and those shared in the household                  |
+| `drafts:write`           | Create, edit, share and discard those drafts                                    |
+| `bills:read`             | List the household's bills of a month with `list_household_bills`               |
+| `bills:observe`          | Submit bill notices for review with `record_bill_observation`                   |
+| `reimbursements:preview` | Calculate what a payment by the person would cover with `preview_reimbursement` |
+| `settlements:read`       | Read household debts and suggested agreements with `get_settlement_plan`        |
+| `statements:read`        | Read the person's own statements with `get_monthly_statement`                   |
 
 ### Draft permissions
 

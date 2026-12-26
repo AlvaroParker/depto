@@ -21,7 +21,7 @@
 
 1. Configure MCP Inspector with the public `/mcp` URL.
 2. Complete OAuth discovery and consent.
-3. Initialize and confirm 37 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas. The finance scopes above cannot submit bill notices. For a separate notice-only client, specify `scope=bills:observe` at registration and authorization, approve the household and follow the [tool contract](contracts/mcp-tools.md).
+3. Initialize and confirm 41 tools are listed, with per-tool OAuth scopes, concrete file descriptors and typed success/error output schemas. The finance scopes above cannot list household bills, submit notices, preview payments or read settlement plans and statements. For a separate bills assistant, specify `scope=bills:read bills:observe` at registration and authorization, approve the household and follow the [tool contract](contracts/mcp-tools.md). Confirm that `list_expenses` and `delete_expense` return `INSUFFICIENT_SCOPE` on that connection.
 4. Call `get_expense_reference_data` and verify the consented household ID and name, caller's
    participant and role, and scope-based capabilities. Switch households in the browser and verify
    the same connection still reports the consented household. Call balance, expense list, and
@@ -40,6 +40,11 @@
     reviewed `expenseId`, `reason` and `version` of each match in `acknowledgedDuplicates`.
 13. Connect with only the first four scopes. Confirm the draft tools return `INSUFFICIENT_SCOPE`, then
     connect again with the draft scopes and confirm they work.
+14. Register a client with `scope="reimbursements:preview settlements:read statements:read"` and approve
+    it. Compare `preview_reimbursement`, `get_settlement_plan` and `get_monthly_statement` with **Registrar
+    transferencia**, **Simplificar deudas** and **Estado de cuenta** for the same person. Confirm that no balance
+    changed, that `reviewUrl` opens the connected household while the browser uses another one, and
+    that `list_expenses` and `record_reimbursement` return `INSUFFICIENT_SCOPE`.
 
 ## Quality gates
 

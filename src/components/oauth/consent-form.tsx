@@ -15,9 +15,17 @@ const scopeLabels: Record<string, string> = {
 		"Crear, editar, compartir y descartar borradores. Para publicarlos también necesita permiso para crear gastos",
 	"bills:observe":
 		"Enviar avisos de boletas para que la casa los revise. Este permiso no permite ver gastos ni registrar pagos o reembolsos.",
+	"bills:read":
+		"Ver las cuentas del mes de la casa, con su proveedor, vencimiento y monto. Este permiso no permite ver gastos, pagos ni números de cliente.",
 	"expenses:read": "Ver gastos, saldos, comprobantes y participantes",
 	"expenses:write": "Crear y modificar gastos y comprobantes",
+	"reimbursements:preview":
+		"Calcular qué gastos cubriría un pago tuyo a otra persona y cuánto quedarías debiendo, y avisarte si ya registraste uno parecido. Este permiso no permite registrar pagos.",
 	"reimbursements:write": "Cambiar pagos, montos abiertos y comprobantes",
+	"settlements:read":
+		"Ver quién le debe a quién en la casa, los gastos que se podrían compensar y el dinero que enviaste o recibiste y aún no cubre gastos. Este permiso no permite proponer ni aceptar acuerdos.",
+	"statements:read":
+		"Ver tu estado de cuenta de cada mes, con tus gastos, transferencias, acuerdos y saldos. Este permiso no permite ver el de otras personas, abrir comprobantes ni cambiar nada.",
 	offline_access: "Mantener la conexión cuando no estés usando la aplicación",
 };
 

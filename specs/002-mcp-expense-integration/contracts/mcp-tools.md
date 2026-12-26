@@ -1,5 +1,230 @@
 # MCP Streamable HTTP and Tool Contract
 
+## Upgrade to 2.5.0
+
+Adds no migration. Discovery lists 41 tools. The four new ones only read, and each has its own
+permission:
+
+| Tool                                              | Scope                    |
+| ------------------------------------------------- | ------------------------ |
+| [`list_household_bills`](#list_household_bills)   | `bills:read`             |
+| [`preview_reimbursement`](#preview_reimbursement) | `reimbursements:preview` |
+| [`get_settlement_plan`](#get_settlement_plan)     | `settlements:read`       |
+| [`get_monthly_statement`](#get_monthly_statement) | `statements:read`        |
+
+`record_bill_observation` now also returns `reviewUrl`. Refresh the connector, because clients
+validating against a cached 2.4.0 definition may reject that field. The other 36 tools are unchanged.
+
+**Existing connections.** Clients and grants keep exactly their permissions. No earlier scope
+includes a new one, the new ones do not include each other, and a refresh cannot add them. To use
+one, register a client that lists it in `scope`, together with every other scope the assistant still
+needs. Then request the same `scope` at `/oauth/authorize`, where the person approves each
+permission and chooses the household.
+
+**Rollback.** Version 2.4.0 does not recognize the new scopes. If the Worker is rolled back,
+connections that accepted any of them stop working until it is rolled forward or the person connects
+again. Other connections are unaffected.
+
+An assistant that only handles bills should:
+
+1. Register a client with `"scope": "bills:read bills:observe offline_access"` and the
+   `authorization_code` and `refresh_token` grant types. Leave out `offline_access` when the
+   connection does not need to renew itself.
+2. Request the same `scope` at `/oauth/authorize`. The person sees each permission and chooses the
+   household.
+3. Disconnect the previous application in **Ajustes → Aplicaciones conectadas** if it was replaced.
+
+The client is part of the identity of a notice. A newly registered client does not recognize
+notices sent by the previous one, so send only invoices that are still missing. A client already
+registered for both scopes keeps that identity when it is authorized again.
+
+### `list_household_bills`
+
+Requires only `bills:read`. Read-only and idempotent. Lists the recurring bills that apply to one
+billing month in the household of the grant, sorted by due date. It never saves anything.
+
+```json
+{ "month": "2026-12", "page": 1, "pageSize": 25 }
+```
+
+Every field is optional. `month` defaults to the current month in Chile and `pageSize` accepts up
+to 100. Unknown fields are rejected, including any household ID.
+
+```json
+{
+	"household": { "id": "house-1", "name": "Casa Ñuñoa" },
+	"month": "2026-12",
+	"bills": [
+		{
+			"ruleId": "agua",
+			"label": "Agua",
+			"providerName": "Aguas del Valle",
+			"dueDate": "2027-01-04",
+			"expectedAmountMinor": 20000,
+			"actualAmountMinor": null,
+			"status": "expected"
+		}
+	],
+	"page": 1,
+	"pageSize": 25,
+	"total": 1,
+	"reviewUrl": "https://depto.example/households/open?household=house-1&next=%2Fhousehold%2Fbills%3Fmonth%3D2026-12"
+}
+```
+
+| Field                 | Meaning                                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ruleId`              | Stable ID of the recurring bill. Unique only within its household. Use it to follow the same bill across months. |
+| `label`               | Name the household gave the bill. It tells two accounts with the same provider apart.                            |
+| `providerName`        | Provider recorded for that month, or `null`.                                                                     |
+| `dueDate`             | Calendar date, or `null`. It may fall in another month.                                                          |
+| `expectedAmountMinor` | Estimate in integer CLP, or `null`.                                                                              |
+| `actualAmountMinor`   | Invoice saved by the household in integer CLP, or `null`. Zero is a real amount.                                 |
+| `status`              | `expected` while the invoice is missing, `received` once someone in the household has saved it.                  |
+
+The response leaves out customer numbers, payment links, files, the responsible person, splits,
+provider payments, linked expenses, reimbursements and paused rules without activity that month.
+It also leaves out notices waiting for review, so a bill can stay `expected` after a successful
+submission. Keep the notice key and version to know what was already sent.
+
+`reviewUrl` is for a person to open in a browser. It selects the household of the grant before
+showing the page, asks for sign-in when needed and carries no credentials. Someone who does not
+belong to that household gets the household chooser instead.
+
+### Errors of the bill tools
+
+| Code                      | When                                                                                  | What to do                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `INSUFFICIENT_SCOPE`      | The grant lacks the permission of that tool.                                          | Request consent for the scope in `mcp/www_authenticate`.             |
+| `OBSERVATION_CONFLICT`    | Changed data for a stored version, a skipped version or a connection that just ended. | Retry unchanged data as is. Send a correction with the next version. |
+| `FORBIDDEN`               | The connection lost its household while listing.                                      | Ask the person to connect again.                                     |
+| `TEMPORARILY_UNAVAILABLE` | Storage failed.                                                                       | Retry with the same key and version.                                 |
+
+Invalid or unknown fields return a tool error before anything runs. A revoked or expired token, a
+disabled account, a former member or a closed household receives HTTP 401.
+
+### `preview_reimbursement`
+
+Requires only `reimbursements:preview`. Read-only and idempotent. Calculates what a payment made
+outside Depto by the connected person would cover. It records nothing, so it needs no confirmation,
+and it returns nothing that could confirm a payment.
+
+```json
+{
+	"paidToParticipantId": "participant-camila",
+	"amountMinor": 5000,
+	"expenseIds": ["gas", "agua"],
+	"paidOn": "2026-12-01"
+}
+```
+
+`paidToParticipantId` and `amountMinor`, a positive whole number of Chilean pesos, are required.
+`expenseIds` is optional. When present, the payment covers only those expenses, in that order. When
+omitted, it covers the oldest first. `paidOn` only helps find a similar payment already recorded.
+Participant IDs come from `get_settlement_plan`, `get_monthly_statement` or
+`get_expense_reference_data`.
+
+`preview` contains:
+
+- `allocations`, in the order they would apply, each with `expenseId`, `name`, `expenseDate`,
+  `owedMinor`, `amountMinor` and `remainingMinor`. Use the optional `purchaseNumber` to distinguish
+  purchases with the same name and date. Only the ID identifies the purchase when recording a payment.
+- If a share names an inconsistent creditor, the tool returns `CREDITOR_CONFLICT`. Check the
+  original purchase and its transfers before paying it.
+- `hasPendingAgreementPayment`, when true, asks the payer to check the agreement in Depto and their
+  bank before paying again. The preview permission does not disclose the agreement.
+- `remainingDebtMinor`, everything the person would still owe to that recipient.
+- `amountDueToMeMinor`, what the recipient owes in the other direction. It is never subtracted.
+- `unappliedMinor`, money already sent to that recipient that covers no expense. It is never
+  subtracted. Suggest applying it in Depto before recording another payment.
+- `similarTransfers`, payments of the same amount to that recipient around the same day. Ask whether
+  it is the same payment before recording another one.
+
+The result describes the debts at that moment and does not reserve anything. Recording the payment
+later applies it to the debts that exist then. `record_reimbursement` still needs
+`reimbursements:write` and the person's instruction.
+
+### `get_settlement_plan`
+
+Requires only `settlements:read`. Read-only and idempotent. Takes no input. It explains who owes
+whom in the household and how the household could simplify those debts.
+
+- `obligations` are the debts in force, by pair and without any netting. They are the source of
+  truth. Suggestions never change them.
+- `suggestions` are optional. An `offset` cancels crossed debts without moving money, and
+  `paymentMinor` is `null`. A `payment` replaces a chain of debts with one transfer from `payerId` to
+  `recipientId`.
+- Each suggestion has `routes`. A route lists the original `obligations`, expense by expense, an
+  `explanation` in Spanish, and the people in `requiresAgreementFrom`. Nothing changes until all of
+  them accept it in Depto. A redirected payment additionally requires confirmation by the sender.
+  Each payment is for its own exact amount, even when two have the same recipient.
+  Every required signer sees `agreementStatus` for an open agreement matching the exact current
+  route. It is `awaiting_agreement` until everyone accepts and `awaiting_payment` while a unanimously
+  accepted redirect awaits the payer's confirmation. Stale or unmatched terms give `null`.
+  Only the payer can propose a redirect. Any signer can propose an offset.
+  `overlapsOpenAgreement` warns a potential proposer when another open agreement reserves a
+  required expense. Callers outside the route see `null` and `false` respectively, even when an
+  agreement exists.
+- `directAfterSuggestions` is what people would still pay each other if every suggestion were applied.
+- `excluded` are debts involving someone who cannot take part. As on the web, these debts suspend
+  all suggestions. Other obligations are listed unchanged under `directAfterSuggestions`.
+- `callerUnapplied` are the connected person's own transfers, sent or received, that cover no
+  expense. Other people's transfers are never included.
+
+For every pair, the suggested amounts plus `directAfterSuggestions` plus `excluded` add up to
+`obligations`. There is no tool to propose, accept, pay or undo an agreement. Those actions only
+exist in the web app, at `reviewUrl`, and the response contains no token or agreement ID.
+
+### `get_monthly_statement`
+
+Requires only `statements:read`. Read-only and idempotent. Returns the connected person's own
+statement for one month. `month` (`YYYY-MM`) is optional and defaults to the current month in Chile.
+Nobody else can be selected.
+
+- `basis` is always `current_restated`: figures are recalculated with today's data and are not a
+  snapshot of what was known that month.
+- `owed` and `due` are the two directions, and they are not netted. Each has `opening`,
+  `incurredMinor`, `appliedMinor`, `offsetMinor`, `redirectedMinor` and `closing`.
+- A balance is `{amountMinor, minimumMinor, maximumMinor}`. When `amountMinor` is `null`, some
+  payments have no known date. State the range instead of choosing a figure.
+- `offsetMinor` is the reduction without a payment. `redirectedMinor` is the reduction of each
+  obligation through a payment made to a different person. Count cash once, at the two endpoints.
+  `explanation` separates payments made this month from amounts applied to debts this month.
+- `sent` and `received` describe money. Only `datedMinor` belongs to the month. `undatedMinor`
+  includes undated payments recorded that month in Santiago. The recording date cannot establish
+  when money changed hands. Earlier balances can still be uncertain. `heldMinor` and
+  `unappliedMinor` describe the current amounts across all months.
+- `transfers` lists each transfer once. `shownBecause` gives the reasons, and only `paid_in_month`
+  counts as money of this month. `evidence` separates recorded payments from reconstructed ones.
+- `counterparties` has the same figures for each person and the expenses behind them. Use the
+  optional household `purchaseNumber` alongside the name and date to distinguish repeated purchases
+  across balance lines, purchases, allocations and agreements.
+- `agreements` lists agreements applied or undone during the month with only the caller's lines.
+  `redirectRole` is null for a noncash offset. Reversed agreements are historical only.
+  For each debt, `counted` identifies which part of the balance includes each application.
+  In `changes`, `revertedMinor` identifies removed credit beyond documented releases and does
+  not establish a refund. The balances already reflect the applicable agreements and corrections.
+
+The three tools return `household` and `reviewUrl`. As with bills, the link opens the household of
+the grant, whichever one the browser used last. They leave out files, proof IDs, notes, emails and
+other people's transfers. Use `expenses:read` tools for expense details.
+
+### Errors of the preview, settlement and statement tools
+
+| Code                      | Tools     | When                                                                                                  |
+| ------------------------- | --------- | ----------------------------------------------------------------------------------------------------- |
+| `INSUFFICIENT_SCOPE`      | All       | The grant lacks the permission of that tool. Request consent for the scope in `mcp/www_authenticate`. |
+| `UNSUPPORTED_CURRENCY`    | All       | A debt or expense that the figures need is not in CLP. No partial result is returned.                 |
+| `TEMPORARILY_UNAVAILABLE` | All       | Storage failed or the debts changed while reading. Retry.                                             |
+| `CREDITOR_CONFLICT`       | All       | A disputed debt prevents a reliable calculation. Review the purchase and its payments in Depto.       |
+| `INVALID_TARGET`          | Preview   | The recipient is the connected person or does not belong to the household.                            |
+| `SELECTION_UNAVAILABLE`   | Preview   | One of `expenseIds` is not pending with that person.                                                  |
+| `INSUFFICIENT_BALANCE`    | Preview   | The amount exceeds the debt, or the selected expenses. `availableMinor` is the most it could cover.   |
+| `FORBIDDEN`               | Statement | The connection lost its household while reading. Ask the person to connect again.                     |
+
+Invalid or unknown fields, including a household or a participant to read as, return a tool error
+before anything runs.
+
 ## Upgrade to 2.4.0
 
 Apply `0035_household_bills.sql` and `0036_bill_observations.sql` before the new Worker.
@@ -31,7 +256,8 @@ reference (1–120 characters), suggested billing month (`YYYY-MM`), due date (`
 and positive integer version (defaults to 1). Omit unknown fields. Do not send credentials,
 URLs or files. The server derives the household, account, client and grant.
 
-Success returns only `{observationId, version, replayed}`. Reuse the same key and version on
+Success returns only `{observationId, version, replayed, reviewUrl}`. Show `reviewUrl` to the
+person. It opens the suggested month at **Avisos por revisar** in the household of the grant. Reuse the same key and version on
 retry, even after reconnecting the same client. A correction sends the full replacement with
 the same key and the next consecutive version. Changed data at an existing version or a gap
 returns `OBSERVATION_CONFLICT`. Replaying a prior version returns its original receipt without

@@ -205,6 +205,27 @@ export interface DepartureBill {
 	target: BillTarget;
 }
 
+export const HouseholdBillQuery = z.strictObject({
+	month: BillMonth.optional().describe(
+		"Mes de facturación YYYY-MM. Si lo omites se usa el mes actual en Chile.",
+	),
+	page: z.number().int().min(1).max(100000).default(1),
+	pageSize: z.number().int().min(1).max(100).default(25),
+});
+export type HouseholdBillQuery = z.infer<typeof HouseholdBillQuery>;
+
+/** What a connected application may see of a bill: enough to recognize it and spot a new invoice. */
+export const HouseholdBillReference = z.object({
+	ruleId: z.string(),
+	label: z.string(),
+	providerName: z.string().nullable(),
+	dueDate: z.string().nullable(),
+	expectedAmountMinor: amount.nullable(),
+	actualAmountMinor: amount.nullable(),
+	status: z.enum(["expected", "received"]),
+});
+export type HouseholdBillReference = z.infer<typeof HouseholdBillReference>;
+
 export interface BillCandidates {
 	expenses: (BillExpense & { suggested: boolean; linked: boolean })[];
 	more: boolean;

@@ -69,7 +69,7 @@ describe("MCP server definition", () => {
 		const body = (await response.json()) as {
 			result: { serverInfo: { name: string; version: string } };
 		};
-		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.4.0" });
+		expect(body.result.serverInfo).toMatchObject({ name: "gastos-compartidos", version: "2.5.0" });
 	});
 
 	it("discovers annotated tools with output schemas", async () => {
@@ -85,6 +85,7 @@ describe("MCP server definition", () => {
 			"get_my_balance",
 			"list_expenses",
 			"configure_expense_expectation",
+			"list_household_bills",
 			"record_bill_observation",
 			"list_expected_expenses",
 			"get_expense_history",
@@ -111,6 +112,9 @@ describe("MCP server definition", () => {
 			"get_expense_comparison",
 			"get_expense_trends",
 			"get_my_spending_report",
+			"preview_reimbursement",
+			"get_settlement_plan",
+			"get_monthly_statement",
 			"list_split_presets",
 			"list_expense_drafts",
 			"get_expense_draft",
@@ -145,6 +149,9 @@ describe("MCP server definition", () => {
 			"get_expense_comparison",
 			"get_expense_trends",
 			"get_my_spending_report",
+			"preview_reimbursement",
+			"get_settlement_plan",
+			"get_monthly_statement",
 			"get_expense_draft",
 			"list_expense_drafts",
 			"list_split_presets",
@@ -176,6 +183,10 @@ describe("MCP server definition", () => {
 				create_expense_draft: ["drafts:read", "drafts:write"],
 				discard_expense_draft: ["drafts:read", "drafts:write"],
 				get_expense_draft: ["drafts:read"],
+				get_monthly_statement: ["statements:read"],
+				get_settlement_plan: ["settlements:read"],
+				preview_reimbursement: ["reimbursements:preview"],
+				list_household_bills: ["bills:read"],
 				list_expense_drafts: ["drafts:read"],
 				publish_expense_draft: ["drafts:read", "drafts:write", "expenses:write"],
 				record_bill_observation: ["bills:observe"],
