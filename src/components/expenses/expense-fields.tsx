@@ -1501,8 +1501,8 @@ export function ExpenseFields({
 									<strong className="block text-sm">Enviar notificaciones por correo</strong>
 									<span className="text-ink-muted mt-1 block text-xs leading-5">
 										{draft
-											? "Avisa a las personas participantes cuando se publique el gasto."
-											: "Avisa a las personas participantes cuando guardes el gasto."}
+											? "Al publicar, avisa a quienes participan y tienen el correo verificado."
+											: "Al guardar, avisa a quienes participan y tienen el correo verificado."}
 									</span>
 								</span>
 							</span>

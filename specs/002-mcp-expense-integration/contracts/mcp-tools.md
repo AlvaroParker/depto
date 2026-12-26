@@ -507,6 +507,8 @@ household. The tool rejects a household selector.
 - Annotation: not read-only, non-destructive, idempotent
 - Input: every existing creation field; `participantIds` as share recipients; equal/custom/open split inputs; explicit allocations; initially paid participants; optional `sendEmailNotifications` (defaults to `true`); optional `receipt`; required `idempotencyKey`. An active payer may be outside equal/custom recipients; open requires a payer share.
 - Output: created/original expense, `replayed`, notification status, and optional receipt warning.
+- Email goes only to active participants in the split whose current address is verified. A new or
+  changed address receives no expense details until its owner verifies it.
 - Each person in `initialPaidParticipantIds` records a new transfer to the payer. Leave any already
   recorded payment off the list so the debtor can apply that transfer to the pending share.
 - File metadata: `_meta["openai/fileParams"]` declares a concrete `receipt` object with required `download_url` and `file_id`, optional `mime_type` and `file_name`. `receiptInline` supports base64 separately.
@@ -799,7 +801,8 @@ household, and grants no access by itself. After publication it opens the expens
 Publication records exactly the reviewed version, once. Concurrent calls and retries with the same
 version return the same `expenseId`, with `replayed: true` for all but the first. `expense` is included
 only with `expenses:read`. Emails follow the draft's `sendEmailNotifications`, which defaults to true.
-Delivery is best effort. If the write succeeds but its response is lost, a replay can recover the
+Only verified current addresses qualify, just as for direct creation. Delivery is best effort.
+If the write succeeds but its response is lost, a replay can recover the
 purchase without sending email. Replays never trigger a second notification.
 
 A draft that looks like an expense already recorded returns `POSSIBLE_DUPLICATE` and stays open. With

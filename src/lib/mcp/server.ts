@@ -400,7 +400,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"create_expense",
 		"expenses:write",
-		"Crea un gasto en CLP con división equal, custom u open. Usa una clave nueva por gasto y reutiliza la misma en reintentos. Envía avisos por correo salvo sendEmailNotifications=false. Si no se confirma el recibo, revisa el archivo antes de reemplazarlo.",
+		"Crea un gasto en CLP con división equal, custom u open. Usa una clave nueva por gasto y reutiliza la misma en reintentos. Avisa a quienes participan y tienen el correo verificado, salvo si sendEmailNotifications=false. Si no se confirma el recibo, revisa el archivo antes de reemplazarlo.",
 		{
 			...expenseInputShape,
 			...fileInput,
@@ -778,7 +778,7 @@ export function createExpenseMcpServer(actor: OAuthActor): McpServer {
 	register(
 		"publish_expense_draft",
 		DRAFT_PUBLISH_SCOPES,
-		"Registra como gasto la versión revisada, una sola vez. Actualiza saldos y envía avisos por correo salvo que el borrador los desactive. Confirma la casa, las partes y cada pago con el usuario. Cada marca de pago registra una transferencia nueva. Quita las de pagos ya registrados antes de publicar. Reintentar con la misma versión devuelve el mismo gasto. Si devuelve POSSIBLE_DUPLICATE, no se publicó nada. Muestra las coincidencias y pregunta si es otra compra.",
+		"Registra como gasto la versión revisada, una sola vez. Actualiza saldos. Si el borrador permite avisos, solo los reciben participantes con correo verificado. Confirma la casa, las partes y cada pago con el usuario. Cada marca de pago registra una transferencia nueva. Quita las de pagos ya registrados antes de publicar. Reintentar con la misma versión devuelve el mismo gasto. Si devuelve POSSIBLE_DUPLICATE, no se publicó nada. Muestra las coincidencias y pregunta si es otra compra.",
 		{
 			draftId,
 			version,
