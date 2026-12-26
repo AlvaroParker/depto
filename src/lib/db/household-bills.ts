@@ -469,9 +469,10 @@ export async function prepareBillChange(
 		.prepare(
 			`INSERT INTO household_bills
  (household_id,period,rule_key,snapshot,revision,actual_minor,due_date,paid_on,expense_id,expense_version,
- invoice_key,invoice_name,invoice_type,invoice_size,updated_by,updated_at,draft_id,charge_id,expense_event_id)
+ invoice_key,invoice_name,invoice_type,invoice_size,updated_by,updated_at,draft_id,charge_id,expense_event_id,amount_changed_at)
  SELECT ?1,?2,?3,?4,?5,${review ? "o.amount_minor,COALESCE(o.due_date,?7)" : "?6,?7"},?8,?9,?10,?11,?12,?13,?14,?15,?16,?23,?24,
- CASE WHEN ?20 THEN (SELECT COALESCE(MAX(h.id),0) FROM expense_history h WHERE h.expense_id=?9) ELSE ?25 END
+ CASE WHEN ?20 THEN (SELECT COALESCE(MAX(h.id),0) FROM expense_history h WHERE h.expense_id=?9) ELSE ?25 END,
+ ${review || change.action === "invoice" ? "?16" : "NULL"}
  FROM expense_expectations r LEFT JOIN household_information_items i
  ON i.id=r.provider_id AND i.household_id=r.household_id AND i.archived_at IS NULL
  ${reviewJoin}
@@ -483,6 +484,8 @@ export async function prepareBillChange(
   AND version=?10 AND currency='CLP'))
  AND NOT EXISTS(SELECT 1 FROM household_bills WHERE household_id=?1 AND expense_id=?9 AND (period<>?2 OR rule_key<>?3))
  ON CONFLICT(household_id,period,rule_key) DO UPDATE SET
+ amount_changed_at=CASE WHEN household_bills.actual_minor IS NOT excluded.actual_minor
+  THEN excluded.updated_at ELSE household_bills.amount_changed_at END,
  revision=excluded.revision,actual_minor=excluded.actual_minor,due_date=excluded.due_date,paid_on=excluded.paid_on,
  expense_id=excluded.expense_id,expense_version=excluded.expense_version,
  draft_id=excluded.draft_id,charge_id=excluded.charge_id,expense_event_id=excluded.expense_event_id,

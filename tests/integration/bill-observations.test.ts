@@ -129,19 +129,28 @@ beforeEach(async () => {
 		dueDay: 15,
 	});
 	(await configureExpectation(home, rule, "ana", db)).unwrap();
-	const before = await bill();
-	expect(
-		(
-			await changeHouseholdBill(
-				reviewer,
-				{ ...before, action: "payment", paidOn: "2026-01-02" },
-				db,
-			)
-		).unwrap(),
-	).toBe(true);
+	// This fixture runs on 0035. Keep the pre-notification bill shape as the writer evolves.
+	const { label, expectedAmountMinor, allocation, criteria, dueDate } = await bill();
+	await db
+		.prepare(
+			`INSERT INTO household_bills
+		(household_id,period,rule_key,snapshot,revision,paid_on,due_date,updated_by,updated_at)
+		VALUES (?,?,'agua',?,'old-paid','2026-01-02',?,'bea','2026-01-02T13:00:00.000Z')`,
+		)
+		.bind(
+			home,
+			month,
+			JSON.stringify({ label, expectedAmountMinor, allocation, criteria }),
+			dueDate,
+		)
+		.run();
 	const paid = await bill();
+	expect(paid.paidOn).toBe("2026-01-02");
 	await applyMigrations(db, files.slice(index));
 	expect(await bill()).toEqual(paid);
+	expect(
+		await db.prepare("SELECT amount_changed_at FROM household_bills").first("amount_changed_at"),
+	).toBeNull();
 });
 afterEach(async () => bindings.dispose());
 
@@ -257,6 +266,13 @@ it("reviews only the latest version once, against the exact monthly snapshot, pr
 	);
 	expect(results.map((r) => r.unwrap()).sort()).toEqual([false, true]);
 	const period = results[0].unwrap() ? month : "2027-02";
+	// A reviewed notice, including a zero bill, is the arrival of the real amount.
+	expect(
+		await db
+			.prepare("SELECT amount_changed_at FROM household_bills WHERE period=?")
+			.bind(period)
+			.first("amount_changed_at"),
+	).toBeTruthy();
 	const saved = async () => (await listHouseholdBills(home, period, db)).unwrap().bills[0];
 	expect(await saved()).toMatchObject({
 		actualAmountMinor: 0,

@@ -58,7 +58,9 @@
 	"observability": {
 		"enabled": true,
 	},
-	"triggers": { "crons": ["17 4 * * *"] },
+	// Daily maintenance, then hourly household summaries. The second one must match
+	// NOTIFICATION_CRON in src/lib/const/notifications.ts. People choose the Santiago hour in the app.
+	"triggers": { "crons": ["17 4 * * *", "2 * * * *"] },
 	"upload_source_maps": true,
 	"vars": {
 		"APP_BASE_URL": "https://depto.parker.ci",
