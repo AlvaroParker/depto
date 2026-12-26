@@ -143,7 +143,7 @@ export async function findExpenseNotificationRecipients(
 				 JOIN expenses e ON e.id = s.expense_id AND e.household_id = ?
 				 JOIN participants p ON p.id = s.participant_id AND p.active = 1
 				 JOIN app_users u ON u.id = p.user_id AND u.disabled_at IS NULL
-				 WHERE s.expense_id = ? AND u.email IS NOT NULL
+				 WHERE s.expense_id = ? AND u.email IS NOT NULL AND u.verified_email = u.email
 				 ORDER BY p.sort_order ASC`,
 			)
 			.bind(householdId, expenseId)

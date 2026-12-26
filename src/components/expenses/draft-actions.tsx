@@ -147,7 +147,7 @@ export function DraftActions({ draft, householdName, ready, sendEmail }: DraftAc
 						{ready
 							? `Si hay una compra parecida, te preguntaremos antes de publicar. Al publicar, el gasto se sumará a los saldos de la casa. ${
 									sendEmail
-										? "Avisaremos por correo a quienes participan."
+										? "Avisaremos a quienes participan y tienen el correo verificado."
 										: "No enviaremos avisos por correo."
 								}`
 							: "Completa lo que falta y vuelve a revisarlo. Nada se suma a los saldos hasta entonces."}

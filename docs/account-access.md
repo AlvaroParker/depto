@@ -24,7 +24,8 @@ Al publicar:
   permite cerrarlas, así que dejan de servir. Las aplicaciones conectadas por MCP conservan sus permisos.
 - **Ningún correo queda verificado.** Hasta ahora nadie comprobaba que las direcciones fueran
   correctas. Avisa que cada persona debe verificar el suyo en **Ajustes → Correo**. Mientras no lo
-  haga, no podrá recuperar su cuenta si olvida la contraseña.
+  haga, no podrá recuperar su cuenta si olvida la contraseña ni recibir avisos de gastos nuevos.
+  Si cambia de dirección, debe verificar la nueva para volver a recibirlos.
 
 Si debes volver a la versión anterior, conserva la base migrada y usa
 `pnpm exec wrangler rollback <id-de-la-version-anterior>`. El Worker anterior rechaza las

@@ -2,7 +2,11 @@
 
 En **Ajustes → Avisos por correo** cada integrante decide si quiere un resumen de la casa. Está
 desactivado hasta que la propia persona lo activa. Llega como máximo un correo al día por persona y
-casa, y solo si hay novedades. Es independiente del correo que se envía al registrar un gasto.
+casa, y solo si hay novedades. Es independiente del aviso que se puede enviar al registrar un gasto.
+
+Ambos requieren que la persona haya verificado su dirección actual. Si la cambia, los avisos dejan
+de llegar hasta que verifique la nueva. El gasto se guarda igual. Verificar el correo no activa
+el resumen diario.
 
 ## Qué incluye
 
