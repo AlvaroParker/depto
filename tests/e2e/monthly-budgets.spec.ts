@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { signIn, uniqueName } from "./helpers";
 import {
 	expectNoAccessibilityViolations,
 	expectNoHorizontalOverflow,
@@ -70,4 +70,100 @@ test("a private monthly limit stays private and a shared limit requires the curr
 	await expect(page).toHaveURL(/scope=personal/);
 	await expect(page.getByText(/9.007.199/)).toHaveCount(0);
 	await expect(open).toBeVisible();
+});
+
+test("a pending bill warns before a category goes over its limit", async ({ page }, testInfo) => {
+	test.setTimeout(120000);
+	const month = testInfo.project.name === "chromium" ? "2037-03" : "2038-03";
+	await signIn(page);
+	const { participants } = await (await page.request.get("/api/participants")).json();
+	const { kinds } = await (await page.request.get("/api/admin/expense-kinds")).json();
+	const payer = participants.find((p: { name: string }) => p.name === "Alvaro").id;
+	const limit = 20_000;
+	const huge = 9_000_000_000_000_000;
+	const cases = [
+		{ bills: [21_600] },
+		{ bills: [21_600, undefined] },
+		{ bills: [15_000, undefined] },
+		{ bills: [5_000], spent: 25_000 },
+		{ bills: [huge] },
+	].map((entry, i) => ({ ...entry, kind: kinds[i] as { id: string; name: string } }));
+	for (const { bills, kind, spent } of cases) {
+		const budget = { amountMinor: limit, kindId: kind.id, month, revision: null };
+		for (const scope of ["personal", "household"])
+			expect(
+				(await page.request.put("/api/monthly-budgets", { data: { ...budget, scope } })).status(),
+			).toBe(204);
+		for (const expectedAmountMinor of bills) {
+			const label = uniqueName("Cuenta");
+			const rule = await page.request.put("/api/household-bills/rules", {
+				data: {
+					enabled: true,
+					endMonth: month,
+					expectedAmountMinor,
+					// Purchases in the category are not a possible match for this bill.
+					expenseName: label,
+					id: crypto.randomUUID(),
+					intervalMonths: 1,
+					kindId: kind.id,
+					label,
+					participantIds: [payer],
+					startMonth: month,
+					updatedAt: null,
+				},
+			});
+			expect(rule.status()).toBe(204);
+		}
+		if (spent) {
+			const created = await page.request.post("/api/expenses", {
+				data: {
+					amountMinor: spent,
+					expenseDate: `${month}-02`,
+					kindId: kind.id,
+					name: uniqueName("Compra"),
+					paidByParticipantId: payer,
+					participantIds: [payer],
+					sendEmailNotifications: false,
+				},
+			});
+			expect(created.ok()).toBe(true);
+		}
+	}
+	const [over, overPartial, unknown, exceeded, large] = cases.map(({ kind }) =>
+		page
+			.getByRole("region", { name: "Presupuestos por categoría" })
+			.getByRole("listitem")
+			.filter({ has: page.getByRole("heading", { name: kind.name, exact: true }) }),
+	);
+
+	await page.goto(`/household/budgets?month=${month}&scope=personal`);
+	await expect(over).toContainText("Exceso proyectado de $1.600");
+	await expect(over).toContainText("Disponible $20.000 antes de sumar las cuentas");
+	await expect(over.getByRole("term")).toHaveText([
+		"Gastado",
+		"+ Cuentas por sumar",
+		"= Cierre estimado",
+		"Límite",
+	]);
+	await expect(over.getByRole("definition")).toHaveText(["$0", "$21.600", "$21.600", "$20.000"]);
+	await expect(over).toContainText("Previsto originalmente en cuentas: $21.600");
+	await expect(overPartial).toContainText("Exceso proyectado de al menos $1.600");
+	await expect(overPartial).toContainText("= Cierre parcial");
+	await expect(unknown).toContainText("Disponible $20.000 antes de sumar las cuentas");
+	await expect(unknown.getByRole("definition")).toHaveText(["$0", "$15.000", "$15.000", "$20.000"]);
+	await expect(unknown).not.toContainText("Exceso");
+	await expect(exceeded).toContainText("Exceso de $5.000");
+	await expect(exceeded).toContainText("Con las cuentas por sumar, el exceso llegaría a $10.000");
+	await expect(large).toContainText("Exceso proyectado de $8.999.999.999.980.000");
+	await expect(page.getByText("Tu parte estimada").first()).toBeVisible();
+	await expectNoAccessibilityViolations(page, "projected budget overage");
+	const viewport = page.viewportSize()!;
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expectNoHorizontalOverflow(page, "projected budget overage");
+	await page.setViewportSize(viewport);
+
+	await page.getByRole("button", { name: "Casa", exact: true }).click();
+	await expect(page).toHaveURL(/scope=household/);
+	await expect(over).toContainText("Exceso proyectado de $1.600");
+	await expect(page.getByText("Tu parte estimada")).toHaveCount(0);
 });

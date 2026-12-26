@@ -369,7 +369,9 @@ describe("editing a stored draft", () => {
 				await user.click(save());
 				await screen.findByRole("alert");
 			}
-			await user.click(screen.getByRole("button", { name: "Descartar cambios" }));
+			const discard = screen.getByRole("button", { name: "Descartar cambios" });
+			await waitFor(() => expect(discard).toBeEnabled());
+			await user.click(discard);
 			if (revision !== "latest") {
 				const choice = await screen.findByRole("group", { name: "Quién ya pagó su parte" });
 				await user.click(within(choice).getByRole("radio", { name: /Tu cambio.*Nadie/ }));

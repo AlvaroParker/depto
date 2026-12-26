@@ -102,7 +102,8 @@ Products must agree on name, brand, package count, size and purchase dimension e
 same identifier. A missing value stays separate from a known one. A GTIN takes precedence
 over a merchant code. A merchant code needs the same RUT or, with explicit opt-in, the same
 merchant name when both RUTs are absent. With that same option, products without either code
-can match on a recorded common name. These suggestions last only for the query. A label alone
+can match on a recorded common name. The product page offers the same search option in both
+directions, even when all shops have a RUT. These suggestions last only for the query. A label alone
 never establishes identity. Older lines still show the original expense and amounts.
 
 Each expense counts once per group. The report gives purchase dates and distinct days. It

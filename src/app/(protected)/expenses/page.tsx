@@ -62,29 +62,31 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 	const totalPages = Math.max(1, Math.ceil(result.val.total / result.val.pageSize));
 	return (
 		<main className="mx-auto max-w-6xl px-4 py-7 sm:px-7 sm:py-10">
-			<header className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-8">
+			<header className="mb-4 flex flex-wrap items-end justify-between gap-3 sm:mb-8 sm:gap-4">
 				<div>
 					<p className="text-accent-strong text-xs font-bold tracking-[0.18em] uppercase">
 						Historial compartido
 					</p>
-					<h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.03em]">Gastos</h1>
-					<p className="text-ink-muted mt-2 text-sm">
+					<h1 className="font-display mt-2 inline-block text-4xl font-semibold tracking-[-0.03em] sm:block">
+						Gastos
+					</h1>
+					<p className="text-ink-muted mt-2 ml-3 inline-block text-sm sm:ml-0 sm:block">
 						{result.val.total} registro{result.val.total === 1 ? "" : "s"}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
 					<Link
-						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
+						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-3 text-sm font-semibold transition sm:px-4"
 						href="/expenses/products"
 						prefetch={false}
 					>
-						<ShoppingBasket aria-hidden size={17} /> Productos
+						<ShoppingBasket aria-hidden className="hidden sm:block" size={17} /> Productos
 					</Link>
 					<Link
-						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition"
+						className="border-line-strong bg-paper hover:border-ink/40 hover:bg-paper-strong inline-flex min-h-11 items-center gap-2 rounded-full border px-3 text-sm font-semibold transition sm:px-4"
 						href="/expenses/drafts"
 					>
-						<FilePenLine aria-hidden size={17} /> Borradores
+						<FilePenLine aria-hidden className="hidden sm:block" size={17} /> Borradores
 						{draftCount.val > 0 ? (
 							<span className="bg-accent/10 text-accent-strong -mr-1 grid min-w-6 place-items-center rounded-full px-1.5 py-0.5 text-xs tabular-nums">
 								{draftCount.val}
@@ -93,10 +95,10 @@ export default async function ExpensesPage({ searchParams }: ExpensesPageProps) 
 					</Link>
 					<Link
 						aria-label="Gastos eliminados"
-						className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold"
+						className="text-ink-muted hover:text-ink inline-flex min-h-11 items-center gap-2 rounded-full px-2 text-sm font-semibold sm:px-3"
 						href="/expenses/deleted"
 					>
-						<Trash2 aria-hidden size={16} /> Eliminados
+						<Trash2 aria-hidden className="hidden sm:block" size={16} /> Eliminados
 					</Link>
 					<Link
 						className="bg-accent text-accent-foreground hidden min-h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold sm:flex"

@@ -2,12 +2,12 @@
 
 import {
 	Landmark,
-	LogOut,
+	DoorOpen,
 	Mail,
 	Save,
 	ShieldCheck,
-	Trash2,
 	UserCog,
+	UserMinus,
 	UserRound,
 } from "lucide-react";
 import Link from "next/link";
@@ -168,7 +168,7 @@ export function UserManagement({
 						const isAdmin = user.role === "admin";
 						return (
 							<article
-								className="border-line bg-paper/90 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-2xl border p-4 sm:flex sm:gap-4 sm:p-5"
+								className="border-line bg-paper/90 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-2xl border p-4 sm:p-5 xl:flex xl:gap-4"
 								key={user.id}
 							>
 								<span
@@ -211,10 +211,10 @@ export function UserManagement({
 											: "Datos bancarios pendientes"}
 									</p>
 								</div>
-								<div className="border-line col-span-2 flex w-full shrink-0 flex-wrap items-center justify-end gap-1 border-t pt-2 sm:w-auto sm:border-0 sm:pt-0">
+								<div className="border-line col-span-2 flex w-full shrink-0 flex-wrap items-center justify-between gap-1 border-t pt-2 sm:justify-end xl:w-auto xl:border-0 xl:pt-0">
 									<Button
 										aria-label={`Administrar datos bancarios de ${user.displayName}`}
-										className="size-11 shrink-0 p-0"
+										className="px-2 text-xs sm:px-3 sm:text-sm"
 										disabled={pending}
 										onClick={() => {
 											setNotice("");
@@ -222,11 +222,12 @@ export function UserManagement({
 										}}
 										variant="ghost"
 									>
-										<Landmark aria-hidden size={17} />
+										<Landmark aria-hidden className="hidden sm:block" size={17} />
+										Datos bancarios
 									</Button>
 									<Button
 										aria-label={`Cambiar rol de ${user.displayName}`}
-										className="size-11 shrink-0 p-0"
+										className="px-2 text-xs sm:px-3 sm:text-sm"
 										disabled={pending}
 										onClick={() => {
 											setNotice("");
@@ -235,13 +236,14 @@ export function UserManagement({
 										}}
 										variant="ghost"
 									>
-										<UserCog aria-hidden size={17} />
+										<UserCog aria-hidden className="hidden sm:block" size={17} />
+										Cambiar rol
 									</Button>
 									<Button
 										aria-label={
 											isCurrent ? "Salir de esta casa" : `Quitar a ${user.displayName} de la casa`
 										}
-										className="size-11 shrink-0 p-0"
+										className="px-2 text-xs sm:px-3 sm:text-sm"
 										disabled={pending}
 										onClick={() => {
 											setDialogError("");
@@ -250,9 +252,15 @@ export function UserManagement({
 										variant="ghost"
 									>
 										{isCurrent ? (
-											<LogOut aria-hidden size={18} />
+											<>
+												<DoorOpen aria-hidden className="hidden sm:block" size={18} />
+												Salir de esta casa
+											</>
 										) : (
-											<Trash2 aria-hidden size={18} />
+											<>
+												<UserMinus aria-hidden className="hidden sm:block" size={18} />
+												Quitar
+											</>
 										)}
 									</Button>
 								</div>
@@ -298,7 +306,11 @@ export function UserManagement({
 							Cancelar
 						</Button>
 						<Button disabled={pending} onClick={confirmRemoval} variant="danger">
-							{removingSelf ? <LogOut aria-hidden size={17} /> : <Trash2 aria-hidden size={17} />}
+							{removingSelf ? (
+								<DoorOpen aria-hidden size={17} />
+							) : (
+								<UserMinus aria-hidden size={17} />
+							)}
 							{pending
 								? removingSelf
 									? "Saliendo…"

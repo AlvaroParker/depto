@@ -17,13 +17,16 @@ Los límites no se copian al mes siguiente ni cambian gastos, pagos o reembolsos
 - Los gastos históricos en otra moneda no se convierten ni se suman como pesos. La página
   indica cuántos quedaron fuera. Aún pueden coincidir con una cuenta del mes. En cambio, el
   estado de cuenta y la exportación se detienen, porque deben cuadrar saldos completos.
-- **Previsto** suma los montos originales de las reglas del período de facturación.
+- **Previsto originalmente en cuentas** suma los montos originales de las reglas del período de facturación.
   Si falta algún monto o una división necesaria, el total previsto es desconocido.
+  Es solo una referencia y no se suma al cierre.
 - **Cierre estimado** suma al consumo las cuentas del período sin un gasto vinculado.
   Usa la boleta, incluso si es de $0, y en su ausencia el monto previsto. Incluye
   las ya pagadas al proveedor que aún no tienen gasto. La fecha de vencimiento
   puede caer en otro mes. Las cuentas sin categoría solo entran en el total.
-- **Tu parte estimada** usa la división de la cuenta, incluidos los montos fijos,
+- **Exceso proyectado** avisa que el cierre de una categoría superaría su límite, aunque hoy
+  quede disponible. Si la proyección es parcial, el exceso es «al menos» ese monto.
+- **Tu parte estimada**, en la vista personal, usa la división de la cuenta, incluidos los montos fijos,
   porcentajes o proporciones que quedaron guardados con la boleta. Si no se puede
   calcular la parte, falta un reparto explícito o alguien salió, queda por confirmar.
   Si una boleta antigua no distingue entre una sugerencia y un reparto elegido, tu parte

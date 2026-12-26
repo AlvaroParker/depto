@@ -7,6 +7,7 @@ import {
 	ChevronRight,
 	Pencil,
 	Plus,
+	TriangleAlert,
 	Wallet,
 } from "lucide-react";
 import Link from "next/link";
@@ -49,8 +50,68 @@ function Figures({ values }: { values: [string, number | null | string][] }) {
 	);
 }
 
+/** The sum behind the projected close. The signs stay with their amounts when the figures wrap. */
+function closingFigures(
+	{ actualMinor, additionalMinor, incomplete, projectedMinor }: BudgetReport["totals"],
+	historical: boolean,
+): [string, number][] {
+	return [
+		["Gastado", actualMinor],
+		["+ Cuentas por sumar", additionalMinor],
+		["= " + closingLabel(historical, incomplete), projectedMinor],
+	];
+}
+
+/** The estimate before any boleta arrived. It informs, but takes no part in the sum above it. */
+function OriginalEstimate({ value }: { value: number | null }) {
+	return (
+		<p className="text-ink-muted mt-3 text-sm [overflow-wrap:anywhere]">
+			Previsto originalmente en cuentas: {money(value)}
+		</p>
+	);
+}
+
+/** What is left today, and whether the bills still to come would go over the limit. */
+function LimitStatus({ category }: { category: BudgetCategory }) {
+	const { additionalMinor, incomplete, limitMinor, projectedMinor, remainingMinor } = category;
+	if (limitMinor === null || remainingMinor === null) return null;
+	const overage = projectedMinor - limitMinor;
+	// Bills left out of a partial projection can only add to it.
+	const amount = (incomplete ? "al menos " : "") + money(overage);
+	if (remainingMinor < 0)
+		return (
+			<>
+				<p className="text-danger text-sm font-semibold">Exceso de {money(-remainingMinor)}</p>
+				{additionalMinor > 0 && (
+					<p className="text-pending-strong text-sm">
+						Con las cuentas por sumar, el exceso llegaría a {amount}
+					</p>
+				)}
+			</>
+		);
+	if (overage > 0)
+		return (
+			<>
+				<p className="text-pending-strong flex items-start gap-1.5 font-semibold">
+					<TriangleAlert aria-hidden className="mt-1 shrink-0" size={16} />
+					<span className="min-w-0">Exceso proyectado de {amount}</span>
+				</p>
+				<p className="text-ink-muted text-sm">
+					Disponible {money(remainingMinor)} antes de sumar las cuentas
+				</p>
+			</>
+		);
+	return incomplete || additionalMinor > 0 ? (
+		<p className="text-sm font-semibold">
+			Disponible {money(remainingMinor)} antes de sumar las cuentas
+		</p>
+	) : (
+		<p className="text-positive-strong text-sm font-semibold">Disponible {money(remainingMinor)}</p>
+	);
+}
+
 function Commitments({ report }: { report: BudgetReport }) {
-	const { commitments, month, today } = report;
+	const { commitments, month, scope, today } = report;
 	return (
 		<section className="mt-8">
 			<div className="flex flex-wrap items-center justify-between gap-x-3">
@@ -105,7 +166,7 @@ function Commitments({ report }: { report: BudgetReport }) {
 										{c.invoiceMinor === null ? "Estimación" : "Boleta"} ·{" "}
 										<strong>{money(c.invoiceMinor ?? c.expectedMinor)}</strong>
 									</p>
-									{!c.expenseDate && (
+									{scope === "personal" && !c.expenseDate && (
 										<p>
 											Tu parte estimada · <strong>{money(c.estimatedShareMinor)}</strong>
 										</p>
@@ -220,14 +281,8 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 			</p>
 			{(active.length > 0 || commitments.length > 0 || otherCurrencyCount > 0) && (
 				<section aria-label="Resumen del mes" className="border-line-strong mt-5 border-y py-4">
-					<Figures
-						values={[
-							["Previsto en cuentas", totals.expectedMinor],
-							["Gastado", totals.actualMinor],
-							["Cuentas por sumar", totals.additionalMinor],
-							[closingLabel(historical, totals.incomplete), totals.projectedMinor],
-						]}
-					/>
+					<Figures values={closingFigures(totals, historical)} />
+					<OriginalEstimate value={totals.expectedMinor} />
 					{totals.incomplete && (
 						<p className="text-pending-strong mt-3 text-sm">
 							Quedan cuentas por revisar. Las posibles coincidencias y los montos sin confirmar no
@@ -249,9 +304,10 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 							{historical
 								? "En meses pasados solo contamos los gastos registrados por fecha del gasto."
 								: "Sumamos al consumo las cuentas sin gasto vinculado, incluso si ya se pagaron al proveedor. Usamos la boleta o, si falta, el monto previsto. Las cuentas sin categoría solo se suman al total."}{" "}
-							El monto previsto viene de las reglas del mes. Estimamos tu parte con la división de
-							cada cuenta. Los gastos vinculados cuentan una sola vez, según la fecha y división del
-							gasto. Los reembolsos no cambian el consumo. El cierre no indica cuánto debes.
+							El monto previsto originalmente viene de las reglas del mes y no se suma aparte.{" "}
+							{personal && "Estimamos tu parte con la división de cada cuenta. "}Los gastos
+							vinculados cuentan una sola vez, según la fecha y división del gasto. Los reembolsos
+							no cambian el consumo. El cierre no indica cuánto debes.
 						</p>
 					</details>
 				</section>
@@ -272,16 +328,7 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 									<div className="mb-2 flex items-center justify-between gap-3">
 										<div className="min-w-0 [overflow-wrap:anywhere]">
 											<h3 className="text-lg font-semibold">{c.name}</h3>
-											{c.remainingMinor !== null &&
-												(c.remainingMinor < 0 ? (
-													<p className="text-danger text-sm font-semibold">
-														Exceso de {money(-c.remainingMinor)}
-													</p>
-												) : (
-													<p className="text-positive-strong text-sm font-semibold">
-														Disponible {money(c.remainingMinor)}
-													</p>
-												))}
+											<LimitStatus category={c} />
 										</div>
 										{canEdit && (
 											<Button
@@ -300,12 +347,11 @@ export function MonthlyBudgets({ report, canEdit }: { report: BudgetReport; canE
 									</div>
 									<Figures
 										values={[
-											["Previsto", c.expectedMinor],
-											["Gastado", c.actualMinor],
+											...closingFigures(c, historical),
 											["Límite", c.limitMinor ?? "Sin límite"],
-											[closingLabel(historical, c.incomplete), c.projectedMinor],
 										]}
 									/>
+									<OriginalEstimate value={c.expectedMinor} />
 								</li>
 							))}
 						</ul>

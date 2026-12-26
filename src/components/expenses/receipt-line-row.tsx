@@ -309,6 +309,17 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					<X aria-hidden size={16} />
 				</button>
 			</div>
+			{flagged ? (
+				<p
+					className={cn(
+						"px-2 pb-1.5 text-xs leading-5 @[39rem]:pl-12",
+						problems.length ? "text-danger" : "text-positive-strong",
+					)}
+					id={problemId}
+				>
+					{problems.length ? describeProblems(item, unreadable) : "Corregida."}
+				</p>
+			) : null}
 			{details && !showDetails ? (
 				<p
 					aria-hidden
@@ -334,17 +345,6 @@ export const ReceiptLineRow = memo(function ReceiptLineRow({
 					onUnreadable={onUnreadable}
 					unreadable={unreadable}
 				/>
-			) : null}
-			{flagged ? (
-				<p
-					className={cn(
-						"px-2 pb-1.5 text-xs leading-5 @[39rem]:pl-12",
-						problems.length ? "text-danger" : "text-positive-strong",
-					)}
-					id={problemId}
-				>
-					{problems.length ? describeProblems(item, unreadable) : "Corregida."}
-				</p>
 			) : null}
 		</li>
 	);
